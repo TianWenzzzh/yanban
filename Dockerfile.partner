@@ -5,6 +5,9 @@ FROM python:3.14-slim
 ARG APP_DIR
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+ENV GIT_PYTHON_REFRESH=quiet
+
 COPY ${APP_DIR}/ /app/
 COPY ACPs-community/acps-sdk /deps/acps-sdk
 
