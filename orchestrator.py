@@ -56,7 +56,9 @@ DECOMPOSE_SYSTEM = (
     "你是科研任务编排助手。把用户的科研需求分解为 1-4 个可并发执行的子任务。"
     "可用的 Partner 及能力：\n{partner_hints}\n"
     '严格输出 JSON 数组：[{{"partner": "<partner名>", "input": "<给该Partner的完整任务文本>"}}]。'
-    "input 必须是自包含的（Partner 看不到原对话），需要网页就显式给出 URL，需要数据就说明用示例数据。"
+    "input 必须是自包含的（Partner 看不到原对话）：需要网页就显式给出完整 URL；"
+    "用户提供的代码块（如 ```csv 数据）、具体数字、URL 必须原样完整复制进对应子任务的 input，禁止省略、禁止用'见上文'代替。"
+    "重要：若用户需求涉及多种能力（如既检索又写作、又设计实验），必须拆成多个子任务分别交给对应 Partner，不要合并给一个。"
     "只输出 JSON，不要任何其他文字。"
 )
 
@@ -70,9 +72,31 @@ AGGREGATE_SYSTEM = (
 class Orchestrator:
     def __init__(self, partners_config: Path) -> None:
         self.partners, self.leader_aic = load_partners(partners_config)
-        self._hints = "\n".join(f"- {p['name']}: {p['skill_hint']}" for p in self.partners)
         self._endpoints = {p["name"]: p["endpoint"] for p in self.partners}
+        self._hints = self._build_hints()
         self.tasks: dict[str, OrchestrationResult] = {}
+
+    def _build_hints(self) -> str:
+        """Partner 能力提示；mcp_gateway 动态注入当前真实可用工具清单，防分解幻觉。"""
+        lines = []
+        for p in self.partners:
+            hint = p["skill_hint"]
+            if p["name"] == "mcp_gateway":
+                tools = self._gateway_tool_ids(p["endpoint"].replace("/rpc", "/acs"))
+                if tools:
+                    hint += f" 当前真实可用工具 id（必须原样使用，不得虚构）：{tools}"
+            lines.append(f"- {p['name']}: {hint}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _gateway_tool_ids(acs_url: str) -> list[str]:
+        import httpx
+
+        try:
+            r = httpx.get(acs_url, timeout=5)
+            return [s["id"] for s in r.json().get("skills", [])]
+        except Exception:  # noqa: BLE001
+            return []
 
     # ── 对外入口 ─────────────────────────────────────────────────────────
 
@@ -91,6 +115,7 @@ class Orchestrator:
     async def _run(self, result: OrchestrationResult) -> None:
         try:
             result.plan = await self._decompose(result.query)
+            self._patch_plan_with_payloads(result)
         except LLMError as exc:
             # 分解失败降级：整句发给文献 Partner
             result.plan = [{"partner": "literature", "input": result.query}]
@@ -112,6 +137,36 @@ class Orchestrator:
             result.error = f"聚合失败：{exc}"
         result.finished_at = asyncio.get_event_loop().time()
 
+    @staticmethod
+    def _normalize_input(raw: Any) -> str:
+        """模型返回的 input 结构不稳定（str/dict/嵌套参数），规范化为自包含任务文本。"""
+        import json as _json
+
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+        if isinstance(raw, dict):
+            for key in ("task", "query", "input", "text", "content", "prompt", "description"):
+                v = raw.get(key)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+            if raw.get("arguments"):
+                tool = raw.get("tool") or raw.get("name") or ""
+                return f"{tool} {_json.dumps(raw['arguments'], ensure_ascii=False)}"
+            return _json.dumps(raw, ensure_ascii=False)
+        return str(raw)
+
+    def _patch_plan_with_payloads(self, result: OrchestrationResult) -> None:
+        """确定性兜底：LLM 分解常丢失代码块/URL，这里把原查询中的 payload 强制补进对应子任务。"""
+        import re
+
+        csv_blocks = re.findall(r"```csv.*?```", result.query, re.S)
+        urls = re.findall(r"https?://[^\s，。\"']+", result.query)
+        for st in result.plan:
+            if st["partner"] == "analysis" and csv_blocks and "```csv" not in st["input"]:
+                st["input"] = st["input"].rstrip() + "\n" + csv_blocks[0]
+            if st["partner"] == "mcp_gateway" and urls and "http" not in st["input"]:
+                st["input"] += f"\n目标 URL：{urls[0]}"
+
     async def _decompose(self, query: str) -> list[dict]:
         prompt = DECOMPOSE_SYSTEM.format(partner_hints=self._hints) + f"\n\n用户需求：{query}"
         plan = await chat_json(prompt, system="你是严谨的 JSON 输出器。", temperature=0.2, max_tokens=1024)
@@ -120,12 +175,9 @@ class Orchestrator:
         valid = []
         for st in plan[:4]:
             if isinstance(st, dict) and st.get("partner") in self._endpoints:
-                raw_input = st.get("input")
-                if isinstance(raw_input, dict):
-                    # 模型把 input 包成 {"task": "..."} / {"query": "..."} 时提取字段
-                    raw_input = raw_input.get("task") or raw_input.get("query") or raw_input.get("input") or ""
-                if isinstance(raw_input, str) and raw_input.strip():
-                    valid.append({"partner": st["partner"], "input": raw_input.strip()})
+                text = self._normalize_input(st.get("input"))
+                if text:
+                    valid.append({"partner": st["partner"], "input": text})
         if not valid:
             raise LLMError("分解结果无有效子任务")
         return valid
