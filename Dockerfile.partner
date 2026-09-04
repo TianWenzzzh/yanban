@@ -11,7 +11,9 @@ COPY ACPs-community/acps-sdk /deps/acps-sdk
 RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
     hatchling \
  && pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
-    fastapi uvicorn httpx pytest \
+    fastapi uvicorn httpx pytest mcp uv \
  && pip install --no-cache-dir --no-build-isolation /deps/acps-sdk
 
 ENV PYTHONPATH=/app
+
+ENTRYPOINT ["python", "-m", "uvicorn"]

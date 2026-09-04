@@ -9,6 +9,7 @@ AIP 契约：与 Partner 之间走标准 AIP Direct RPC（AipRpcClient）。
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +50,13 @@ class OrchestrationResult:
 
 def load_partners(config_path: Path) -> tuple[list[dict], str]:
     raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    return raw.get("partner", []), raw.get("leader", {}).get("aic", "yanban-leader")
+    partners = raw.get("partner", [])
+    # 容器网络模式：YANBAN_NET=compose 时 endpoint 切换为 compose 服务名
+    if os.environ.get("YANBAN_NET") == "compose":
+        for p in partners:
+            if p.get("compose_endpoint"):
+                p["endpoint"] = p["compose_endpoint"]
+    return partners, raw.get("leader", {}).get("aic", "yanban-leader")
 
 
 DECOMPOSE_SYSTEM = (
