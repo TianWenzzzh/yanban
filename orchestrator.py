@@ -167,19 +167,40 @@ class Orchestrator:
             if st["partner"] == "mcp_gateway" and urls and "http" not in st["input"]:
                 st["input"] += f"\n目标 URL：{urls[0]}"
 
+    @staticmethod
+    def _looks_multi_ability(query: str) -> bool:
+        """启发式：查询疑似包含多个独立能力（并/然后/同时/分号/序数词）。"""
+        import re
+
+        return bool(re.search(r"并|然后|同时|再|；|;|第一.{0,40}第二", query))
+
     async def _decompose(self, query: str) -> list[dict]:
         prompt = DECOMPOSE_SYSTEM.format(partner_hints=self._hints) + f"\n\n用户需求：{query}"
         plan = await chat_json(prompt, system="你是严谨的 JSON 输出器。", temperature=0.2, max_tokens=1024)
-        if not isinstance(plan, list) or not plan:
-            raise LLMError("分解结果不是非空数组")
+        valid = self._valid_plan(plan)
+        # 韧性：多能力查询被合并成单任务时，带强调重试一次
+        if len(valid) < 2 and self._looks_multi_ability(query):
+            retry_prompt = (
+                prompt
+                + "\n\n注意：你上次的回答把多个独立能力合并成了一个子任务。"
+                "该需求包含至少两个可并行的独立动作，必须拆成至少 2 个子任务，分别交给最合适的 Partner。"
+            )
+            plan = await chat_json(retry_prompt, system="你是严谨的 JSON 输出器。", temperature=0.2, max_tokens=1024)
+            valid = self._valid_plan(plan)
+        if not valid:
+            raise LLMError("分解结果无有效子任务")
+        return valid
+
+    def _valid_plan(self, plan: Any) -> list[dict]:
+        """规范化并过滤分解结果：partner 必须在注册表中，input 规范化为自包含文本。"""
+        if not isinstance(plan, list):
+            return []
         valid = []
         for st in plan[:4]:
             if isinstance(st, dict) and st.get("partner") in self._endpoints:
                 text = self._normalize_input(st.get("input"))
                 if text:
                     valid.append({"partner": st["partner"], "input": text})
-        if not valid:
-            raise LLMError("分解结果无有效子任务")
         return valid
 
     async def _run_subtask(self, st: dict) -> SubTaskResult:
