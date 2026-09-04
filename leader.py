@@ -61,8 +61,30 @@ async def get_task(task_id: str) -> dict:
             for s in r.subresults
         ],
         "final_report": r.final_report,
+        "quality_gate": r.gate.to_dict(),
         "error": r.error,
         "elapsed_ms": int((r.finished_at or 0) and (r.finished_at - r.started_at) * 1000),
+    }
+
+
+@app.get("/debug")
+async def debug() -> dict:
+    import orchestrator
+
+    def _has_str(code, needle):
+        for c in code.co_consts:
+            if isinstance(c, str) and needle in c:
+                return True
+            if hasattr(c, "co_consts") and _has_str(c, needle):
+                return True
+        return False
+
+    return {
+        "orchestrator_file": orchestrator.__file__,
+        "run_marker_in_bytecode": _has_str(orchestrator.Orchestrator._run.__code__, "[run] start"),
+        "gate_call_in_bytecode": _has_str(orchestrator.Orchestrator._run.__code__, "run_gate"),
+        "quality_gate_file": __import__("quality_gate").__file__,
+        "qgate_marker_in_bytecode": _has_str(__import__("quality_gate").run_gate.__code__, "[qgate] called"),
     }
 
 

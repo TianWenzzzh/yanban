@@ -99,6 +99,7 @@ services:
     environment:
       <<: *glm_env
       YANBAN_NET: compose
+      YANBAN_REVIEW_ENDPOINT: http://review:8035/rpc
     volumes:
       - shared-logs:/app/logs
     ports:

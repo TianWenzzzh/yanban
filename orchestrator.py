@@ -9,8 +9,11 @@ AIP 契约：与 Partner 之间走标准 AIP Direct RPC（AipRpcClient）。
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import uuid
+
+log = logging.getLogger("yanban.orchestrator")
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,6 +23,7 @@ import tomllib
 from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
 
 from llm import LLMError, chat, chat_json
+from quality_gate import run_gate, GateReport
 
 POLL_INTERVAL = 2.0
 SUBTASK_TIMEOUT = 300.0
@@ -43,6 +47,7 @@ class OrchestrationResult:
     plan: list[dict] = field(default_factory=list)
     subresults: list[SubTaskResult] = field(default_factory=list)
     final_report: str = ""
+    gate: GateReport = field(default_factory=GateReport)
     error: str = ""
     started_at: float = 0.0
     finished_at: float = 0.0
@@ -120,6 +125,7 @@ class Orchestrator:
     # ── 内部流程 ─────────────────────────────────────────────────────────
 
     async def _run(self, result: OrchestrationResult) -> None:
+        log.info("[run] start tid=%s pid=mark-new-code", result.task_id)
         try:
             result.plan = await self._decompose(result.query)
             self._patch_plan_with_payloads(result)
@@ -136,12 +142,23 @@ class Orchestrator:
         results = await asyncio.gather(*(self._run_subtask(st) for st in result.plan))
         result.subresults = list(results)
 
+        aggregated = False
         try:
             result.final_report = await self._aggregate(result)
-            result.status = "completed"
+            aggregated = True
         except Exception as exc:  # noqa: BLE001
             result.status = "failed"
             result.error = f"聚合失败：{exc}"
+        if aggregated:
+            # 质量闭环：模拟审稿 → 不合格自动修订（创新点：评审迭代闭环）
+            log.info("[gate] enabled=%s report_len=%s", result.gate.enabled, len(result.final_report))
+            try:
+                result.final_report, result.gate = await run_gate(result.query, result.final_report)
+                log.info("[gate] done verdict=%s rounds=%s", result.gate.final_verdict, len(result.gate.rounds))
+            except Exception as exc:  # noqa: BLE001
+                log.info("[gate] ERROR: %s", exc)
+                result.gate.final_verdict = f"gate-error: {str(exc)[:80]}"
+        result.status = "completed" if aggregated else result.status
         result.finished_at = asyncio.get_event_loop().time()
 
     @staticmethod
