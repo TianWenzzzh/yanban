@@ -19,7 +19,30 @@
 - 三层网关骨架（对照 IBM ContextForge 的国标化改造）。
 - 编排设计：LLM 分解 + 确定性 payload 兜底 + awaiting-input 代答（渐进式可靠性）。
 - 可信设计：AIC 身份 + mTLS + identity binding + AMP 全链路审计。
-- 【待补】时序图（用 DEMO.md §5 流程画）。
+- 【已有素材】DESIGN.md §3 mermaid、§2 映射表、§4 验证表。时序图：
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant L as 研伴 Leader(8041)
+    participant LP as 文献Partner(8031)
+    participant G as MCP↔AIP网关(8021)
+    participant M as MCP git工具
+    U->>L: POST /task 自然语言科研任务
+    L->>L: GLM 分解(含payload兜底+边界注入)
+    par 并发子任务
+        L->>LP: AIP start(检索请求)
+        LP-->>L: awaiting-completion(真实arXiv结果)
+        L->>LP: complete
+    and
+        L->>G: AIP start {"tool":"git__git_log",...}
+        G->>M: MCP call_tool
+        M-->>G: 提交历史
+        G-->>L: awaiting-completion → complete
+    end
+    L->>L: GLM 聚合
+    L-->>U: 结构化 Markdown 报告 + 量化指标
+```
 
 ## 4. 项目实施（建议 4 页）
 - 开发过程：环境→SDK→最小 RPC→网关 PoC→v1.1 聚合→v1.2 多传输→Partner 集群→Leader 编排（git commit 历史即证据）。
