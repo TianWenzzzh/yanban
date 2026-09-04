@@ -87,6 +87,8 @@ class Orchestrator:
         self._endpoints = {p["name"]: p["endpoint"] for p in self.partners}
         self._hints = self._build_hints()
         self.tasks: dict[str, OrchestrationResult] = {}
+        wf_path = partners_config.parent / "workflows.toml"
+        self.workflows = tomllib.loads(wf_path.read_text(encoding="utf-8")).get("workflow", []) if wf_path.exists() else []
 
     def _build_hints(self) -> str:
         """Partner 能力提示；mcp_gateway 动态注入当前真实可用工具清单，防分解幻觉。"""
@@ -124,10 +126,26 @@ class Orchestrator:
 
     # ── 内部流程 ─────────────────────────────────────────────────────────
 
+    def _match_workflow(self, query: str) -> list[dict] | None:
+        """SOP 模板匹配：命中触发词返回确定性计划（跳过 LLM 分解，MetaGPT 式结构化契约）。"""
+        import re
+
+        for wf in self.workflows:
+            if any(t in query for t in wf.get("triggers", [])):
+                topic_m = re.search(r"主题[：:]\s*([^，。;；]+)", query)
+                topic = topic_m.group(1).strip() if topic_m else query[:40]
+                stages = []
+                for st in wf.get("stages", []):
+                    if st["partner"] in self._endpoints:
+                        stages.append({"partner": st["partner"], "input": st["input"].replace("{topic}", topic)})
+                if stages:
+                    return stages
+        return None
+
     async def _run(self, result: OrchestrationResult) -> None:
         log.info("[run] start tid=%s pid=mark-new-code", result.task_id)
         try:
-            result.plan = await self._decompose(result.query)
+            result.plan = self._match_workflow(result.query) or await self._decompose(result.query)
             self._patch_plan_with_payloads(result)
         except LLMError as exc:
             # 分解失败降级：整句发给文献 Partner

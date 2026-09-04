@@ -1,0 +1,23 @@
+# 研伴 SOP 工作流模板（MetaGPT 式确定性流水线）
+# 命中模板时跳过 LLM 分解，直接按 stage 顺序确定性执行——演示稳定、且体现"结构化契约抑制幻觉"的学术叙事
+# 匹配规则：query 含任一 trigger 词组
+
+[[workflow]]
+id = "paper-pipeline"
+name = "论文全流程 SOP"
+triggers = ["论文全流程", "完整写一篇", "从检索到审稿", "sop论文"]
+stages = [
+    { partner = "literature", input = "检索与主题相关的代表性文献 3篇，输出文献清单与脉络小结。主题：{topic}" },
+    { partner = "experiment", input = "针对主题「{topic}」，设计验证其核心主张的实验方案（假设/变量/对照/指标）。" },
+    { partner = "writing", input = "基于主题「{topic}」撰写一段相关工作，要点：协议标准化、工具生态接入、多智能体协同编排。" },
+    { partner = "review", input = "评审以下结论：基于标准化协议的多智能体协作系统在科研任务中相比单智能体基线有显著效率与质量提升。" },
+]
+
+[[workflow]]
+id = "research-survey"
+name = "调研 SOP"
+triggers = ["调研现状", "研究现状调研", "sop调研"]
+stages = [
+    { partner = "literature", input = "检索主题「{topic}」的代表性文献 5篇，输出结构化清单。" },
+    { partner = "experiment", input = "针对主题「{topic}」的研究空白，提出一个可验证的实验设想（简要方案）。" },
+]
