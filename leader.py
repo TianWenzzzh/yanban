@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from orchestrator import Orchestrator
@@ -86,6 +87,11 @@ async def debug() -> dict:
         "quality_gate_file": __import__("quality_gate").__file__,
         "qgate_marker_in_bytecode": _has_str(__import__("quality_gate").run_gate.__code__, "[qgate] called"),
     }
+
+
+@app.get("/ui", response_class=HTMLResponse)
+async def workbench() -> str:
+    return (Path(__file__).parent / "ui.html").read_text(encoding="utf-8")
 
 
 @app.get("/health")
