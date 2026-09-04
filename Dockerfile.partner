@@ -1,0 +1,17 @@
+# 通用 Partner/Leader 镜像（build context = D:/code）
+# APP_DIR: yanban 或 mcp-aip-gateway
+ARG APP_DIR=yanban
+FROM python:3.14-slim
+ARG APP_DIR
+WORKDIR /app
+
+COPY ${APP_DIR}/ /app/
+COPY ACPs-community/acps-sdk /deps/acps-sdk
+
+RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
+    hatchling \
+ && pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
+    fastapi uvicorn httpx pytest \
+ && pip install --no-cache-dir --no-build-isolation /deps/acps-sdk
+
+ENV PYTHONPATH=/app

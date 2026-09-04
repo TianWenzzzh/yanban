@@ -126,8 +126,7 @@ def create_partner_app(
         on_cancel=DefaultHandlers.cancel,
         on_complete=DefaultHandlers.complete,
     )
-    add_aip_rpc_router(app, "/rpc", handlers, identity_binding_enabled=identity_binding)
-
+    # 注意：不调用 add_aip_rpc_router（它会先注册 /rpc 抢路由），审计由下方自定义端点统一包装
     @app.post("/rpc", response_model=RpcResponse)
     async def rpc_endpoint(request: Request) -> RpcResponse:
         raw = await request.body()
