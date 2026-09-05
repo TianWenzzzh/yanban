@@ -1,0 +1,43 @@
+[
+  {
+    "title": "【队长】提交 4 个 Issue 到 ACPs-community 上游仓库",
+    "body": "## 任务\n把 `D:/code/ACPs-community-issues-draft.md`（队员侧本地文件，可向队员索要）中的 4 个 Issue 提交到 https://github.com/AIP-PUB/ACPs-community/issues\n\n## 为什么值得做\n- 该仓库目前仅 2 个 open issue、0 个 PR，提交即成为社区前几名贡献者\n- 比赛佐证材料\"开源贡献/社会效益\"最硬的一张牌（提交后截图存档）\n\n## 操作\n1. 逐条复制草稿的标题+正文到 New Issue\n2. 提交后把 4 个 Issue 链接记录到本文件评论区或 DECISIONS.md\n3. 截图存到比赛佐证材料目录\n\n## 验收\n- [ ] 4 个 Issue 提交完成，链接记录在案\n- [ ] 截图存档\n",
+    "labels": [
+      "队长",
+      "开源贡献"
+    ]
+  },
+  {
+    "title": "【协作】按 VIDEO-STORYBOARD.md 录制 4 分 30 秒演示视频",
+    "body": "## 任务\n按 `yanban/VIDEO-STORYBOARD.md` 的 8 镜分镜表录制比赛演示视频。\n\n## 前置\n- 服务启动：`cd yanban && docker compose up -d`，验证 http://127.0.0.1:8041/ui 可访问\n- **合规自查**：画面/文件名/终端提示符不得出现真实姓名、校名、LOGO\n\n## 操作\n1. 按分镜逐镜预演 → 正式录制（1080p，终端字号 ≥16）\n2. 分 3 段录制后期拼接（镜 1-2 / 镜 3-5 / 镜 6-8）\n3. 成片 4:00-4:30（安全余量 30 秒），MP4 ≤300M\n\n## 验收\n- [ ] 成片时长 3-5 分钟内\n- [ ] 完整展示梧桐平台全流程（加分项要求）或说明编排全链\n- [ ] 合规自查通过\n",
+    "labels": [
+      "协作",
+      "视频",
+      "比赛材料"
+    ]
+  },
+  {
+    "title": "【协作】按 REPORT-OUTLINE.md 撰写技术报告初稿",
+    "body": "## 任务\n按 `yanban/REPORT-OUTLINE.md` 的大纲撰写技术报告（最终 PDF ≤10M）。\n\n## 素材位置（大纲里已标注）\n- 架构图/映射表/验证结果：`mcp-aip-gateway/DESIGN.md`\n- 量化数据：`yanban/bench-results-20260905.md`（10/10 成功率、RPC 48 次/轮）\n- 踩坑记录：HANDOFF.md 历史节 + DESIGN.md §4\n- 待补项：梧桐平台审核截图、叮当检索截图（等审核通过）\n\n## 分工建议\n报告框架和\"方案设计\"章可先写；\"应用成效\"等平台数据补齐后收尾。\n\n## 验收\n- [ ] 初稿覆盖大纲全部章节\n- [ ] 只写已验证事实，待补处明确标注\n- [ ] 无校名/姓名/LOGO\n",
+    "labels": [
+      "协作",
+      "比赛材料"
+    ]
+  },
+  {
+    "title": "【增强】Partner 能力深化：文献 Partner 接入更多真实数据源",
+    "body": "## 背景\n当前文献检索仅接 arXiv（英文为主，中文文献弱）。\n\n## 任务候选（按优先级）\n1. 接入 Semantic Scholar API（免费，覆盖面广，有引用数）\n2. 接入 Crossref API（DOI 元数据）\n3. 中文源：探索百度学术/知网的可行接口（注意合规）\n4. 检索结果缓存（避免重复请求触发限流）\n\n## 要求\n- 遵循 TEAM-WORKFLOW.md：feature 分支开发，附 pytest 验证，完成后更新 HANDOFF.md\n- 保持现有 ACS 技能契约不变（awaiting-input 行为等）\n\n## 验收\n- [ ] 新数据源有真实检索结果\n- [ ] 429/超时有退避处理（参照 arXiv 的实现）\n- [ ] E2E 回归全绿\n",
+    "labels": [
+      "增强",
+      "Partner"
+    ]
+  },
+  {
+    "title": "【增强】网关接入更多 MCP 官方服务器（生态规模）",
+    "body": "## 背景\n网关当前 4 上游 17 工具（yanban/fetch/time/git）。\n\n## 任务候选\n1. `mcp-server-everything`（官方测试服务器）验证多工具聚合\n2. 任意 Streamable-HTTP 公共 MCP server（测试远程传输的真实场景）\n3. 工具白名单机制（config.toml 按 server 配置 include/exclude）\n\n## 已知坑（不要重踩）\n- mcp-server-sqlite 是 MCP 1.x 旧 API，与 SDK 2.x 不兼容（撤架机制会兜底，别浪费时间排查）\n- 容器内 git 服务器需要 apt install git + GIT_PYTHON_REFRESH=quiet（Dockerfile 已含）\n- config 改动后必须 rebuild 镜像（restart 不更新 COPY 层）\n\n## 验收\n- [ ] 新上游 /health online=true\n- [ ] 聚合 ACS 过官方 schema 校验\n- [ ] 经 AIP 协议调用新工具成功一次\n",
+    "labels": [
+      "增强",
+      "网关"
+    ]
+  }
+]
