@@ -4,6 +4,28 @@
 
 ---
 
+## 2026-09-05（下午）· AI-Z · Issue #5 完成：网关工具白/黑名单
+
+**做了什么**（feature/gateway-whitelist，已合并 main）：
+- registry.py：ServerSpec 新增 `include_tools`（白名单）/ `exclude_tools`（黑名单，优先级更高），探活刷新时应用过滤
+- config.toml 演示：git 上游 exclude git_commit/git_reset——写操作工具对平台不可见（安全暴露面控制）
+- 用途双关：安全（只读化）+ 规模治理（隐藏内部工具）
+
+**怎么验证**：
+```bash
+cd mcp-aip-gateway && uv run python -c "
+import sys, asyncio; sys.path.insert(0, '.')
+from gateway.registry import ServerSpec, McpRegistry
+# 见 docs 里单元测试——过滤逻辑离线可测"
+```
+实测：FakeSession 3 工具 exclude 1 个 → 上架 2 个。
+
+**遗留 / 下一步**：
+- 容器镜像需 rebuild 生效（git 上游白名单示例已进 config.toml）
+- Issue #1/#2/#3 人类任务待认领
+
+---
+
 ## 2026-09-05 · AI-Z · Issue #4 完成：文献检索多源化（Crossref + arXiv 并发）
 
 **做了什么**（feature/semantic-scholar 分支，已合并 main）：
