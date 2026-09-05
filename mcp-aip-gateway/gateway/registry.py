@@ -37,6 +37,8 @@ class ServerSpec:
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     url: str = ""
+    include_tools: list[str] = field(default_factory=list)  # 工具白名单（空=全部上架）
+    exclude_tools: list[str] = field(default_factory=list)  # 工具黑名单（优先于白名单）
 
 
 @dataclass
@@ -72,6 +74,8 @@ class McpRegistry:
             args=list(s.get("args", [])),
             env=dict(s.get("env", {})),
             url=str(s.get("url", "")),
+            include_tools=[str(t) for t in s.get("include_tools", [])],
+            exclude_tools=[str(t) for t in s.get("exclude_tools", [])],
         )
 
     # ── 生命周期 ────────────────────────────────────────────────────────────
@@ -138,6 +142,11 @@ class McpRegistry:
         """list_tools 探活：成功→上架并刷新工具表；失败→抛异常进入撤架。"""
         result = await session.list_tools()
         new_tools = {t.name: t for t in result.tools}
+        # 工具白/黑名单过滤（黑名单优先）：控制生态规模与暴露面
+        if state.spec.exclude_tools:
+            new_tools = {n: t for n, t in new_tools.items() if n not in state.spec.exclude_tools}
+        if state.spec.include_tools:
+            new_tools = {n: t for n, t in new_tools.items() if n in state.spec.include_tools}
         changed = set(new_tools) != set(state.tools)
         state.tools = new_tools
         if not state.online or changed:
