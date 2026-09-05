@@ -1,0 +1,19 @@
+[project]
+name = "mcp-aip-gateway"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "acps-sdk",
+    "fastapi>=0.141.1",
+    "mcp[cli]>=2.1.1",
+    "tomli>=2.4.1",
+]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[tool.uv.sources]
+acps-sdk = { path = "../ACPs-community/acps-sdk", editable = true }
