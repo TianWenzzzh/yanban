@@ -20,6 +20,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
+
+from sources import multi_source_search
 from acps_sdk.aip import (
     Product,
     TaskCommand,
@@ -178,7 +180,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
             skill = "yanban.literature.review-framework"
         else:
             m = re.search(r"(\d+)\s*篇", raw)
-            content = await _arxiv_search(topic, limit=int(m.group(1)) if m else 10)
+            content = await multi_source_search(topic, limit=int(m.group(1)) if m else 10)
             skill = "yanban.literature.search"
     except Exception as exc:  # noqa: BLE001
         return _with_sender(TaskManager.update_task_status(
