@@ -266,21 +266,29 @@ class Orchestrator:
                 await asyncio.sleep(POLL_INTERVAL)
                 task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
                 sub.rpc_calls += 1
-            if task.status.state == TaskState.AwaitingInput:
-                # 代答必须携带原任务全文，避免 Partner 的缺参判定仍然命中
-                task = await asyncio.wait_for(
-                    client.continue_task(
-                        task_id=task_id,
-                        session_id=session_id,
-                        user_input=f"Leader 代答，原任务全文：{text}\n（缺失参数请用研究领域的合理默认值直接执行，并在结果中注明假设。）",
-                    ),
-                    timeout=120,
-                )
+            for rescue_round in range(2):
+                if task.status.state != TaskState.AwaitingInput:
+                    break
+                # 代答携带原任务全文；第二轮追加执行指令强制满足缺参判定
+                supplement = f"Leader 代答，原任务全文：{text}\n（缺失参数请用研究领域的合理默认值直接执行，并在结果中注明假设。）"
+                if rescue_round == 1:
+                    supplement += "\n请以上方补充后的完整文本为输入直接执行。"
+                try:
+                    task = await asyncio.wait_for(
+                        client.continue_task(task_id=task_id, session_id=session_id, user_input=supplement),
+                        timeout=120,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    sub.state = "failed"
+                    sub.error = f"代答失败：{str(exc)[:100]}"
+                    break
                 sub.rpc_calls += 1
+                deadline = time.monotonic() + SUBTASK_TIMEOUT  # 每轮救援重置超时
                 while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
                     await asyncio.sleep(POLL_INTERVAL)
                     task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
                     sub.rpc_calls += 1
+
             sub.state = str(task.status.state)
             if task.status.state == TaskState.AwaitingCompletion:
                 sub.output = self._collect_products(task)
@@ -327,9 +335,19 @@ class Orchestrator:
                 f"任务：{plan.get('input', '')[:150]}\n\n{body[:4000]}"
             )
         prompt = "\n\n".join(blocks)
-        return await chat(
-            f"用户原始需求：{result.query}\n\n各 Partner 产出：\n{prompt}",
-            system=AGGREGATE_SYSTEM,
-            temperature=0.3,
-            max_tokens=3000,
-        )
+        try:
+            text = await chat(
+                f"用户原始需求：{result.query}\n\n各 Partner 产出：\n{prompt}",
+                system=AGGREGATE_SYSTEM,
+                temperature=0.3,
+                max_tokens=3000,
+            )
+        except LLMError:
+            text = ""
+        if not text.strip():
+            # 确定性兜底：聚合模型失败/为空时直接拼装子任务产出，保证始终有报告
+            text = (
+                "# 研伴报告（聚合降级模式）\n\n## 摘要\n原始需求：" + result.query[:120]
+                + "。聚合模型暂不可用，以下为各 Partner 原始产出。\n\n" + prompt
+            )
+        return text

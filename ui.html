@@ -120,7 +120,7 @@ function render(d) {
   }
   document.getElementById('statusBadge').innerHTML = d.status==='running' ? '<span class="badge running">编排中</span>' : '<span class="badge completed">'+d.status+'</span>';
   list.innerHTML = html;
-  if (d.status === 'completed' && d.final_report) {
+  if (d.final_report) {
     document.getElementById('reportCard').classList.remove('hidden');
     document.getElementById('report').innerHTML = marked.parse(d.final_report);
     const g = d.quality_gate || {};
@@ -138,6 +138,12 @@ function render(d) {
 function finish(d) {
   const btn = document.getElementById('submitBtn');
   btn.disabled = false; btn.innerHTML = '🚀 提交任务';
+  if (d.status === 'failed' && d.error) {
+    const box = document.getElementById('gateBox');
+    box.classList.remove('hidden');
+    box.style.borderLeftColor = '#e74c3c';
+    box.innerHTML = '⚠️ 编排失败：' + d.error + '（子任务产出见上方卡片，可直接复用）';
+  }
 }
 </script>
 </body>
