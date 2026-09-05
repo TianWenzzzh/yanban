@@ -65,7 +65,7 @@ async def test_literature_real_search():
         pytest.skip("literature 不在线")
     state, out = await _call_partner(8031, "检索 knowledge graph embedding 文献 2篇")
     assert state == "TaskState.Completed"
-    assert "arXiv" in out and "作者" in out
+    assert "Crossref" in out and "arXiv" in out  # 多源检索（Issue #4）
 
 
 @pytest.mark.asyncio

@@ -26,6 +26,22 @@ from gateway.registry import ServerSpec, McpRegistry
 
 ---
 
+## 2026-09-05（傍晚）· AI-Z · Issue #5 部署收尾 + 全栈终验
+
+**做了什么**：
+- 白名单已在容器栈生效：git 上游 12→10 工具（git_commit/git_reset 下架，总工具 17→15）
+- 容器栈全量重建（含最新 leader/literature/mcp-gateway 代码与 GLM key）
+- 修复 yanban/.env 格式（裸值→GLM_API_KEY=xxx，compose 插值必需）——**队友注意：.env 不入库，格式必须带变量名**
+- test_e2e 断言更新为多源格式（Crossref+arXiv）
+
+**最终验证**：E2E 5/5 PASSED；容器 7 个 Up；网关 4 上游 15 工具（白名单生效）
+
+**遗留 / 下一步**（全部人类任务）：
+- #1 提上游 Issue / #2 录视频 / #3 报告初稿
+- 梧桐审核 PENDING → APPROVED 后走证书流程（材料 yanban-registry/，不入库）
+
+---
+
 ## 2026-09-05 · AI-Z · Issue #4 完成：文献检索多源化（Crossref + arXiv 并发）
 
 **做了什么**（feature/semantic-scholar 分支，已合并 main）：
