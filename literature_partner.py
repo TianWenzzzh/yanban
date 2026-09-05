@@ -72,10 +72,31 @@ async def _arxiv_search(topic: str, limit: int) -> str:
     query = " AND ".join(f"all:{w}" for w in topic.split() if w)
     url = "https://export.arxiv.org/api/query"
     params = {"search_query": query or f"all:{topic}", "start": 0, "max_results": min(limit, 20), "sortBy": "relevance"}
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.get(url, params=params)
-        r.raise_for_status()
-    root = ET.fromstring(r.text)
+    last_exc = None
+    root = None
+    for attempt in range(3):  # arXiv 限流/抖动退避：429/5xx/超时 均指数退避重试
+        try:
+            async with httpx.AsyncClient(timeout=45) as client:
+                r = await client.get(url, params=params)
+            if r.status_code == 200:
+                root = ET.fromstring(r.text)
+                break
+            if r.status_code == 429 or r.status_code >= 500:
+                last_exc = RuntimeError(f"arXiv HTTP {r.status_code}")
+                await asyncio.sleep(10 * (attempt + 1))
+                continue
+            r.raise_for_status()
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            await asyncio.sleep(10 * (attempt + 1))
+            continue
+    else:
+        raise RuntimeError(
+            f"arXiv 访问受限或超时（{type(last_exc).__name__ if last_exc else 'unknown'}），已自动重试 2 次仍失败。"
+            "请约 1 分钟后重试。"
+        ) from last_exc
+    if root is None:
+        raise RuntimeError("arXiv 响应异常")
     lines = [f"主题「{topic}」arXiv 检索结果：", ""]
     n = 0
     for entry in root.findall(f"{ATOMIC}entry"):
