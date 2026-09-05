@@ -17,7 +17,7 @@ MCP 生态有上千工具但连不上国标 AIP 平台。研伴 = 基于 AIP 国
 
 ```bash
 curl http://127.0.0.1:8031/health   # 文献 Partner（AIC 身份码）
-curl http://127.0.0.1:8021/acs      # 网关聚合 ACS：4 上游 17 技能（动态生成）
+curl http://127.0.0.1:8021/acs      # 网关聚合 ACS：5 上游 19 技能（动态生成，宿主机模式）
 ```
 
 **讲稿**：每个 Partner 都有 AIC 国标身份，聚合 ACS 通过梧桐官方 schema 校验，可被 Discovery 语义检索。
@@ -35,7 +35,7 @@ uv run python leader.py "检索 knowledge graph embedding 文献 2篇"
 
 ```bash
 # AIP 任务直接调用官方 MCP 服务器工具（git 读取研伴仓库提交历史）
-curl http://127.0.0.1:8021/health   # 4 上游在线：yanban/fetch/git/httpdemo
+curl http://127.0.0.1:8021/health   # 5 上游在线：yanban/fetch/git/httpdemo/time
 # 提交 {"tool":"git__git_log","arguments":{"repo_path":"D:/code/yanban"}} 到 8021/rpc
 ```
 
