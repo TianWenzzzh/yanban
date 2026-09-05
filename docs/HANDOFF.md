@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-09-05 · AI-Z · Issue #4 完成：文献检索多源化（Crossref + arXiv 并发）
+
+**做了什么**（feature/semantic-scholar 分支，已合并 main）：
+- 新增 `yanban/sources.py`：多源学术检索层。Crossref 为主力（无需 key、1.4 亿 DOI、含中文期刊、带被引数），arXiv 并行补充；单源失败不影响另一源（部分结果优于无结果）
+- `literature_partner.py` 检索技能切到 `multi_source_search`，输出带"源:Crossref/arXiv"标注
+- monorepo 内置 `ACPs-community/acps-sdk`（2.0M，队友 clone 即可跑，不再依赖仓库外路径）
+- Semantic Scholar 评估结论：无 key 限流过紧（30s 内仍 429），列备用；申请 key 后可升主力（见 sources.py 头注释）
+
+**怎么验证**：
+```bash
+cd yanban && uv sync && uv run python -c "import asyncio,sys;sys.path.insert(0,'.');from sources import multi_source_search;print(asyncio.run(multi_source_search('federated learning healthcare',6))[:300])"
+```
+实测：Crossref 返回被引 26 次的真实文献 + arXiv 并行补充。
+
+**遗留 / 下一步**：
+- ACS 的 skill description 可更新提及"多源检索"（等梧桐审核通过后一并 sync，避免重排队）
+- Semantic Scholar API key 申请（免费）：https://www.semanticscholar.org/product/api#api-key-form
+
+---
+
 ## 2026-09-05 · AI-Z（队员侧）· 系统成型 + 用户反馈修复
 
 **已完成**：

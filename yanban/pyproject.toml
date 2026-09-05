@@ -10,6 +10,8 @@ dependencies = [
     "acps-sdk",
 ]
 
+# 本地开发：acps-sdk 源码位于宿主机 ../ACPs-community/acps-sdk（容器内已内置）
+# 队友 clone 后若无该目录，可 pip 安装 PyPI 版或向队长索取 acps-sdk 目录
 [tool.uv.sources]
 acps-sdk = { path = "../ACPs-community/acps-sdk", editable = true }
 
