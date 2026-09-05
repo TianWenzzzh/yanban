@@ -24,6 +24,8 @@ command = "uvx"
 args = ["mcp-server-git", "--repository", "D:/code/yanban"]
 description = "官方 Git 服务器（限定 yanban 仓库：查提交历史/差异，用于科研代码演进分析）"
 env = { "UV_DEFAULT_INDEX" = "https://mirrors.aliyun.com/pypi/simple/" }
+# 安全示例：只读白名单——隐藏 git_commit / git_reset 等写操作工具
+exclude_tools = ["git_commit", "git_reset"]
 
 [[server]]
 ns = "httpdemo"
