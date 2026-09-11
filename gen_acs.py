@@ -75,7 +75,7 @@ AGENTS = [
     },
 ]
 
-schema = json.load(open("D:/code/ACPs-community/registry-server/app/agent/acsSchema.json", encoding="utf-8"))
+schema = json.load(open(Path(__file__).resolve().parent.parent / "ACPs-community" / "registry-server" / "app" / "agent" / "acsSchema.json", encoding="utf-8"))
 from jsonschema import Draft202012Validator  # noqa: E402
 
 v = Draft202012Validator(schema)

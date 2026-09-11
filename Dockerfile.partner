@@ -5,7 +5,9 @@ FROM python:3.14-slim
 ARG APP_DIR
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# Linux 新机适配：debian 官方源在本机网络不可达，切换阿里云镜像（原 Windows 机用官方源）
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV GIT_PYTHON_REFRESH=quiet
 
 COPY ${APP_DIR}/ /app/
