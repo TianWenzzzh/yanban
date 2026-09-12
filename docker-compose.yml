@@ -26,12 +26,14 @@ services:
       <<: *glm_env
       GATEWAY_CONFIG: /app/gateway/config.container.toml
       UV_DEFAULT_INDEX: https://mirrors.aliyun.com/pypi/simple/
+      WANBRIDGE_A2A_URL: http://localhost:8021/
     volumes:
       - shared-logs:/app/logs
       - ../yanban:/repos/yanban
     ports:
       - "8021:8021"
-    command: ["gateway.partner:app", "--host", "0.0.0.0", "--port", "8021"]
+    # v5(T3)：双面同进程——/rpc 说 AIP（梧桐/Leader 兼容不变），/ + well-known 说 A2A（流式/任务接口/检索）
+    command: ["--factory", "gateway.app:create_app", "--host", "0.0.0.0", "--port", "8021"]
     restart: unless-stopped
 
   literature:
