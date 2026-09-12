@@ -37,6 +37,7 @@ class SubTaskResult:
     error: str = ""
     duration_ms: int = 0
     rpc_calls: int = 0
+    source: str = "static"  # W1：端点发现来源 static | discovery
 
 
 @dataclass
@@ -85,6 +86,8 @@ class Orchestrator:
     def __init__(self, partners_config: Path) -> None:
         self.partners, self.leader_aic = load_partners(partners_config)
         self._endpoints = {p["name"]: p["endpoint"] for p in self.partners}
+        # W1 三层发现：DISCOVERY_URL 为空 = 纯静态模式（R18：行为与改造前完全一致）
+        self.discovery_url = os.environ.get("DISCOVERY_URL", "").strip()
         self._hints = self._build_hints()
         self.tasks: dict[str, OrchestrationResult] = {}
         wf_path = partners_config.parent / "workflows.toml"
@@ -245,10 +248,37 @@ class Orchestrator:
                     valid.append({"partner": st["partner"], "input": text})
         return valid
 
+    async def _discover_fn(self, url: str, query: str, *, limit: int = 3):
+        """发现函数注入点（测试覆写）；默认走梧桐 ADP 客户端。"""
+        from discovery import discover
+        return await discover(url, query, limit=limit)
+
+    async def _resolve_endpoint(self, subtask_text: str, static_partner: str) -> tuple[str, str]:
+        """W1 三层端点解析：返回 (endpoint, source)。
+
+        层2 discovery：DISCOVERY_URL 非空时先查梧桐，候选本地重排后有可用端点即用之；
+        层3 回落：Discovery 失败/无候选 → 静态 partners.toml（R18 兜底，永不阻断编排）。
+        """
+        if not self.discovery_url:
+            return self._endpoints[static_partner], "static"
+        try:
+            from discovery import DiscoveryError, match_score
+            candidates = await self._discover_fn(self.discovery_url, subtask_text[:200])
+        except Exception as exc:  # noqa: BLE001 — Discovery 任何失败都降级，不阻断
+            log.info("[discovery] 降级静态（%s）：%.80s", static_partner, exc)
+            return self._endpoints[static_partner], "static"
+        usable = [c for c in candidates if c.endpoint and match_score(c, subtask_text) > 0]
+        if usable:
+            best = usable[0]
+            log.info("[discovery] %s → %s（%s，score=%d）",
+                     static_partner, best.endpoint, best.agent_name, match_score(best, subtask_text))
+            return best.endpoint, "discovery"
+        return self._endpoints[static_partner], "static"
+
     async def _run_subtask(self, st: dict) -> SubTaskResult:
         partner, text = st["partner"], st["input"]
         sub = SubTaskResult(partner=partner)
-        endpoint = self._endpoints[partner]
+        endpoint, sub.source = await self._resolve_endpoint(text, partner)
         session_id, task_id = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
         client = AipRpcClient(partner_url=endpoint, leader_id=self.leader_aic, identity_binding_enabled=False)
         import time
