@@ -218,7 +218,8 @@ handlers = CommandHandlers(
 )
 
 # 本地开发态关闭身份绑定；接入梧桐（mTLS 证书就绪）后开启
-add_aip_rpc_router(app, "/rpc", handlers, identity_binding_enabled=False)
+from identity_mode import identity_binding_enabled as _identity_binding  # noqa: E402
+add_aip_rpc_router(app, "/rpc", handlers, identity_binding_enabled=_identity_binding())
 
 
 @app.get("/health")
