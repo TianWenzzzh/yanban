@@ -2,6 +2,9 @@
 
 前置：各服务在线（run_all_partners.py + leader.py + 网关）。服务不在线时自动 SKIP。
 运行：GLM_API_KEY=... uv run pytest tests/ -v
+
+v4 起本模块整体标记为 live（依赖在役栈+真实 GLM/arXiv，天然波动）：
+默认套件跳过（uv run pytest -q），全量在线验证用 uv run pytest -m live。
 """
 
 import asyncio
@@ -11,6 +14,8 @@ import uuid
 import httpx
 import pytest
 from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
+
+pytestmark = [pytest.mark.live]
 
 LEADER = "http://localhost:8041"
 PARTNERS = {"literature": 8031, "experiment": 8032, "analysis": 8033, "writing": 8034, "review": 8035, "gateway": 8021}
