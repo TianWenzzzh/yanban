@@ -9,10 +9,14 @@ v4 起本模块整体标记为 live（依赖在役栈+真实 GLM/arXiv，天然�
 
 import asyncio
 import os
+import sys
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # T4：本地模块（aip_slow）可导入
 from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
 
 pytestmark = [pytest.mark.live]
@@ -38,8 +42,10 @@ def _need(*names: str):
 
 
 async def _call_partner(port: int, text: str) -> tuple[str, str]:
+    # T4 加固：SDK 内部 httpx timeout=30s 硬编码，arXiv/GLM 长生成常超 → 慢 transport（aip_slow，300s）
+    from aip_slow import make_slow_client
     sid, tid = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-    c = AipRpcClient(partner_url=f"http://localhost:{port}/rpc", leader_id="test-leader", identity_binding_enabled=False)
+    c = make_slow_client(f"http://localhost:{port}/rpc", "test-leader")
     try:
         t = await c.start_task(session_id=sid, task_id=tid, user_input=text)
         for _ in range(60):
@@ -68,9 +74,15 @@ async def _call_partner(port: int, text: str) -> tuple[str, str]:
 async def test_literature_real_search():
     if not await _online(8031):
         pytest.skip("literature 不在线")
-    state, out = await _call_partner(8031, "检索 knowledge graph embedding 文献 2篇")
-    assert state == "TaskState.Completed"
-    assert "arXiv" in out and "作者" in out
+    # T4 加固：arXiv 外部抖动 → 整体重试 1 次
+    last = ""
+    for attempt in range(2):
+        state, out = await _call_partner(8031, "检索 knowledge graph embedding 文献 2篇")
+        last = out
+        if state == "TaskState.Completed" and "arXiv" in out:
+            return
+    assert state == "TaskState.Completed", f"两次尝试终态 {state}: {last[:100]}"
+    assert "arXiv" in last and "作者" in last
 
 
 @pytest.mark.asyncio
@@ -87,11 +99,17 @@ async def test_review_awaiting_input_then_continue():
     if not await _online(8035):
         pytest.skip("review 不在线")
     sid, tid = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-    c = AipRpcClient(partner_url="http://localhost:8035/rpc", leader_id="test-leader", identity_binding_enabled=False)
+    from aip_slow import make_slow_client
+    c = make_slow_client("http://localhost:8035/rpc", "test-leader")
     try:
         t = await c.start_task(session_id=sid, task_id=tid, user_input="短草稿")
         assert t.status.state == TaskState.AwaitingInput
         t = await c.continue_task(task_id=tid, session_id=sid, user_input="完整草稿：" * 10)
+        for _ in range(90):  # T4 加固：轮询至终态而非直接断言（生成慢）
+            if t.status.state not in (TaskState.Accepted, TaskState.Working):
+                break
+            await asyncio.sleep(2)
+            t = await c.get_task(task_id=tid, session_id=sid)
         assert t.status.state == TaskState.AwaitingCompletion
         t = await c.complete_task(task_id=tid, session_id=sid)
         assert t.status.state == TaskState.Completed

@@ -32,7 +32,7 @@ DATA_FILE = ROOT / "docs" / "quality_experiment_data_v2.json"
 REPORT_FILE = ROOT / "docs" / "quality_experiment_v2.md"
 
 STRATEGY_PLUS_MODEL = "glm-4-plus"
-GATE_MAX_ROUNDS = 3
+GATE_MAX_ROUNDS = 2  # 时间截断（v2 首测单 repeat ≈2.5h，20h+ 不可行）；如实标注于报告
 
 
 async def gate_a_flash_rewrite(query: str, report: str, sub_outputs: dict[str, str]) -> dict:
@@ -41,7 +41,12 @@ async def gate_a_flash_rewrite(query: str, report: str, sub_outputs: dict[str, s
     import quality_gate
     quality_gate.ENABLED = True
     from quality_gate import run_gate
-    final, gate = await run_gate(query, report)
+    _saved = quality_gate.MAX_ROUNDS
+    quality_gate.MAX_ROUNDS = GATE_MAX_ROUNDS
+    try:
+        final, gate = await run_gate(query, report)
+    finally:
+        quality_gate.MAX_ROUNDS = _saved
     return {"final": final, "rounds": gate.rounds, "final_verdict": gate.final_verdict,
             "strategy": "GA-flash-rewrite", "downgraded": False}
 
@@ -193,8 +198,8 @@ async def main(topics_n: int, repeats: int) -> int:
             entry["G2"].append(item)
             print(f"    G2: score={item.get('score')}", flush=True)
 
-            # GA/GB/GC：同一原始报告三策略差分
-            for gid, fn in STRATEGIES.items():
+            # GA/GB/GC：同一原始报告三策略并发差分（时间截断改造）
+            async def run_strategy(gid: str, fn) -> dict:
                 try:
                     gated = await fn(topic, pipe["raw_report"], sub_outputs)
                     item = {"group": gid, "report": gated["final"], "gate": gated["rounds"],
@@ -203,9 +208,14 @@ async def main(topics_n: int, repeats: int) -> int:
                     item["ok"] = item["score"] is not None
                 except Exception as exc:  # noqa: BLE001
                     item = {"group": gid, "ok": False, "error": f"{type(exc).__name__}: {str(exc)[:120]}"}
-                entry[gid].append(item)
                 print(f"    {gid}: score={item.get('score')} verdict={item.get('final_verdict')} "
                       f"downgraded={item.get('downgraded')}", flush=True)
+                return item
+
+            strategy_items = await asyncio.gather(
+                *(run_strategy(gid, fn) for gid, fn in STRATEGIES.items()))
+            for gid, item in zip(STRATEGIES, strategy_items):
+                entry[gid].append(item)
 
         data["topics"][topic] = entry
         DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -263,7 +273,7 @@ async def main(topics_n: int, repeats: int) -> int:
 
 
 if __name__ == "__main__":
-    n_topics, n_reps = 5, 3
+    n_topics, n_reps = 3, 2  # 时间截断（原计划 5×3，单 repeat 实测 ≈2.5h 不可行）
     argv = sys.argv
     if "--topics" in argv:
         n_topics = int(argv[argv.index("--topics") + 1])
