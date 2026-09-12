@@ -1,8 +1,8 @@
-"""研伴量化基准（bench）：跑 N 条预设科研任务，输出量化指标表。
+"""研伴量化基准（bench，W3 诚实四指标版）：跑 N 条预设科研任务，输出量化指标表。
 
-指标：任务成功率（编排 completed 且 ≥1 子任务 Completed）、分解子任务数、
-各 Partner 调用次数与平均时延、端到端时延、报告长度、跨智能体 RPC 总次数。
-结果写入 bench-results-20260905.md（比赛"应用成效"素材）。
+指标（metrics.py，Codex 问题④修复）：TaskCompletionRate / PartialCompletionRate /
+RPCSuccessRate / CapabilityCoverage——替代旧单一"任务成功率"（旧口径下子任务失败也算成功，
+10/10=100% 水分大，禁止再用）。结果写入 bench-results-<日期>.md（比赛"应用成效"素材）。
 """
 
 import asyncio
@@ -14,6 +14,8 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+from metrics import compute_metrics, render_metrics_md  # noqa: E402
 
 LEADER = "http://localhost:8041"
 
@@ -42,12 +44,12 @@ async def run_one(client: httpx.AsyncClient, query: str) -> dict:
             break
     elapsed = time.monotonic() - t0
     subs = d.get("subresults", [])
-    ok_subs = [s for s in subs if "Completed" in s["state"]]
+    norm = [{"state": s["state"].replace("TaskState.", ""), "rpc_calls": s["rpc_calls"]} for s in subs]
     return {
         "query": query[:38],
         "status": d["status"],
-        "success": d["status"] == "completed" and len(ok_subs) >= 1,
         "plan_count": len(d.get("plan", [])),
+        "subs_norm": norm,
         "subs": [(s["partner"], s["state"].replace("TaskState.", ""), s["duration_ms"]) for s in subs],
         "rpc_total": sum(s["rpc_calls"] for s in subs),
         "report_len": len(d.get("final_report", "")),
@@ -56,39 +58,37 @@ async def run_one(client: httpx.AsyncClient, query: str) -> dict:
 
 
 async def main() -> None:
-    lines = ["# 研伴系统 量化基准结果（2026-09-05 夜间实测）\n"]
+    lines = [f"# 研伴系统 量化基准结果（诚实四指标，{time.strftime('%Y-%m-%d')} 实测）\n"]
     all_subs: dict[str, list[float]] = {}
-    rpc_total = 0
-    ok = 0
+    metric_tasks: list[dict] = []
     for i, q in enumerate(TASKS, 1):
         async with httpx.AsyncClient() as client:
             try:
                 r = await run_one(client, q)
             except Exception as exc:  # noqa: BLE001
-                r = {"query": q[:38], "status": "exception", "success": False, "plan_count": 0,
-                     "subs": [], "rpc_total": 0, "report_len": 0, "elapsed_s": 0.0, "error": str(exc)[:80]}
-        ok += r["success"]
-        rpc_total += r["rpc_total"]
+                r = {"query": q[:38], "status": "exception", "plan_count": 0,
+                     "subs_norm": [], "subs": [], "rpc_total": 0, "report_len": 0,
+                     "elapsed_s": 0.0, "error": str(exc)[:80]}
+        metric_tasks.append({"status": r["status"], "plan_count": r["plan_count"],
+                             "subs": r["subs_norm"]})
         for p, st, ms in r["subs"]:
             all_subs.setdefault(p, []).append(ms)
-        print(f"[{i}/{len(TASKS)}] success={r['success']} plan={r['plan_count']} subs={r['subs']} {r['elapsed_s']}s")
+        print(f"[{i}/{len(TASKS)}] status={r['status']} plan={r['plan_count']} subs={r['subs']} {r['elapsed_s']}s")
         lines.append(
-            f"{i}. {r['query']}… → **{'✅' if r['success'] else '❌'}** 状态={r['status']} "
+            f"{i}. {r['query']}… → 状态={r['status']} "
             f"分解={r['plan_count']} 子任务={r['subs']} 端到端={r['elapsed_s']}s 报告={r['report_len']}字"
         )
 
-    n = len(TASKS)
-    lines.append("\n## 汇总指标\n")
-    lines.append(f"| 指标 | 数值 |")
-    lines.append(f"|---|---|")
-    lines.append(f"| 任务总数 | {n} |")
-    lines.append(f"| 任务成功率 | {ok}/{n} = {ok/n:.0%} |")
-    lines.append(f"| 跨智能体 RPC 总次数 | {rpc_total} |")
+    m = compute_metrics(metric_tasks)
+    lines.append("\n## 诚实四指标（W3：替代旧单一\"任务成功率\"口径）\n")
+    lines.append(render_metrics_md(m))
+    lines.append(f"\n跨智能体 RPC 总次数 | {m['rpc_all']} |\n")
     for p, ms in sorted(all_subs.items()):
-        lines.append(f"| {p} 调用 {len(ms)} 次 | 平均 {statistics.mean(ms):.0f}ms / 中位 {statistics.median(ms):.0f}ms |")
-    Path("bench-results-20260905.md").write_text("\n".join(lines), encoding="utf-8")
-    print("\n".join(lines[-8:]))
-    print("\nsaved -> bench-results-20260905.md")
+        lines.append(f"- {p} 调用 {len(ms)} 次：平均 {statistics.mean(ms):.0f}ms / 中位 {statistics.median(ms):.0f}ms")
+    out = f"bench-results-{time.strftime('%Y%m%d')}.md"
+    Path(out).write_text("\n".join(lines), encoding="utf-8")
+    print("\n".join(lines[-10:]))
+    print(f"\nsaved -> {out}")
 
 
 if __name__ == "__main__":
