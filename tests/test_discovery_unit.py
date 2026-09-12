@@ -175,6 +175,26 @@ def test_discovery_down_falls_back_static(orch, monkeypatch):
     assert source == "static" and endpoint == "http://localhost:8031/rpc"
 
 
+def test_discovery_single_token_mismatch_falls_back(orch, monkeypatch):
+    """T2 联测教训：候选与子任务仅 1 个通用词重叠（如"智能体"）→ 不足阈值回落静态。"""
+    monkeypatch.setenv("DISCOVERY_URL", "http://disc.test")
+    orch.discovery_url = "http://disc.test"
+
+    async def fake_discover(url, query, **kw):
+        from discovery import DiscoveryCandidate
+        return [DiscoveryCandidate(skill_memo="北京美食推荐智能体服务",
+                                   endpoint="http://10.0.0.99/rpc", ranking=9)]
+
+    orch._discover_fn = fake_discover
+    endpoint, source = orch_run(orch, "检索大模型多智能体文献 3 篇")
+    assert source == "static" and endpoint == "http://localhost:8031/rpc"
+
+
+def orch_run(orch, text):
+    import asyncio
+    return asyncio.run(orch._resolve_endpoint(text, "literature"))
+
+
 def test_discovery_zero_score_falls_back_static(orch, monkeypatch):
     """候选与子任务毫无关键词重叠 → 视为不相关，回落静态（防错配）。"""
     monkeypatch.setenv("DISCOVERY_URL", "http://disc.test")

@@ -35,7 +35,8 @@ class GateReport:
 async def _review_via_partner(text: str) -> str:
     """经 AIP 协议调模拟审稿 Partner（与业务 Partner 同一协议路径）。"""
     sid, tid = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-    c = AipRpcClient(partner_url=REVIEW_PARTNER, leader_id=LEADER_AIC, identity_binding_enabled=False)
+    from aip_slow import make_slow_client
+    c = make_slow_client(REVIEW_PARTNER, LEADER_AIC)
     try:
         t = await c.start_task(session_id=sid, task_id=tid, user_input=text)
         import asyncio

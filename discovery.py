@@ -47,6 +47,12 @@ def _endpoint_from_acs(acs: dict) -> str:
     return ""
 
 
+# 通用停用 2-gram（T2 联测实测：demo Agent 名/描述里的"智能体/服务/推荐"等
+# 会在任何查询上制造伪重叠，剔除后再计分）
+STOP_GRAMS = {"智能", "能体", "服务", "推荐", "系统", "用户", "提供", "支持",
+              "平台", "应用", "功能", "内容", "信息", "相关", "进行"}
+
+
 def _cjk_tokens(text: str) -> set[str]:
     """极简中文分词：连续汉字按 2-gram 切 + 英数按词切（本地重排用，够准且零依赖）。"""
     text = (text or "").lower()
@@ -56,8 +62,15 @@ def _cjk_tokens(text: str) -> set[str]:
         if len(seg) == 1:
             tokens.add(seg)
         for i in range(len(seg) - 1):
-            tokens.add(seg[i:i + 2])
+            gram = seg[i:i + 2]
+            if gram not in STOP_GRAMS:
+                tokens.add(gram)
     return tokens
+
+
+# 最小相关性阈值（T2 联测实测：demo Agent 描述含"智能体"等通用词时单 token 重叠即误命中；
+# ≥2 才视为语义相关，否则 Leader 回落静态表）
+MIN_MATCH_SCORE = 2
 
 
 def match_score(candidate: DiscoveryCandidate, subtask_text: str) -> int:
@@ -108,11 +121,14 @@ async def discover(
         result = payload.get("result") or {}
         if not isinstance(result, dict):
             raise DiscoveryError("Discovery result 结构异常")
-        acs_map = result.get("acs_map") or {}
+        # 键名宽容（实测 discovery-server /discover 输出 camelCase：acsMap/agentSkills；
+        # 官方 SDK 模型为 snake_case——双键名兼容，与万桥 bridge 的宽容原则一致）
+        acs_map = result.get("acsMap") or result.get("acs_map") or {}
         candidates: list[DiscoveryCandidate] = []
         for group in result.get("agents") or []:
             group_name = str((group or {}).get("group") or "")
-            for sk in (group or {}).get("agent_skills") or []:
+            skills = group.get("agentSkills") or group.get("agent_skills") or []
+            for sk in skills or []:
                 if not isinstance(sk, dict):
                     continue  # 宽容：混入非 dict 元素直接跳过
                 aic = str(sk.get("aic") or "")
@@ -122,7 +138,7 @@ async def discover(
                 candidates.append(DiscoveryCandidate(
                     aic=aic,
                     group=group_name,
-                    skill_id=str(sk.get("skill_id") or ""),
+                    skill_id=str(sk.get("skillId") or sk.get("skill_id") or ""),
                     skill_memo=str(sk.get("memo") or ""),
                     ranking=int(sk.get("ranking") or 0),
                     acs=acs,

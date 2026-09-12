@@ -349,12 +349,13 @@ class Orchestrator:
         if not self.discovery_url:
             return self._endpoints[static_partner], "static"
         try:
-            from discovery import DiscoveryError, match_score
+            from discovery import MIN_MATCH_SCORE, DiscoveryError, match_score
             candidates = await self._discover_fn(self.discovery_url, subtask_text[:200])
         except Exception as exc:  # noqa: BLE001 — Discovery 任何失败都降级，不阻断
             log.info("[discovery] 降级静态（%s）：%.80s", static_partner, exc)
             return self._endpoints[static_partner], "static"
-        usable = [c for c in candidates if c.endpoint and match_score(c, subtask_text) > 0]
+        usable = [c for c in candidates
+                  if c.endpoint and match_score(c, subtask_text) >= MIN_MATCH_SCORE]
         if usable:
             best = usable[0]
             log.info("[discovery] %s → %s（%s，score=%d）",

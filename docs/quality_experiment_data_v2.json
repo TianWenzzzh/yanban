@@ -1,0 +1,14 @@
+{
+  "started_at": "2026-09-12 15:09:43",
+  "design": {
+    "repeats": 3,
+    "gate_max_rounds": 3,
+    "strategies": [
+      "GA",
+      "GB",
+      "GC"
+    ],
+    "notes": "同 repeat 单流水线 + 三策略差分；温度全链代码固定"
+  },
+  "topics": {}
+}

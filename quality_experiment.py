@@ -65,7 +65,8 @@ def completeness(report: str) -> float:
 async def via_aip(endpoint: str, text: str, *, timeout_s: float = 240.0) -> str:
     """通用 AIP 文本进文本出（与业务 Partner 同一协议路径）。"""
     sid, tid = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-    c = AipRpcClient(partner_url=endpoint, leader_id=LEADER_AIC, identity_binding_enabled=False)
+    from aip_slow import make_slow_client
+    c = make_slow_client(endpoint, LEADER_AIC, timeout=timeout_s)
     try:
         t = await c.start_task(session_id=sid, task_id=tid, user_input=text)
         deadline = time.monotonic() + timeout_s

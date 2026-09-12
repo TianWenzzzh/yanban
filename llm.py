@@ -28,6 +28,7 @@ async def chat(
     max_tokens: int = 2048,
     retries: int = 2,
     timeout: float = 60.0,
+    model: str | None = None,
 ) -> str:
     """单轮对话，返回文本。失败重试（指数退避），最终失败抛 LLMError。"""
     messages = ([{"role": "system", "content": system}] if system else []) + [
@@ -40,7 +41,7 @@ async def chat(
                 r = await client.post(
                     f"{GLM_BASE_URL}/chat/completions",
                     headers={"Authorization": f"Bearer {GLM_API_KEY}"},
-                    json={"model": GLM_MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens},
+                    json={"model": model or GLM_MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens},
                 )
                 r.raise_for_status()
                 return r.json()["choices"][0]["message"]["content"]
