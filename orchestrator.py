@@ -38,6 +38,7 @@ class SubTaskResult:
     duration_ms: int = 0
     rpc_calls: int = 0
     source: str = "static"  # W1：端点发现来源 static | discovery
+    stage_key: str = ""     # W2：DAG stage 键（paper-pipeline 等工作流用）
 
 
 @dataclass
@@ -140,7 +141,12 @@ class Orchestrator:
                 stages = []
                 for st in wf.get("stages", []):
                     if st["partner"] in self._endpoints:
-                        stages.append({"partner": st["partner"], "input": st["input"].replace("{topic}", topic)})
+                        stage = {"partner": st["partner"], "input": st["input"].replace("{topic}", topic)}
+                        if st.get("key"):
+                            stage["key"] = st["key"]
+                        if st.get("depends"):
+                            stage["depends"] = list(st["depends"])
+                        stages.append(stage)
                 if stages:
                     return stages
         return None
@@ -160,8 +166,7 @@ class Orchestrator:
             result.finished_at = asyncio.get_event_loop().time()
             return
 
-        results = await asyncio.gather(*(self._run_subtask(st) for st in result.plan))
-        result.subresults = list(results)
+        result.subresults = await self._execute_plan(result.plan)
 
         aggregated = False
         try:
@@ -181,6 +186,88 @@ class Orchestrator:
                 result.gate.final_verdict = f"gate-error: {str(exc)[:80]}"
         result.status = "completed" if aggregated else result.status
         result.finished_at = asyncio.get_event_loop().time()
+
+    async def _execute_plan(self, plan: list[dict]) -> list[SubTaskResult]:
+        """W2 DAG 执行器：stage 依赖拓扑序执行，上游产物注入下游输入。
+
+        - stage 无 depends（LLM 分解路径）→ 全并行，行为与改造前一致
+        - 检测到环 → 整体退化为并行（不阻断）
+        - 依赖失败/超时 → 下游 skipped（诚实指标 W3 依赖此语义：烂底子的下游不算成功）
+        """
+        if not any(st.get("depends") for st in plan):
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+
+        keys: list[str] = []
+        for i, st in enumerate(plan):
+            k = str(st.get("key") or st["partner"])
+            keys.append(f"{k}#{i}" if keys.count(k) else k)
+
+        def deps_of(i: int) -> list[str]:
+            valid = set(keys)
+            return [d for d in (plan[i].get("depends") or []) if d in valid]
+
+        # 环检测（Kahn）：有环退化并行
+        indeg = {keys[i]: len(deps_of(i)) for i in range(len(plan))}
+        queue = [k for k, d in indeg.items() if d == 0]
+        seen = 0
+        dependents: dict[str, list[str]] = {}
+        for i in range(len(plan)):
+            for d in deps_of(i):
+                dependents.setdefault(d, []).append(keys[i])
+        while queue:
+            k = queue.pop()
+            seen += 1
+            for nxt in dependents.get(k, []):
+                indeg[nxt] -= 1
+                if indeg[nxt] == 0:
+                    queue.append(nxt)
+        if seen != len(plan):
+            log.warning("[dag] 检测到环，退化为并行执行")
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+
+        pending = {keys[i]: i for i in range(len(plan))}
+        done: set[str] = set()
+        failed: set[str] = set()
+        stage_outputs: dict[str, str] = {}
+        subs: dict[str, SubTaskResult] = {}
+
+        async def run_one(key: str) -> tuple[str, SubTaskResult]:
+            i = pending[key]
+            st = dict(plan[i])
+            upstream = []
+            for d in deps_of(i):
+                if d in stage_outputs and stage_outputs[d]:
+                    upstream.append(f"【上游产出——{d}】\n{stage_outputs[d][:2000]}")
+            if upstream:
+                st["input"] = (st["input"] + "\n\n以下是上游阶段产出，必须基于它完成任务：\n"
+                               + "\n\n".join(upstream))
+            sub = await self._run_subtask(st)
+            sub.stage_key = key
+            return key, sub
+
+        while pending:
+            progressed = False
+            # 跳过被失败/被跳过上游阻塞的 stage（传递闭包：skipped 同样阻塞下游）
+            for k in [k for k, i in pending.items() if failed & set(deps_of(i))]:
+                subs[k] = SubTaskResult(partner=plan[pending[k]]["partner"], stage_key=k,
+                                        state="skipped",
+                                        error=f"上游 {sorted(set(deps_of(pending[k])) & failed)} 失败，跳过")
+                failed.add(k)
+                del pending[k]
+                progressed = True
+            runnable = [k for k, i in pending.items() if set(deps_of(i)) <= done]
+            for key, sub in (await asyncio.gather(*(run_one(k) for k in runnable))) if runnable else []:
+                subs[key] = sub
+                done.add(key)
+                del pending[key]
+                progressed = True
+                if sub.state in ("failed", "timeout"):
+                    failed.add(key)
+                else:
+                    stage_outputs[key] = sub.output
+            if not progressed:
+                break  # 理论不可达（环已前置检测），防御性退出
+        return [subs[k] for k in keys]
 
     @staticmethod
     def _normalize_input(raw: Any) -> str:

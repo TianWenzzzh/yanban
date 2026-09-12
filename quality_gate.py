@@ -19,7 +19,7 @@ from llm import chat
 REVIEW_PARTNER = os.environ.get("YANBAN_REVIEW_ENDPOINT", "http://localhost:8035/rpc")
 LEADER_AIC = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
 ENABLED = os.environ.get("YANBAN_QUALITY_GATE", "1") == "1"
-MAX_ROUNDS = 1
+MAX_ROUNDS = 3  # v4(W2)：审一次改一次完 → 修订后再次审稿，最多 3 轮
 
 
 @dataclass

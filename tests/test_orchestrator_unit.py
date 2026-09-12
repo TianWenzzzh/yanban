@@ -49,8 +49,10 @@ def test_workflow_match_paper_pipeline(orch):
     assert plan is not None and len(plan) == 4
     assert [s["partner"] for s in plan] == ["literature", "experiment", "writing", "review"]
     assert "多智能体协作" in plan[0]["input"]
-    # 写死结论回归钉子：改造前 review 输入不含上游产物（W2 会改掉这一行为）
-    assert "评审以下结论" in plan[3]["input"]
+    # W2 起：review 评审上游真实草稿（写死结论已移除），且 stage 携带 DAG 依赖
+    assert plan[3].get("depends") == ["writing"]
+    assert "上游产出" in plan[3]["input"]
+    assert "评审以下结论：基于标准化协议" not in plan[3]["input"]
 
 
 def test_workflow_no_match_returns_none(orch):
