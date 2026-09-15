@@ -368,7 +368,10 @@ class Orchestrator:
         sub = SubTaskResult(partner=partner)
         endpoint, sub.source = await self._resolve_endpoint(text, partner)
         session_id, task_id = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-        client = AipRpcClient(partner_url=endpoint, leader_id=self.leader_aic, identity_binding_enabled=False)
+        # T5.5：SDK 内部 httpx timeout=30s 硬编码——GLM 长生成（literature 实测 30-60s）全被杀
+        # （bench 四指标抓包：literature 平均 30010ms = 超时实锤）。切慢 transport（300s）。
+        from aip_slow import make_slow_client
+        client = make_slow_client(endpoint, self.leader_aic)
         import time
 
         t0 = time.monotonic()
