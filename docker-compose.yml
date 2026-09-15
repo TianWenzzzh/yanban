@@ -27,6 +27,7 @@ services:
       GATEWAY_CONFIG: /app/gateway/config.container.toml
       UV_DEFAULT_INDEX: https://mirrors.aliyun.com/pypi/simple/
       WANBRIDGE_A2A_URL: http://localhost:8021/
+      WANBRIDGE_EMBEDDING_API_KEY: ${GLM_API_KEY}
     volumes:
       - shared-logs:/app/logs
       - ../yanban:/repos/yanban

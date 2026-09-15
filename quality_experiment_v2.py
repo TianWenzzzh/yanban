@@ -114,7 +114,29 @@ async def gate_c_plus_rewrite(query: str, report: str, sub_outputs: dict[str, st
             "strategy": "GC-plus-rewrite", "downgraded": downgraded}
 
 
-STRATEGIES = {"GA": gate_a_flash_rewrite, "GB": gate_b_opinion_injection, "GC": gate_c_plus_rewrite}
+async def gate_d_best_of_n(query: str, report: str, sub_outputs: dict[str, str]) -> dict:
+    """GD：Best-of-N 差分选择（v6 升级4）——GA/GC 并发生成两候选，多维 rubric 评审选优。
+
+    依据：test-time compute 换质量（best-of-N reranking）；评审用多维 rubric（judge.py）
+    而非单一总分——避免长度偏差主导选择。
+    """
+    from judge import judge_report
+    ga, gc_ = await asyncio.gather(
+        gate_a_flash_rewrite(query, report, sub_outputs),
+        gate_c_plus_rewrite(query, report, sub_outputs))
+    fa, fc = ga["final"], gc_["final"]
+    ra = await judge_report(fa)
+    rc = await judge_report(fc)
+    pick = "GC" if rc.total >= ra.total else "GA"
+    final, chosen_r = (fc, rc) if pick == "GC" else (fa, ra)
+    return {"final": final, "rounds": [{"GA_rubric": round(ra.total, 2),
+                                        "GC_rubric": round(rc.total, 2), "picked": pick}],
+            "final_verdict": f"best-of-2→{pick}({max(ra.total, rc.total):.1f})",
+            "strategy": "GD-best-of-2", "downgraded": ga["downgraded"] and gc_["downgraded"]}
+
+
+STRATEGIES = {"GA": gate_a_flash_rewrite, "GB": gate_b_opinion_injection,
+              "GC": gate_c_plus_rewrite, "GD": gate_d_best_of_n}
 
 
 async def run_pipeline_once(topic: str) -> dict:
@@ -137,8 +159,25 @@ async def run_pipeline_once(topic: str) -> dict:
             "gate_meta": r.gate.to_dict()}
 
 
+JUDGE_MODE = "partner"  # partner=审稿 Partner 单分数（v1 口径）| rubric=多维评审器（v6）
+
+
 async def score_report_v2(item: dict) -> None:
-    """v2 评分：审稿 Partner 慢（实测 25s/简单任务），超时放宽 240s、重试 3 次。"""
+    """v2 评分：审稿 Partner 慢（实测 25s/简单任务），超时放宽 240s、重试 3 次。
+
+    --judge rubric 时改用多维 rubric 评审器（judge.py）：五维加权分+幻觉清单，
+    去长度偏差（维度标尺显式声明不以长度论质量）。
+    """
+    if JUDGE_MODE == "rubric":
+        from judge import judge_report
+        rep = await qe.with_retry(lambda: judge_report(item["report"][:3500]), retries=2)
+        d = rep.to_dict()
+        item["score"] = d["total"]
+        item["hallucinations"] = d["hallucinations"]
+        item["completeness"] = qe.completeness(item["report"])
+        item["rubric"] = d
+        item["ok"] = item["score"] is not None
+        return
     review = await qe.with_retry(
         lambda: qe.via_aip(qe.REVIEW_ENDPOINT,
                            qe.SCORE_PROMPT.format(report=item["report"][:3500]), timeout_s=240),
@@ -160,7 +199,7 @@ async def main(topics_n: int, repeats: int) -> int:
 
     for topic in topics:
         print(f"\n=== 主题：{topic} ===", flush=True)
-        entry: dict = {"G1": [], "G2": [], "GA": [], "GB": [], "GC": []}
+        entry: dict = {"G1": [], "G2": [], "GA": [], "GB": [], "GC": [], "GD": []}
         for rep in range(1, repeats + 1):
             print(f"  [repeat {rep}] G1 单Agent…", flush=True)
             try:
@@ -237,7 +276,7 @@ async def main(topics_n: int, repeats: int) -> int:
                 "ok": ok_n, "total": n}
 
     label = {"G1": "单 Agent", "G2": "多 Agent 无闭环", "GA": "闭环·flash重写(=v1)",
-             "GB": "闭环·意见注入", "GC": "闭环·plus重写"}
+            "GB": "闭环·意见注入", "GC": "闭环·plus重写", "GD": "闭环·Best-of-2选优"}
     md = [
         "# 质量闭环对照实验 v2（T1：修正设计后复跑）",
         "",
@@ -248,14 +287,14 @@ async def main(topics_n: int, repeats: int) -> int:
         "| 方法 | 平均质量分 | 平均幻觉声明 | 结构完整度 | 有效/总 |",
         "|---|---|---|---|---|",
     ]
-    for gid in ("G1", "G2", "GA", "GB", "GC"):
+    for gid in ("G1", "G2", "GA", "GB", "GC", "GD"):
         st = stats(gid)
         md.append(f"| **{label[gid]}** | {st['avg_score']:.1f} | {st['avg_halluc']:.1f} | "
                   f"{st['avg_completeness'] * 100:.0f}% | {st['ok']}/{st['total']} |")
     md += ["", "## 逐主题明细", ""]
     for topic, e in data["topics"].items():
         md.append(f"### {topic}")
-        for gid in ("G1", "G2", "GA", "GB", "GC"):
+        for gid in ("G1", "G2", "GA", "GB", "GC", "GD"):
             for i, it in enumerate(e.get(gid) or [], 1):
                 if it.get("ok"):
                     extra = f"，verdict={it.get('final_verdict')}" if gid in ("GA", "GB", "GC") else ""
@@ -279,4 +318,6 @@ if __name__ == "__main__":
         n_topics = int(argv[argv.index("--topics") + 1])
     if "--repeats" in argv:
         n_reps = int(argv[argv.index("--repeats") + 1])
+    if "--judge" in argv:
+        JUDGE_MODE = argv[argv.index("--judge") + 1]  # noqa: F841 — main 读取模块级
     sys.exit(asyncio.run(main(n_topics, n_reps)))
