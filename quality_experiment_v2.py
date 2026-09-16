@@ -187,15 +187,17 @@ async def score_report_v2(item: dict) -> None:
     item["score_review"] = review[:500]
 
 
-async def main(topics_n: int, repeats: int) -> int:
-    topics = qe.TOPICS[:topics_n]
+async def main(topics_n: int, repeats: int, offset: int = 0, suffix: str = "") -> int:
+    topics = qe.TOPICS[offset:offset + topics_n]
+    data_file = DATA_FILE.with_name(DATA_FILE.stem + suffix + ".json") if suffix else DATA_FILE
+    report_file = REPORT_FILE.with_name(REPORT_FILE.stem + suffix + ".md") if suffix else REPORT_FILE
     data: dict = {"started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                   "design": {"repeats": repeats, "gate_max_rounds": GATE_MAX_ROUNDS,
-                             "strategies": list(STRATEGIES),
-                             "notes": "同 repeat 单流水线 + 三策略差分；温度全链代码固定"},
+                             "strategies": list(STRATEGIES), "offset": offset,
+                             "notes": "同 repeat 单流水线 + 多策略差分；温度全链代码固定"},
                   "topics": {}}
-    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-    DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+    data_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     for topic in topics:
         print(f"\n=== 主题：{topic} ===", flush=True)
@@ -257,7 +259,7 @@ async def main(topics_n: int, repeats: int) -> int:
                 entry[gid].append(item)
 
         data["topics"][topic] = entry
-        DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        data_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # ── 汇总渲染 ──
     def stats(gid: str) -> dict:
@@ -306,8 +308,8 @@ async def main(topics_n: int, repeats: int) -> int:
         md.append("")
     md += ["---", "*数字全部为真实 GLM 调用实测（原始数据 quality_experiment_data_v2.json），未修饰；"
            "与 v1 对比注意：v2 流水线已带 stage 深度强制，G2 基线本身较 v1 增强。*"]
-    REPORT_FILE.write_text("\n".join(md), encoding="utf-8")
-    print(f"\n实验 v2 完成 → {REPORT_FILE}")
+    report_file.write_text("\n".join(md), encoding="utf-8")
+    print(f"\n实验 v2 完成 → {report_file}")
     return 0
 
 
@@ -320,4 +322,6 @@ if __name__ == "__main__":
         n_reps = int(argv[argv.index("--repeats") + 1])
     if "--judge" in argv:
         JUDGE_MODE = argv[argv.index("--judge") + 1]  # noqa: F841 — main 读取模块级
-    sys.exit(asyncio.run(main(n_topics, n_reps)))
+    _offset = int(argv[argv.index("--offset") + 1]) if "--offset" in argv else 0
+    _suffix = argv[argv.index("--suffix") + 1] if "--suffix" in argv else ""
+    sys.exit(asyncio.run(main(n_topics, n_reps, _offset, _suffix)))
