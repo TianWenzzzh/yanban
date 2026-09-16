@@ -27,7 +27,7 @@ async def chat(
     temperature: float = 0.4,
     max_tokens: int = 2048,
     retries: int = 2,
-    timeout: float = 60.0,
+    timeout: float = 150.0,  # v5.5：GLM 长生成实测 >60s（bench 抓包 experiment/review 30016ms 全灭），60→150
     model: str | None = None,
 ) -> str:
     """单轮对话，返回文本。失败重试（指数退避），最终失败抛 LLMError。"""
