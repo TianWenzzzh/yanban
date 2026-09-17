@@ -201,7 +201,7 @@ export default function DataOverview() {
             </thead>
             <tbody>
               {bench.per_partner.map((p) => (
-                <tr key={p.partner} className="border-t border-gray-50">
+                <tr key={p.partner} className="border-t border-gray-50 transition-colors hover:bg-gray-50/60">
                   <td className="py-1.5 text-gray-700">{p.partner}</td>
                   <td className="tnum py-1.5 text-gray-500">{p.calls}</td>
                   <td className="tnum py-1.5 text-gray-500">{p.avg_ms}ms</td>
@@ -227,7 +227,7 @@ export default function DataOverview() {
             </thead>
             <tbody>
               {ADVERSARIAL_ROWS.map((r) => (
-                <tr key={r.Case} className="border-t border-gray-50 align-top">
+                <tr key={r.Case} className="border-t border-gray-50 align-top transition-colors hover:bg-gray-50/60">
                   <td className="py-2 pr-3 font-medium text-gray-700">{r.Case}</td>
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.problem}</td>
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.defense}</td>

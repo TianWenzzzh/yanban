@@ -35,7 +35,7 @@ export default function TaskHistory({ onOpen }: { onOpen: (taskId: string) => vo
               <button
                 key={r.task_id}
                 onClick={() => onOpen(r.task_id)}
-                className="block w-full rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition hover:border-primary-200 hover:shadow"
+                className="block w-full rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition-colors hover:border-primary-200 hover:bg-primary-50/20"
               >
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[11.5px] tracking-tight text-gray-400">{r.task_id}</span>

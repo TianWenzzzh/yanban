@@ -141,10 +141,16 @@ export default function ProtocolDemo() {
 }
 
 function FaceCard({ title, sub, r, loading }: { title: string; sub: string; r: FaceResult | null; loading: boolean }) {
+  const isAip = title.includes("AIP");
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
+    <div className={`card overflow-hidden border-t-2 p-5 ${isAip ? "border-t-primary-600" : "border-t-violet-500"}`}>
       <div className="flex items-baseline justify-between">
-        <div className="text-[14px] font-semibold text-gray-800">{title}</div>
+        <div className="flex items-center gap-2">
+          <span className={`text-[14px] font-semibold ${isAip ? "text-primary-700" : "text-violet-600"}`}>{title}</span>
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium leading-none ${isAip ? "bg-primary-50 text-primary-600" : "bg-violet-50 text-violet-600"}`}>
+            {isAip ? "GB/Z 185" : "A2A"}
+          </span>
+        </div>
         <div className="text-[11px] text-gray-400">{sub}</div>
       </div>
       {!r && !loading && <div className="py-8 text-center text-[13px] text-gray-300">等待演示</div>}

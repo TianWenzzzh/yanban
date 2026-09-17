@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchTask, submitTask, type PlanStage, type SubResult, type TaskDetail } from "../api";
+import { fetchTask, LeaderApiError, submitTask, type PlanStage, type SubResult, type TaskDetail } from "../api";
 import { Badge, StatusBadge } from "../components/Badge";
 import Markdown from "../components/Markdown";
 import Owl from "../components/Owl";
@@ -27,7 +27,11 @@ function matchSub(plan: PlanStage[], i: number, subs: SubResult[]): SubResult | 
 
 function fmtMs(ms: number): string {
   if (!ms) return "—";
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 90_000) return `${(ms / 1000).toFixed(1)}s`;
+  const m = Math.floor(ms / 60_000);
+  const s = Math.round((ms % 60_000) / 1000);
+  return `${m} 分 ${s} 秒`;
 }
 
 export default function Workbench({ reopenTaskId }: { reopenTaskId: string | null }) {
@@ -37,6 +41,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
   const [taskId, setTaskId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const reopenedRef = useRef(false);
 
@@ -58,12 +63,17 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
         const d = await fetchTask(taskId);
         if (stopped) return;
         setDetail(d);
+        setLoadError("");
         if (d.status !== "running") {
           upsertRecord(d);
           if (timer) window.clearInterval(timer);
         }
-      } catch {
-        /* 网络抖动：下个周期重试 */
+      } catch (e) {
+        if (e instanceof LeaderApiError && e.status === 404) {
+          if (timer) window.clearInterval(timer);
+          setLoadError("任务不存在——Leader 重启后内存中的任务会清空，历史记录仅保留本机摘要。");
+        }
+        /* 其他错误（网络抖动）：下个周期重试 */
       }
     };
     void tick();
@@ -201,14 +211,18 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
           <div className="overflow-y-auto px-8 py-6">
             <div className="mx-auto max-w-3xl">
               <div className="flex items-center justify-between">
-                <h2 className="text-[16px] font-semibold text-gray-800">任务 {detail?.task_id ?? taskId}</h2>
+                <h2 className="text-[16px] font-semibold text-gray-800">
+                  任务 <span className="font-mono text-[14px] tracking-tight text-gray-600">{detail?.task_id ?? taskId}</span>
+                </h2>
                 <button onClick={reset} className="btn-secondary">
                   ＋ 新任务
                 </button>
               </div>
-              <div className="mt-2 rounded-xl bg-white p-4 text-[13px] leading-6 text-gray-600 shadow-sm">
-                {detail?.query ?? composedQuery}
-              </div>
+              {(detail?.query || composedQuery) && (
+                <div className="mt-2 rounded-xl bg-white p-4 text-[13px] leading-6 text-gray-600 shadow-sm">
+                  {detail?.query ?? composedQuery}
+                </div>
+              )}
               {detail && (
                 <div className="mt-3 flex items-center gap-2 text-[13px] text-gray-500">
                   <StatusBadge status={detail.status} />
@@ -230,11 +244,15 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                   </div>
                 </div>
               )}
-              {!detail && (
-                <div className="mt-6 flex items-center gap-3 text-[14px] text-gray-500">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
-                  正在获取任务状态…
-                </div>
+              {loadError ? (
+                <div className="mt-6 rounded-xl bg-amber-50 p-4 text-[13px] leading-6 text-amber-700">{loadError}</div>
+              ) : (
+                !detail && (
+                  <div className="mt-6 flex items-center gap-3 text-[14px] text-gray-500">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
+                    正在获取任务状态…
+                  </div>
+                )
               )}
             </div>
           </div>
@@ -287,15 +305,27 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
         <StatusBadge status={detail.status} />
       </div>
       {detail.plan.length === 0 && (
-        <div className="rounded-xl bg-white p-4 text-[13px] text-gray-500 shadow-sm">
-          {running ? "Leader 正在做意图分析与任务分解…" : "无计划信息"}
+        <div className="rounded-xl bg-white p-4 shadow-sm">
+          {running ? (
+            <div className="animate-pulse space-y-3">
+              <div className="flex items-center gap-2 text-[13px] text-gray-500">
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
+                Leader 正在做意图分析与任务分解…
+              </div>
+              {[64, 52, 58].map((w, i) => (
+                <div key={i} className="h-3 rounded bg-gray-100" style={{ width: `${w}%` }} />
+              ))}
+            </div>
+          ) : (
+            <div className="text-[13px] text-gray-500">无计划信息</div>
+          )}
         </div>
       )}
       <div className="space-y-2.5">
         {detail.plan.map((p, i) => {
           const s = matchSub(detail.plan, i, subs);
           return (
-            <div key={i} className="rounded-xl bg-white p-3.5 shadow-sm">
+            <div key={i} className="rounded-xl bg-white p-3.5 shadow-sm transition-shadow hover:shadow-md" title={p.input}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-[13.5px] font-medium text-gray-800">
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-50 text-[11px] text-primary-700">

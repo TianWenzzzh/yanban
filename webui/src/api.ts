@@ -54,8 +54,16 @@ export async function submitTask(query: string): Promise<string> {
   return d.task_id;
 }
 
+export class LeaderApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function fetchTask(taskId: string): Promise<TaskDetail> {
   const r = await fetch(`/task/${taskId}`);
-  if (!r.ok) throw new Error(`查询失败（HTTP ${r.status}）`);
+  if (!r.ok) throw new LeaderApiError(`查询失败（HTTP ${r.status}）`, r.status);
   return (await r.json()) as TaskDetail;
 }
