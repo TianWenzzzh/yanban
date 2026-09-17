@@ -75,7 +75,15 @@
 3. **无代理环境降级链**：GitHub/DockerHub 被墙 → 阿里 PyPI 镜像取官方 SDK 源码定案协议语义；debian 源被墙 → 1panel 镜像源拉 pgvector 官方镜像
 4. **反中断协议**：三夜连续冲刺零成果损失——晨报活文档+30 分钟存活戳+小步 commit；06:48 中断的收官由次夜补课完成
 
-## 7. 总结与展望
+## 7. 产品体验工作台（2026-09-18 夜班新增）
+
+- 定位：把展示层从单文件 ui.html 升级为工作台产品（`webui/`，Vite + React 18 + TypeScript strict + Tailwind）——对话式主入口 + 引导式三步任务下发 + DAG 流水线可视化 + 真实数据概览 + 双协议面演示；后端协议层与算法核心零改动，Leader 仅新增只读端点与 dist 静态托管
+- 五页信息架构：**新任务**（Hero 引导 + 三步向导：研究主题 → 范围与约束（可跳过）→ 确认提交，引导语为前端常量，零新增 LLM 调用）、**任务记录**（localStorage 持久化，点击回看报告）、**数据概览**（四指标卡 / 质量闭环对照条形图 / rubric 五维 donut / 对抗样例表，全部数字经 Leader 只读端点 `/stats/bench`、`/stats/quality` 解析 bench-results-20260917.md 与 quality_experiment_data_v2.json 实时返回，页脚标注数据来源，零 mock）、**协议演示**（同一问题走 AIP 面 `/rpc` 与 A2A 面 AgentCard+tasks/send 左右并排，实测结果逐字一致，页脚引用 bench_interop D2 全回环语义；下挂 AMP 审计尾巴：logs/ NDJSON 最新 50 行的调用方/动作/耗时/结果码）、**设置**（identity mode 当前态 + partners.toml 端点表，只读）
+- DAG 流水线面板：按 plan+subresults 渲染阶段卡（partner/状态徽章/耗时/RPC 次数/依赖/错误摘要），2.5s 轮询实时刷新；结束后渲染 quality_gate 轮次时间线（第 N 轮审稿判定 → 是否自动修订），配色语义对齐旧 badge（completed 绿/running 橙/failed 红/awaiting 紫）
+- 单端口部署：`leader.py` 挂载 `webui/dist` 静态托管（8041/ 即新版工作台，/ui 旧版兜底保留）；`demo.sh` 一键演示（栈拉起 → 7 端点探活 → 自动提交 SOP 演示任务）
+- 工程约束兑现：基线 192/62/34 改前改后不变；全部截图归档 `docs/screenshots/20260918/`
+
+## 8. 总结与展望
 
 - 已验证：四协议格局下的确定性翻译（国标×MCP×A2A）、动态发现+静态兜底的分层注册、真 DAG 产物贯通、四指标诚实评估、分模式可信身份
 - 边界（诚实声明）：不做 LLM 编排（万桥）；流式粒度为任务级（上游为同步模型）；质量闭环的模型强度依赖（v1 实验如实记录）
