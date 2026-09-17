@@ -125,11 +125,11 @@ export default function DataOverview() {
           {bench.metrics.map((m) => (
             <div key={m.key} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <div className="text-[12px] text-gray-400">{m.cn}</div>
-              <div className="mt-1 text-[30px] font-bold leading-none text-primary-700">
+              <div className="tnum mt-1 text-[30px] font-bold leading-none tracking-tight text-primary-700">
                 {(m.value * 100).toFixed(0)}
                 <span className="text-[16px]">%</span>
               </div>
-              <div className="mt-1.5 text-[12px] text-gray-500">
+              <div className="tnum mt-1.5 text-[12px] text-gray-500">
                 {m.fraction} · {m.name}
               </div>
               <div className="mt-2 text-[11px] leading-4 text-gray-400">{m.definition}</div>
@@ -152,7 +152,7 @@ export default function DataOverview() {
                       {s.name}
                       {i === 0 && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-600">冠军</span>}
                     </span>
-                    <span className="font-mono text-gray-500">{s.avg.toFixed(1)}</span>
+                    <span className="tnum font-mono text-[12.5px] text-gray-500">{s.avg.toFixed(1)}</span>
                   </div>
                   <div className="mt-1 h-3 w-full overflow-hidden rounded-full bg-gray-100">
                     <div
@@ -160,7 +160,7 @@ export default function DataOverview() {
                       style={{ width: `${(s.avg / 10) * 100}%` }}
                     />
                   </div>
-                  <div className="mt-0.5 text-[10.5px] text-gray-400">
+                  <div className="tnum mt-0.5 text-[10.5px] text-gray-400">
                     最低 {s.min.toFixed(1)} · 平均幻觉声明 {s.avg_halluc.toFixed(1)} 条 · 有效样本 {s.n}
                   </div>
                 </div>
@@ -178,7 +178,7 @@ export default function DataOverview() {
                 <div key={d.dim} className="flex items-center gap-2 text-[12.5px]">
                   <span className="h-2.5 w-2.5 rounded-sm" style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }} />
                   <span className="text-gray-600">{d.cn}</span>
-                  <span className="ml-auto font-mono text-gray-500">{d.avg.toFixed(1)}</span>
+                  <span className="tnum ml-auto font-mono text-[12.5px] text-gray-500">{d.avg.toFixed(1)}</span>
                 </div>
               ))}
             </div>
@@ -192,20 +192,20 @@ export default function DataOverview() {
           </div>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-[11.5px] text-gray-400">
-                <th className="pb-2">Partner</th>
-                <th className="pb-2">调用次数</th>
-                <th className="pb-2">平均耗时</th>
-                <th className="pb-2">中位耗时</th>
+              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+                <th className="pb-2 font-medium">Partner</th>
+                <th className="pb-2 font-medium">调用次数</th>
+                <th className="pb-2 font-medium">平均耗时</th>
+                <th className="pb-2 font-medium">中位耗时</th>
               </tr>
             </thead>
             <tbody>
               {bench.per_partner.map((p) => (
                 <tr key={p.partner} className="border-t border-gray-50">
                   <td className="py-1.5 text-gray-700">{p.partner}</td>
-                  <td className="py-1.5 text-gray-500">{p.calls}</td>
-                  <td className="py-1.5 text-gray-500">{p.avg_ms}ms</td>
-                  <td className="py-1.5 text-gray-500">{p.median_ms}ms</td>
+                  <td className="tnum py-1.5 text-gray-500">{p.calls}</td>
+                  <td className="tnum py-1.5 text-gray-500">{p.avg_ms}ms</td>
+                  <td className="tnum py-1.5 text-gray-500">{p.median_ms}ms</td>
                 </tr>
               ))}
             </tbody>
@@ -217,12 +217,12 @@ export default function DataOverview() {
           <div className="text-[14px] font-semibold text-gray-800">对抗样例：我们如何被自己的指标逼着变强</div>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-[11.5px] text-gray-400">
-                <th className="pb-2">用例</th>
-                <th className="pb-2">曾暴露的问题</th>
-                <th className="pb-2">现在的防线</th>
-                <th className="pb-2">结果</th>
-                <th className="pb-2">依据</th>
+              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+                <th className="pb-2 font-medium">用例</th>
+                <th className="pb-2 font-medium">曾暴露的问题</th>
+                <th className="pb-2 font-medium">现在的防线</th>
+                <th className="pb-2 font-medium">结果</th>
+                <th className="pb-2 font-medium">依据</th>
               </tr>
             </thead>
             <tbody>
@@ -231,8 +231,8 @@ export default function DataOverview() {
                   <td className="py-2 pr-3 font-medium text-gray-700">{r.Case}</td>
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.problem}</td>
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.defense}</td>
-                  <td className="py-2 pr-3 text-green-600">{r.result}</td>
-                  <td className="py-2 font-mono text-[11px] text-gray-400">{r.ref}</td>
+                  <td className="tnum py-2 pr-3 font-medium text-green-600">{r.result}</td>
+                  <td className="font-mono text-[10.5px] leading-4 text-gray-400">{r.ref}</td>
                 </tr>
               ))}
             </tbody>

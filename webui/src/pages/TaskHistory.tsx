@@ -19,7 +19,7 @@ export default function TaskHistory({ onOpen }: { onOpen: (taskId: string) => vo
           {list.length > 0 && (
             <button
               onClick={() => { list.forEach((r) => removeRecord(r.task_id)); setList([]); }}
-              className="rounded-lg border border-gray-200 px-3 py-1.5 text-[13px] text-gray-500 hover:bg-gray-50"
+              className="btn-secondary !h-[32px] !px-3 !text-[12.5px] text-gray-500"
             >
               清空记录
             </button>
@@ -38,11 +38,11 @@ export default function TaskHistory({ onOpen }: { onOpen: (taskId: string) => vo
                 className="block w-full rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition hover:border-primary-200 hover:shadow"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[12px] text-gray-400">{r.task_id}</span>
+                  <span className="font-mono text-[11.5px] tracking-tight text-gray-400">{r.task_id}</span>
                   <StatusBadge status={r.status} />
                 </div>
                 <p className="mt-2 line-clamp-2 text-[14px] leading-6 text-gray-800">{r.query}</p>
-                <div className="mt-2 text-[12px] text-gray-400">
+                <div className="tnum mt-2 text-[12px] text-gray-400">
                   {new Date(r.submitted_at).toLocaleString("zh-CN")} · 端到端 {(r.elapsed_ms / 1000).toFixed(1)}s · RPC {r.rpc_total} 次
                 </div>
               </button>

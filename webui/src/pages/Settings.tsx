@@ -51,18 +51,18 @@ export default function Settings() {
               <div className="text-[14px] font-semibold text-gray-800">Partner 端点表（partners.toml）</div>
               <table className="mt-3 w-full text-[12.5px]">
                 <thead>
-                  <tr className="text-left text-[11.5px] text-gray-400">
-                    <th className="pb-2">名称</th>
-                    <th className="pb-2">宿主机端点</th>
-                    <th className="pb-2">容器网络端点</th>
+                  <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+                    <th className="pb-2 font-medium">名称</th>
+                    <th className="pb-2 font-medium">宿主机端点</th>
+                    <th className="pb-2 font-medium">容器网络端点</th>
                   </tr>
                 </thead>
                 <tbody>
                   {info.partners.map((p) => (
                     <tr key={p.name} className="border-t border-gray-50">
                       <td className="py-1.5 font-medium text-gray-700">{p.name}</td>
-                      <td className="py-1.5 font-mono text-gray-500">{p.endpoint}</td>
-                      <td className="py-1.5 font-mono text-gray-400">{p.compose_endpoint ?? "—"}</td>
+                      <td className="tnum py-1.5 font-mono text-[12px] text-gray-500">{p.endpoint}</td>
+                      <td className="tnum py-1.5 font-mono text-[12px] text-gray-400">{p.compose_endpoint ?? "—"}</td>
                     </tr>
                   ))}
                 </tbody>

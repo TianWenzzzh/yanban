@@ -131,7 +131,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                       <button
                         key={c}
                         onClick={() => setTopic(c)}
-                        className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-[12px] text-gray-600 transition hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
+                        className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-[12px] leading-none text-gray-600 transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
                       >
                         {c}
                       </button>
@@ -141,7 +141,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                     <button
                       disabled={!topic.trim()}
                       onClick={() => setStep(1)}
-                      className="rounded-xl bg-primary-600 px-5 py-2 text-[14px] font-medium text-white transition hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="btn-primary disabled:cursor-not-allowed"
                     >
                       下一步
                     </button>
@@ -158,12 +158,12 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                     className="mt-3 h-24 w-full resize-y rounded-xl border border-gray-200 p-3 text-[14px] outline-none transition focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   />
                   <div className="mt-4 flex justify-between">
-                    <button onClick={() => setStep(0)} className="rounded-xl px-4 py-2 text-[14px] text-gray-500 hover:bg-gray-50">
+                    <button onClick={() => setStep(0)} className="btn-ghost">
                       上一步
                     </button>
                     <button
                       onClick={() => setStep(2)}
-                      className="rounded-xl bg-primary-600 px-5 py-2 text-[14px] font-medium text-white transition hover:bg-primary-700"
+                      className="btn-primary"
                     >
                       {constraints.trim() ? "下一步" : "跳过，去确认"}
                     </button>
@@ -178,13 +178,13 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                     <pre className="whitespace-pre-wrap font-sans">{composedQuery}</pre>
                   </div>
                   <div className="mt-4 flex justify-between">
-                    <button onClick={() => setStep(1)} className="rounded-xl px-4 py-2 text-[14px] text-gray-500 hover:bg-gray-50">
+                    <button onClick={() => setStep(1)} className="btn-ghost">
                       返回修改
                     </button>
                     <button
                       disabled={submitting}
                       onClick={doSubmit}
-                      className="rounded-xl bg-primary-600 px-5 py-2 text-[14px] font-medium text-white transition hover:bg-primary-700 disabled:opacity-40"
+                      className="btn-primary"
                     >
                       {submitting ? "提交中…" : "提交给研伴 🚀"}
                     </button>
@@ -202,7 +202,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
             <div className="mx-auto max-w-3xl">
               <div className="flex items-center justify-between">
                 <h2 className="text-[16px] font-semibold text-gray-800">任务 {detail?.task_id ?? taskId}</h2>
-                <button onClick={reset} className="rounded-lg border border-gray-200 px-3 py-1.5 text-[13px] text-gray-600 hover:bg-gray-50">
+                <button onClick={reset} className="btn-secondary">
                   ＋ 新任务
                 </button>
               </div>
@@ -225,7 +225,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                     <GateBadge verdict={detail.quality_gate.final_verdict} enabled={detail.quality_gate.enabled} />
                   </div>
                   <Markdown text={detail.final_report} />
-                  <div className="mt-4 border-t border-gray-100 pt-3 text-[12px] text-gray-400">
+                  <div className="tnum mt-4 border-t border-gray-100 pt-3 text-[12px] text-gray-400">
                     端到端耗时 {fmtMs(detail.elapsed_ms)} · 跨智能体 RPC {detail.subresults.reduce((a, s) => a + s.rpc_calls, 0)} 次 · 报告 {detail.final_report.length} 字
                   </div>
                 </div>
@@ -251,7 +251,7 @@ function Steps({ step }: { step: number }) {
       {WIZARD_STEPS.map((s, i) => (
         <div key={s.title} className="flex items-center gap-2">
           <div
-            className={`flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium ${
+            className={`tnum flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium ${
               i < step ? "bg-green-100 text-green-600" : i === step ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-400"
             }`}
           >
@@ -313,7 +313,7 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
                 </div>
               ) : null}
               {s && (
-                <div className="mt-1.5 text-[11px] text-gray-400">
+                <div className="tnum mt-1.5 text-[11px] text-gray-400">
                   耗时 {fmtMs(s.duration_ms)} · RPC {s.rpc_calls} 次 · 端点来源 {s.source}
                   {s.error ? <span className="text-red-500"> · {s.error.slice(0, 80)}</span> : null}
                 </div>

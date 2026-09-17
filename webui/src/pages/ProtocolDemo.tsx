@@ -79,7 +79,7 @@ export default function ProtocolDemo() {
           <button
             disabled={running}
             onClick={runDemo}
-            className="h-10 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white transition hover:bg-primary-700 disabled:opacity-40"
+            className="btn-primary"
           >
             {running ? "演示执行中…" : "运行双协议演示"}
           </button>
@@ -99,7 +99,7 @@ export default function ProtocolDemo() {
         <div className="mt-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between">
             <div className="text-[14px] font-semibold text-gray-800">AMP 审计尾巴</div>
-            <button onClick={() => void loadAmp()} className="rounded-lg border border-gray-200 px-3 py-1 text-[12px] text-gray-500 hover:bg-gray-50">
+            <button onClick={() => void loadAmp()} className="btn-secondary !h-[30px] !px-3 !text-[12px] text-gray-500">
               刷新
             </button>
           </div>
@@ -112,22 +112,22 @@ export default function ProtocolDemo() {
             ) : (
               <table className="w-full text-[12px]">
                 <thead className="sticky top-0 bg-white">
-                  <tr className="text-left text-[11px] text-gray-400">
-                    <th className="pb-2">时间</th>
-                    <th className="pb-2">调用方 (AIC 尾段)</th>
-                    <th className="pb-2">动作</th>
-                    <th className="pb-2">耗时</th>
-                    <th className="pb-2">结果码</th>
+                  <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+                    <th className="pb-2 font-medium">时间</th>
+                    <th className="pb-2 font-medium">调用方 (AIC 尾段)</th>
+                    <th className="pb-2 font-medium">动作</th>
+                    <th className="pb-2 font-medium">耗时</th>
+                    <th className="pb-2 font-medium">结果码</th>
                   </tr>
                 </thead>
                 <tbody>
                   {amp.map((r, i) => (
                     <tr key={i} className="border-t border-gray-50">
-                      <td className="py-1.5 text-gray-400">{r.ts}</td>
+                      <td className="tnum py-1.5 text-gray-400">{r.ts}</td>
                       <td className="py-1.5 font-mono text-gray-600">{r.caller}</td>
                       <td className="py-1.5 text-gray-600">{r.action}</td>
-                      <td className="py-1.5 text-gray-500">{r.duration_ms != null ? `${r.duration_ms}ms` : "—"}</td>
-                      <td className={`py-1.5 ${r.code >= 200 && r.code < 400 ? "text-green-600" : "text-red-500"}`}>{r.code}</td>
+                      <td className="tnum py-1.5 text-gray-500">{r.duration_ms != null ? `${r.duration_ms}ms` : "—"}</td>
+                      <td className={`tnum py-1.5 font-medium ${r.code >= 200 && r.code < 400 ? "text-green-600" : "text-red-500"}`}>{r.code}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -156,12 +156,12 @@ function FaceCard({ title, sub, r, loading }: { title: string; sub: string; r: F
       )}
       {r && (
         <div className="mt-3">
-          <div className="flex gap-4 text-[12.5px] text-gray-500">
+          <div className="tnum flex gap-4 text-[12.5px] text-gray-500">
             <span>
-              往返 <b className="text-gray-800">{r.round_trips}</b> 次
+              往返 <b className="font-semibold text-gray-800">{r.round_trips}</b> 次
             </span>
             <span>
-              耗时 <b className="text-gray-800">{(r.elapsed_ms / 1000).toFixed(1)}s</b>
+              耗时 <b className="font-semibold text-gray-800">{(r.elapsed_ms / 1000).toFixed(1)}s</b>
             </span>
           </div>
           {r.error ? (
