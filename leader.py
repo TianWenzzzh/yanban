@@ -301,15 +301,26 @@ async def protocol_a2a(query: str = "大模型多智能体协作") -> dict:
                     break
             if card_url is None:
                 raise RuntimeError("AgentCard 双路径 404")
-            payload = {
-                "jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "tasks/send",
-                "params": {
-                    "id": f"t-proto-{uuid.uuid4().hex[:8]}", "sessionId": f"s-proto-{uuid.uuid4().hex[:8]}",
-                    "message": {"role": "user", "parts": [{"type": "text", "text": json.dumps(
-                        {"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False)}]},
-                },
-            }
-            r = await http.post(card_url, json=payload)
+            # Card.url 是网关对外自报地址（compose 场景可能指向宿主机 localhost，
+            # 容器内 Leader 不可达）：连接失败时回落到本注册端点，保持演示可用
+            post_url = card_url
+
+            async def _send(url: str) -> httpx.Response:
+                payload = {
+                    "jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "tasks/send",
+                    "params": {
+                        "id": f"t-proto-{uuid.uuid4().hex[:8]}", "sessionId": f"s-proto-{uuid.uuid4().hex[:8]}",
+                        "message": {"role": "user", "parts": [{"type": "text", "text": json.dumps(
+                            {"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False)}]},
+                    },
+                }
+                return await http.post(url, json=payload)
+
+            try:
+                r = await _send(card_url)
+            except httpx.ConnectError:
+                post_url = base + "/"
+                r = await _send(post_url)
             if r.status_code >= 400:
                 raise RuntimeError(f"tasks/send HTTP {r.status_code}")
             result = (r.json() or {}).get("result") or {}
@@ -320,7 +331,7 @@ async def protocol_a2a(query: str = "大模型多智能体协作") -> dict:
                     if part.get("type") == "text":
                         texts.append(part.get("text") or "")
             return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                    "result_text": "\n".join(texts), "endpoint": card_url,
+                    "result_text": "\n".join(texts), "endpoint": post_url,
                     "error": "" if state == "completed" else f"终态 {state}"}
     except Exception as exc:  # noqa: BLE001
         return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),

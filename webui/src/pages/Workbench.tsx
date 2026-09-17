@@ -45,11 +45,14 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
   const [submitting, setSubmitting] = useState(false);
   const reopenedRef = useRef(false);
 
-  // 回看历史任务
+  // 回看历史任务；支持 ?task=<id> 深链（可分享任务链接）
   useEffect(() => {
-    if (reopenTaskId && !reopenedRef.current) {
+    if (reopenedRef.current) return;
+    const fromUrl = new URLSearchParams(window.location.search).get("task");
+    const id = reopenTaskId ?? fromUrl;
+    if (id) {
       reopenedRef.current = true;
-      setTaskId(reopenTaskId);
+      setTaskId(id);
     }
   }, [reopenTaskId]);
 
