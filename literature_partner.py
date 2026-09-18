@@ -1,7 +1,7 @@
 """研伴·文献检索智能体 v1（真实能力版）。
 
 与梧桐平台已提交 ACS（agent_id 01a06c73-9263-7171-a575-05b0dedbf68a）的两个技能一一对应：
-- yanban.literature.search         → arXiv API 真实检索（中英文主题词，无需 API key）
+- yanban.literature.search         → 多源学术检索（sources.py：Crossref 主力含中文期刊 + arXiv 并行补充，单源失败不影响另一源）
 - yanban.literature.review-framework → GLM 生成综述框架（OpenAI 兼容接口）
 
 行为契约（与 ACS 描述一致）：
@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -36,6 +35,8 @@ from acps_sdk.aip.aip_rpc_server import (
 from acps_sdk.amp import AccessBody, AccessEmitter, AccessParticipant, AccessRequest, AccessResponse, ErrorInfo, HeartbeatEmitter
 from fastapi import FastAPI
 
+from sources import multi_source_search
+
 # 占位 AIC（梧桐审核通过后替换为平台分配的正式 AIC）
 PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN"
 PARTNER_NAME = "yanban-literature"
@@ -49,7 +50,6 @@ AMP_LOG_DIR.mkdir(parents=True, exist_ok=True)
 heartbeat = HeartbeatEmitter(AMP_LOG_DIR / f"amp_heartbeat_{PARTNER_NAME}.jsonl", aic=PARTNER_AIC)
 access_emitter = AccessEmitter(AMP_LOG_DIR / f"amp_access_{PARTNER_NAME}.jsonl", aic=PARTNER_AIC)
 
-ATOMIC = "{http://www.w3.org/2005/Atom}"
 REVIEW_KEYWORDS = ("综述", "框架", "脉络", "开题", "研究空白", "相关工作")
 GREETINGS = ("你好", "您好", "hello", "hi", "在吗", "谢谢", "再见", "是什么", "介绍一下你")
 
@@ -67,51 +67,9 @@ def _extract_topic(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-async def _arxiv_search(topic: str, limit: int) -> str:
-    """调 arXiv API 真实检索，返回结构化文献清单（Markdown）。"""
-    query = " AND ".join(f"all:{w}" for w in topic.split() if w)
-    url = "https://export.arxiv.org/api/query"
-    params = {"search_query": query or f"all:{topic}", "start": 0, "max_results": min(limit, 20), "sortBy": "relevance"}
-    last_exc = None
-    root = None
-    for attempt in range(3):  # arXiv 限流/抖动退避：429/5xx/超时 均指数退避重试
-        try:
-            async with httpx.AsyncClient(timeout=45) as client:
-                r = await client.get(url, params=params)
-            if r.status_code == 200:
-                root = ET.fromstring(r.text)
-                break
-            if r.status_code == 429 or r.status_code >= 500:
-                last_exc = RuntimeError(f"arXiv HTTP {r.status_code}")
-                await asyncio.sleep(10 * (attempt + 1))
-                continue
-            r.raise_for_status()
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            last_exc = exc
-            await asyncio.sleep(10 * (attempt + 1))
-            continue
-    else:
-        raise RuntimeError(
-            f"arXiv 访问受限或超时（{type(last_exc).__name__ if last_exc else 'unknown'}），已自动重试 2 次仍失败。"
-            "请约 1 分钟后重试。"
-        ) from last_exc
-    if root is None:
-        raise RuntimeError("arXiv 响应异常")
-    lines = [f"主题「{topic}」arXiv 检索结果：", ""]
-    n = 0
-    for entry in root.findall(f"{ATOMIC}entry"):
-        title = re.sub(r"\s+", " ", (entry.findtext(f"{ATOMIC}title") or "").strip())
-        authors = [a.findtext(f"{ATOMIC}name") for a in entry.findall(f"{ATOMIC}author")][:3]
-        published = (entry.findtext(f"{ATOMIC}published") or "")[:10]
-        link = entry.findtext(f"{ATOMIC}id") or ""
-        summary = re.sub(r"\s+", " ", (entry.findtext(f"{ATOMIC}summary") or "").strip())[:150]
-        n += 1
-        lines.append(f"{n}. **{title}**")
-        lines.append(f"   作者：{', '.join(filter(None, authors))} ｜ {published} ｜ {link}")
-        lines.append(f"   摘要：{summary}…")
-    if n == 0:
-        return f"主题「{topic}」在 arXiv 未检索到结果，建议更换关键词（如英文术语）。"
-    return "\n".join(lines)
+async def _search(topic: str, limit: int) -> str:
+    """多源学术检索（sources.py：Crossref 主力 + arXiv 并行补充），返回结构化 Markdown 清单。"""
+    return await multi_source_search(topic, limit=min(limit, 20))
 
 
 async def _glm_review(topic: str, purpose: str) -> str:
@@ -178,7 +136,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
             skill = "yanban.literature.review-framework"
         else:
             m = re.search(r"(\d+)\s*篇", raw)
-            content = await _arxiv_search(topic, limit=int(m.group(1)) if m else 10)
+            content = await _search(topic, limit=int(m.group(1)) if m else 10)
             skill = "yanban.literature.search"
     except Exception as exc:  # noqa: BLE001
         return _with_sender(TaskManager.update_task_status(
