@@ -19,7 +19,7 @@ from llm import chat
 REVIEW_PARTNER = os.environ.get("YANBAN_REVIEW_ENDPOINT", "http://localhost:8035/rpc")
 LEADER_AIC = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
 ENABLED = os.environ.get("YANBAN_QUALITY_GATE", "1") == "1"
-MAX_ROUNDS = 1
+MAX_ROUNDS = 3  # v4(W2)：审一次改一次完 → 修订后再次审稿，最多 3 轮
 
 
 @dataclass
@@ -35,7 +35,8 @@ class GateReport:
 async def _review_via_partner(text: str) -> str:
     """经 AIP 协议调模拟审稿 Partner（与业务 Partner 同一协议路径）。"""
     sid, tid = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-    c = AipRpcClient(partner_url=REVIEW_PARTNER, leader_id=LEADER_AIC, identity_binding_enabled=False)
+    from aip_slow import make_slow_client
+    c = make_slow_client(REVIEW_PARTNER, LEADER_AIC)
     try:
         t = await c.start_task(session_id=sid, task_id=tid, user_input=text)
         import asyncio

@@ -10,7 +10,8 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-LOG_DIRS = [Path("D:/code/yanban/logs"), Path("D:/code/mcp-aip-gateway/logs")]
+_ROOT = Path(__file__).resolve().parent.parent
+LOG_DIRS = [_ROOT / "yanban" / "logs", _ROOT / "mcp-aip-gateway" / "logs"]
 
 
 def scan() -> dict:

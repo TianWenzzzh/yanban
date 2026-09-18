@@ -5,16 +5,22 @@ FROM python:3.14-slim
 ARG APP_DIR
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+# Linux 新机适配：debian 官方源在本机网络不可达，切换阿里云镜像（原 Windows 机用官方源）
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 ENV GIT_PYTHON_REFRESH=quiet
 
 COPY ${APP_DIR}/ /app/
 COPY ACPs-community/acps-sdk /deps/acps-sdk
 
+# v5：固定 acps 依赖树版本（实证组合，杀掉 pip 对 aio-pika→yarl 的全版本回溯——
+# 阿里镜像网络抖动会让回溯穷尽后误报 ResolutionImpossible；首段 hatchling 同理钉版）
 RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
     hatchling \
  && pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
     fastapi uvicorn httpx pytest mcp uv \
+    "aio-pika==10.0.1" "aiormq==7.0.0" "pamqp==4.0.1" \
+    "yarl==1.24.5" "multidict==6.8.0" "propcache==0.2.1" \
  && pip install --no-cache-dir --no-build-isolation /deps/acps-sdk
 
 ENV PYTHONPATH=/app

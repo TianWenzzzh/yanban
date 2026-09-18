@@ -37,6 +37,8 @@ class SubTaskResult:
     error: str = ""
     duration_ms: int = 0
     rpc_calls: int = 0
+    source: str = "static"  # W1：端点发现来源 static | discovery
+    stage_key: str = ""     # W2：DAG stage 键（paper-pipeline 等工作流用）
 
 
 @dataclass
@@ -85,6 +87,8 @@ class Orchestrator:
     def __init__(self, partners_config: Path) -> None:
         self.partners, self.leader_aic = load_partners(partners_config)
         self._endpoints = {p["name"]: p["endpoint"] for p in self.partners}
+        # W1 三层发现：DISCOVERY_URL 为空 = 纯静态模式（R18：行为与改造前完全一致）
+        self.discovery_url = os.environ.get("DISCOVERY_URL", "").strip()
         self._hints = self._build_hints()
         self.tasks: dict[str, OrchestrationResult] = {}
         wf_path = partners_config.parent / "workflows.toml"
@@ -137,7 +141,12 @@ class Orchestrator:
                 stages = []
                 for st in wf.get("stages", []):
                     if st["partner"] in self._endpoints:
-                        stages.append({"partner": st["partner"], "input": st["input"].replace("{topic}", topic)})
+                        stage = {"partner": st["partner"], "input": st["input"].replace("{topic}", topic)}
+                        if st.get("key"):
+                            stage["key"] = st["key"]
+                        if st.get("depends"):
+                            stage["depends"] = list(st["depends"])
+                        stages.append(stage)
                 if stages:
                     return stages
         return None
@@ -157,8 +166,7 @@ class Orchestrator:
             result.finished_at = asyncio.get_event_loop().time()
             return
 
-        results = await asyncio.gather(*(self._run_subtask(st) for st in result.plan))
-        result.subresults = list(results)
+        result.subresults = await self._execute_plan(result.plan)
 
         aggregated = False
         try:
@@ -178,6 +186,88 @@ class Orchestrator:
                 result.gate.final_verdict = f"gate-error: {str(exc)[:80]}"
         result.status = "completed" if aggregated else result.status
         result.finished_at = asyncio.get_event_loop().time()
+
+    async def _execute_plan(self, plan: list[dict]) -> list[SubTaskResult]:
+        """W2 DAG 执行器：stage 依赖拓扑序执行，上游产物注入下游输入。
+
+        - stage 无 depends（LLM 分解路径）→ 全并行，行为与改造前一致
+        - 检测到环 → 整体退化为并行（不阻断）
+        - 依赖失败/超时 → 下游 skipped（诚实指标 W3 依赖此语义：烂底子的下游不算成功）
+        """
+        if not any(st.get("depends") for st in plan):
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+
+        keys: list[str] = []
+        for i, st in enumerate(plan):
+            k = str(st.get("key") or st["partner"])
+            keys.append(f"{k}#{i}" if keys.count(k) else k)
+
+        def deps_of(i: int) -> list[str]:
+            valid = set(keys)
+            return [d for d in (plan[i].get("depends") or []) if d in valid]
+
+        # 环检测（Kahn）：有环退化并行
+        indeg = {keys[i]: len(deps_of(i)) for i in range(len(plan))}
+        queue = [k for k, d in indeg.items() if d == 0]
+        seen = 0
+        dependents: dict[str, list[str]] = {}
+        for i in range(len(plan)):
+            for d in deps_of(i):
+                dependents.setdefault(d, []).append(keys[i])
+        while queue:
+            k = queue.pop()
+            seen += 1
+            for nxt in dependents.get(k, []):
+                indeg[nxt] -= 1
+                if indeg[nxt] == 0:
+                    queue.append(nxt)
+        if seen != len(plan):
+            log.warning("[dag] 检测到环，退化为并行执行")
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+
+        pending = {keys[i]: i for i in range(len(plan))}
+        done: set[str] = set()
+        failed: set[str] = set()
+        stage_outputs: dict[str, str] = {}
+        subs: dict[str, SubTaskResult] = {}
+
+        async def run_one(key: str) -> tuple[str, SubTaskResult]:
+            i = pending[key]
+            st = dict(plan[i])
+            upstream = []
+            for d in deps_of(i):
+                if d in stage_outputs and stage_outputs[d]:
+                    upstream.append(f"【上游产出——{d}】\n{stage_outputs[d][:2000]}")
+            if upstream:
+                st["input"] = (st["input"] + "\n\n以下是上游阶段产出，必须基于它完成任务：\n"
+                               + "\n\n".join(upstream))
+            sub = await self._run_subtask(st)
+            sub.stage_key = key
+            return key, sub
+
+        while pending:
+            progressed = False
+            # 跳过被失败/被跳过上游阻塞的 stage（传递闭包：skipped 同样阻塞下游）
+            for k in [k for k, i in pending.items() if failed & set(deps_of(i))]:
+                subs[k] = SubTaskResult(partner=plan[pending[k]]["partner"], stage_key=k,
+                                        state="skipped",
+                                        error=f"上游 {sorted(set(deps_of(pending[k])) & failed)} 失败，跳过")
+                failed.add(k)
+                del pending[k]
+                progressed = True
+            runnable = [k for k, i in pending.items() if set(deps_of(i)) <= done]
+            for key, sub in (await asyncio.gather(*(run_one(k) for k in runnable))) if runnable else []:
+                subs[key] = sub
+                done.add(key)
+                del pending[key]
+                progressed = True
+                if sub.state in ("failed", "timeout"):
+                    failed.add(key)
+                else:
+                    stage_outputs[key] = sub.output
+            if not progressed:
+                break  # 理论不可达（环已前置检测），防御性退出
+        return [subs[k] for k in keys]
 
     @staticmethod
     def _normalize_input(raw: Any) -> str:
@@ -245,12 +335,43 @@ class Orchestrator:
                     valid.append({"partner": st["partner"], "input": text})
         return valid
 
+    async def _discover_fn(self, url: str, query: str, *, limit: int = 3):
+        """发现函数注入点（测试覆写）；默认走梧桐 ADP 客户端。"""
+        from discovery import discover
+        return await discover(url, query, limit=limit)
+
+    async def _resolve_endpoint(self, subtask_text: str, static_partner: str) -> tuple[str, str]:
+        """W1 三层端点解析：返回 (endpoint, source)。
+
+        层2 discovery：DISCOVERY_URL 非空时先查梧桐，候选本地重排后有可用端点即用之；
+        层3 回落：Discovery 失败/无候选 → 静态 partners.toml（R18 兜底，永不阻断编排）。
+        """
+        if not self.discovery_url:
+            return self._endpoints[static_partner], "static"
+        try:
+            from discovery import MIN_MATCH_SCORE, DiscoveryError, match_score
+            candidates = await self._discover_fn(self.discovery_url, subtask_text[:200])
+        except Exception as exc:  # noqa: BLE001 — Discovery 任何失败都降级，不阻断
+            log.info("[discovery] 降级静态（%s）：%.80s", static_partner, exc)
+            return self._endpoints[static_partner], "static"
+        usable = [c for c in candidates
+                  if c.endpoint and match_score(c, subtask_text) >= MIN_MATCH_SCORE]
+        if usable:
+            best = usable[0]
+            log.info("[discovery] %s → %s（%s，score=%d）",
+                     static_partner, best.endpoint, best.agent_name, match_score(best, subtask_text))
+            return best.endpoint, "discovery"
+        return self._endpoints[static_partner], "static"
+
     async def _run_subtask(self, st: dict) -> SubTaskResult:
         partner, text = st["partner"], st["input"]
         sub = SubTaskResult(partner=partner)
-        endpoint = self._endpoints[partner]
+        endpoint, sub.source = await self._resolve_endpoint(text, partner)
         session_id, task_id = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-        client = AipRpcClient(partner_url=endpoint, leader_id=self.leader_aic, identity_binding_enabled=False)
+        # T5.5：SDK 内部 httpx timeout=30s 硬编码——GLM 长生成（literature 实测 30-60s）全被杀
+        # （bench 四指标抓包：literature 平均 30010ms = 超时实锤）。切慢 transport（300s）。
+        from aip_slow import make_slow_client
+        client = make_slow_client(endpoint, self.leader_aic)
         import time
 
         t0 = time.monotonic()
