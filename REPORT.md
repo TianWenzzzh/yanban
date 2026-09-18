@@ -12,14 +12,14 @@
 
 科研场景只是验证载体：系统解决的是**协议割裂、静态注册、工具膨胀、协同无闭环、身份不可信**五个通用问题。
 
-### 关键数字（证据见各文件）
+### 关键数字（唯一口径见 `输出/证据/量化指标统一口径_20260918.md`；实测日期 2026-09-18）
 | 维度 | 数字 | 来源 |
 |---|---|---|
-| 万桥单测 | 190 passed | `mcp-aip-gateway` pytest |
-| 一致性套件 | 62 passed | docs/conformance_report.md |
-| 互操作基准 | 12 任务×5 轮 60/60 全绿，级联开销 +2~3ms | docs/bench_interop_results.md |
-| 生态探针 | 12/12 PASS（协议形状） | docs/probe_self_report.md |
-| 研伴单测 | 33 passed（离线） | yanban pytest |
+| 万桥单测 | **192 passed**（6.28s） | `cd mcp-aip-gateway && uv run pytest tests/ -q` |
+| 一致性套件 | **62 passed / 0 failed / 0 skipped** | `uv run python tests/conformance/run_conformance.py`（同日重生成 docs/conformance_report.md） |
+| 互操作基准 | 12 任务×5 轮 60/60（2026-09-12），级联开销 +2~3ms | docs/bench_interop_results.md |
+| 生态探针 | 12/12 PASS（协议形状，2026-09-12） | docs/probe_self_report.md |
+| 研伴单测 | **34 passed / 5 deselected**（离线） | `cd yanban && uv run pytest tests/ -q` |
 | 真实 GLM 端到端 | 文献检索/综述/审稿全链 | docs/quality_experiment*.json |
 
 ## 2. 需求分析
