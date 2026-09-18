@@ -41,10 +41,30 @@ curl http://localhost:8041/task/<task_id>
 
 容器化：`GLM_API_KEY=<key> docker compose up -d`（见 docker-compose.yml）。
 
+## 工作台 UI（webui/）
+
+对标产品级工作台的展示层（Vite + React 18 + TypeScript strict + Tailwind，全站中文，零 mock）：
+
+```bash
+# 开发模式（:8090，/task 等代理到 8041）
+cd webui && npm install && npm run dev
+# 构建 + Leader 单端口托管（8041/ 即新版工作台；/ui 为旧版兜底）
+cd webui && npm run build && uv run uvicorn leader:app --port 8041
+# 一键演示（栈拉起 + 探活 + 自动提交演示任务）
+bash demo.sh
+```
+
+- **新任务**：Hero 引导 + 三步向导（研究主题 → 范围与约束可跳过 → 确认提交）
+- **流水线面板**：plan+subresults 阶段卡（状态徽章/耗时/RPC/依赖）2.5s 轮询，结束后渲染质量闭环轮次时间线
+- **任务记录**：localStorage 持久化，点击回看报告
+- **数据概览**：四指标卡/质量闭环对照/rubric 五维 donut/对抗样例表，数字全部来自 Leader 只读端点（/stats/bench、/stats/quality 解析 bench-results-20260917.md 与 docs/quality_experiment_data_v2.json）
+- **协议演示**：AIP 面 `/rpc` vs A2A 面（AgentCard+tasks/send）左右并排等价演示 + AMP 审计尾巴
+- **设置**：identity mode 与 Partner 端点表（只读）
+
 ## 质量
 
 - E2E 测试：`GLM_API_KEY=<key> uv run pytest tests/ -v`（5 用例）
-- 量化基准：`uv run python bench.py` → 最近一轮 **10/10 任务成功率 100%**（bench-results-20260905.md）
+- 量化基准：`uv run python bench.py` → 诚实四指标 **Task Completion 90%（9/10）｜Partial 100%｜RPC 90%｜Coverage 92%**（bench-results-20260917.md）
 - AMP 统计：`uv run python amp_report.py`
 
 ## 目录

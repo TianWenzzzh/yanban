@@ -1,8 +1,9 @@
 # MCP↔AIP 适配网关 技术设计与验证报告
 
 > 项目：2026 AIC 智能体互联 · 研伴科研协作智能体团队
-> 版本：v1.1（2026-09-04，PoC + 多上游聚合均已实测验证）
-> 状态：核心循环已验证 ✅ 多上游聚合已验证 ✅ 真实 MCP 生态接入已验证 ✅
+> 版本：v2.0-alpha（2026-09-12，万桥三件套：翻译引擎 + 一致性套件 + 互操作基准；A2A 双向已通）
+> 状态：核心循环 ✅ 多上游聚合 ✅ 真实 MCP 生态 ✅ A2A 上游接入注册表 ✅ A2A 服务面+任务接口 ✅
+>       双面同进程+AMP 审计 ✅ 级联回环基准 v0.2（n=5 全绿）✅ 生态探针 v0 ✅
 
 ---
 
@@ -115,6 +116,17 @@ mcp-gateway（命名空间隔离）、a2a-samples（A2A-MCP 集成）；与 ACPs
 3. 梧桐 ACS schema 必填字段比教程示例多（aic/lastModifiedTime 等），本地 jsonschema 校验先行可避免提交被拒
 
 ---
+
+### v2.0.0-alpha 夜班新增坑位（2026-09-07，万桥冲刺）
+
+- **多上游启动竞态**：`registry.start()` 的全局 `asyncio.Event` 被首个就绪上游提前 set，
+  其余上游初始化期即被 /health 判为撤架——已改逐上游 ready Event（commit bb87f00，
+  由互操作基准首轮假失败取证发现）
+- **MCP SDK 2.x 移除 `CallToolResult.isError`**：空 content 工具结果曾致 AIP 面 500——
+  统一 `call_result_is_error` 双键名 helper（commit 533820f）
+- **`cmd /c npx` 作 stdio 命令会挂死**（cmd→npx→node 三层进程树管道收不干净）：
+  正确姿势是 npx 预热后直连 `node <npx缓存>/.../dist/index.js`（docs/eco_matrix.md §二）
+- **PyPI 同名异物**：`mcp-server-memory` 与官方 TS 版 server-memory 无关，勿用
 
 ## 5. 路线图（按比赛时间倒排）
 

@@ -33,4 +33,3 @@ command = "uvx"
 args = ["mcp-server-git", "--repository", "/repos/yanban"]
 description = "MCP official Git server (yanban repository)"
 env = { "UV_DEFAULT_INDEX" = "https://mirrors.aliyun.com/pypi/simple/", "UV_LINK_MODE" = "copy" }
-exclude_tools = ["git_commit", "git_reset"]

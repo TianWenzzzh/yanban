@@ -10,8 +10,6 @@ dependencies = [
     "acps-sdk",
 ]
 
-# 本地开发：acps-sdk 源码位于宿主机 ../ACPs-community/acps-sdk（容器内已内置）
-# 队友 clone 后若无该目录，可 pip 安装 PyPI 版或向队长索取 acps-sdk 目录
 [tool.uv.sources]
 acps-sdk = { path = "../ACPs-community/acps-sdk", editable = true }
 
@@ -26,3 +24,8 @@ dev = [
 ]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = [
+    "live: 需要在役栈与真实 GLM/arXiv 的在线集成测试（默认跳过：-m 'not live'）",
+    "unit: 离线单元测试",
+]
+addopts = "-m 'not live'"

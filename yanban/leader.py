@@ -58,7 +58,8 @@ async def get_task(task_id: str) -> dict:
         "query": r.query,
         "plan": r.plan,
         "subresults": [
-            {"partner": s.partner, "state": s.state, "duration_ms": s.duration_ms, "rpc_calls": s.rpc_calls, "error": s.error}
+            {"partner": s.partner, "state": s.state, "duration_ms": s.duration_ms,
+             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source}
             for s in r.subresults
         ],
         "final_report": r.final_report,
@@ -101,6 +102,249 @@ async def health() -> dict:
         "leader_aic": orch.leader_aic if orch else None,
         "partners": list(orch._endpoints) if orch else [],
     }
+
+
+# ── 只读增强端点（2026-09-18 工作台夜班，R5：仅解析已有文件 / 转发已有 API，零业务逻辑改动）──
+
+BENCH_MD = Path(__file__).parent / "bench-results-20260917.md"
+QUALITY_JSON = Path(__file__).parent / "docs" / "quality_experiment_data_v2.json"
+LOG_DIR = Path(__file__).parent / "logs"
+GATEWAY_TOOL = "yanban__literature_search"  # 确定性 demo MCP 工具（demo_mcp_server.py，零 LLM 调用）
+
+_METRIC_DEFS = {
+    "Task Completion Rate": ("任务完成率", "task_completion"),
+    "Partial Completion Rate": ("部分完成率", "partial_completion"),
+    "RPC Success Rate": ("RPC 成功率", "rpc_success"),
+    "Capability Coverage": ("能力覆盖", "capability_coverage"),
+}
+_GROUP_NAMES = {
+    "G1": "单 Agent",
+    "G2": "多 Agent 无闭环",
+    "GA": "闭环·flash重写",
+    "GB": "闭环·意见注入",
+    "GC": "闭环·plus重写",
+    "GD": "闭环·Best-of-2选优",
+}
+_RUBRIC_CN = {"rigor": "严谨性", "coverage": "覆盖度", "citation": "引用规范", "structure": "结构完整", "density": "信息密度"}
+_WELL_KNOWN = ("/.well-known/agent-card.json", "/.well-known/agent.json")  # 与 bridge_a2a 双路径一致
+
+
+@app.get("/stats/bench")
+async def stats_bench() -> dict:
+    """解析 bench-results-20260917.md（固定格式行）→ 诚实四指标 + Partner 耗时表。"""
+    import re
+
+    text = BENCH_MD.read_text(encoding="utf-8")
+    metrics = []
+    for line in text.splitlines():
+        m = re.match(
+            r"\| (Task Completion Rate|Partial Completion Rate|RPC Success Rate|Capability Coverage) \| (.+?) \| (\d+/\d+) = (\d+)% \|",
+            line,
+        )
+        if m:
+            cn, key = _METRIC_DEFS[m.group(1)]
+            metrics.append({"key": key, "name": m.group(1), "cn": cn, "definition": m.group(2),
+                            "fraction": m.group(3), "value": int(m.group(4)) / 100})
+    rpc_m = re.search(r"跨智能体 RPC 总次数 \| (\d+)", text)
+    per_partner = [
+        {"partner": p, "calls": int(c), "avg_ms": int(a), "median_ms": int(med)}
+        for p, c, a, med in re.findall(r"- (\w+) 调用 (\d+) 次：平均 (\d+)ms / 中位 (\d+)ms", text)
+    ]
+    return {
+        "bench_date": "2026-09-17",
+        "source_file": "bench-results-20260917.md",
+        "metrics": metrics,
+        "rpc_total": int(rpc_m.group(1)) if rpc_m else 0,
+        "per_partner": per_partner,
+    }
+
+
+@app.get("/stats/quality")
+async def stats_quality() -> dict:
+    """解析 docs/quality_experiment_data_v2.json → 各策略均分/幻觉 + rubric 五维均分。"""
+    import json
+    import statistics
+
+    raw = json.loads(QUALITY_JSON.read_text(encoding="utf-8"))
+    per_group: dict[str, list] = {}
+    for groups in raw.get("topics", {}).values():
+        for g, samples in groups.items():
+            per_group.setdefault(g, []).extend(s for s in samples if isinstance(s, dict) and s.get("ok"))
+    strategies = []
+    rubric_acc: dict[str, list[float]] = {}
+    for g, samples in per_group.items():
+        scores = [float(s.get("score") or 0) for s in samples]
+        halluc = [len(s.get("hallucinations") or []) for s in samples]
+        strategies.append({"group": g, "name": _GROUP_NAMES.get(g, g),
+                           "avg": round(statistics.fmean(scores), 2), "min": min(scores),
+                           "avg_halluc": round(statistics.fmean(halluc), 1), "n": len(samples)})
+        for s in samples:
+            for dim, v in ((s.get("rubric") or {}).get("scores") or {}).items():
+                rubric_acc.setdefault(dim, []).append(float(v))
+    rubric_dims = [{"dim": d, "cn": _RUBRIC_CN.get(d, d), "avg": round(statistics.fmean(vs), 2)}
+                   for d, vs in sorted(rubric_acc.items())]
+    return {
+        "source_files": ["docs/quality_experiment_v2.md", "docs/quality_experiment_data_v2.json"],
+        "started_at": raw.get("started_at", ""),
+        "n_samples": sum(len(v) for v in per_group.values()),
+        "strategies": strategies,
+        "rubric_dims": rubric_dims,
+    }
+
+
+@app.get("/amp/latest")
+async def amp_latest(n: int = 50) -> dict:
+    """logs/ 下 amp_access_*.jsonl 最新 n 行（默认 50），字段口径同 amp_report.py。"""
+    import json
+
+    recs: list[dict] = []
+    for f in LOG_DIR.glob("amp_access_*.jsonl"):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            body = r.get("body", {})
+            req = body.get("request", {})
+            recs.append({
+                "ts": (r.get("timestamp") or "")[:19].replace("T", " "),
+                "caller": (body.get("caller") or {}).get("serviceName") or (body.get("caller") or {}).get("aic", "?"),
+                "callee": (body.get("callee") or {}).get("serviceName", ""),
+                "action": f"{req.get('method', '?')} {req.get('route', '')}".strip(),
+                "duration_ms": body.get("durationMs"),
+                "code": (body.get("response") or {}).get("statusCode", 0),
+                "file": f.name,
+            })
+    recs.sort(key=lambda x: x["ts"])
+    return {"count": len(recs[-n:]), "records": recs[-n:]}
+
+
+@app.get("/identity")
+async def identity() -> dict:
+    """identity mode 当前态 + Partner 注册表（只读）。"""
+    import identity_mode
+
+    return {
+        "identity_mode": identity_mode.identity_mode(),
+        "binding_enabled": identity_mode.identity_binding_enabled(),
+        "leader_aic": orch.leader_aic if orch else None,
+        "partners": [{"name": p["name"], "endpoint": p["endpoint"], "compose_endpoint": p.get("compose_endpoint")}
+                     for p in orch.partners] if orch else [],
+        "source": "identity_mode.py + partners.toml（经 Leader 只读端点返回）",
+    }
+
+
+def _gateway_base() -> str:
+    """网关 base（去 /rpc 后缀）；容器网络模式下 load_partners 已切 compose_endpoint。"""
+    ep = (orch._endpoints.get("mcp_gateway") if orch else None) or "http://localhost:8021/rpc"
+    return ep[:-4] if ep.endswith("/rpc") else ep
+
+
+@app.get("/protocol/aip")
+async def protocol_aip(query: str = "大模型多智能体协作") -> dict:
+    """演示：网关 AIP 面（POST /rpc）调 literature_search（确定性工具，零 LLM，可重复演示）。"""
+    import json
+    import time
+    import uuid
+
+    from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
+
+    endpoint = _gateway_base() + "/rpc"
+    t0 = time.monotonic()
+    rts = 0
+    sid, tid = f"s-proto-{uuid.uuid4().hex[:8]}", f"t-proto-{uuid.uuid4().hex[:8]}"
+    try:
+        client = AipRpcClient(partner_url=endpoint, leader_id=orch.leader_aic if orch else "yanban-leader",
+                              identity_binding_enabled=False)
+        try:
+            task = await client.start_task(
+                session_id=sid, task_id=tid,
+                user_input=json.dumps({"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False))
+            rts += 1
+            texts: list[str] = []
+            if task.status.state == TaskState.AwaitingCompletion:
+                for p in task.products or []:
+                    texts += [i.text for i in (p.dataItems or []) if isinstance(i, TextDataItem)]
+                task = await client.complete_task(task_id=tid, session_id=sid)
+                rts += 1
+            state = str(task.status.state)
+            return {"face": "AIP", "round_trips": rts, "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                    "result_text": "\n".join(texts), "endpoint": endpoint,
+                    "error": "" if state.endswith("Completed") else f"终态 {state}"}
+        finally:
+            await client.close()
+    except Exception as exc:  # noqa: BLE001 — 演示端点：失败也结构化返回
+        return {"face": "AIP", "round_trips": rts, "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "result_text": "", "endpoint": endpoint, "error": str(exc)[:200]}
+
+
+@app.get("/protocol/a2a")
+async def protocol_a2a(query: str = "大模型多智能体协作") -> dict:
+    """演示：网关 A2A 面（AgentCard 发现 + tasks/send，语义同 bridge_a2a.A2aClient.call_skill）。"""
+    import json
+    import time
+    import uuid
+
+    import httpx
+
+    base = _gateway_base()
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=30) as http:
+            card_url = None
+            for p in _WELL_KNOWN:
+                r = await http.get(base + p)
+                if r.status_code == 200:
+                    card_url = r.json().get("url") or (base + "/")
+                    break
+            if card_url is None:
+                raise RuntimeError("AgentCard 双路径 404")
+            # Card.url 是网关对外自报地址（compose 场景可能指向宿主机 localhost，
+            # 容器内 Leader 不可达）：连接失败时回落到本注册端点，保持演示可用
+            post_url = card_url
+
+            async def _send(url: str) -> httpx.Response:
+                payload = {
+                    "jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "tasks/send",
+                    "params": {
+                        "id": f"t-proto-{uuid.uuid4().hex[:8]}", "sessionId": f"s-proto-{uuid.uuid4().hex[:8]}",
+                        "message": {"role": "user", "parts": [{"type": "text", "text": json.dumps(
+                            {"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False)}]},
+                    },
+                }
+                return await http.post(url, json=payload)
+
+            try:
+                r = await _send(card_url)
+            except httpx.ConnectError:
+                post_url = base + "/"
+                r = await _send(post_url)
+            if r.status_code >= 400:
+                raise RuntimeError(f"tasks/send HTTP {r.status_code}")
+            result = (r.json() or {}).get("result") or {}
+            state = (result.get("status") or {}).get("state", "")
+            texts = []
+            for a in result.get("artifacts") or []:
+                for part in a.get("parts") or []:
+                    if part.get("type") == "text":
+                        texts.append(part.get("text") or "")
+            return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                    "result_text": "\n".join(texts), "endpoint": post_url,
+                    "error": "" if state == "completed" else f"终态 {state}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "result_text": "", "endpoint": base, "error": str(exc)[:200]}
+
+
+# webui/dist 静态托管（P6）：挂载在全部 API 路由之后，/ 仍优先命中上方已注册路由；
+# 旧 ui.html 的 /ui 路由保留兜底。
+_DIST = Path(__file__).parent / "webui" / "dist"
+if _DIST.is_dir():
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="webui")
 
 
 def _cli() -> None:

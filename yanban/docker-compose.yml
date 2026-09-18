@@ -1,5 +1,5 @@
 # 研伴系统一键部署：网关 + 5 Partner + Leader
-# build context 为仓库根（..，含 acps-sdk 源码）
+# build context 统一为 D:/code（../，含 acps-sdk 源码）
 # 用法：cd D:/code/yanban && docker compose up -d   （GLM_API_KEY 从同目录 .env 读取）
 # 验证：curl http://localhost:8041/health
 
@@ -26,12 +26,15 @@ services:
       <<: *glm_env
       GATEWAY_CONFIG: /app/gateway/config.container.toml
       UV_DEFAULT_INDEX: https://mirrors.aliyun.com/pypi/simple/
+      WANBRIDGE_A2A_URL: http://localhost:8021/
+      WANBRIDGE_EMBEDDING_API_KEY: ${GLM_API_KEY}
     volumes:
       - shared-logs:/app/logs
-      - /d/code/yanban:/repos/yanban
+      - ../yanban:/repos/yanban
     ports:
       - "8021:8021"
-    command: ["gateway.partner:app", "--host", "0.0.0.0", "--port", "8021"]
+    # v5(T3)：双面同进程——/rpc 说 AIP（梧桐/Leader 兼容不变），/ + well-known 说 A2A（流式/任务接口/检索）
+    command: ["--factory", "gateway.app:create_app", "--host", "0.0.0.0", "--port", "8021"]
     restart: unless-stopped
 
   literature:

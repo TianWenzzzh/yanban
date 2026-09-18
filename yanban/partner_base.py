@@ -46,8 +46,11 @@ def create_partner_app(
     run_skill: Callable[[str], Awaitable[str]],
     needs_input: Callable[[str], bool] | None = None,
     input_hint: str = "请补充必要信息。",
-    identity_binding: bool = False,
+    identity_binding: bool | None = None,  # None=按 YANBAN_IDENTITY_MODE（R21）；显式传值可覆盖
 ) -> FastAPI:
+    if identity_binding is None:
+        from identity_mode import identity_binding_enabled
+        identity_binding = identity_binding_enabled()
     heartbeat = HeartbeatEmitter(AMP_LOG_DIR / f"amp_heartbeat_{name}.jsonl", aic=aic)
     access_emitter = AccessEmitter(AMP_LOG_DIR / f"amp_access_{name}.jsonl", aic=aic)
     hb_task: asyncio.Task | None = None

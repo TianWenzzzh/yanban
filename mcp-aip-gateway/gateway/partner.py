@@ -40,7 +40,7 @@ from acps_sdk.amp import (
 )
 from fastapi import FastAPI, Request
 
-from gateway.registry import McpRegistry
+from gateway.registry import McpRegistry, call_result_is_error
 
 GATEWAY_AIC = "1.2.156.3088.1.1.MCPGW1.GATE01.1.0001"
 GATEWAY_PORT = int(os.environ.get("GATEWAY_PORT", "8021"))
@@ -135,7 +135,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
         ))
 
     texts = [c.text for c in (result.content or []) if hasattr(c, "text")]
-    payload = "\n".join(texts) or json.dumps({"isError": bool(result.isError)}, ensure_ascii=False)
+    payload = "\n".join(texts) or json.dumps({"isError": call_result_is_error(result)}, ensure_ascii=False)
     TaskManager.set_products(
         task.taskId,
         [Product(id=f"mcp-{ns}-{tool_name}", name=tool_name, dataItems=[TextDataItem(text=payload)])],

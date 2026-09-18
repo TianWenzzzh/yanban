@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-09-18（下午）· AI-S · 双线合并 + 平台接入突破 + 一键部署
+
+**做了什么**（feature/sync-20260918，验证通过后合并 main）：
+
+1. **双线合并**：夜班工作线与团队仓此前已分叉——团队仓独有的 `yanban/sources.py`（Crossref+arXiv 多源检索，9/05 成果）在夜班线缺失；夜班线独有大量新成果（工作台 webui/、REPORT.md、deploy.sh、discovery.py、质量闭环实验 v1/v2、bench-results-0916/0917、双协议面、16 张截图）。本次以夜班线为基准全量同步，**回接 sources.py 并重接 `literature_partner.py`**（新增 `_search()` 包装 `multi_source_search`，替换原单源 `_arxiv_search`）。文献检索能力升级为**多源（Crossref 含中文期刊、带被引数 + arXiv 并行）**。
+2. **平台接入突破**：审核 **APPROVED**（2026-09-06 17:41，平台后台截图留档于本地，不入库）→ `agent check` 读回正式 AIC **`1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN`** → `cert eab fetch` + `cert issue` 签发 **clientAuth / serverAuth 双证书**（Ed25519，`cert status` = VALID，有效期至 2026-11-06）。`literature_partner.py::PARTNER_AIC` 已更新为正式 AIC。
+3. **平台 MQ 连通性探测（4 轮）**：平台 Broker（amqps://wt.ioa.pub:5671/acps）服务端证书由私有 CA「ACPs Root CA」签发（CN=stage.acps.local，需固定其根证书并关闭主机名校验）；双向 TLS 信任配平后 **Broker 拒绝 Agent 证书作为登录凭据**（TLSV1_ALERT_UNKNOWN_CA）。→ 需队长在赛题 QQ 群（1102086449）问平台方三件事：① AMQP inbox 的认证方式（是否经 mq-auth 用 Agent 证书换取用户名/密码）；② 是否应改用 HTTPS JSONRPC 端点（serverAuth 证书已备好，但需公网部署）；③ inbox 队列由平台预建还是消费方声明。
+4. **一键部署**（官方附加分①）：`yanban/deploy.sh`（前置检查 → .env 校验 → compose up --build → 7 端点探活）+ `yanban/.env.example` 模板。
+5. **README 重写**：修复断裂的快速启动节（改为 deploy.sh 三行命令）、补测试基线表与平台进度、去除"首个"等无佐证绝对化表述。
+
+**怎么验证**（本次全部在独立环境实测，非"看起来能跑"）：
+
+```bash
+cd mcp-aip-gateway && uv sync && uv run pytest tests/ -q        # → 192 passed (2026-09-18)
+uv run python tests/conformance/run_conformance.py              # → passed=62 failed=0
+cd ../yanban && uv sync && uv run pytest tests/ -q              # → 34 passed, 5 deselected
+uv run python -c "import asyncio,sys;sys.path.insert(0,'.');from sources import multi_source_search;print(asyncio.run(multi_source_search('multi-agent collaboration',4))[:300])"
+# → Crossref 返回带被引数的真实文献 + arXiv 并行补充（实测通过）
+bash -n yanban/deploy.sh && (cd yanban && docker compose config -q)   # → 语法与 compose 配置均通过
+```
+
+**遗留 / 下一步**：
+- 【队长】QQ 群向平台方提上面 3 个问题 → 答复后走 MQ 凭据链或公网 HTTPS 部署，完成"自动发现/跨端互联访问 + 平台后台访问量截图"（这是应用成效 10 分与附加分的硬前提）
+- 【队长】官方作品方案模板（百度网盘 pwd=2026）→ 技术报告七章正文初稿已备好，套版即出 PDF
+- 【队长】软著受理 + 盖章件 **9/30 前启动**（国庆停摆）
+- 【AI】ACS 文献技能描述建议更新为多源口径（Crossref+arXiv），与平台答复一并 `agent sync`（现注册已过审，sync 是否触发重审需先与平台确认——提案待队长拍板）
+- 【AI】答辩 PPT 成稿与佐证材料合并 PDF 待启动
+
+**红线自查**：本节及本次全部提交无真实姓名/校名/LOGO（AIC 中"BUPT"段为平台组织树标识——承办方为北京邮电大学，与参赛队伍无关）；无 .env/证书/令牌/密钥入库（同步时已硬排除并复核）。
+
+---
+
 ## 2026-09-05（下午）· AI-Z · Issue #5 完成：网关工具白/黑名单
 
 **做了什么**（feature/gateway-whitelist，已合并 main）：
