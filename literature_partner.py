@@ -37,7 +37,7 @@ from acps_sdk.amp import AccessBody, AccessEmitter, AccessParticipant, AccessReq
 from fastapi import FastAPI
 
 # 占位 AIC（梧桐审核通过后替换为平台分配的正式 AIC）
-PARTNER_AIC = "1.2.156.3088.1.1.YNBAN1.LIT001.1.0000"
+PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN"
 PARTNER_NAME = "yanban-literature"
 
 GLM_API_KEY = os.environ.get("GLM_API_KEY", "")

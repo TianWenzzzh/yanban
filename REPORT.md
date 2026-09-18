@@ -48,7 +48,7 @@
 
 ### 3.3 可信身份（分模式）
 - `YANBAN_IDENTITY_MODE=demo|trusted`（R21）：demo 保持开放（演示兜底），trusted 开启服务端身份绑定——peer AIC 来自 mTLS 客户端证书，伪造 senderId → **-32009 授权失败**，无证书 → **-32008 认证缺失**（错误码语义核实官方 SDK）
-- 平台链：审核已 APPROVED；正式 AIC 读回 + EAB + ACME 签发在平台 CLI 令牌恢复后执行（见 PROGRESS 待决策）
+- 平台链（2026-09-18 已完成）：审核 **APPROVED**（平台处理时间 2026-09-06 17:41）→ 正式 AIC 读回 **`1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN`**（`acps-cli agent check`，agent_id `01a06c73-9263-7171-a575-05b0dedbf68a`）→ EAB + ACME 签发 **clientAuth / serverAuth 双证书**（Ed25519，有效期至 2026-11-06，`cert status` = **VALID**）→ 证书已落位 `yanban-registry/keyfiles/certs/` 并同步 `literature_partner.py::PARTNER_AIC` 与 ACS。待办：平台侧 AMQP inbox 的认证方式待平台方澄清（MQ Broker 不接受 Agent 证书作为登录凭据，见 `输出/证据/平台接入/E5_平台MQ探测/`）；若走 HTTPS JSONRPC 端点则需公网部署（serverAuth 证书已备好）
 
 ## 4. 项目实施（关键里程碑）
 
