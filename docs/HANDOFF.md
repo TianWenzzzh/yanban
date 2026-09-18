@@ -4,6 +4,33 @@
 
 ---
 
+## 2026-09-18（傍晚）· AI-S · 群组模式接入完成，本地全链路闭环验证通过
+
+**做了什么**：
+- 平台方已答复架构问题：**智能体交互两种模式——直连（点对点，与平台无关）+ 群组（经平台 MQ 群组通信，一个 session 一个 MQ、无冲突）**。据此确认：ACS 里的 amqps 端点走群组模式；`literature_partner.py` 新增 **`POST /group/rpc`** 端点——处理 Leader 的 `RabbitMQRequest` 邀请（`GroupPartnerMqClient.join_group`），MQ 任务指令（Start/Complete/Cancel）复用既有能力（多源检索/综述），产物经 `submit_for_completion` 交付。
+
+**怎么验证**（本地 RabbitMQ 容器 + 官方 `GroupLeaderMqClient` 完整流程，非单测模拟）：
+```bash
+docker run -d --name yanban-mq-test -p 5673:5672 rabbitmq:3-management
+# MQ 侧按 AIC 建同名用户（Partner/Leader 各一），Leader 用户加 impersonator 标签
+# 原因：RabbitMQ 校验连接 user_id == 认证用户；SDK 以 AIC 作 user_id——与平台 mq-auth 按智能体发凭据的设计一致
+cd yanban && uv run python ../../输出/scripts/group_loop_test.py
+# 实测输出：创建群组 → 邀请入组 → 广播 Start → Accepted → Working
+#   → 真实多源检索（Crossref+arXiv）→ AwaitingCompletion（784 字产物）→ Completed
+```
+回归：yanban pytest 34 passed 不变。
+
+**这对接入意味着什么**：
+- 我们侧的群组能力已就绪；平台上 Leader/叮当 邀请本智能体时，会 POST 到我们的 `/group/rpc` 并携带平台签发的 MQ 凭据（按上述机制应为 AIC 同名凭据，由平台 mq-auth 后端签发）。
+- **剩余唯一硬前提**：`/group/rpc` 与 `/rpc` 需要能被平台侧 Leader 访问到 → 需要公网可达部署（serverAuth 证书已签发备用）；同时 ACS 需补充 HTTPS JSONRPC 端点声明（邀请握手的目标 URL）。
+
+**遗留 / 下一步**：
+- 【队长】公网部署资源确认（云主机/域名/内网穿透均可）→ 部署后把 HTTPS 端点写入 ACS 并 `agent sync`
+- 【AI】收到公网地址后：更新 ACS（补 HTTPS 端点）→ 平台叮当发起真实邀请 → 留存后台访问数据（E6-E8）
+- 测试产物 `输出/scripts/group_loop_test.py` 可复跑（本地 MQ 联调脚本）
+
+---
+
 ## 2026-09-18（下午）· AI-S · 双线合并 + 平台接入突破 + 一键部署
 
 **做了什么**（feature/sync-20260918，验证通过后合并 main）：

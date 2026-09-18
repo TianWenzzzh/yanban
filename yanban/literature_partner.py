@@ -180,6 +180,78 @@ from identity_mode import identity_binding_enabled as _identity_binding  # noqa:
 add_aip_rpc_router(app, "/rpc", handlers, identity_binding_enabled=_identity_binding())
 
 
+# ─────────────────────────────────────────────────────────────
+# 群组模式（Group MQ）接入 —— 官方教程 aip-sdk-tutorial.md §4.1 形态
+# 流程：Leader 经 Discovery 拿到本智能体 RPC URL → POST /group/rpc 下发
+#       RabbitMQRequest（含平台 MQ 地址与本会话凭据）→ join_group 加入群组
+#       队列 → 之后任务指令经平台 MQ 广播到达（一个 session 一个 MQ，无冲突）
+# ─────────────────────────────────────────────────────────────
+from acps_sdk.aip import GroupPartnerMqClient, RabbitMQRequest, RabbitMQResponse, TaskCommandType  # noqa: E402
+
+group_clients: dict[str, GroupPartnerMqClient] = {}
+
+
+async def _run_capability(raw: str) -> tuple[str, str]:
+    """复用现有能力执行群组任务。返回 (产物内容, 技能id)。"""
+    topic = _extract_topic(raw)
+    is_review = any(k in raw for k in REVIEW_KEYWORDS)
+    if not topic or len(topic) < 2:
+        raise ValueError("请补充研究主题")
+    if is_review:
+        return await _glm_review(topic, purpose=raw[:30]), "yanban.literature.review-framework"
+    m = re.search(r"(\d+)\s*篇", raw)
+    return await _search(topic, limit=int(m.group(1)) if m else 10), "yanban.literature.search"
+
+
+async def _on_group_task(command: TaskCommand, is_mentioned: bool) -> None:
+    if not command.groupId or not command.taskId or not command.sessionId:
+        return
+    client = group_clients.get(command.groupId)
+    if not client:
+        return
+    if command.command == TaskCommandType.Start:
+        await client.accept_task(command.taskId, command.sessionId)
+        await client.start_working(command.taskId, command.sessionId)
+        try:
+            content, skill = await _run_capability(_input_text(command))
+            product = Product(
+                id=f"{skill}-{command.taskId[:8]}",
+                name=skill,
+                dataItems=[TextDataItem(text=content)],
+            )
+            await client.submit_for_completion(command.taskId, command.sessionId, [product])
+        except Exception as exc:  # noqa: BLE001
+            await client.fail_task(command.taskId, command.sessionId, f"能力调用失败：{exc}")
+    elif command.command == TaskCommandType.Complete:
+        await client.complete_task(command.taskId, command.sessionId)
+    elif command.command == TaskCommandType.Cancel:
+        await client.cancel_task(command.taskId, command.sessionId)
+
+
+async def _on_group_result(result: TaskResult) -> None:
+    # 其他 Partner 的状态广播：本 Partner 只消费指派给自己的任务，这里保持观测即可
+    return None
+
+
+@app.post("/group/rpc", response_model=RabbitMQResponse)
+async def handle_group_invite(request: RabbitMQRequest) -> RabbitMQResponse:
+    """接收 Leader 的群组邀请（RabbitMQRequest），加入平台 MQ 并开始消费。"""
+    group_id = request.params.group.groupId
+    client = GroupPartnerMqClient(partner_aic=PARTNER_AIC)
+    client.set_command_handler(_on_group_task)
+    client.set_task_result_handler(_on_group_result)
+    response = await client.join_group(request)
+    if response.result:
+        group_clients[group_id] = client
+    return response
+
+
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "agent": PARTNER_NAME, "aic": PARTNER_AIC, "glm": bool(GLM_API_KEY)}
+    return {
+        "status": "ok",
+        "agent": PARTNER_NAME,
+        "aic": PARTNER_AIC,
+        "glm": bool(GLM_API_KEY),
+        "groups": len(group_clients),
+    }
