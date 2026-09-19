@@ -9,6 +9,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/task": "http://127.0.0.1:8041",
+      "/companion": "http://127.0.0.1:8041",
       "/stats": "http://127.0.0.1:8041",
       "/amp": "http://127.0.0.1:8041",
       "/identity": "http://127.0.0.1:8041",

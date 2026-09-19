@@ -139,6 +139,24 @@ class QABody(BaseModel):
     filename: str
 
 
+@router.get("/map/{project_id}")
+def research_map(project_id: str) -> dict:
+    """研究地图 v1：按关键词把论文聚类为路线，标记阅读状态。"""
+    papers = paper_memory.list_papers(project_id)
+    root: dict[str, dict] = {}
+    for p in papers:
+        words = {w.lower() for w in (p.get("title", "") + " " + p.get("abstract", "")).split()
+                 if len(w) > 4}
+        primary = p.get("title", "未分类")[:24]
+        for w in sorted(words)[:2]:
+            node = root.setdefault(w.capitalize(), {"papers": 0, "statuses": {}})
+            node["papers"] += 1
+            node["statuses"][p.get("status", "recommended")] = node["statuses"].get(p.get("status", "recommended"), 0) + 1
+        root.setdefault("_titles", {}).setdefault(primary, p.get("status", "recommended"))
+    return {"project_id": project_id, "routes": {k: v for k, v in root.items() if k != "_titles"},
+            "titles": root.get("_titles", {})}
+
+
 @router.post("/paper/{project_id}/qa")
 def paper_qa(project_id: str, body: QABody) -> dict:
     from companion.paper.downloader import PDF_DIR
