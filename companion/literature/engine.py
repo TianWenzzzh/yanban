@@ -60,55 +60,69 @@ def _dedup(papers: list[dict]) -> list[dict]:
 
 
 def _attach_reasons(papers: list[dict], intent) -> None:
+    """打分 + 推荐理由。评分原则（§13）：引用不是唯一——近年论文不被高引老论文碾压。"""
+    import math
+
     year_from = intent.paper_preferences.year_from
     for p in papers:
         reasons = []
-        if year_from and p.get("year") and p["year"] >= year_from:
-            reasons.append(f"{p['year']} 年发表，符合你要求的近几年论文")
-        if p.get("citation_count") and p["citation_count"] >= 50:
-            reasons.append(f"被引 {p['citation_count']}，是该方向的代表性工作")
+        score = 0.4
+        year = p.get("year")
+        if year_from and year:
+            if year >= year_from:
+                score += 0.25
+                reasons.append(f"{year} 年发表，符合你要求的近几年论文")
+            else:
+                score -= 0.3
+        cit = p.get("citation_count") or 0
+        if cit >= 50:
+            score += 0.2
+            reasons.append(f"被引 {cit}，是该方向的代表性工作")
+        elif cit >= 10:
+            score += 0.1
         if intent.topic and intent.topic.lower() in p["title"].lower():
+            score += 0.15
             reasons.append("标题与你的研究主题直接匹配")
         if p.get("open_access"):
+            score += 0.1
             reasons.append("开放获取，可直接阅读全文")
-        p["recommendation_reason"] = reasons or ["与你的研究主题语义相关"]
-        p["scores"]["final"] = round(min(1.0, 0.4 + 0.02 * min((p.get("citation_count") or 0), 100) / 2
-                                         + (0.2 if year_from and p.get("year") and p["year"] >= year_from else 0)
-                                         + (0.1 if p.get("open_access") else 0)), 3)
+        if not reasons:
+            reasons = ["与你的研究主题语义相关"]
+        p["recommendation_reason"] = reasons
+        p["scores"]["final"] = round(max(0.05, min(1.0, score)), 3)
 
 
 def search_for_intent(intent, limit: int = 8) -> list[dict]:
-    """入口：ResearchIntent → 结构化 Paper 列表（Crossref+arXiv 并行，复用 sources.py）。"""
+    """入口：ResearchIntent → 多 Provider 并行检索 → 去重 → 排序 → 理由。
+
+    Provider 失败自动降级（safe_search 返回空），单源故障用户无感知。
+    """
     import asyncio
 
-    from sources import arxiv_search_raw, crossref_search
+    from companion.literature.providers.base import _client  # noqa: F401
+    from companion.literature.providers.crossref_arxiv import ArxivProvider, CrossrefProvider
+    from companion.literature.providers.openalex import OpenAlexProvider
+    from companion.literature.providers.semantic_scholar import SemanticScholarProvider
 
     query = _query_from_intent(intent)
     if not query:
         return []
+    providers = [CrossrefProvider(), ArxivProvider(), OpenAlexProvider(), SemanticScholarProvider()]
     per = max(limit, 6)
 
     async def _gather():
-        return await asyncio.gather(
-            crossref_search(query, per),
-            arxiv_search_raw(query, per),
-            return_exceptions=True,
-        )
+        return await asyncio.gather(*(p.safe_search(query, per) for p in providers),
+                                    return_exceptions=False)
 
     try:
-        crossref, arxiv = asyncio.run(_gather())
+        results = asyncio.run(_gather())
     except RuntimeError:
-        return []  # 事件循环内调用时降级：无结果不阻断对话
+        return []  # 已处于事件循环内时降级：无结果不阻断对话
 
+    source_names = [p.name for p in providers]
     papers: list[dict] = []
-    if isinstance(crossref, list):
-        papers += [_normalize(r, "crossref") for r in crossref]
-    else:
-        log.warning("crossref failed: %s", crossref)
-    if isinstance(arxiv, list):
-        papers += [_normalize(r, "arxiv") for r in arxiv]
-    else:
-        log.warning("arxiv failed: %s", arxiv)
+    for name, items in zip(source_names, results):
+        papers += [_normalize(r, name) for r in (items or [])]
 
     papers = _dedup(papers)
     if year_from := intent.paper_preferences.year_from:
