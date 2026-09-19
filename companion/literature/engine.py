@@ -5,6 +5,7 @@ Phase A：最小桩——复用 sources.multi_source_search（Crossref+arXiv）�
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import datetime, timezone
