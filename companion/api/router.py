@@ -88,3 +88,64 @@ def list_papers(project_id: str, status: str | None = None) -> dict:
 @router.get("/memory/{user_id}")
 def memory_snapshot(user_id: str) -> dict:
     return user_memory.snapshot(user_id)
+
+
+# ── PDF（Phase D）────────────────────────────────────────────────────
+class FetchPdfBody(BaseModel):
+    project_id: str
+    paper: dict[str, Any]
+
+
+@router.post("/paper/fetch-pdf")
+async def fetch_pdf(body: FetchPdfBody) -> dict:
+    """解析 OA 来源 → 下载缓存 → 记录路径。"""
+    from companion.paper.downloader import download_pdf
+    path = await download_pdf(body.paper, body.project_id)
+    if not path:
+        raise HTTPException(404, "未找到可下载的合法 OA PDF（该论文可能仅摘要可见）")
+    paper_id = body.paper.get("id") or path.stem
+    return {"paper_id": paper_id, "path": str(path), "pdf_url": f"/companion/paper/{body.project_id}/{path.name}"}
+
+
+@router.get("/paper/{project_id}/{filename}")
+def serve_pdf(project_id: str, filename: str):
+    """流式返回已缓存的 PDF 文件。"""
+    from fastapi.responses import FileResponse
+    from companion.paper.downloader import PDF_DIR
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "非法文件名")
+    path = PDF_DIR / project_id / filename
+    if not path.exists():
+        raise HTTPException(404, "PDF 未缓存")
+    return FileResponse(str(path), media_type="application/pdf", filename=filename)
+
+
+@router.post("/paper/{project_id}/{filename}/parse")
+def parse_paper_pdf(project_id: str, filename: str) -> dict:
+    from companion.paper.downloader import PDF_DIR
+    from companion.paper.parser import parse_pdf
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "非法文件名")
+    path = PDF_DIR / project_id / filename
+    if not path.exists():
+        raise HTTPException(404, "PDF 未缓存")
+    parsed = parse_pdf(str(path))
+    return {"sections": list(parsed["sections"].keys()), "pages": len(parsed["pages"]),
+            "section_previews": {k: v[:200] for k, v in parsed["sections"].items()}}
+
+
+class QABody(BaseModel):
+    question: str
+    filename: str
+
+
+@router.post("/paper/{project_id}/qa")
+def paper_qa(project_id: str, body: QABody) -> dict:
+    from companion.paper.downloader import PDF_DIR
+    from companion.paper.qa import answer_with_paper
+    if "/" in body.filename or ".." in body.filename:
+        raise HTTPException(400, "非法文件名")
+    path = PDF_DIR / project_id / body.filename
+    if not path.exists():
+        raise HTTPException(404, "PDF 未缓存")
+    return answer_with_paper(body.question, str(path), project_id)
