@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import ToolsPanel from "./ToolsPanel";
 
 // 研伴 2.0 认知层主界面（/companion）：对话主入口 + 论文卡片 + 反馈 + PDF Drawer
 interface Intent {
@@ -182,6 +183,7 @@ export default function Companion() {
           {papers.length === 0 && (
             <div className="px-1 text-[12px] text-gray-400">检索产生的论文会显示在这里。</div>
           )}
+          {projectId && <ToolsPanel projectId={projectId} />}
         </div>
       </div>
 
