@@ -19,6 +19,16 @@ from pydantic import BaseModel
 
 from orchestrator import Orchestrator
 
+# 研伴 2.0 认知层（feature/companion-2.0）：/companion/* 全部端点
+try:
+    from companion.api.router import router as companion_router
+    _HAS_COMPANION = True
+except Exception as _exc:  # noqa: BLE001 — companion 未就绪时不影响既有功能
+    companion_router = None
+    _HAS_COMPANION = False
+    import logging
+    logging.getLogger("yanban.leader").warning("companion 层未加载: %s", _exc)
+
 CONFIG = Path(__file__).parent / "partners.toml"
 LEADER_PORT = 8041
 
@@ -33,6 +43,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="研伴 Leader", lifespan=lifespan)
+
+if _HAS_COMPANION:
+    app.include_router(companion_router)
 
 
 class SubmitBody(BaseModel):

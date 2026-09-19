@@ -4,7 +4,23 @@
 
 ---
 
-## 2026-09-19（晚）· AI-S · 资格线攻坚：v1.2.0 APPROVED（含 https 端点）+ 新 AIC 已切换，只差叮当取证
+## 2026-09-19（深夜）· AI-S · 研伴 2.0 认知层开发完成（feature/companion-2.0，25 项新测试全绿）
+
+**做了什么**：
+- 按《研伴2.0_16小时自主开发任务书_完善版v3》完成 Phase 0-F：**认知层（companion 包 22 文件）**——ResearchIntent 结构化模型+置信度权重、规则+双通道提取器、clarification_score 反问引擎（就绪即静默）、八态对话状态机、dialogue_manager；**四类 Memory**（User/Project/Paper/Episodic）+ TF-IDF Retriever；**文献引擎**（PaperProvider 抽象 + Crossref/arXiv 适配 + OpenAlex/SemanticScholar 新增 + Unpaywall OA + 去重 + 年份加权评分 + 逐篇推荐理由）；**PDF 管线**（PyMuPDF 解析 + Unpaywall/arXiv 下载缓存 + 章节启发式 + 上下文问答）；**前端 /companion 路由**（对话主入口+论文卡+反馈按钮+PDF Drawer+问研伴）；**E2E test_beginner_research_flow**（小白反问→intent→检索→反馈→断言）
+- llm.py 新增 `LLM_MOCK=1` 测试开关（全部新测试零真实 GLM 调用）
+- 嵌入 yanban 已同步本轮变更（llm/leader/literature_partner 新AIC/pyproject+uv.lock(pymupdf)/companion/tests2/docs/webui）；基线 34 与 2.0 新增 25 tests 全绿（59 passed）
+
+**怎么验证**：
+```bash
+cd yanban && LLM_MOCK=1 uv run python -m pytest -q   # 59 passed
+uv run python -m pytest tests2/test_phase_ef_flow.py -v   # 关键 E2E
+```
+
+**遗留 / 下一步**：见 `yanban/docs/REMAINING_ISSUES.md`（7 项如实）与 `yanban/docs/TODO_BLOCKED.md`。最关键三件：①梧桐 https 证书域名升级（安全组 80/443 + Caddy/LE sslip.io → ACS v1.3.0）②叮当端到端取证 ③中文主题英译检索。
+
+**注意**：本轮开发在 yanban 本地仓 feature/companion-2.0 分支（无远端）；本仓（team-repo）已同步全部源码与文档，队长可从本仓接续。
+· AI-S · 资格线攻坚：v1.2.0 APPROVED（含 https 端点）+ 新 AIC 已切换，只差叮当取证
 
 **做了什么**：
 - **T0 云端部署 ✅**：ECS 47.114.38.125，7 服务外网全通（8041 工作台/8031 Partner），E6 证据归档
