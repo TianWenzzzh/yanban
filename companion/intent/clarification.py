@@ -1,0 +1,55 @@
+"""Clarification Engine：clarification_score = 缺失程度 × 对检索策略的影响权重。
+
+每轮只产出 1-2 个信息增益最大的自然问题——不做调查问卷。
+"""
+from __future__ import annotations
+
+from .model import ResearchIntent
+
+# 字段 → (权重, 自然问题模板)。权重=该信息对检索策略的影响程度。
+FIELD_QUESTIONS: list[tuple[str, float, str]] = [
+    ("research_stage", 2.5, "你现在处于哪个阶段：刚想了解这个领域，还是已经准备定题、做实验，或者开始写论文了？"),
+    ("publication_goal.type", 2.0, "你的目标大概是什么类型？比如发 SCI、投会议、毕业论文，或者参加比赛？"),
+    ("paper_preferences.year_from", 1.6, "文献有年限偏好吗？比如近两年、近五年的论文？"),
+    ("user_background.dl_level", 1.5, "深度学习这块你什么水平？跑过模型吗，还是刚开始学？"),
+    ("user_background.llm_level", 1.2, "大模型（LLM）方向你了解多少？"),
+    ("paper_preferences.open_access_preferred", 1.0, "希望论文尽量能直接下载全文（开放获取）吗？"),
+    ("research_constraints.compute", 1.0, "你的实验条件如何？有 GPU 吗，还是只能轻量级实验？"),
+    ("user_background.paper_reading_level", 0.9, "你读英文论文的经验多吗？需要我多解释一些术语吗？"),
+]
+
+
+def clarification_gaps(intent: ResearchIntent) -> dict[str, float]:
+    """返回缺失字段的 clarification_score（降序）。分数 = 权重 × (1 - confidence)。"""
+    scores: dict[str, float] = {}
+    missing = set(intent.missing_fields())
+    for field, weight, _question in FIELD_QUESTIONS:
+        if field in missing or (field == "user_background.paper_reading_level"
+                                and not intent.user_background.paper_reading_level):
+            scores[field] = round(weight * (1.0 - intent.confidence * 0.5), 3)
+    return dict(sorted(scores.items(), key=lambda kv: -kv[1]))
+
+
+def next_questions(intent: ResearchIntent, max_questions: int = 2) -> list[str]:
+    """返回当前信息增益最大的 1-2 个自然问题；信息足够进入检索时返回 []。"""
+    ready, _conf = ready_for_search(intent)
+    if ready:
+        return []
+    gaps = clarification_gaps(intent)
+    questions: list[str] = []
+    for field, _score in gaps.items():
+        for f, w, q in FIELD_QUESTIONS:
+            if f == field:
+                questions.append(q)
+                break
+        if len(questions) >= max_questions:
+            break
+    return questions
+
+
+def ready_for_search(intent: ResearchIntent, threshold: float = 0.62) -> tuple[bool, float]:
+    """信息是否足够进入 FORMULATE/SEARCH。"""
+    c = intent.recompute_confidence()
+    # 硬前提：主题与阶段必须已知
+    hard_ok = bool(intent.topic) and intent.research_stage != "unknown"
+    return (hard_ok and c >= threshold), c
