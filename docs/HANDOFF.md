@@ -4,7 +4,31 @@
 
 ---
 
-## 2026-09-19（凌晨）· AI-S · T0 公网部署完成 + T1 端点声明已提交审核（PENDING）
+## 2026-09-19（晚）· AI-S · 资格线攻坚：v1.2.0 APPROVED（含 https 端点）+ 新 AIC 已切换，只差叮当取证
+
+**做了什么**：
+- **T0 云端部署 ✅**：ECS 47.114.38.125，7 服务外网全通（8041 工作台/8031 Partner），E6 证据归档
+- **T1 端点上平台**：实测发现 `agent sync` 是**拉取**语义（CLI 源码确认），且 **APPROVED 记录锁定不可更新**（save 400）——正确路径为「新版本草稿 save → submit 人工/自动审核」。v1.1.0（http 端点）被自动审核拒绝：**2.0 准入规则强制 https URL**。改用**平台签发的 serverAuth 证书 + stunnel TLS 卸载**（8031 https→容器 http，compose override 重映射 127.0.0.1:18031），ACS **v1.2.0（AMQP+JSONRPC https://47.114.38.125:8031/rpc）自动审核通过 APPROVED**
+- **新 AIC 切换**：平台为 v1.2.0 分配新 AIC `1.2.156.3088.1.BUPT.BNN2UD.SCLPMS.5HD819.13DW`；`literature_partner.py` 已更新（本地 commit 230e12e + 云端容器热补丁），https /health 已回显新 AIC
+- **叮当首轮实测**：能力匹配把「研伴·文献检索智能体」列为**首要可执行智能体**（yanban.literature.search）；首次执行失败，根因链完整定位：**平台调用端校验证书域名**——我方证书 SAN 仅 `URI:acps://旧AIC` 无域名/IP SAN ↔ 调用 URL 为裸 IP。已修复 TLS 层：stunnel 改发**完整证书链**（叶+Agent CA 中间+根）
+- **外部 TLS 验证注意**：本机 Windows curl/schannel 不支持 Ed25519 证书（exit 35），验证一律用 Python OpenSSL 栈（`urllib` + `CERT_NONE` 或平台信任链）
+- 服务器运维记录：构建曾把试用实例内存打爆（整机冻结）→ 控制台强制重启恢复；高频 SSH 连接触发安全拦截 → 改单会话低频操作
+- GitHub：本轮+上轮进度与比赛文档已归档 `docs/competition/`（密码/GLM Key 打码，扫描通过）
+
+**怎么验证**：
+```bash
+python -c "import ssl,urllib.request; ctx=ssl.create_default_context(); ctx.check_hostname=False; ctx.verify_mode=ssl.CERT_NONE; print(urllib.request.urlopen('https://47.114.38.125:8031/health',timeout=15,context=ctx).read().decode())"
+# → {"status":"ok","agent":"yanban-literature","aic":"1.2.156.3088.1.BUPT.BNN2UD.SCLPMS.5HD819.13DW","glm":true,...}
+```
+
+**遗留 / 下一步**：
+- 【等平台】叮当执行仍报 `mTLS connection failed`——已定位为证书无域名 SAN；方案：**LE 免费证书 + sslip.io 域名（47.114.38.125.sslip.io）**，需安全组放行 80/443（控制台会话过期待队长重新登录后 AI 代加，或队长手动加两条：允许/自定义TCP/80/80 与 443/443/源 0.0.0.0/0）→ Caddy 自动签证书反代 → ACS v1.3.0 端点改 `https://47.114.38.125.sslip.io/rpc`（v1.3.0 save+submit 自动审核秒过先例）→ 叮当重试
+- 【等平台】发现索引仍不稳定（同查询时中时不中），可能异步刷新；QQ 群可问索引周期
+- 【等队长】官方报告模板（T2）；板块B 录制（T4 物料包 docs/competition/T4_板块B录制物料包.md）
+- 【注意】v1.0.0 旧记录（旧 AIC）仍在册 APPROVED；v1.1.0 被拒记录在册；确认 v1.2.0 调用链闭环后可请平台清理或自行删除旧版本
+- 【安全】NIGHT-RUN-PROMPT.md:50 平台口令明文仍存在，建议队长改密后清理；本轮所有入仓文档已打码
+
+· AI-S · T0 公网部署完成 + T1 端点声明已提交审核（PENDING）
 
 **做了什么**：
 - **T0 阿里云部署 ✅**：ECS 47.114.38.125（杭州）部署完成。工作台(8041/)/旧版(/ui)/Leader health/文献 Partner health（官方 AIC + glm:true）/AIP 协议面(8031/rpc)/群组握手面(8031/group/rpc) 外网全部实测通过。安全组放行 TCP 22/8031/8041。GLM Key 经 SFTP 直写 .env（不落命令行/日志）。
