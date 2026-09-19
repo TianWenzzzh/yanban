@@ -5,6 +5,7 @@ Phase A：最小桩——复用 sources.multi_source_search（Crossref+arXiv）�
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import datetime, timezone
@@ -18,6 +19,33 @@ def _query_from_intent(intent) -> str:
     parts += [f for f in (intent.current_focus or []) if f]
     query = " ".join(p for p in parts if p).strip()
     return query or intent.user_goal[:60] or "research"
+
+
+def _needs_en_translation(text: str) -> bool:
+    """含 CJK 字符 → arXiv/OpenAlex 等英文库需要英译关键词。"""
+    return any("\u4e00" <= ch <= "\u9fff" for ch in text)
+
+
+async def _english_query(query: str) -> str:
+    """中文主题 → 英文检索关键词（LLM；MOCK/失败时返回原查询）。"""
+    from llm import LLM_MOCK, chat_json
+
+    if not _needs_en_translation(query):
+        return query
+    if LLM_MOCK:
+        return query
+    try:
+        d = await chat_json(
+            f'把研究主题翻译成 3-5 个英文检索关键词（学术用语，空格分隔），不要输出其他内容：\n主题：{query}',
+            temperature=0.1, max_tokens=60)
+        kws = d.get("keywords") if isinstance(d, dict) else None
+        if isinstance(kws, list) and kws:
+            return " ".join(str(k) for k in kws)
+        if isinstance(d, dict) and d.get("mock"):
+            return query
+    except Exception:  # noqa: BLE001 — 翻译失败用原查询
+        pass
+    return query
 
 
 def _normalize(raw: dict, source: str) -> dict:
@@ -92,34 +120,33 @@ def _attach_reasons(papers: list[dict], intent) -> None:
         p["scores"]["final"] = round(max(0.05, min(1.0, score)), 3)
 
 
-def search_for_intent(intent, limit: int = 8) -> list[dict]:
-    """入口：ResearchIntent → 多 Provider 并行检索 → 去重 → 排序 → 理由。
+async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
+    """入口（异步）：ResearchIntent → 多 Provider 并行检索 → 去重 → 排序 → 理由。
 
     Provider 失败自动降级（safe_search 返回空），单源故障用户无感知。
+    中文主题自动英译后再查英文库（arXiv/OpenAlex 对中文查询效果差）。
     """
-    import asyncio
-
     from companion.literature.providers.base import _client  # noqa: F401
     from companion.literature.providers.crossref_arxiv import ArxivProvider, CrossrefProvider
     from companion.literature.providers.openalex import OpenAlexProvider
     from companion.literature.providers.semantic_scholar import SemanticScholarProvider
 
-    query = _query_from_intent(intent)
-    if not query:
+    base_query = _query_from_intent(intent)
+    if not base_query:
         return []
+    en_query = await _english_query(base_query)
+    queries = [q for q in dict.fromkeys([base_query, en_query]) if q]
     providers = [CrossrefProvider(), ArxivProvider(), OpenAlexProvider(), SemanticScholarProvider()]
     per = max(limit, 6)
 
     async def _gather():
-        return await asyncio.gather(*(p.safe_search(query, per) for p in providers),
-                                    return_exceptions=False)
+        tasks = []
+        for q in queries:
+            tasks += [p.safe_search(q, per) for p in providers]
+        return await asyncio.gather(*tasks)
 
-    try:
-        results = asyncio.run(_gather())
-    except RuntimeError:
-        return []  # 已处于事件循环内时降级：无结果不阻断对话
-
-    source_names = [p.name for p in providers]
+    results = await _gather()
+    source_names = [p.name for p in providers] * len(queries)
     papers: list[dict] = []
     for name, items in zip(source_names, results):
         papers += [_normalize(r, name) for r in (items or [])]
@@ -131,3 +158,12 @@ def search_for_intent(intent, limit: int = 8) -> list[dict]:
     _attach_reasons(papers, intent)
     papers.sort(key=lambda p: -p["scores"].get("final", 0))
     return papers[:limit]
+
+
+def search_for_intent(intent, limit: int = 8) -> list[dict]:
+    """入口（同步上下文专用）：ResearchIntent → 多 Provider 检索 → 去重 → 排序 → 理由。
+
+    注意：内部用 asyncio.run，禁止在已有事件循环中调用（FastAPI 同步端点运行于
+    线程池，无此问题）。
+    """
+    return asyncio.run(search_for_intent_async(intent, limit))

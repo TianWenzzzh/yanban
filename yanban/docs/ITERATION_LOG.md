@@ -39,3 +39,10 @@
 
 ## 轮 12（前端集成）
 - 维度：UX。改动：ToolsPanel 插件面板（检索/翻译/导图三 Tab + Mermaid 渲染）接入 Companion 页右栏；vite 代理加 /companion。验证：typecheck+build 绿（mermaid 动态分包正常）。
+
+
+## 轮 13（检索质量）
+- 维度：检索质量。改动：中文主题自动英译（LLM chat_json → 3-5 个英文关键词再查 arXiv/OpenAlex；MOCK/失败安全降级原查询）——解决 arXiv 406 与英文库召回问题。验证：全量回归绿。
+
+## 轮 14（正确性）
+- 维度：正确性。改动：literature_partner.py 补 contextlib 导入（关停时 NameError 噪声，既有 bug 本轮定位）；engine 顶层 asyncio 导入整理。验证：67 passed。
