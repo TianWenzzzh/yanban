@@ -1,0 +1,159 @@
+{
+ "name": "研伴·文献检索智能体",
+ "version": "1.0.0",
+ "description": "研伴科研协作智能体团队的文献检索 Partner：面向研究生和科研人员，根据研究主题、关键词、时间范围与学术数据库范围检索中英文学术文献，输出结构化文献清单（题名/作者/年份/来源/摘要/DOI）并按相关度组织；支持生成研究主题的文献综述框架与研究方向脉络梳理。本智能体是「研伴」多智能体科研协作系统的成员之一，通过 AIP 协议与主控 Leader 及其他科研 Partner（实验设计、数据分析、论文写作、模拟审稿）协同完成科研任务。",
+ "logo_url": null,
+ "acs": {
+  "aic": "1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN",
+  "name": "研伴·文献检索智能体",
+  "active": true,
+  "skills": [
+   {
+    "id": "yanban.literature.search",
+    "name": "学术文献检索服务",
+    "tags": [
+     "文献检索",
+     "学术搜索",
+     "科研",
+     "综述辅助"
+    ],
+    "version": "1.0.0",
+    "examples": [
+     "帮我检索近五年关于大语言模型多智能体协作的中英文文献，按相关度排序，给我20篇",
+     "检索知识图谱与RAG融合方向的代表性论文，重点要综述类文献",
+     "我想调研联邦学习在医疗影像的应用，帮我找高被引文献并整理成清单"
+    ],
+    "inputModes": [
+     "text/plain"
+    ],
+    "description": "根据研究主题、关键词、时间范围、学科领域与语种检索学术文献（含中文与英文数据库），输出结构化文献清单：题名、作者、年份、来源期刊/会议、摘要、DOI/链接，并按相关度排序；支持限定综述类/方法类文献、高被引优先等过滤条件。\n【输入要求】\n必填：研究主题或关键词。\n可选：时间范围（如近五年）、语种、学科领域、文献类型、数量上限（默认20篇）。\n当缺少必填项时返回 Task.state=\"awaiting-input\"，提示补充研究主题。",
+    "outputModes": [
+     "text/markdown",
+     "application/json"
+    ]
+   },
+   {
+    "id": "yanban.literature.review-framework",
+    "name": "文献综述框架服务",
+    "tags": [
+     "文献综述",
+     "研究脉络",
+     "开题辅助",
+     "科研写作"
+    ],
+    "version": "1.0.0",
+    "examples": [
+     "帮我整理『多智能体协议互操作』方向的综述框架，用于学位论文相关工作章节",
+     "我要写一篇RAG+知识图谱的开题报告，帮我梳理研究脉络和空白点",
+     "给出近三年『智能体可信身份认证』方向的综述提纲，按技术路线分组"
+    ],
+    "inputModes": [
+     "text/plain"
+    ],
+    "description": "针对给定研究主题，基于检索结果生成文献综述框架：研究脉络分期、主要技术路线对比、代表性工作分组、研究空白与未来方向建议；输出 Markdown 结构的综述提纲，可直接用于论文相关工作章节的写作底稿。\n【输入要求】\n必填：研究主题。\n可选：综述用途（学位论文/期刊论文/开题报告）、目标章节篇幅、侧重维度（方法对比/发展脉络/应用场景）。\n当缺少必填项时返回 Task.state=\"awaiting-input\"，提示补充研究主题。",
+    "outputModes": [
+     "text/markdown"
+    ]
+   }
+  ],
+  "version": "1.0.0",
+  "provider": {},
+  "endPoints": [
+   {
+    "url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN",
+    "security": [
+     {
+      "mtls": []
+     }
+    ],
+    "transport": "AMQP"
+   }
+  ],
+  "description": "研伴科研协作智能体团队的文献检索 Partner：面向研究生和科研人员，根据研究主题、关键词、时间范围与学术数据库范围检索中英文学术文献，输出结构化文献清单（题名/作者/年份/来源/摘要/DOI）并按相关度组织；支持生成研究主题的文献综述框架与研究方向脉络梳理。本智能体是「研伴」多智能体科研协作系统的成员之一，通过 AIP 协议与主控 Leader 及其他科研 Partner（实验设计、数据分析、论文写作、模拟审稿）协同完成科研任务。",
+  "capabilities": {
+   "streaming": false,
+   "messageQueue": [
+    "rabbitmq:>=4.2"
+   ],
+   "notification": false
+  },
+  "protocolVersion": "02.02",
+  "securitySchemes": {
+   "mtls": {
+    "type": "mutualTLS",
+    "description": "智能体间mTLS双向认证"
+   }
+  },
+  "lastModifiedTime": "2026-09-06T17:41:31.325118+08:00",
+  "defaultInputModes": [
+   "text/plain",
+   "application/json"
+  ],
+  "defaultOutputModes": [
+   "text/plain",
+   "text/markdown",
+   "application/json"
+  ]
+ },
+ "is_ontology": false,
+ "id": "01a06c73-9263-7171-a575-05b0dedbf68a",
+ "aic": "1.2.156.3088.1.BUPT.BNN2UD.FCVKF6.LNA1Y9.19KN",
+ "acs_hash": "e718e8b597abd72b8223a75e990f5ad85b1268d32c6deb1143b0e332507d04e2",
+ "acs_version": 3,
+ "acs_last_seq": 139,
+ "is_active": true,
+ "is_deleted": false,
+ "deleted_at": null,
+ "deleted_reason": null,
+ "is_disabled": false,
+ "disabled_at": null,
+ "disabled_reason": null,
+ "approval_status": "APPROVED",
+ "created_by_ids": null,
+ "created_at": "2026-09-04T20:45:08.579313+08:00",
+ "updated_at": "2026-09-06T17:41:31.326023+08:00",
+ "submitted_at": "2026-09-04T20:45:20.684775+08:00",
+ "processed_by_id": "019f7ecf-9031-7734-a37c-dc0e9f56779b",
+ "processed_at": "2026-09-06T17:41:31.320265+08:00",
+ "process_comments": "",
+ "vector_id": null,
+ "created_by": {
+  "username": "TianWen",
+  "email": "1539274452@qq.com",
+  "phone": "18712042617",
+  "name": "张航",
+  "avatar": null,
+  "org_name": null,
+  "org_code": null,
+  "org_address": null,
+  "id": "01a06c69-f33f-74b7-bcba-cae0f93da833",
+  "is_active": true,
+  "roles": [
+   "CLIENT"
+  ],
+  "aic_provider_code": "BNN2UD",
+  "created_at": "2026-09-04T20:34:38.015944+08:00",
+  "updated_at": "2026-09-19T12:11:12.261912+08:00",
+  "token_expires_at": "2026-09-19T13:11:12.261630+08:00"
+ },
+ "processed_by": {
+  "username": "caiyizhang",
+  "email": "caiyizhang@bupt.edu.cn",
+  "phone": null,
+  "name": "Caiyi Zhang",
+  "avatar": null,
+  "org_name": null,
+  "org_code": null,
+  "org_address": null,
+  "id": "019f7ecf-9031-7734-a37c-dc0e9f56779b",
+  "is_active": true,
+  "roles": [
+   "ADMIN",
+   "CLIENT"
+  ],
+  "aic_provider_code": "M7JQDT",
+  "created_at": "2026-07-20T17:15:59.921126+08:00",
+  "updated_at": "2026-09-18T16:47:37.508961+08:00",
+  "token_expires_at": "2026-09-18T17:47:37.508669+08:00"
+ }
+}

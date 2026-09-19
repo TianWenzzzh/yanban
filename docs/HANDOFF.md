@@ -4,7 +4,30 @@
 
 ---
 
-## 2026-09-18（傍晚）· AI-S · 群组模式接入完成，本地全链路闭环验证通过
+## 2026-09-19（凌晨）· AI-S · T0 公网部署完成 + T1 端点声明已提交审核（PENDING）
+
+**做了什么**：
+- **T0 阿里云部署 ✅**：ECS 47.114.38.125（杭州）部署完成。工作台(8041/)/旧版(/ui)/Leader health/文献 Partner health（官方 AIC + glm:true）/AIP 协议面(8031/rpc)/群组握手面(8031/group/rpc) 外网全部实测通过。安全组放行 TCP 22/8031/8041。GLM Key 经 SFTP 直写 .env（不落命令行/日志）。
+- **T1 推进到审核环节**：`auth login` 恢复（此前 401 系工具提取 bug，非密码错误）；发现任务书 `agent sync` 实为**拉取**语义（读 CLI 源码确认），且平台规则 **APPROVED 记录锁定不可更新**（save 返回 400）——正确路径：新版本草稿+人工审核。已执行：v1.0.0→**v1.1.0**（endPoints=AMQP+JSONRPC http://47.114.38.125:8031/rpc）`agent save` 建稿（agent_id=01a0b7e4-cdf1-721a-83bb-3b2c7a2dcb66）→ `agent submit` → **PENDING 人工审核**（02:5x 提交；参照首次注册为当日批准）。v1.0.0 仍 APPROVED 无损保留。
+- **发现索引基线探测**：公开 Discovery 接口实测，我方 AIC 未入索引（命中的是别队 YanYu-Wit 9 个智能体）——sync 后重测即转正式证据。
+- **文档/材料**：06 报告初稿 10 处同步最新事实（官方确认直连+群组两模式、群组本地闭环 784 字产物、文献多源）+ 移除元说明中校名全称 + 合规扫描通过；**T3 答辩 PPT 16 页内容成稿**；**T4 板块B录制物料包**（逐镜操作单/提示词/ffmpeg 全套）。
+- 本仓新增 `docs/competition/`：比赛进度文档 9 份 + E6 证据 9 件 + 运维脚本 3 个 + 云端部署指南（密钥已打码/剔除；扫描通过）。
+
+**怎么验证**：
+```bash
+curl http://47.114.38.125:8041/health   # 200, 6 partners
+curl http://47.114.38.125:8031/health   # 200, 官方AIC, glm:true, groups:0
+cd ../yanban-registry && REGISTRY_BASE_URL=https://wt.ioa.pub/registry-server   uv run --project ../ACPs-community/acps-cli acps-cli --config ./acps-cli.toml agent check --acs-file ./acs-yanban-literature.json --json
+# v1.1.0 → PENDING；v1.0.0（AIC 解析）→ APPROVED
+grep -rn "zh20060426\|GLM_API_KEY=[0-9a-f]{20}" docs/competition/   # 零命中
+```
+
+**遗留 / 下一步**：
+- 【等平台】v1.1.0 人工审核（PENDING）→ 通过后 `agent check` 读回 AIC（若变更则更新 PARTNER_AIC）→ 重测 Discovery → 叮当发现/调用取证（E6_平台发现/E7/E8）
+- 【等队长】① 官方报告模板（网盘 pwd=2026）→ T2 套版出 PDF（≤10M）② 板块B 视频录制（物料包 docs/competition/T4_板块B录制物料包.md）③ 梧桐密码建议改掉（NIGHT-RUN-PROMPT.md:50 的明文已在本轮文档中打码，原文件建议自行清理）
+- 【AI】审核通过即跑完 E6-E8 取证闭环 → T5 佐证合并 PDF → 公网工作台引导访问（附加分排行榜按时间累积，**越早分发越好**：http://47.114.38.125:8041/）
+
+· AI-S · 群组模式接入完成，本地全链路闭环验证通过
 
 **做了什么**：
 - 平台方已答复架构问题：**智能体交互两种模式——直连（点对点，与平台无关）+ 群组（经平台 MQ 群组通信，一个 session 一个 MQ、无冲突）**。据此确认：ACS 里的 amqps 端点走群组模式；`literature_partner.py` 新增 **`POST /group/rpc`** 端点——处理 Leader 的 `RabbitMQRequest` 邀请（`GroupPartnerMqClient.join_group`），MQ 任务指令（Start/Complete/Cancel）复用既有能力（多源检索/综述），产物经 `submit_for_completion` 交付。
