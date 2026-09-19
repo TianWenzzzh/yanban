@@ -6,11 +6,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from companion import db
+from companion import db, knowledge, plugins
 from companion.conversation import dialogue_manager
 from companion.conversation.state_machine import State
 from companion.literature import engine
 from companion.memory import paper_memory, project_memory, user_memory
+from companion.workflow_router import route_plan
 
 router = APIRouter(prefix="/companion", tags=["companion-2.0"])
 
@@ -38,7 +39,7 @@ class SearchBody(BaseModel):
 def create_project(body: dict | None = None) -> dict:
     name = (body or {}).get("name", "")
     user = (body or {}).get("user_id", "default")
-    pid = project_memory.create_project(user_id=user_id, name=name)
+    pid = project_memory.create_project(user_id=user, name=name)
     return {"project_id": pid}
 
 
@@ -139,6 +140,11 @@ class QABody(BaseModel):
     filename: str
 
 
+@router.get("/map/flowchart")
+def flowchart() -> dict:
+    return {"format": "mermaid-flowchart", "mermaid": plugins.flowchart_of_pipeline()}
+
+
 @router.get("/map/{project_id}")
 def research_map(project_id: str) -> dict:
     """研究地图 v1：按关键词把论文聚类为路线，标记阅读状态。"""
@@ -155,6 +161,84 @@ def research_map(project_id: str) -> dict:
         root.setdefault("_titles", {}).setdefault(primary, p.get("status", "recommended"))
     return {"project_id": project_id, "routes": {k: v for k, v in root.items() if k != "_titles"},
             "titles": root.get("_titles", {})}
+
+
+# ── 插件与自适应路由（迭代轮新增）────────────────────────────────────
+@router.get("/search/keywords")
+def keyword_search(project_id: str, q: str, limit: int = 20) -> dict:
+    return plugins.keyword_search(project_id, q, limit=limit)
+
+
+@router.post("/translate")
+async def translate(body: dict) -> dict:
+    text = (body or {}).get("text", "").strip()
+    if not text:
+        raise HTTPException(400, "text 不能为空")
+    return await plugins.translate(text, target=(body or {}).get("target", "zh"))
+
+
+@router.get("/map/mindmap/{project_id}")
+def mindmap(project_id: str) -> dict:
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    papers = paper_memory.list_papers(project_id)
+    mermaid = plugins.mindmap_from_project(intent, papers)
+    return {"project_id": project_id, "format": "mermaid-mindmap", "mermaid": mermaid}
+
+
+# ── 自生长知识库 ─────────────────────────────────────────────────────
+@router.get("/knowledge/{project_id}")
+def kb_list(project_id: str) -> dict:
+    return {"notes": knowledge.list_notes(project_id)}
+
+
+@router.get("/knowledge/{project_id}/note")
+def kb_note(project_id: str, title: str) -> dict:
+    text = knowledge.get_note(project_id, title)
+    if text is None:
+        raise HTTPException(404, "笔记不存在")
+    return {"title": title, "body": text, "backlinks": knowledge.backlinks(project_id, title)}
+
+
+@router.post("/knowledge/{project_id}/note")
+def kb_upsert(project_id: str, body: dict) -> dict:
+    title = (body or {}).get("title", "").strip()
+    if not title:
+        raise HTTPException(400, "title 必填")
+    name = knowledge.upsert_note(project_id, title, (body or {}).get("body", ""), (body or {}).get("tags"))
+    return {"note": name}
+
+
+@router.get("/knowledge/{project_id}/search")
+def kb_search(project_id: str, q: str) -> dict:
+    return {"hits": knowledge.search(project_id, q)}
+
+
+@router.post("/knowledge/{project_id}/grow")
+def kb_grow(project_id: str, body: dict) -> dict:
+    """自生长：从论文/决策自动生成笔记。body: {"paper": {...}} 或 {"decision": "..."}"""
+    if (body or {}).get("paper"):
+        note = knowledge.auto_grow_from_paper(project_id, body["paper"])
+        return {"grown": note}
+    if (body or {}).get("decision"):
+        note = knowledge.auto_grow_from_decision(project_id, body["decision"], body.get("detail", ""))
+        return {"grown": note}
+    raise HTTPException(400, "需要 paper 或 decision")
+
+
+# ── 自适应工作流路由 ──────────────────────────────────────────────────
+@router.post("/route")
+def route_workflow(body: dict) -> dict:
+    message = (body or {}).get("message", "")
+    project_id = (body or {}).get("project_id")
+    conf, topic_known = 0.0, False
+    if project_id:
+        intent = dialogue_manager.load_intent(project_id)
+        if intent:
+            conf = intent.confidence
+            topic_known = bool(intent.topic)
+    return route_plan(message, conf, topic_known)
 
 
 @router.post("/paper/{project_id}/qa")
