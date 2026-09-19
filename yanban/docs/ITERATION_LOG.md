@@ -29,3 +29,13 @@
 
 ## 轮 9（Phase E/F）
 - 维度：功能完整。改动：研究地图端点 v1；E2E test_beginner_research_flow； papers 入库持久化（对话检索结果先前未落 papers 表）。验证：E2E 25 tests 全绿。
+
+
+## 轮 10（迭代插件集）
+- 维度：功能扩展。改动：workflow_router 自适应路由（experiment/writing/survey/search/quick_answer/interview 六类分流）+ plugins.py（关键词跨库检索/翻译/Mermaid 思维导图+流程图）+ knowledge.py 自生长知识库（markdown vault + [[双链]] + 反向链接 + 全文检索）+ /companion 12 个新端点。验证：8 项插件测试全绿。
+
+## 轮 11（Phase G 迭代修复）
+- 维度：正确性。修复：router create_project 未定义变量；flowchart 路由被 /map/{project_id} 遮蔽（前移注册）；knowledge._slug 误吞中文（NFKC+全角冒号问题，改为仅替换非法文件名字符）；ToolsPanel JSX 引号笔误。验证：33 tests2 + 67 总测试全绿。
+
+## 轮 12（前端集成）
+- 维度：UX。改动：ToolsPanel 插件面板（检索/翻译/导图三 Tab + Mermaid 渲染）接入 Companion 页右栏；vite 代理加 /companion。验证：typecheck+build 绿（mermaid 动态分包正常）。

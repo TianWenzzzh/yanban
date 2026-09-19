@@ -1,9 +1,19 @@
 import Owl from "./Owl";
 import { FOOTER_TEXT } from "../constants";
 
-export type PageKey = "workbench" | "history" | "data" | "protocol" | "settings";
+export type PageKey = "companion" | "workbench" | "history" | "data" | "protocol" | "settings";
 
 const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
+  {
+    key: "companion",
+    label: "研伴 2.0",
+    icon: (
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7">
+        <circle cx="10" cy="10" r="7" />
+        <path d="M6.5 8.5 h.01 M13.5 8.5 h.01 M7 12.5 q3 2 6 0" strokeLinecap="round" />
+      </svg>
+    ),
+  },
   {
     key: "workbench",
     label: "新任务",
