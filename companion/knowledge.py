@@ -89,6 +89,17 @@ def search(project_id: str, query: str, limit: int = 20) -> list[dict]:
     return hits
 
 
+def export_zip(project_id: str) -> bytes:
+    """把该项目的 vault 打成 zip（Obsidian / 任意 markdown 编辑器可直接打开）。"""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted(_vault(project_id).glob("*.md")):
+            zf.write(f, arcname=f"yanban-kb/{f.name}")
+    return buf.getvalue()
+
+
 def auto_grow_from_paper(project_id: str, paper: dict) -> str:
     """论文入库时自动生成论文笔记（自生长）。"""
     title = paper.get("title") or "未命名论文"

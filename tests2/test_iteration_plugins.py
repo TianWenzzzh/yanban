@@ -52,7 +52,9 @@ def test_keyword_search_plugin(client, tmp_path, monkeypatch):
     knowledge.upsert_note(pid, "研究计划", "先看综述，再跑 CLIP 基线")
     r = client.get("/companion/search/keywords", params={"project_id": pid, "q": "phishing"}).json()
     assert any("Visual Phishing" in p["title"] for p in r["papers"])
-    assert r["notes"] and "研究计划" in r["notes"][0]["note"] or r["notes"] == []
+    # 收藏论文会自生长出可检索的论文笔记（本次改造把 feedback → knowledge 接上了）
+    assert any("Visual Phishing" in n["note"] for n in r["notes"])
+    assert all("phishing" in (n["note"] + n["context"]).lower() for n in r["notes"])
 
 
 # ── 翻译 ──────────────────────────────────────────────────────────────

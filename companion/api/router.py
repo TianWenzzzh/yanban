@@ -104,7 +104,16 @@ def paper_feedback(body: FeedbackBody) -> dict:
     rec = paper_memory.record_feedback(
         project_id=body.project_id, paper=body.paper, status=body.status, reason=body.reason,
     )
-    return {"ok": True, "paper_memory": rec}
+    grown = ""
+    try:  # 反馈要留下用户可见的足迹：收藏/已读 → 论文笔记，排除 → 决策笔记
+        if body.status in ("favorite", "read", "to_read"):
+            grown = knowledge.auto_grow_from_paper(body.project_id, {**body.paper, "status": body.status})
+        elif body.status == "rejected":
+            grown = knowledge.auto_grow_from_decision(
+                body.project_id, f"排除《{body.paper.get('title') or '未命名'}》", body.reason or "（未填原因）")
+    except OSError:
+        pass
+    return {"ok": True, "paper_memory": rec, "grown_note": grown}
 
 
 @router.get("/paper/{project_id}")
@@ -252,6 +261,15 @@ def kb_grow(project_id: str, body: dict) -> dict:
         note = knowledge.auto_grow_from_decision(project_id, body["decision"], body.get("detail", ""))
         return {"grown": note}
     raise HTTPException(400, "需要 paper 或 decision")
+
+
+@router.get("/knowledge/{project_id}/export")
+def kb_export(project_id: str) -> StreamingResponse:
+    """导出该项目知识库（zip of *.md，Obsidian 可直接作为 vault 打开）。"""
+    data = knowledge.export_zip(project_id)
+    return StreamingResponse(
+        iter([data]), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="yanban-kb-{project_id}.zip"'})
 
 
 # ── 自适应工作流路由 ──────────────────────────────────────────────────
