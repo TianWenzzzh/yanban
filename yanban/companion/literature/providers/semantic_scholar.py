@@ -1,9 +1,7 @@
 """Semantic Scholar Provider：无 Key 可低频使用；429 时自动降级（调用方 safe_search）。"""
 from __future__ import annotations
 
-import httpx
-
-from .base import PaperProvider, _client
+from .base import PaperProvider, get_json
 
 
 class SemanticScholarProvider(PaperProvider):
@@ -16,11 +14,9 @@ class SemanticScholarProvider(PaperProvider):
             "limit": min(limit, 20),
             "fields": "title,authors,year,venue,externalIds,citationCount,abstract,isOpenAccess",
         }
-        async with _client(timeout=20.0) as client:
-            r = await client.get(self.BASE, params=params)
-            r.raise_for_status()
+        data = await get_json(self.BASE, params=params, timeout=20.0)
         out = []
-        for it in r.json().get("data", [])[:limit]:
+        for it in data.get("data", [])[:limit]:
             out.append({
                 "title": (it.get("title") or "").strip(),
                 "authors": [a.get("name", "") for a in (it.get("authors") or [])][:3],

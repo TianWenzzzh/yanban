@@ -1,5 +1,28 @@
 # 交接日志（HANDOFF）
 
+## 2026-09-20 · 研伴 2.0 深度审计与一流对标改造（Qoder 自主运行）
+
+**TL;DR**：P0「回复全是固定一句话」根因确认为对话路径从未调用 LLM（实测单轮 0.13s、5 轮仅 2 种回复、4 对逐字相同），
+已接入 GLM 生成 + SSE 流式 + 防幻觉硬校验；线上已同步并复测：5/5 唯一回复、零模板腔、承接 4/4、一轮当场内联 3 篇真实论文。
+顺带修两处任务书未列的严重缺陷：用户反馈从不参与排序（16h 任务书 DoD 11 实为未实现）、`open_access` 被写死 False。
+
+**门状态**：G1 67 passed ✅ / G2 typecheck 0 ✅ / G3 build 0 ✅ / G4 本地 5/5 唯一·sim 0.319 ✅ /
+G4′ 线上 sim 0.595（略超 0.55 门限）🟡 / G5 流式可用且经 vite 代理不缓冲 ✅、首字 3.5–14.7s ❌ /
+G6 英文检索 2.0/2 ✅、中文未英译 0.67/2 ❌（arXiv 本机 406、OpenAlex/S2 429）🟡 /
+G10 线上 32→34 路径、项目数 7→7 无丢数据 ✅ / G11 冻结面零改动 ✅ / G12 凭据卫生 ✅ /
+G7–G9 代码落地但**缺浏览器截图取证** 🟡 / G13 北极星盲测**未执行**（需真人被试）❌
+
+**改动摘要**：新增 `companion/conversation/mentor.py`、`/companion/chat/stream`(SSE)、`/companion/knowledge/{pid}/export`；
+`dialogue_manager` 拆 prepare/finalize/stream；`llm.py` 加 chat_stream+run_async；ArxivProvider 自带实现（UA+退避+OA）、
+`base.get_json` 429 退避、`_normalize` 修真 open_access、`_intent_feedback` 让收藏/排除参与排序、`_attach_tldr`（LLM 只碰 tldr）；
+前端 Companion.tsx 重写（流式渲染/markdown/引用角标/四 Tab/知识库面板/onboarding/错误重试）。
+提交：yanban `ac2f96f`、`8c0e049` + 文档提交。
+
+**风险与下一步**：①首字时延受 GLM 限制，靠 meta 事件先行缓解；②英译失败会静默用中文原查询送英文库（相关性 0.67/2），需加 query_fallback 提示；
+③补可复现截图 + 真人盲测；④把"最多一个问号"做成生成后校验。详见 `yanban/docs/YANBAN2_V2_UPGRADE_REPORT.md`。
+🔴 另：任务书 §1.2 明文写有 ECS root 口令，请尽快改文档并轮换。
+
+
 > AI 助手每次会话结束时在顶部追加一节。最新记录 = 当前事实。
 
 ---

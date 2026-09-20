@@ -1,9 +1,21 @@
-"""Crossref / arXiv Provider：适配既有 sources.py 能力（中文期刊+被引数 / arXiv API）。"""
+"""Crossref / arXiv Provider。
+
+arXiv 自带实现而不再复用 sources.arxiv_search_raw：默认 python-httpx User-Agent 会被
+arXiv 以 406 Not Acceptable 拒绝（实测），且中文查询必须走英文关键词。
+"""
 from __future__ import annotations
 
-from sources import arxiv_search_raw, crossref_search
+import asyncio
+import re
+from xml.etree import ElementTree as ET
 
-from .base import PaperProvider
+import httpx
+
+from sources import crossref_search
+
+from .base import RETRY_STATUS, UA, PaperProvider
+
+ATOM = "{http://www.w3.org/2005/Atom}"
 
 
 class CrossrefProvider(PaperProvider):
@@ -15,6 +27,45 @@ class CrossrefProvider(PaperProvider):
 
 class ArxivProvider(PaperProvider):
     name = "arxiv"
+    BASE = "https://export.arxiv.org/api/query"
 
     async def search(self, query: str, limit: int = 10) -> list[dict]:
-        return await arxiv_search_raw(query, limit)
+        words = [w for w in re.split(r"\s+", (query or "").strip()) if w][:4]
+        sq = " AND ".join(f'all:"{w}"' for w in words) or f"all:{query}"
+        params = {"search_query": sq, "start": 0,
+                  "max_results": min(max(limit, 1), 20), "sortBy": "relevance"}
+        root, last = None, ""
+        async with httpx.AsyncClient(timeout=30.0, headers=UA) as client:
+            for attempt in range(3):
+                try:
+                    r = await client.get(self.BASE, params=params)
+                    if r.status_code == 200:
+                        # arXiv 响应属外部输入：去掉 DTD 声明再解析，挡开实体展开类攻击
+                        root = ET.fromstring(re.sub(r"(?s)<!DOCTYPE.*?>", "", r.text))
+                        break
+                    last = f"HTTP {r.status_code}"
+                    if r.status_code not in RETRY_STATUS:
+                        break
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last = str(exc)
+                await asyncio.sleep(1.5 * (2 ** attempt))
+        if root is None:
+            raise RuntimeError(f"arXiv 不可用：{last}")
+        out = []
+        for e in root.findall(f"{ATOM}entry"):
+            title = " ".join((e.findtext(f"{ATOM}title") or "").split())
+            if not title:
+                continue
+            link = (e.findtext(f"{ATOM}id") or "").strip()
+            out.append({
+                "title": title,
+                "authors": [a.findtext(f"{ATOM}name") for a in e.findall(f"{ATOM}author")][:3],
+                "year": (e.findtext(f"{ATOM}published") or "")[:4],
+                "venue": "arXiv",
+                "doi": link.replace("http://arxiv.org/abs/", "arXiv:"),
+                "citations": None,
+                "abstract": " ".join((e.findtext(f"{ATOM}summary") or "").split())[:600],
+                "url": link,
+                "open_access": True,  # arXiv 预印本本身即开放获取
+            })
+        return out

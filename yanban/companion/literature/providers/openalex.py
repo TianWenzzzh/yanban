@@ -1,9 +1,7 @@
 """OpenAlex Provider：免费、无需 Key、覆盖面广（含引用数与 OA 标记）。"""
 from __future__ import annotations
 
-import httpx
-
-from .base import PaperProvider, _client
+from .base import PaperProvider, get_json
 
 
 class OpenAlexProvider(PaperProvider):
@@ -16,11 +14,9 @@ class OpenAlexProvider(PaperProvider):
             "per-page": min(limit, 25),
             "mailto": "team@yanban.local",
         }
-        async with _client() as client:
-            r = await client.get(self.BASE, params=params)
-            r.raise_for_status()
+        data = await get_json(self.BASE, params=params)
         out = []
-        for it in r.json().get("results", [])[:limit]:
+        for it in data.get("results", [])[:limit]:
             year = it.get("publication_year")
             out.append({
                 "title": (it.get("title") or it.get("display_name") or "").strip(),

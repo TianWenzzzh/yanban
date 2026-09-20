@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import Markdown from "../components/Markdown";
 import ToolsPanel from "./ToolsPanel";
 
-// 研伴 2.0 认知层主界面（/companion）：对话主入口 + 论文卡片 + 反馈 + PDF Drawer
+// 研伴 2.0 认知层主界面（/companion）：流式对话 + 论文卡 + 知识库 + 导图 + PDF Drawer
 interface Intent {
   topic: string;
   research_stage: string;
@@ -14,57 +15,129 @@ interface Paper {
   year?: number;
   venue?: string;
   doi?: string;
+  url?: string;
   citation_count?: number;
+  open_access?: boolean;
+  abstract?: string;
+  tldr?: string;
   recommendation_reason?: string[];
   status?: string;
 }
-interface ChatResponse {
-  project_id: string;
-  state: string;
-  reply: string;
-  intent: Intent;
-  papers?: Paper[];
-  gaps?: string[];
+interface Msg {
+  role: string;
+  text: string;
+  degraded?: boolean;
+  error?: boolean;
+  streaming?: boolean;
+}
+interface NoteMeta {
+  note: string;
+  bytes: number;
+  links: string[];
+  head: string;
 }
 
 const API = "/companion";
+const EXAMPLES = [
+  { title: "我想研究钓鱼网站检测", sub: "第一次做科研，不知道从哪儿开始" },
+  { title: "帮我把多智能体的文献梳理成综述提纲", sub: "已经有二十来篇在读" },
+  { title: "分析这批 CSV 实验数据的相关性", sub: "不确定该用什么统计方法" },
+];
+
+// 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡
+const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[$1](#paper-$1)");
 
 export default function Companion() {
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
+  const [messages, setMessages] = useState<Msg[]>([]);
   const [intent, setIntent] = useState<Intent | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"papers" | "knowledge" | "map">("papers");
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
+  const lastUserText = useRef("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
-  const send = useCallback(async () => {
-    const text = input.trim();
-    if (!text || busy) return;
-    setInput("");
-    setMessages(m => [...m, { role: "user", text }]);
+  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[] }) => {
+    if (d.project_id) setProjectId(d.project_id);
+    if (d.intent) setIntent(d.intent);
+    if (d.papers?.length) setPapers(d.papers);
+  }, []);
+
+  const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
+    setMessages(m => {
+      const last = m[m.length - 1];
+      if (last?.role === "assistant" && last.streaming) {
+        return [...m.slice(0, -1), { ...last, text, ...extra, streaming: false }];
+      }
+      return [...m, { role: "assistant", text, ...extra }];
+    });
+  }, []);
+
+  const runTurn = useCallback(async (text: string) => {
+    setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
     setBusy(true);
+    let got = "";
     try {
-      const r = await fetch(`${API}/chat`, {
+      const r = await fetch(`${API}/chat/stream`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_text: text, project_id: projectId }),
       });
-      const d = (await r.json()) as ChatResponse;
-      setProjectId(d.project_id);
-      setIntent(d.intent);
-      setMessages(m => [...m, { role: "assistant", text: d.reply }]);
-      if (d.papers?.length) setPapers(d.papers);
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "", evt = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) evt = line.slice(6).trim();
+          else if (line.startsWith("data:")) {
+            const data = JSON.parse(line.slice(5).trim());
+            if (evt === "delta") { got += data.text || ""; pushAssistant(got); }
+            else if (evt === "amend") { got = data.reply || got; }
+            else if (evt === "meta" || evt === "done") { absorb(data); if (data.reply) got = data.reply; }
+          }
+        }
+      }
+      pushAssistant(got || "（这次没答上来，你再说一遍？）",
+        { degraded: got.startsWith("[降级]") });
     } catch {
-      setMessages(m => [...m, { role: "assistant", text: "网络异常，请稍后重试。" }]);
+      try {
+        const r = await fetch(`${API}/chat`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_text: text, project_id: projectId }),
+        });
+        const d = await r.json();
+        absorb(d);
+        pushAssistant(d.reply || "", { degraded: String(d.reply || "").startsWith("[降级]") });
+      } catch {
+        pushAssistant("网络异常，研伴没能连上服务。", { error: true });
+      }
     } finally {
       setBusy(false);
     }
-  }, [input, busy, projectId]);
+  }, [projectId, absorb, pushAssistant]);
+
+  const send = useCallback(() => {
+    const text = input.trim();
+    if (!text || busy) return;
+    setInput("");
+    lastUserText.current = text;
+    void runTurn(text);
+  }, [input, busy, runTurn]);
+
+  const retry = useCallback(() => {
+    if (lastUserText.current && !busy) void runTurn(lastUserText.current);
+  }, [busy, runTurn]);
 
   const openPdf = useCallback(async (p: Paper) => {
     setDrawerPaper(p);
@@ -74,37 +147,39 @@ export default function Companion() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: projectId, paper: p }),
       });
-      if (r.ok) {
-        const d = await r.json();
-        setPdfUrl(d.pdf_url);
-      } else {
-        setPdfUrl("__none__");
-      }
+      setPdfUrl(r.ok ? (await r.json()).pdf_url : "__none__");
     } catch { setPdfUrl("__none__"); }
   }, [projectId]);
 
   const feedback = useCallback(async (p: Paper, status: string) => {
     if (!projectId) return;
+    const reason = status === "rejected" ? window.prompt("为什么不感兴趣？（可留空）") || "" : "";
     await fetch(`${API}/paper/feedback`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, paper: p, status, reason: "" }),
+      body: JSON.stringify({ project_id: projectId, paper: p, status, reason }),
     });
     setPapers(ps => ps.map(x => (x.id === p.id ? { ...x, status } : x)));
   }, [projectId]);
 
   const drawerQaAsk = useCallback(async () => {
-    if (!drawerPaper || !drawerQa.trim() || !pdfUrl) return;
-    const filename = pdfUrl.split("/").pop() || "";
-    const r = await fetch(`${API}/paper/${projectId}/qa`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: drawerQa, filename }),
-    });
-    if (r.ok) {
-      const d = await r.json();
-      setMessages(m => [...m, { role: "assistant", text: `[研伴·论文问答] ${d.answer}` }]);
-      setDrawerQa("");
-    }
-  }, [drawerPaper, drawerQa, pdfUrl, projectId]);
+    if (!drawerPaper || !drawerQa.trim() || !pdfUrl || pdfUrl === "__none__") return;
+    const q = drawerQa.trim();
+    setMessages(m => [...m, { role: "user", text: `〔${drawerPaper.title.slice(0, 24)}〕${q}` }]);
+    setDrawerQa("");
+    setBusy(true);
+    try {
+      const r = await fetch(`${API}/paper/${projectId}/qa`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q, filename: pdfUrl.split("/").pop() || "" }),
+      });
+      if (r.ok) pushAssistant(`**结合这篇论文**：${(await r.json()).answer}`);
+    } finally { setBusy(false); }
+  }, [drawerPaper, drawerQa, pdfUrl, projectId, pushAssistant]);
+
+  const locatePaper = useCallback((n: number) => {
+    setTab("papers");
+    window.setTimeout(() => document.getElementById(`paper-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  }, []);
 
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
@@ -112,29 +187,65 @@ export default function Companion() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-b border-gray-100 bg-white px-6 py-3">
           <div className="text-[15px] font-semibold text-gray-800">研伴 · 认知层</div>
-          {intent && (
+          {intent ? (
             <div className="text-[11.5px] text-gray-400">
-              主题：{intent.topic || "待明确"} · 阶段：{intent.research_stage} · 置信度 {(intent.confidence * 100).toFixed(0)}%
+              主题：{intent.topic || "待明确"} · 阶段：{intent.research_stage} · 理解度 {(intent.confidence * 100).toFixed(0)}%
             </div>
+          ) : (
+            <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
           )}
         </header>
+
         <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
-          {messages.length === 0 && (
-            <div className="mt-16 text-center text-[14px] text-gray-400">
-              说说你想研究什么——哪怕只有一句模糊的想法也可以。
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[14px] leading-6 ${
-                m.role === "user" ? "bg-primary-600 text-white" : "bg-white text-gray-800 shadow-sm"}`}>
-                {m.text}
+          {messages.length === 0 && !busy && (
+            <div className="mx-auto mt-10 max-w-xl">
+              <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
+              <div className="mt-1 text-[12.5px] leading-5 text-gray-400">
+                它会像一个带过很多学生的导师那样接话：先听懂你的处境，再一次只问最关键的一个问题，
+                信息够了当场就给你论文。点下面任意一个开始，或者直接自己说。
+              </div>
+              <div className="mt-4 space-y-2">
+                {EXAMPLES.map(ex => (
+                  <button key={ex.title} onClick={() => { setInput(ex.title); }}
+                    className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-primary-400 hover:bg-primary-50/40">
+                    <div className="text-[13.5px] font-medium text-gray-800">{ex.title}</div>
+                    <div className="mt-0.5 text-[11.5px] text-gray-400">{ex.sub}</div>
+                  </button>
+                ))}
               </div>
             </div>
+          )}
+
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+              {m.role === "user" ? (
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary-600 px-4 py-2.5 text-[14px] leading-6 text-white">
+                  {m.text}
+                </div>
+              ) : (
+                <div className="min-w-0 max-w-[88%]">
+                  <div className={`rounded-2xl px-4 py-2.5 text-[14px] leading-6 shadow-sm ${
+                    m.error ? "bg-red-50 text-red-700" : "bg-white text-gray-800"}`}>
+                    {m.text ? (
+                      <Markdown text={linkifyCitations(m.text)} />
+                    ) : (
+                      <div className="flex items-center gap-2 text-gray-400">
+                        <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary-400" />
+                        <span className="text-[13px]">研伴在想…</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-400">
+                    {m.degraded && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600">模型不可用，已降级回复</span>}
+                    {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
+                  </div>
+                </div>
+              )}
+            </div>
           ))}
-          {busy && <div className="text-[13px] text-gray-400">研伴思考中…</div>}
           <div ref={bottomRef} />
         </div>
+
         <div className="border-t border-gray-100 bg-white px-6 py-3">
           <div className="flex gap-2">
             <input
@@ -152,42 +263,83 @@ export default function Companion() {
         </div>
       </div>
 
-      {/* 右栏：论文列表 + PDF Drawer */}
+      {/* 右栏：Tab 化（论文 / 知识库 / 导图与工具） */}
       <div className="flex w-[460px] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50/60">
-        <div className="px-4 py-3 text-[13.5px] font-semibold text-gray-700">论文</div>
-        <div className="flex-1 space-y-2.5 overflow-y-auto px-4 pb-4">
-          {papers.map(p => (
-            <div key={p.id || p.title} className="rounded-xl bg-white p-3.5 shadow-sm">
-              <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
-              <div className="mt-0.5 text-[11.5px] text-gray-400">
-                {p.venue || "未知来源"}{p.year ? ` · ${p.year}` : ""}
-                {p.citation_count != null ? ` · 被引 ${p.citation_count}` : ""}
-              </div>
-              {p.recommendation_reason && p.recommendation_reason.length > 0 && (
-                <ul className="mt-1.5 space-y-0.5 text-[11.5px] text-gray-500">
-                  {p.recommendation_reason.slice(0, 3).map((r, i) => <li key={i}>✓ {r}</li>)}
-                </ul>
-              )}
-              <div className="mt-2 flex gap-1.5">
-                <button onClick={() => openPdf(p)}
-                  className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100">
-                  阅读 PDF
-                </button>
-                <button onClick={() => feedback(p, "favorite")}
-                  className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">收藏</button>
-                <button onClick={() => feedback(p, "rejected")}
-                  className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">不感兴趣</button>
-              </div>
-            </div>
+        <div className="flex gap-1 border-b border-gray-100 px-3 py-2">
+          {([["papers", "论文"], ["knowledge", "知识库"], ["map", "导图·工具"]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)}
+              className={`rounded-lg px-3 py-1 text-[12.5px] ${
+                tab === k ? "bg-primary-600 text-white" : "text-gray-500 hover:bg-gray-100"}`}>
+              {label}{k === "papers" && papers.length ? ` ${papers.length}` : ""}
+            </button>
           ))}
-          {papers.length === 0 && (
-            <div className="px-1 text-[12px] text-gray-400">检索产生的论文会显示在这里。</div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 pb-4 pt-3">
+          {tab === "papers" && (
+            <div className="space-y-2.5">
+              {papers.map((p, i) => (
+                <div key={p.id || p.title} id={`paper-${i + 1}`}
+                  className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
+                  <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700">{p.venue || "未知来源"}</span>
+                    {p.year ? <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{p.year}</span> : null}
+                    {p.citation_count != null ? <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">被引 {p.citation_count}</span> : null}
+                    {p.open_access ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">OA 可下载</span> : null}
+                    {p.status && p.status !== "recommended" ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">{p.status}</span> : null}
+                  </div>
+                  {p.tldr && <div className="mt-1.5 text-[12px] leading-5 text-gray-600">{p.tldr}</div>}
+                  {(p.recommendation_reason?.length ?? 0) > 0 && (
+                    <details className="mt-1.5">
+                      <summary className="cursor-pointer text-[11.5px] text-primary-700">为什么推荐给你</summary>
+                      <ul className="mt-1 space-y-0.5 pl-1 text-[11.5px] text-gray-500">
+                        {p.recommendation_reason!.map((r, j) => <li key={j}>✓ {r}</li>)}
+                      </ul>
+                    </details>
+                  )}
+                  <div className="mt-2 flex gap-1.5">
+                    <button onClick={() => openPdf(p)}
+                      className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100">阅读 PDF</button>
+                    <button onClick={() => feedback(p, "favorite")}
+                      className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">收藏</button>
+                    <button onClick={() => feedback(p, "rejected")}
+                      className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">不感兴趣</button>
+                  </div>
+                </div>
+              ))}
+              {papers.length === 0 && (
+                <div className="px-1 text-[12px] text-gray-400">聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。</div>
+              )}
+            </div>
           )}
-          {projectId && <ToolsPanel projectId={projectId} />}
+
+          {tab === "knowledge" && projectId && <KnowledgePanel projectId={projectId} />}
+          {tab === "knowledge" && !projectId && (
+            <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
+          )}
+
+          {tab === "map" && projectId && (
+            <div onClickCapture={e => {
+              const label = (e.target as Element).textContent?.trim() || "";
+              const n = papers.findIndex(p => label.length > 4 && (p.title.includes(label) || label.includes(p.title.slice(0, 24))));
+              if (n >= 0) locatePaper(n + 1);
+            }}>
+              <a href={`${API}/knowledge/${projectId}/export`} download
+                className="mb-2 inline-block rounded-lg bg-white px-3 py-1.5 text-[12px] text-primary-700 shadow-sm hover:bg-primary-50">
+                导出知识库（.zip，Obsidian 可用）
+              </a>
+              <ToolsPanel projectId={projectId} />
+              <div className="mt-2 text-[11px] text-gray-400">点导图上的论文节点可直接跳到右栏对应卡片。</div>
+            </div>
+          )}
+          {tab === "map" && !projectId && (
+            <div className="px-1 text-[12px] text-gray-400">先聊几句，导图会随研究长出来。</div>
+          )}
         </div>
       </div>
 
-      {/* PDF Drawer（覆盖右栏） */}
+      {/* PDF Drawer */}
       {drawerPaper && (
         <div className="absolute inset-y-0 right-0 z-20 flex w-[55%] flex-col border-l border-gray-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between border-b border-gray-100 px-4 py-2.5">
@@ -195,8 +347,9 @@ export default function Companion() {
             <button onClick={() => setDrawerPaper(null)} className="text-[13px] text-gray-400 hover:text-gray-600">关闭 ✕</button>
           </div>
           {pdfUrl === "__none__" ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-gray-400">
-              未找到可下载的合法 OA 全文（该论文仅题录可见）。
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-gray-400">
+              <div>未找到合法 OA 全文（该论文仅题录可见）。</div>
+              {drawerPaper.url && <a className="text-primary-600 underline" href={drawerPaper.url} target="_blank" rel="noreferrer">打开出版方页面</a>}
             </div>
           ) : pdfUrl ? (
             <div className="flex flex-1 flex-col overflow-hidden">
@@ -211,7 +364,85 @@ export default function Companion() {
               <iframe title="pdf" src={pdfUrl} className="flex-1" />
             </div>
           ) : (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-gray-400">加载中…</div>
+            <div className="flex flex-1 items-center justify-center text-[13px] text-gray-400">全文加载中…</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KnowledgePanel({ projectId }: { projectId: string }) {
+  const [notes, setNotes] = useState<NoteMeta[]>([]);
+  const [open, setOpen] = useState<{ title: string; body: string; backlinks: string[] } | null>(null);
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    void fetch(`${API}/knowledge/${projectId}`).then(r => r.json())
+      .then(d => setNotes(d.notes || [])).catch(() => setNotes([]));
+  }, [projectId, open?.title]);
+
+  const openNote = useCallback((title: string) => {
+    void fetch(`${API}/knowledge/${projectId}/note?title=${encodeURIComponent(title)}`)
+      .then(r => (r.ok ? r.json() : null)).then(d => d && setOpen(d));
+  }, [projectId]);
+
+  // 双链 [[笔记名]] → 可点：捕获层拦截 #wiki: 锚点
+  const onBodyClick = useCallback((e: React.MouseEvent) => {
+    const a = (e.target as Element).closest?.("a[href^='#wiki:']");
+    const href = a?.getAttribute("href");
+    if (!href) return;
+    e.preventDefault();
+    openNote(decodeURIComponent(href.slice(6)));
+  }, [openNote]);
+
+  const body = open ? open.body.replace(/\[\[([^\]]+)\]\]/g, "[[$1]](#wiki:$1)") : "";
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex gap-1.5">
+        <input value={q} onChange={e => setQ(e.target.value)}
+          onKeyDown={e => e.key === "Enter" && q.trim() && void fetch(
+            `${API}/knowledge/${projectId}/search?q=${encodeURIComponent(q.trim())}`)
+            .then(r => r.json()).then(d => setNotes((d.hits || []).map((h: { note: string; context: string }) =>
+              ({ note: h.note, bytes: 0, links: [], head: h.context })))).catch(() => setNotes([]))}
+          placeholder="搜笔记全文…"
+          className="h-8 flex-1 rounded-lg border border-gray-200 px-2.5 text-[12.5px] outline-none focus:border-primary-400" />
+        <button onClick={() => setOpen(null)} className="h-8 rounded-lg bg-white px-2.5 text-[12px] text-gray-500 shadow-sm hover:bg-gray-50">
+          看列表
+        </button>
+      </div>
+
+      {open ? (
+        <div onClickCapture={onBodyClick}>
+          <div className="text-[13.5px] font-medium text-gray-800">{open.title}</div>
+          <div className="mt-1 rounded-xl bg-white p-3 shadow-sm">
+            <Markdown text={body} />
+          </div>
+          {open.backlinks.length > 0 && (
+            <div className="mt-2 rounded-xl bg-white p-3 shadow-sm">
+              <div className="text-[11px] label-caps text-gray-400">反向链接（{open.backlinks.length}）</div>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {open.backlinks.map(b => (
+                  <button key={b} onClick={() => openNote(b)}
+                    className="rounded-lg bg-primary-50 px-2 py-0.5 text-[11.5px] text-primary-700 hover:bg-primary-100">{b}</button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {notes.map(n => (
+            <button key={n.note} onClick={() => openNote(n.note)}
+              className="w-full rounded-xl bg-white p-3 text-left shadow-sm hover:bg-primary-50/40">
+              <div className="text-[13px] font-medium text-gray-800">{n.note}</div>
+              <div className="mt-0.5 line-clamp-2 text-[11.5px] text-gray-400">{n.head}</div>
+              {n.links.length > 0 && <div className="mt-1 text-[11px] text-gray-400">关联：{n.links.slice(0, 3).join("、")}</div>}
+            </button>
+          ))}
+          {notes.length === 0 && (
+            <div className="px-1 text-[12px] text-gray-400">还没有笔记。收藏或排除论文时，研伴会自动写下第一条。</div>
           )}
         </div>
       )}

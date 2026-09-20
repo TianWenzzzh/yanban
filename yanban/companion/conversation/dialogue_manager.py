@@ -1,7 +1,6 @@
-"""对话编排入口：用户消息 → 状态机推进 → 回复。
+"""对话编排入口：用户消息 → 规则通道更新结构化意图 → LLM 生成导师式回复。
 
-Phase A：覆盖 DISCOVER/CLARIFY/FORMULATE 与 SEARCH 触发；
-实际检索由 literature.engine 提供（Phase C 接入，Phase A 先以 stub 交付空结果+说明）。
+回复文本由 companion.conversation.mentor 交给 LLM；本模块只管状态机推进、落库与降级保底。
 """
 from __future__ import annotations
 
@@ -10,11 +9,13 @@ import uuid
 from typing import Any
 
 from companion import db
+from companion.conversation import mentor
 from companion.conversation.interview_agent import compose_interview_reply
 from companion.conversation.state_machine import State
 from companion.intent.clarification import clarification_gaps
 from companion.intent.extractor import extract_update
 from companion.intent.model import ResearchIntent
+from companion.memory import retriever
 
 
 def _conn():
@@ -114,64 +115,130 @@ def project_snapshot(project_id: str) -> dict[str, Any]:
 
 
 # ── 核心入口 ─────────────────────────────────────────────────────────
-def handle_message(user_text: str, project_id: str | None = None) -> dict[str, Any]:
-    """用户一句话 → 推进状态机 → 回复。Phase A 主路径。"""
+def recent_messages(project_id: str, limit: int = 12) -> list[dict]:
+    conn = _conn()
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE conversation_id IN "
+        "(SELECT id FROM conversations WHERE project_id=?) ORDER BY id DESC LIMIT ?",
+        (project_id, limit),
+    ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any]:
+    """推进一轮：落库用户消息 → 规则通道更新意图 → 判断是否够了 → （够了就）真实检索。
+
+    只负责结构化状态与检索，不产出回复文本——回复一律交给 mentor 用 LLM 生成。
+    """
     if not project_id:
         project_id = create_project(name=user_text[:24])
     conn = _conn()
     if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
         raise ValueError(f"project {project_id} 不存在")
     intent = load_intent(project_id) or ResearchIntent(project_id=project_id)
+    history = recent_messages(project_id)
     add_message(project_id, "user", user_text)
 
-    state = get_state(project_id)
-    # 1) 提取增量（规则通道）
+    # 结构化提取（后台通道：更新 ResearchIntent，不再决定回复文本）
     update = extract_update(user_text, intent)
     changed = intent.apply_update(update)
     if changed:
         save_intent(intent)
         db.write_event(conn, project_id, "intent_updated",
                        f"更新字段：{','.join(changed)}", {"changed": changed})
+        conn.commit()
 
     papers: list[dict] = []
-    # 2) 状态推进
-    if state in (State.DISCOVER, State.CLARIFY):
-        reply = compose_interview_reply(intent)
-        if reply:
-            set_state(project_id, State.CLARIFY)
-            add_message(project_id, "assistant", reply, {"kind": "clarify", "changed": changed})
-            gaps = list(clarification_gaps(intent))[:3]
-            return {"project_id": project_id, "state": State.CLARIFY.value,
-                    "reply": reply, "intent": intent.model_dump(), "gaps": gaps}
-        # 信息足够 → FORMULATE
-        set_state(project_id, State.FORMULATE)
-
-    if state in (State.DISCOVER, State.CLARIFY, State.FORMULATE) or intent.confidence >= 0.62:
+    still_clarifying = compose_interview_reply(intent) is not None
+    if still_clarifying:
+        set_state(project_id, State.CLARIFY)
+    else:
         set_state(project_id, State.SEARCH)
-        # 检索：Phase C 接入 engine；Phase A 使用 stub（任务书允许：受阻记录绕行）
         try:
             from companion.literature.engine import search_for_intent
             from companion.memory import paper_memory
             papers = search_for_intent(intent, limit=8)
             if papers:
                 paper_memory.save_many(project_id, papers, status="recommended")
-        except Exception as exc:  # noqa: BLE001 — engine 未就绪或失败不阻断对话
+        except Exception as exc:  # noqa: BLE001 — 检索失败不阻断对话，但要如实说明
             papers = []
-            add_message(project_id, "assistant", "", {"kind": "search_error", "error": str(exc)[:200]})
-        query = intent.topic or intent.user_goal[:40] or "研究文献"
-        add_message(project_id, "assistant",
-                    f"已按你的方向「{query}」完成一轮检索（{len(papers)} 篇），可在论文列表查看。",
-                    {"kind": "search_done", "count": len(papers)})
-        reply = (f"信息够了，我先按「{query}」给你第一轮文献（{len(papers)} 篇）。"
-                 f"看到结果后告诉我哪些感兴趣、哪些不需要，我会继续收敛。")
+            add_message(project_id, "assistant",
+                        f"[系统] 文献检索这一步暂时不可用（{str(exc)[:120]}），先按已有信息继续和你讨论。",
+                        {"kind": "search_error", "error": str(exc)[:200]})
         set_state(project_id, State.DELIVER)
-        add_message(project_id, "assistant", reply, {"kind": "deliver"})
-        return {"project_id": project_id, "state": State.DELIVER.value, "reply": reply,
-                "intent": intent.model_dump(), "papers": papers}
 
-    # 兜底：继续 CLARIFY
-    reply = compose_interview_reply(intent) or "可以再多说一点你的想法吗？"
-    set_state(project_id, State.CLARIFY)
-    add_message(project_id, "assistant", reply, {"kind": "clarify"})
-    return {"project_id": project_id, "state": State.CLARIFY.value,
-            "reply": reply, "intent": intent.model_dump()}
+    gaps = list(clarification_gaps(intent))[:3] if still_clarifying else []
+    return {"project_id": project_id, "intent": intent, "history": history, "papers": papers,
+            "gaps": gaps, "changed": changed, "state": get_state(project_id).value,
+            "still_clarifying": still_clarifying}
+
+
+def _template_fallback(turn: dict[str, Any]) -> str:
+    """LLM 不可用时的保底回复（既有模板 + [降级] 前缀，便于验证脚本一眼识别）。"""
+    intent = turn["intent"]
+    if turn["still_clarifying"]:
+        return mentor.DEGRADE_PREFIX + (compose_interview_reply(intent) or "可以再多说一点你的想法吗？")
+    query = intent.topic or intent.user_goal[:40] or "研究文献"
+    return (mentor.DEGRADE_PREFIX + f"信息够了，我先按「{query}」给你第一轮文献（{len(turn['papers'])} 篇）。"
+            "看到结果后告诉我哪些感兴趣、哪些不需要，我会继续收敛。")
+
+
+def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
+    intent = turn["intent"]
+    return {"user_text": user_text, "intent": intent, "history": turn["history"],
+            "memory_ctx": retriever.summarize_context(turn["project_id"], intent.topic or "", k=5),
+            "papers": turn["papers"], "gaps": turn["gaps"]}
+
+
+def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[str, Any]:
+    add_message(turn["project_id"], "assistant", reply,
+                {"kind": "clarify" if turn["still_clarifying"] else "deliver",
+                 "changed": turn["changed"], "llm": not degraded,
+                 "paper_count": len(turn["papers"])})
+    out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
+                           "reply": reply, "intent": turn["intent"].model_dump(),
+                           "degraded": degraded}
+    if turn["still_clarifying"]:
+        out["gaps"] = turn["gaps"]
+    else:
+        out["papers"] = turn["papers"]
+    return out
+
+
+def handle_message(user_text: str, project_id: str | None = None) -> dict[str, Any]:
+    """用户一句话 → 推进状态机 → 由 LLM 生成导师式回复。"""
+    turn = prepare_turn(user_text, project_id)
+    reply, degraded = mentor.ask(**_mentor_kwargs(turn, user_text))
+    if degraded:
+        reply = _template_fallback(turn)
+    return finalize_turn(turn, reply, degraded=degraded)
+
+
+async def stream_events(turn: dict[str, Any], user_text: str):
+    """流式产出一轮回复：调用方先用 prepare_turn 备好上下文，这里逐段吐字并持久化。
+
+    产出 (event, payload) 二元组，由 API 层序列化成 SSE。
+    """
+    yield ("meta", {"project_id": turn["project_id"], "state": turn["state"],
+                    "intent": turn["intent"].model_dump(), "gaps": turn["gaps"],
+                    "papers": turn["papers"], "still_clarifying": turn["still_clarifying"]})
+    pieces: list[str] = []
+    turn_error = ""
+    try:
+        async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text)):
+            pieces.append(delta)
+            yield ("delta", {"text": delta})
+    except Exception as exc:  # noqa: BLE001 — 流式失败也要给出可用回复
+        turn_error = str(exc)[:200]
+        fallback = _template_fallback(turn)
+        yield ("delta", {"text": fallback})
+        pieces = [fallback]
+    reply = mentor.clean("".join(pieces)) or _template_fallback(turn)
+    bad = mentor.unverified_titles(reply, turn["papers"])
+    if bad:
+        reply = mentor.strip_unverified(reply, turn["papers"]) or _template_fallback(turn)
+        yield ("amend", {"reply": reply, "removed_titles": bad})
+    result = finalize_turn(turn, reply, degraded=bool(turn_error))
+    if turn_error:
+        result["llm_error"] = turn_error
+    yield ("done", result)

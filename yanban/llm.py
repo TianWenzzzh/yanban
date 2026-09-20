@@ -7,7 +7,9 @@ key 从环境变量 GLM_API_KEY 读取（夜间任务书已约定）。
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -18,9 +20,76 @@ GLM_MODEL = os.environ.get("GLM_MODEL", "glm-4-flash")
 # LLM_MOCK=1：测试/离线模式——所有调用返回确定性 mock 文本，零真实 API 消耗（研伴 2.0 任务书 §1.2）
 LLM_MOCK = os.environ.get("LLM_MOCK", "") == "1"
 
+# 真实（非 MOCK）请求次数，供长时间自主运行的预算核查；MOCK 模式恒为 0
+REAL_CALLS = 0
+
 
 class LLMError(Exception):
     pass
+
+
+def run_async(coro):
+    """在同步上下文里执行协程：无运行中事件循环就直接跑，有则丢给独立线程的循环。
+
+    dialogue_manager.handle_message 既被 FastAPI 线程池里的同步端点调用，也被同步测试调用。
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        return ex.submit(asyncio.run, coro).result()
+
+
+async def chat_stream(
+    prompt: str,
+    *,
+    system: str = "",
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    timeout: float = 60.0,
+    model: str | None = None,
+):
+    """流式单轮对话，逐段 yield 文本增量；失败抛 LLMError（不重试，交给调用方降级）。
+
+    LLM_MOCK=1 时把确定性 mock 文本切片吐出，零网络请求。
+    """
+    global REAL_CALLS
+    if LLM_MOCK:
+        mock = await chat(prompt, system=system, max_tokens=max_tokens)
+        for i in range(0, len(mock), 24):
+            yield mock[i:i + 24]
+        return
+    messages = ([{"role": "system", "content": system}] if system else []) + [
+        {"role": "user", "content": prompt}
+    ]
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST", f"{GLM_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {GLM_API_KEY}"},
+                json={"model": model or GLM_MODEL, "messages": messages,
+                      "temperature": temperature, "max_tokens": max_tokens, "stream": True},
+            ) as r:
+                if r.status_code >= 400:
+                    raise LLMError(f"GLM 流式调用失败：HTTP {r.status_code}")
+                REAL_CALLS += 1
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(payload)["choices"][0]["delta"].get("content") or ""
+                    except (ValueError, KeyError, IndexError):
+                        continue
+                    if delta:
+                        yield delta
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — 统一成 LLMError 供上层降级
+        raise LLMError(f"GLM 流式调用失败：{exc}") from exc
 
 
 async def chat(
@@ -37,6 +106,7 @@ async def chat(
 
     LLM_MOCK=1 时返回确定性 mock 文本（含 prompt 摘要），不发起任何网络请求。
     """
+    global REAL_CALLS
     if LLM_MOCK:
         head = " ".join(prompt.split())[:80]
         return (
@@ -56,6 +126,7 @@ async def chat(
                     json={"model": model or GLM_MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens},
                 )
                 r.raise_for_status()
+                REAL_CALLS += 1
                 return r.json()["choices"][0]["message"]["content"]
         except Exception as exc:  # noqa: BLE001
             last_exc = exc

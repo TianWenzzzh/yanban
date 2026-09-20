@@ -1,10 +1,13 @@
 """研伴 2.0 Companion API：全部挂载在 /companion 前缀（追加式，不动既有端点）。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from companion import db, knowledge, plugins
 from companion.conversation import dialogue_manager
@@ -14,6 +17,10 @@ from companion.memory import paper_memory, project_memory, user_memory
 from companion.workflow_router import route_plan
 
 router = APIRouter(prefix="/companion", tags=["companion-2.0"])
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 class ChatBody(BaseModel):
@@ -61,6 +68,26 @@ def chat(body: ChatBody) -> dict:
         raise HTTPException(404, str(exc)) from exc
 
 
+@router.post("/chat/stream")
+async def chat_stream(body: ChatBody) -> StreamingResponse:
+    """SSE 流式对话：meta → delta* → done（与 /chat 同一套回复语义，边生成边吐字）。"""
+    if not body.user_text.strip():
+        raise HTTPException(400, "user_text 不能为空")
+    text = body.user_text.strip()
+
+    async def events():
+        try:
+            turn = await run_in_threadpool(dialogue_manager.prepare_turn, text, body.project_id)
+        except ValueError as exc:
+            yield _sse("error", {"detail": str(exc)})
+            return
+        async for name, payload in dialogue_manager.stream_events(turn, text):
+            yield _sse(name, payload)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.post("/search")
 def run_search(body: SearchBody) -> dict:
     intent = dialogue_manager.load_intent(body.project_id)
@@ -77,7 +104,16 @@ def paper_feedback(body: FeedbackBody) -> dict:
     rec = paper_memory.record_feedback(
         project_id=body.project_id, paper=body.paper, status=body.status, reason=body.reason,
     )
-    return {"ok": True, "paper_memory": rec}
+    grown = ""
+    try:  # 反馈要留下用户可见的足迹：收藏/已读 → 论文笔记，排除 → 决策笔记
+        if body.status in ("favorite", "read", "to_read"):
+            grown = knowledge.auto_grow_from_paper(body.project_id, {**body.paper, "status": body.status})
+        elif body.status == "rejected":
+            grown = knowledge.auto_grow_from_decision(
+                body.project_id, f"排除《{body.paper.get('title') or '未命名'}》", body.reason or "（未填原因）")
+    except OSError:
+        pass
+    return {"ok": True, "paper_memory": rec, "grown_note": grown}
 
 
 @router.get("/paper/{project_id}")
@@ -225,6 +261,15 @@ def kb_grow(project_id: str, body: dict) -> dict:
         note = knowledge.auto_grow_from_decision(project_id, body["decision"], body.get("detail", ""))
         return {"grown": note}
     raise HTTPException(400, "需要 paper 或 decision")
+
+
+@router.get("/knowledge/{project_id}/export")
+def kb_export(project_id: str) -> StreamingResponse:
+    """导出该项目知识库（zip of *.md，Obsidian 可直接作为 vault 打开）。"""
+    data = knowledge.export_zip(project_id)
+    return StreamingResponse(
+        iter([data]), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="yanban-kb-{project_id}.zip"'})
 
 
 # ── 自适应工作流路由 ──────────────────────────────────────────────────

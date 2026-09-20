@@ -20,7 +20,7 @@ def answer_with_paper(question: str, pdf_path: str, project_id: str | None = Non
     context = "\n\n".join(f"[{name}]\n{text[:1500]}" for name, text in ranked[:3])
     memory_ctx = retriever.summarize_context(project_id, question, k=3) if project_id else ""
 
-    from llm import chat, chat_json, LLM_MOCK
+    from llm import LLM_MOCK, chat, run_async
 
     prompt = (
         f"你是科研助手「研伴」。以下是一篇论文的部分内容（已按相关性选节）：\n\n{context}\n\n"
@@ -32,7 +32,7 @@ def answer_with_paper(question: str, pdf_path: str, project_id: str | None = Non
         answer = (f"[MOCK] 基于论文相关章节（{', '.join(n for n, _ in ranked[:3]) or '无匹配节'}）"
                   f"对问题「{question[:50]}」的回答。")
     else:
-        answer = chat(prompt, max_tokens=1024)
+        answer = run_async(chat(prompt, max_tokens=1024, timeout=45.0))
     return {"question": question, "answer": answer, "sections_used": [n for n, _ in ranked[:3]]}
 
 

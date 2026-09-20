@@ -67,7 +67,7 @@ def _normalize(raw: dict, source: str) -> dict:
         "url": raw.get("url") or (f"https://doi.org/{doi}" if doi else ""),
         "abstract": (raw.get("abstract") or "")[:600],
         "citation_count": raw.get("citations"),
-        "open_access": False,
+        "open_access": bool(raw.get("open_access") or False),
         "source": [source],
         "scores": {},
         "recommendation_reason": [],
@@ -87,10 +87,19 @@ def _dedup(papers: list[dict]) -> list[dict]:
     return out
 
 
-def _attach_reasons(papers: list[dict], intent) -> None:
-    """打分 + 推荐理由。评分原则（§13）：引用不是唯一——近年论文不被高引老论文碾压。"""
+def _attach_reasons(papers: list[dict], intent, feedback: dict | None = None) -> None:
+    """打分 + 推荐理由。评分原则（§13）：引用不是唯一——近年论文不被高引老论文碾压。
+
+    feedback={"rejected": {keys}, "favorite": {keys}}：用户反馈必须改变排序（任务书验收项）。
+    """
     import math
 
+    def keys(p: dict) -> set[str]:
+        return {k for k in ((p.get("doi") or "").lower().strip(),
+                            re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k}
+
+    rejected = (feedback or {}).get("rejected") or set()
+    favorites = (feedback or {}).get("favorite") or set()
     year_from = intent.paper_preferences.year_from
     for p in papers:
         reasons = []
@@ -114,10 +123,62 @@ def _attach_reasons(papers: list[dict], intent) -> None:
         if p.get("open_access"):
             score += 0.1
             reasons.append("开放获取，可直接阅读全文")
+        overlap = keys(p)
+        if overlap & rejected:
+            score -= 0.6
+            reasons.append("你之前标过不相关，已降权")
+        if overlap & favorites:
+            score += 0.3
+            reasons.append("与你收藏过的论文同一条路线")
         if not reasons:
             reasons = ["与你的研究主题语义相关"]
         p["recommendation_reason"] = reasons
         p["scores"]["final"] = round(max(0.05, min(1.0, score)), 3)
+
+
+def _intent_feedback(project_id: str) -> dict | None:
+    """读 Paper Memory 里用户给过的收藏/排除，喂给排序（失败不影响检索）。"""
+    try:
+        from companion.memory import paper_memory
+        return {
+            "rejected": {k for p in paper_memory.list_papers(project_id, status="rejected")
+                         for k in ((p.get("doi") or "").lower().strip(),
+                                   re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k},
+            "favorite": {k for p in paper_memory.list_papers(project_id, status="favorite")
+                         for k in ((p.get("doi") or "").lower().strip(),
+                                   re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k},
+        }
+    except Exception:  # noqa: BLE001 — 反馈读不到就按无反馈排序
+        return None
+
+
+async def _attach_tldr(papers: list[dict]) -> None:
+    """一句话 TLDR：LLM 从 abstract 压缩；MOCK/失败时用摘要前 120 字兜底（不新增信息）。
+
+    红线：LLM 只碰 tldr 这一个字段，title/doi/year/venue/citations 一律保持 Provider 原值。
+    """
+    from llm import LLM_MOCK, chat_json
+
+    for p in papers:
+        abstract = (p.get("abstract") or "").strip()
+        p["tldr"] = abstract[:120] + ("…" if len(abstract) > 120 else "")
+    todo = [(i, p) for i, p in enumerate(papers[:5]) if (p.get("abstract") or "").strip()]
+    if not todo or LLM_MOCK:
+        return
+    listing = "\n".join(f"[{i}] {p['title'][:90]} :: {(p['abstract'] or '')[:400]}" for i, p in todo)
+    try:
+        data = await chat_json(
+            "给每篇论文写一句中文 TLDR（≤40字，只能依据给出的摘要，不得添加摘要里没有的信息）。"
+            '返回 JSON：{"tldr": {"序号": "句子"}}\n\n' + listing,
+            temperature=0.2, max_tokens=500)
+        got = data.get("tldr") if isinstance(data, dict) else None
+        if isinstance(got, dict):
+            for i, p in todo:
+                v = str(got.get(str(i)) or "").strip()
+                if v:
+                    p["tldr"] = v
+    except Exception:  # noqa: BLE001 — TLDR 生成失败就留摘要兜底
+        pass
 
 
 async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
@@ -155,9 +216,11 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     if year_from := intent.paper_preferences.year_from:
         strict = [p for p in papers if p.get("year") and p["year"] >= year_from - 1]
         papers = strict or papers
-    _attach_reasons(papers, intent)
+    _attach_reasons(papers, intent, _intent_feedback(intent.project_id))
     papers.sort(key=lambda p: -p["scores"].get("final", 0))
-    return papers[:limit]
+    top = papers[:limit]
+    await _attach_tldr(top)
+    return top
 
 
 def search_for_intent(intent, limit: int = 8) -> list[dict]:
