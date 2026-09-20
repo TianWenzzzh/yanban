@@ -335,3 +335,25 @@ def test_ready_for_search_allows_rich_info_without_stage():
 
     no_topic = ResearchIntent(project_id="t-n")
     assert cl.ready_for_search(no_topic)[0] is False        # 没主题绝不检索
+
+
+def test_section_scoped_qa_only_feeds_that_section(monkeypatch):
+    """指定章节后只喂那一节（对标 Canvas「高亮即上下文」），不能把全文塞进去。"""
+    import llm
+    from companion.paper import qa as qa_mod
+    captured = {}
+
+    async def fake_chat(prompt, **kw):
+        captured["prompt"] = prompt
+        return "只用了这一节的内容。"
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(qa_mod, "parse_pdf", lambda path: {"sections": {
+        "Introduction": "INTRO-TEXT-ONLY-HERE " + "a" * 50,
+        "Experiments": "EXP-TEXT-SHOULD-NOT-APPEAR " + "b" * 50}})
+    monkeypatch.setattr("llm.chat", fake_chat)
+    out = qa_mod.answer_with_paper("这个方法怎么做的", "x.pdf", None, section="Introduction")
+    assert "INTRO-TEXT-ONLY-HERE" in captured["prompt"]
+    assert "EXP-TEXT-SHOULD-NOT-APPEAR" not in captured["prompt"]
+    assert out["sections_used"] == ["Introduction"] and out["section"] == "Introduction"
+    assert "论文「Introduction」一节" in captured["prompt"]
