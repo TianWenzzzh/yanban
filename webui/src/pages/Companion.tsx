@@ -75,7 +75,10 @@ export default function Companion() {
   const [blocked, setBlocked] = useState<string[]>([]);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
-  const [dark, setDark] = useState(() => localStorage.getItem("yanban-dark") === "1");
+  const [dark, setDark] = useState(
+    () => localStorage.getItem("yanban-dark") === "1" ||
+      new URLSearchParams(window.location.search).get("dark") === "1",   // 支持 ?dark=1 深链
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
