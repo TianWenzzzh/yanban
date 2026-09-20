@@ -14,6 +14,9 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
   const [trDir, setTrDir] = useState<"zh" | "en">("zh");
   const [mermaid, setMermaid] = useState("");
   const [svg, setSvg] = useState("");
+  const [minCit, setMinCit] = useState(0);
+  const [onlyStatus, setOnlyStatus] = useState("");
+  const [stats, setStats] = useState<{ shown: number; total: number; dropped: number; top_cited: number } | null>(null);
 
   const doSearch = useCallback(async () => {
     if (!projectId || !q.trim()) return;
@@ -35,20 +38,21 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
 
   const loadMindmap = useCallback(async () => {
     if (!projectId) return;
-    const r = await fetch(`${API}/map/mindmap/${projectId}`);
+    const r = await fetch(`${API}/map/mindmap/${projectId}?min_citations=${minCit}&only_status=${onlyStatus}`);
     if (r.ok) {
       const d = await r.json();
       setMermaid(d.mermaid);
+      setStats({ shown: d.shown, total: d.total, dropped: d.dropped, top_cited: d.top_cited });
       try {
         const mermaid = (await import("mermaid")).default;
-        mermaid.initialize({ startOnLoad: false, securityLevel: "loose" });
+        mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
         const { svg } = await mermaid.render(`mm-${Date.now()}`, d.mermaid);
         setSvg(svg);
       } catch {
         setSvg("");
       }
     }
-  }, [projectId]);
+  }, [projectId, minCit, onlyStatus]);
 
   useEffect(() => { if (tab === "mindmap" && projectId) void loadMindmap(); }, [tab, projectId, loadMindmap]);
 
@@ -99,9 +103,32 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
       )}
       {tab === "mindmap" && (
         <div className="space-y-2">
-          <button onClick={loadMindmap} className="h-8 w-full rounded-lg bg-primary-50 text-[12px] text-primary-700 hover:bg-primary-100">
-            生成研究思维导图
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-gray-500">
+            <span>权重=被引</span>
+            <select value={minCit} onChange={e => setMinCit(Number(e.target.value))}
+              className="rounded-lg border border-gray-200 px-1.5 py-0.5 outline-none">
+              <option value={0}>全部论文</option>
+              <option value={50}>被引 ≥50</option>
+              <option value={150}>被引 ≥150</option>
+            </select>
+            <select value={onlyStatus} onChange={e => setOnlyStatus(e.target.value)}
+              className="rounded-lg border border-gray-200 px-1.5 py-0.5 outline-none">
+              <option value="">所有状态</option>
+              <option value="recommended">只看推荐</option>
+              <option value="favorite">只看收藏</option>
+              <option value="read">只看已读</option>
+            </select>
+            {stats && (
+              <span className="text-gray-400">
+                图上 {stats.shown}/{stats.total} 篇{stats.dropped ? `，滤掉 ${stats.dropped} 篇` : ""}
+                {stats.top_cited ? `，最高被引 ${stats.top_cited}` : ""}
+              </span>
+            )}
+            <button onClick={loadMindmap}
+              className="ml-auto h-7 rounded-lg bg-primary-50 px-2.5 text-[11.5px] text-primary-700 hover:bg-primary-100">
+              重新生成
+            </button>
+          </div>
           {svg ? <div className="overflow-auto rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: svg }} />
             : <div className="rounded-lg bg-gray-50 p-2 font-mono text-[10.5px] leading-4 text-gray-500">{mermaid || "点击生成后展示 Mermaid 源码"}</div>}
         </div>

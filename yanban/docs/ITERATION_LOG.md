@@ -340,5 +340,34 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
   **VERDICT=GREEN**。重写后的那一节确实变具体了：
   「基于特征的方法：…[1] 采用 XGBoost 分类器进行钓鱼网站检测…但缺乏公开的大规模钓鱼数据集」。
 - 已知限制：节级重写是整节替换，做不到句内微调；`引用论文` 节不参与重写（设计如此，接口会明确拒绝）。
+
+### 轮 26 · 导图按被引加权 + mermaid XSS 加固，并顺带揪出一个 P0 前端缺陷
+- 导图：`plugins.filter_papers()`（被引下限 / 状态）+ 段内按被引降序 + 节点直接标「被引 N」，
+  段标题带篇数（`推荐·8篇`）；端点回传 `shown/total/dropped/top_cited`，前端加两个下拉与一行统计。
+  诚实口径：mermaid mindmap 不支持按权重缩放节点，所以"权重"是用**顺序 + 标注**表达的，不是节点大小。
+- 安全：`securityLevel` 从 `loose` 改 `strict`，`_safe()` 除 mermaid 语法字符外再剥 `< > &`。
+  起因是编辑工具的安全提示——论文标题是 Crossref 给的**外部输入**，进了 mermaid 标签又被
+  `dangerouslySetInnerHTML` 渲染，loose 模式下允许标签就是 XSS 面。补了一条测试断言导图文本里
+  不允许出现尖括号（拼不出标签）。
+- **顺带发现并修掉一个流式上线以来就存在的 P0**：为验证 mermaid 是否还能渲染而写的
+  CDP 端到端脚本（`输出/scripts/probe_ui_smoke.mjs`）第一次跑就拍到一条回复被渲染成
+  **4~13 个气泡**（`docs/evidence/g31_bubble_bug_repro.txt` 的消息结构：
+  "你说" / "你说你想" / "你说你想做" / … 每个 delta 一个）。
+  根因在前端 `pushAssistant`：替换流式气泡时顺手把 `streaming` 置 false，
+  于是第二个 delta 起 `last.streaming` 条件不再成立，改成追加新气泡。
+  服务端是对的（一条 stream 只落 1 条 assistant，已查云端库确认）。
+  修法：流式期间保持 `streaming:true`，只有终止调用（正常收尾 / 停止 / 回落 /chat / 抽屉问答）
+  显式传 `streaming:false`。
+- 反思：这个缺陷从轮 6-7 引入流式就在了，之前几次"真实浏览器验证"都过了，因为我只断言了
+  步骤清单和停止按钮**存在**，没数过气泡数量级。已把「一条回复一个气泡」写进冒烟脚本的退出码判据
+  （`回复开头出现次数:1` 才算 GREEN），下次同类回归会当场红。
+- 验证（退出码判定）：G1 **138 passed**（+4 条：被引降序与标注、过滤与统计、不存在项目 404、
+  导图不含尖括号）；G2_EXIT=0；G3_EXIT=0（33.91s）；`sync_cloud.py` 两次 SYNC_EXIT=0
+  （项目数 66 → 71 一致，无丢失）。
+- **线上真实浏览器端到端**（headless Edge + CDP，1440×900，走完整 UI 路径）：
+  修复前 `svgRendered:true` 但 `助手气泡=13`；修复后
+  `{"消息节点":4,"助手气泡":1,"回复开头出现次数":1,"仍在流式":false,"论文卡":8}` +
+  `{"svgRendered":true,"svgNodes":43,"stats":"图上 8/8 篇，最高被引 215","citedInDom":"被引215 被引141 被引33"}`
+  → **VERDICT=GREEN**（`g31_bubble_fixed.txt`，截图 `docs/screenshots/cloud_ui_after_bubble_fix.png`）。
 - 已知限制：探针正则只覆盖"指称更早对话"的常见说法，模型换更生僻的措辞假称记得仍可能漏；
   改写兜底会把整条短语替换成「你说」，极端情况下语气会略硬。

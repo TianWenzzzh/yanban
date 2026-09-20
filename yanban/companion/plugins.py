@@ -35,11 +35,31 @@ async def translate(text: str, target: str = "zh") -> dict:
 
 # ── 思维导图（Mermaid mindmap）/ 流程图（Mermaid flowchart）──────────
 def _safe(text: str) -> str:
-    return re.sub(r"[\[\](){},;:\"`]", " ", (text or "").strip())[:40] or "未知"
+    """mermaid 标签消毒：方括号等会破语法，尖括号与 & 会破安全——标题来自 Crossref，属外部输入。"""
+    return re.sub(r"[\[\](){},;:\"`<>&]", " ", (text or "").strip())[:40] or "未知"
 
 
-def mindmap_from_project(intent, papers: list[dict]) -> str:
-    """ResearchIntent + 论文集合 → Mermaid mindmap 文本。"""
+def citations_of(paper: dict) -> int:
+    try:
+        return int(paper.get("citation_count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def filter_papers(papers: list[dict], *, min_citations: int = 0,
+                  only_status: str | None = None) -> list[dict]:
+    """按被引下限与状态过滤——导图默认被一堆 3 次引用的论文淹没。"""
+    return [p for p in papers
+            if citations_of(p) >= max(0, min_citations)
+            and (not only_status or p.get("status", "recommended") == only_status)]
+
+
+def mindmap_from_project(intent, papers: list[dict], *, cap: int = 6) -> str:
+    """ResearchIntent + 论文集合 → Mermaid mindmap 文本。
+
+    mermaid mindmap 不支持按权重缩放节点，所以权重用两件能表达的事传达：
+    每段内按被引降序排（最重的排最前）+ 节点上直接标「被引 N」。
+    """
     lines = ["mindmap", "  root((研伴研究图))"]
     topic = _safe(intent.topic if intent.topic else "待定主题")
     lines.append(f"    {topic}")
@@ -53,15 +73,16 @@ def mindmap_from_project(intent, papers: list[dict]) -> str:
         lines.append("      已排除")
         for f in intent.rejected_directions[:3]:
             lines.append(f"        {_safe(f)}")
-    by_status: dict[str, list[str]] = {}
+    by_status: dict[str, list[dict]] = {}
     for p in papers:
-        by_status.setdefault(p.get("status", "recommended"), []).append(p.get("title", ""))
-    for status, titles in by_status.items():
+        by_status.setdefault(p.get("status", "recommended"), []).append(p)
+    for status, group in by_status.items():
         label = {"recommended": "推荐", "to_read": "待读", "read": "已读",
                  "favorite": "收藏", "rejected": "已排除"}.get(status, status)
-        lines.append(f"      {label}")
-        for t in titles[:4]:
-            lines.append(f"        {_safe(t)}")
+        group = sorted(group, key=citations_of, reverse=True)
+        lines.append(f"      {label}·{len(group)}篇")
+        for p in group[:max(1, cap)]:
+            lines.append(f"        {_safe(p.get('title', ''))}（被引{citations_of(p)}）")
     return "\n".join(lines)
 
 

@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 
 import companion.db as db_module
 import companion.knowledge as knowledge
+import companion.plugins as plugins
+from companion.memory import paper_memory
 from companion.workflow_router import classify, route_plan
 
 
@@ -105,6 +107,51 @@ def test_kb_search(client, tmp_path, monkeypatch):
     client.post(f"/companion/knowledge/{pid}/note", json={"title": "实验记录", "body": "CLIP 基线复现成功"})
     hits = client.get(f"/companion/knowledge/{pid}/search", params={"q": "CLIP"}).json()["hits"]
     assert hits and "CLIP" in hits[0]["context"]
+
+
+def test_mindmap_orders_by_citations_and_labels_them(client):
+    pid = client.post("/companion/project", json={"name": "导图权重"}).json()["project_id"]
+    paper_memory.save_many(pid, [
+        {"id": "a", "title": "Low Cited Paper", "citation_count": 3},
+        {"id": "b", "title": "High Cited Paper", "citation_count": 412},
+    ])
+    m = client.get(f"/companion/map/mindmap/{pid}").json()
+    text = m["mermaid"]
+    assert text.index("High Cited Paper") < text.index("Low Cited Paper")   # 重的排前面
+    assert "（被引412）" in text and "（被引3）" in text and "推荐·2篇" in text
+
+
+def test_mindmap_filters_by_citations_and_status(client):
+    pid = client.post("/companion/project", json={"name": "导图过滤"}).json()["project_id"]
+    paper_memory.save_many(pid, [{"id": "a", "title": "Low Cited Paper", "citation_count": 3},
+                                 {"id": "b", "title": "High Cited Paper", "citation_count": 412}])
+    client.post("/companion/paper/feedback", json={
+        "project_id": pid, "paper": {"id": "c", "title": "My Favorite", "citation_count": 5},
+        "status": "favorite"})
+
+    r = client.get(f"/companion/map/mindmap/{pid}", params={"min_citations": 10}).json()
+    assert (r["shown"], r["total"], r["dropped"], r["top_cited"]) == (1, 3, 2, 412)
+    assert "My Favorite" not in r["mermaid"]
+    r2 = client.get(f"/companion/map/mindmap/{pid}", params={"only_status": "favorite"}).json()
+    assert r2["shown"] == 1 and "My Favorite" in r2["mermaid"]
+    assert client.get("/companion/map/mindmap/ghost").status_code == 404
+
+
+def test_mindmap_never_passes_html_through_from_paper_titles(client):
+    """标题是 Crossref 给的外部输入，进了 mermaid 标签又用 dangerouslySetInnerHTML 渲染。"""
+    pid = client.post("/companion/project", json={"name": "导图消毒"}).json()["project_id"]
+    paper_memory.save_many(pid, [{"id": "x", "title": "<img src=x onerror=alert(1)>真实标题",
+                                  "citation_count": 7}])
+    text = client.get(f"/companion/map/mindmap/{pid}").json()["mermaid"]
+    assert "<" not in text and ">" not in text      # 尖括号进不去就拼不出任何标签
+    assert "真实标题" in text
+
+
+def test_citations_of_tolerates_junk():
+    assert plugins.citations_of({"citation_count": None}) == 0
+    assert plugins.citations_of({"citation_count": "12"}) == 12
+    assert plugins.citations_of({"citation_count": "n/a"}) == 0
+    assert plugins.filter_papers([{"title": "x"}], min_citations=5) == []
 
 
 def test_citation_export_route_is_not_shadowed(client):
