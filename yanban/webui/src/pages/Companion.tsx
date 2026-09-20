@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
+import ReportView from "../components/ReportView";
 import ToolsPanel from "./ToolsPanel";
 
 // 研伴 2.0 认知层主界面（/companion）：流式对话 + 论文卡 + 知识库 + 导图 + PDF Drawer
@@ -115,6 +116,7 @@ export default function Companion() {
   } | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportErr, setReportErr] = useState("");
+  const [secMsg, setSecMsg] = useState("");
 
   const makeReport = async () => {
     if (!projectId) return;
@@ -125,6 +127,22 @@ export default function Companion() {
       setReport(await r.json());
     } catch (e) { setReportErr(`综述没写成：${(e as Error).message}`); }
     finally { setReportBusy(false); }
+  };
+
+  const rewriteSection = async (section: string, instruction: string) => {
+    if (!projectId || !report) return;
+    setSecMsg("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}/section`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: report.title, section, instruction }),
+      });
+      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+      const d = await r.json();
+      setReport({ ...report, body: d.body, words: d.words, removed_titles: d.removed_titles });
+      setSecMsg(`「${section}」已重写` +
+        (d.removed_titles.length ? `，剔除 ${d.removed_titles.length} 处论文列表之外的标题` : ""));
+    } catch (e) { setSecMsg(`这一节没改成：${(e as Error).message}`); }
   };
   const abortRef = useRef<AbortController | null>(null);
 
@@ -612,7 +630,8 @@ export default function Companion() {
                       {report!.removed_titles.join("、")}
                     </div>
                   )}
-                  {report && <div className="report-prose mt-2"><Markdown text={report.body} /></div>}
+                  {report && <ReportView report={report} onRewrite={rewriteSection} />}
+                  {secMsg && <div className="mt-1 text-[11.5px] text-gray-500">{secMsg}</div>}
                 </div>
               )}
               {fallback && (

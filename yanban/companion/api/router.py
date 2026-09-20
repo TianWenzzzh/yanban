@@ -175,6 +175,26 @@ def make_report(project_id: str) -> dict:
     return out
 
 
+class SectionBody(BaseModel):
+    title: str
+    section: str
+    instruction: str = ""
+
+
+@router.post("/report/{project_id}/section")
+def rewrite_report_section(project_id: str, body: SectionBody) -> dict:
+    """只重写综述里的一节（可带学生的一句要求），其余节逐字保留。"""
+    from companion.conversation import report
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    out = report.rewrite_section(project_id, intent, paper_memory.list_papers(project_id),
+                                 body.title, body.section, body.instruction)
+    if not out.get("ok"):
+        raise HTTPException(400, out.get("note", "这一节没改成"))
+    return out
+
+
 @router.post("/literature/{project_id}/matrix")
 def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, deep: bool = True,
                       strict: bool = True) -> dict:

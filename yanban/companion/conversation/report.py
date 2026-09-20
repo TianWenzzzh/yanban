@@ -12,6 +12,8 @@ from companion import knowledge
 from companion.conversation import mentor
 
 SECTIONS = ["研究背景与问题", "相关工作分类", "方法对比", "研究空白与可切入方向", "下一步建议"]
+SECTION_WORDS = (120, 320)     # 单节重写的目标字数
+LOCKED_SECTIONS = {"引用论文"}  # 这节是按论文清单自动生成的，让 LLM 重写只会编出假链接
 MAX_PAPERS = 12
 
 SYSTEM = """你是「研伴」的综述写手，为一位研究生写一份短而具体的中文综述。
@@ -65,6 +67,76 @@ def normalize_sections(body: str) -> tuple[str, list[str]]:
     if missing:
         body = body.rstrip() + "\n\n" + "\n\n".join(f"## {s}\n（这一节没写出来，需要补）" for s in missing) + "\n"
     return body, missing
+
+
+def split_sections(body: str) -> list[list[str]]:
+    """[[标题, 正文], …]；标题不含 "## "。开头没有标题的部分记在标题 "" 下。"""
+    chunks = re.split(r"^##\s+", body or "", flags=re.M)
+    out: list[list[str]] = [["", chunks[0]]]
+    for chunk in chunks[1:]:
+        head, _, rest = chunk.partition("\n")
+        out.append([head.strip(), rest])
+    return out
+
+
+def join_sections(sections: list[list[str]]) -> str:
+    return "".join((f"## {head}\n" if head else "") + text for head, text in sections)
+
+
+def _section_prompt(intent: Any, papers: list[dict], section: str, current: str,
+                    instruction: str) -> str:
+    ask = f"\n学生的额外要求：{instruction}\n" if instruction.strip() else ""
+    return (f"下面这份综述只重写「{section}」这一节，其余章节一个字都不动。\n"
+            f"研究主题：{getattr(intent, 'topic', '') or '（未明确）'}{ask}\n"
+            f"这一节现在的样子：\n{current.strip()[:1200] or '（空的）'}\n\n"
+            f"可引用的论文（编号就是角标）：\n{mentor.papers_block(papers)}\n\n"
+            f"重写要求：中文，{SECTION_WORDS[0]}—{SECTION_WORDS[1]} 字，"
+            f"只依据上面这些摘要，引用时在句末加 [n]，不得提到列表之外的论文，不要写 ## 标题、不要解释，"
+            f"只输出这一节的正文。")
+
+
+def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
+                    section: str, instruction: str = "") -> dict:
+    """只重写综述里的某一节，其余节逐字保留——改完仍过同一套落地闸门。"""
+    from llm import LLM_MOCK, chat, run_async
+
+    section = (section or "").strip()
+    if section in LOCKED_SECTIONS:
+        return {"ok": False, "note": f"「{section}」是按论文清单自动生成的，改它得回论文卡那边操作"}
+
+    raw_note = knowledge.get_note(project_id, title)
+    if raw_note is None:
+        return {"ok": False, "note": f"没有找到笔记《{title}》，请先生成综述"}
+    papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
+    if not papers:
+        return {"ok": False, "note": "本项目还没有论文，无法重写"}
+
+    body, _tags = knowledge.strip_front(raw_note)
+    sections = split_sections(body)
+    idx = next((i for i, (h, _t) in enumerate(sections) if h == section), None)
+    if idx is None:
+        return {"ok": False, "note": f"综述里没有「{section}」这一节"}
+
+    degraded = bool(LLM_MOCK)
+    raw = ""
+    if degraded:
+        new_text = f"\n{mentor.DEGRADE_PREFIX}（降级：未调用 LLM，这一节保持原样）\n"
+    else:
+        try:
+            raw = run_async(chat(_section_prompt(intent, papers, section, sections[idx][1], instruction),
+                                  system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
+        except Exception as exc:  # noqa: BLE001 — 重写失败就保留原节，不能把整篇写坏
+            return {"ok": False, "note": f"这一节重写暂时不可用（{str(exc)[:120]}）"}
+        new_text = "\n" + clean_report(raw, papers) + "\n"
+
+    removed = mentor.unverified_titles(raw, papers) if raw else []
+    sections[idx][1] = new_text
+    merged = join_sections(sections)
+    knowledge.upsert_note(project_id, title, merged, tags=["report"])
+    return {"ok": True, "title": title, "section": section, "text": new_text.strip(),
+            "body": merged, "words": len(merged), "removed_titles": removed,
+            "degraded": degraded, "untouched": [h for i, (h, _t) in enumerate(sections)
+                                                if h and i != idx]}
 
 
 def build_report(project_id: str, intent: Any, papers: list[dict],
