@@ -1,7 +1,7 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: H+1.5   phase: DONE（Phase 7 已跑 3 轮迭代；剩余缺口见报告 §4/§7）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
+clock: H+2.0   phase: DONE（Phase 7 跑了 5 轮迭代；G1 67→81；剩余缺口见报告 §4/§7/§8）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
 接手者第一件事：读 docs/YANBAN2_V2_UPGRADE_REPORT.md 的「门状态表」+「已知限制」，再看本文件
 
 ## 门
@@ -15,7 +15,7 @@ G7 知识库 UI=已实现+本地实拍/线上DOM断言（交互态未逐项取�
 G10 云端=未同步（按相位里程碑做）
 G11 冻结面基线=docs/evidence/frozen_baseline.txt（注意：sslip https 与 8031 本机不可达 err=35，基线即"不可达"，复验按同口径比对）
 G12 凭据卫生=进行中（提交前必查 git status 清单）
-G13 北极星盲测=待收尾
+G13 北极星盲测=未通过（模型评委 5/9=56%，报告 §8 已写清该口径不可靠；真人盲测待做）
 防幻觉硬闸门=@H0.30 新增 mentor.unverified_titles/strip_unverified（提示词挡不住，已实测到一次编造《标题》）
 
 ## 12 条问题清单状态

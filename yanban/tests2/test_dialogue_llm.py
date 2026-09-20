@@ -170,3 +170,41 @@ def test_export_zip_contains_grown_notes(tmp_path, monkeypatch):
     blob = knowledge.export_zip("t-kb")
     assert blob[:2] == b"PK"
     assert b"yanban-kb/" in blob
+
+
+def test_list_notes_and_note_view_hide_front_matter(tmp_path, monkeypatch):
+    """知识库列表/正文曾把 YAML front-matter 直接当摘要露给用户。"""
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    knowledge.upsert_note("p-fm", "论文：PhishGNN", "## 摘要\n图神经网络方法", tags=["paper"])
+    item = knowledge.list_notes("p-fm")[0]
+    assert not item["head"].lstrip().startswith("---") and "title:" not in item["head"]
+    assert item["tags"] == ["paper"] and "图神经网络方法" in item["head"]
+    body, tags = knowledge.strip_front(knowledge.get_note("p-fm", "论文：PhishGNN"))
+    assert body.startswith("## 摘要") and tags == ["paper"]
+
+
+def test_backlinks_index_over_grown_notes(tmp_path, monkeypatch):
+    """C2：自动生长的论文笔记要能被别的笔记 [[双链]] 反向索引到。"""
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    knowledge.auto_grow_from_paper("p-bl", {"title": "PhishGNN", "year": 2022, "abstract": "g"})
+    knowledge.upsert_note("p-bl", "路线A", "与 [[论文：PhishGNN]] 同路线", tags=["plan"])
+    assert knowledge.backlinks("p-bl", "论文：PhishGNN") == ["路线A"]
+    item = [n for n in knowledge.list_notes("p-bl") if n["note"] == "路线A"][0]
+    assert item["links"] == ["论文：PhishGNN"]
+
+
+def test_system_prompt_has_no_borrowable_example_sentences():
+    """SYSTEM 里举的示例句会被模型当成学生真说过的话复述（实测泄漏过「深度学习学过一点」）。"""
+    for leak in ("深度学习学过一点", "第一次做科研", "三个月出 SCI", "老板让我三个月"):
+        assert leak not in mentor.SYSTEM, f"SYSTEM 含可被复述成假记忆的示例句: {leak}"
+    assert "不要写字母 n" in mentor.SYSTEM          # 角标措辞不能被照抄成 [n]
+
+
+def test_dangling_citation_markers_are_stripped():
+    """没给候选论文时模型仍会写 [1]，前端会变成指向不存在卡片的死锚点。"""
+    assert mentor.strip_dangling_citations("先看这篇[1]，它很基础。", []) == "先看这篇，它很基础。"
+    assert mentor.strip_dangling_citations("1. A[1] 2. B[2] 3. C[7]",
+                                           [{"title": "A"}, {"title": "B"}]) == "1. A[1] 2. B[2] 3. C"
+    import re
+    text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())   # 无候选 → 不应残留数字角标
+    assert not degraded and not re.search(r"\[\d{1,2}\]", text)   # MOCK 标记 [MOCK-LLM] 不算角标

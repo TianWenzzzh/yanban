@@ -234,7 +234,9 @@ def kb_note(project_id: str, title: str) -> dict:
     text = knowledge.get_note(project_id, title)
     if text is None:
         raise HTTPException(404, "笔记不存在")
-    return {"title": title, "body": text, "backlinks": knowledge.backlinks(project_id, title)}
+    body, tags = knowledge.strip_front(text)   # YAML front-matter 不该出现在用户看到的正文里
+    return {"title": title, "body": body, "tags": tags,
+            "backlinks": knowledge.backlinks(project_id, title)}
 
 
 @router.post("/knowledge/{project_id}/note")

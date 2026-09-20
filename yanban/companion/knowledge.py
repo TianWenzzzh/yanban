@@ -52,16 +52,30 @@ def get_note(project_id: str, title: str) -> str | None:
     return f.read_text(encoding="utf-8") if f.exists() else None
 
 
+def strip_front(text: str) -> tuple[str, list[str]]:
+    """去掉 YAML front-matter，返回（正文，tags）。列表预览与渲染都不该把 --- 暴露给用户。"""
+    m = re.match(r"^---\n(.*?)\n---\n+", text, re.S)
+    if not m:
+        return text, []
+    tags: list[str] = []
+    for line in m.group(1).splitlines():
+        if line.startswith("tags:"):
+            tags = [t.strip() for t in line.split(":", 1)[1].strip(" []").split(",") if t.strip()]
+    return text[m.end():], tags
+
+
 def list_notes(project_id: str) -> list[dict]:
     out = []
     for f in sorted(_vault(project_id).glob("*.md")):
         text = f.read_text(encoding="utf-8")
-        links = re.findall(r"\[\[([^\]]+)\]\]", text)
+        body, tags = strip_front(text)
+        links = re.findall(r"\[\[([^\]]+)\]\]", body)
         out.append({
             "note": f.stem,
             "bytes": f.stat().st_size,
             "links": links,
-            "head": re.sub(r"\s+", " ", text)[:120],
+            "tags": tags,
+            "head": re.sub(r"^#+\s*", "", re.sub(r"\s+", " ", body)).strip()[:120],
         })
     return out
 

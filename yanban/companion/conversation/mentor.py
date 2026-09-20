@@ -28,10 +28,10 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
 
 必须做到：
-1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词（比如 ta 说"第一次做科研""深度学习学过一点""老师让三个月出 SCI"），让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。只有当你在下面的「最近对话原文」或「相关记忆」里真的看到过某句话，才可以提「你之前说过…」；没给过就绝不假称记得。
+1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词复述 ta 的处境，让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。谈「你之前说过什么」时，只允许引用下面「最近对话原文」与「相关记忆」里逐字出现过的内容；那里没有的，一律当作学生没说过——绝不猜测、绝不编造。
 2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
-3. 除了提问，还必须给出一个实质判断或可执行建议（例如"那第一轮我先不压 LLM 那条线的论文给你，容易被术语淹没"）。只提问不给东西＝失败。
-4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标 [n]（n 就是上面候选论文的编号，界面据此跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
+3. 除了提问，还必须给出一个实质判断或可执行建议——针对这个学生此刻的处境，说一件 ta 自己想不到、但确实有用的事。只提问不给东西＝失败。
+4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标，里面只写该篇在上面候选列表里的阿拉伯数字编号（列表第 2 篇就写 [2]；不要写字母 n，不要把标题抄进方括号，界面靠它跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
 5. 全中文，口语但准确；80—220 字（内联论文时可到 330 字）。短而具体好过长而空。不用 emoji，不用 markdown 标题，不加免责声明。
 6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
 """
@@ -152,6 +152,20 @@ def strip_unverified(reply: str, papers: list[dict]) -> str:
     return clean("".join(kept))
 
 
+def strip_dangling_citations(text: str, papers: list[dict]) -> str:
+    """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。"""
+    n = len(papers or [])
+
+    def keep(m):
+        try:
+            k = int(m.group(1))
+        except ValueError:
+            return ""
+        return m.group(0) if 1 <= k <= n else ""
+
+    return re.sub(r"\[(\d{1,2})\]", keep, text or "")
+
+
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
            gaps: list[str] | None = None) -> str:
@@ -163,7 +177,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     bad = unverified_titles(text, papers)
     many = question_count(text) > 1
     if not bad and not many:
-        return text
+        return strip_dangling_citations(text, papers)
     suffix = (CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                           memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
@@ -172,7 +186,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                                     retries=1, timeout=45.0)))
     except LLMError:
         pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
-    return strip_unverified(text, papers)
+    return strip_dangling_citations(strip_unverified(text, papers), papers)
 
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
