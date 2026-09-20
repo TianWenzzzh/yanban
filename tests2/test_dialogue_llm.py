@@ -95,6 +95,28 @@ async def test_query_fallback_is_marked_when_translation_unavailable(monkeypatch
     assert not it2.extra.get("query_fallback")      # 英文主题本就不需要翻译
 
 
+async def test_only_translated_query_is_sent_when_translation_works(monkeypatch):
+    """线上实测缺陷：中文原词与英译式一起送库会混进「变电站接地网」这类无关文献。"""
+    seen = []
+
+    async def translated(q):
+        return "phishing site detection"
+
+    async def record(self, query, limit=10):
+        seen.append(query)
+        return []
+
+    monkeypatch.setattr(engine, "_english_query", translated)
+    from companion.literature.providers import crossref_arxiv, openalex, semantic_scholar
+    for cls in (crossref_arxiv.CrossrefProvider, crossref_arxiv.ArxivProvider,
+                openalex.OpenAlexProvider, semantic_scholar.SemanticScholarProvider):
+        monkeypatch.setattr(cls, "safe_search", record)
+    it = ResearchIntent(project_id="t-mix", topic="钓鱼网站检测")
+    await engine.search_for_intent_async(it, limit=3)
+    assert seen and set(seen) == {"phishing site detection"}
+    assert not it.extra.get("query_fallback")
+
+
 def test_paper_memory_feedback_changes_ranking():
     """N-1：用户反馈必须改变排序（此前 engine 完全不读 Paper Memory）。"""
     def mk(title, doi):
