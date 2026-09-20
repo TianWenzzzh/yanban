@@ -74,6 +74,37 @@ export default function Companion() {
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
+  const [showMatrix, setShowMatrix] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);   // 窄屏时右栏默认收起，否则会压住输入框
+  const [matrixCols, setMatrixCols] = useState<{ label: string }[]>([]);
+  const [newCol, setNewCol] = useState("");
+  const [matrixBusy, setMatrixBusy] = useState(false);
+  const [matrixErr, setMatrixErr] = useState("");
+  const [matrix, setMatrix] = useState<{
+    columns: string[][]; rows: { id: string; title: string; year?: number; cells: Record<string, string> }[];
+    cached?: boolean; note?: string;
+  } | null>(null);
+
+  const loadMatrix = async (extra: { label: string }[]) => {
+    if (!projectId) return;
+    setMatrixBusy(true); setMatrixErr("");
+    try {
+      const r = await fetch(`${API}/literature/${projectId}/matrix`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ columns: extra }),
+      });
+      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+      setMatrix(await r.json());
+    } catch (e) { setMatrixErr(`对比表没抽出来：${(e as Error).message}`); }
+    finally { setMatrixBusy(false); }
+  };
+
+  const addMatrixCol = () => {
+    const label = newCol.trim();
+    if (!label || matrixCols.length >= 3) return;
+    const next = [...matrixCols, { label }];
+    setMatrixCols(next); setNewCol(""); loadMatrix(next);
+  };
   const abortRef = useRef<AbortController | null>(null);
 
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
@@ -247,6 +278,9 @@ export default function Companion() {
     .map((p, i) => ({ p, i }))
     .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom) && (!oaOnly || p.open_access));
 
+  // 对比表里的标题跳回论文卡：只有当前列表里能找到的才给锚点，找不到的不硬编一个会跳错的链接
+  const paperNo = new Map(visiblePapers.map(({ p, i }) => [p.id || p.title, i + 1]));
+
   const locatePaper = useCallback((n: number) => {
     setTab("papers");
     window.setTimeout(() => document.getElementById(`paper-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
@@ -255,8 +289,8 @@ export default function Companion() {
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
       {/* 主对话区 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-start justify-between gap-3 border-b border-gray-100 bg-white px-6 py-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-100 bg-white px-4 py-3 lg:px-6">
           <div>
           <div className="text-[15px] font-semibold text-gray-800">研伴 · 认知层</div>
           {intent ? (
@@ -267,9 +301,13 @@ export default function Companion() {
             <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
           )}
           </div>
+          <button onClick={() => setPanelOpen(v => !v)}
+            className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50 lg:hidden">
+            {panelOpen ? "收起面板" : "论文·知识库"}
+          </button>
         </header>
 
-        <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
           {messages.length === 0 && !busy && (
             <div className="mx-auto mt-10 max-w-xl">
               <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
@@ -399,7 +437,7 @@ export default function Companion() {
           <div ref={bottomRef} />
         </div>
 
-        <div className="border-t border-gray-100 bg-white px-6 py-3">
+        <div className="shrink-0 border-t border-gray-100 bg-white px-4 py-3 lg:px-6">
           <div className="flex gap-2">
             <input
               value={input}
@@ -424,7 +462,7 @@ export default function Companion() {
       </div>
 
       {/* 右栏：Tab 化（论文 / 知识库 / 导图与工具） */}
-      <div className="flex w-[460px] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50/60">
+      <div className={`${panelOpen ? "flex" : "hidden"} fixed inset-y-0 right-0 z-30 w-[min(460px,100vw)] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50 shadow-2xl lg:static lg:flex lg:bg-gray-50/60 lg:shadow-none`}>
         <div className="flex gap-1 border-b border-gray-100 px-3 py-2">
           {([["papers", "论文"], ["knowledge", "知识库"], ["map", "导图·工具"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
@@ -435,7 +473,7 @@ export default function Companion() {
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 pb-4 pt-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
           {tab === "papers" && (
             <div className="space-y-2.5">
               {papers.length > 0 && (
@@ -456,6 +494,72 @@ export default function Companion() {
                     href={`${API}/paper/${projectId}/export?format=ris`} download>导出 RIS</a>
                   <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
                     href={`${API}/paper/${projectId}/export?format=bib`} download>BibTeX</a>
+                  <button onClick={() => { const next = !showMatrix; setShowMatrix(next); if (next && !matrix && !matrixBusy) loadMatrix(matrixCols); }}
+                    className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
+                    {showMatrix ? "收起对比表" : "跨论文对比表"}
+                  </button>
+                </div>
+              )}
+              {showMatrix && papers.length > 0 && (
+                <div className="rounded-xl bg-white p-3 shadow-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                    <span className="font-medium text-gray-700">跨论文对比表</span>
+                    <span className="text-gray-400">只从摘要原文抽取，找不到依据的格子写「未知」</span>
+                    {matrix?.cached ? <span className="text-gray-400">· 用的上次结果</span> : null}
+                    <button onClick={() => loadMatrix(matrixCols)} disabled={matrixBusy}
+                      className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
+                      {matrixBusy ? "抽取中…" : "重新抽取"}
+                    </button>
+                  </div>
+                  {matrixErr && <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">{matrixErr}</div>}
+                  {matrix?.note && <div className="mt-2 text-[11.5px] text-gray-500">{matrix.note}</div>}
+                  {matrix && matrix.rows.length > 0 && (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full border-collapse text-[11.5px] leading-5">
+                        <thead>
+                          <tr>
+                            <th className="border-b border-gray-100 pr-2 pb-1 text-left font-medium text-gray-500">论文</th>
+                            {matrix.columns.map(([key, label]) => (
+                              <th key={key} className="border-b border-gray-100 px-2 pb-1 text-left font-medium text-gray-500">{label}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {matrix.rows.map(row => (
+                            <tr key={row.id || row.title} className="align-top">
+                              <td className="max-w-[190px] border-b border-gray-50 py-1.5 pr-2 text-gray-700">
+                                {paperNo.has(row.id || row.title)
+                                  ? <a href={`#paper-${paperNo.get(row.id || row.title)}`} className="hover:text-primary-700">{row.title}</a>
+                                  : row.title}
+                                {row.year ? <span className="ml-1 text-gray-400">{row.year}</span> : null}
+                              </td>
+                              {matrix.columns.map(([key]) => (
+                                <td key={key} className="max-w-[220px] border-b border-gray-50 px-2 py-1.5">
+                                  {row.cells[key] === "未知"
+                                    ? <span className="text-gray-300">未知</span>
+                                    : <span className="text-gray-700">{row.cells[key]}</span>}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <input value={newCol} onChange={e => setNewCol(e.target.value)}
+                      onKeyDown={e => { if (e.key === "Enter") addMatrixCol(); }}
+                      placeholder="加一列自定义抽取，例如：有没有公开代码"
+                      className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2 py-1 text-[11.5px] outline-none" />
+                    <button onClick={addMatrixCol} disabled={!newCol.trim() || matrixCols.length >= 3 || matrixBusy}
+                      className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 disabled:opacity-40">加列</button>
+                  </div>
+                  {matrixCols.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-gray-500">
+                      {matrixCols.map((c, i) => <span key={i} className="rounded bg-gray-100 px-1.5 py-0.5">{c.label}</span>)}
+                      <span className="text-gray-400">（自定义列最多 3 个）</span>
+                    </div>
+                  )}
                 </div>
               )}
               {fallback && (

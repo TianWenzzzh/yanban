@@ -72,44 +72,45 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
   onToggleDark: () => void;
 }) {
   return (
-    <aside className="flex h-screen w-56 shrink-0 flex-col border-r border-gray-100 bg-white">
-      <div className="flex items-center gap-2.5 px-5 pb-5 pt-6">
+    <aside className="flex h-screen w-16 shrink-0 flex-col border-r border-gray-100 bg-white md:w-56">
+      <div className="flex items-center gap-2.5 px-3 pb-5 pt-6 md:px-5">
         <Owl size={38} />
-        <div>
+        <div className="hidden md:block">
           <div className="text-[16.5px] font-bold leading-tight tracking-[0.01em] text-gray-900">研伴工作台</div>
           <div className="label-caps mt-0.5 text-gray-400">AIP GB/Z 185</div>
         </div>
       </div>
-      <div className="mx-5 mb-2 h-px bg-gray-100" />
-      <nav className="flex-1 space-y-0.5 px-3 pt-1">
+      <div className="mx-3 mb-2 h-px bg-gray-100 md:mx-5" />
+      <nav className="flex-1 space-y-0.5 px-2 pt-1 md:px-3">
         {NAV.map((n) => {
           const active = page === n.key;
           return (
             <button
               key={n.key}
+              title={n.label}
               onClick={() => onNavigate(n.key)}
-              className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13.5px] transition-colors ${
+              className={`relative flex w-full items-center justify-center gap-2.5 rounded-lg px-2 py-[7px] text-[13.5px] transition-colors md:justify-start md:px-3 ${
                 active ? "bg-primary-50 font-semibold text-primary-700" : "font-normal text-gray-600 hover:bg-gray-50"
               }`}
             >
               {active && <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-primary-600" />}
               <span className={active ? "text-primary-600" : "text-gray-400"}>{n.icon}</span>
-              {n.label}
+              <span className="hidden md:inline">{n.label}</span>
             </button>
           );
         })}
       </nav>
-      <footer className="border-t border-gray-100 px-5 py-4 text-[11px] leading-[1.7] text-gray-400">
+      <footer className="border-t border-gray-100 px-2 py-4 text-[11px] leading-[1.7] text-gray-400 md:px-5">
         <button onClick={onToggleDark} title="切换暗色（偏好会记住，也可用 ?dark=1 深链）"
-          className="mb-3 flex w-full items-center gap-2 rounded-lg border border-gray-200 px-3 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50">
+          className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-2 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50 md:justify-start md:px-3">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
             {dark
               ? <><circle cx="10" cy="10" r="4" /><path d="M10 2.5 v2 M10 15.5 v2 M2.5 10 h2 M15.5 10 h2 M4.7 4.7 l1.4 1.4 M13.9 13.9 l1.4 1.4 M15.3 4.7 l-1.4 1.4 M6.1 13.9 l-1.4 1.4" strokeLinecap="round" /></>
               : <path d="M16 12.5 A7 7 0 1 1 7.5 4 A5.5 5.5 0 0 0 16 12.5 Z" strokeLinejoin="round" />}
           </svg>
-          {dark ? "浅色模式" : "暗色模式"}
+          <span className="hidden md:inline">{dark ? "浅色模式" : "暗色模式"}</span>
         </button>
-        {FOOTER_TEXT}
+        <div className="hidden md:block">{FOOTER_TEXT}</div>
       </footer>
     </aside>
   );

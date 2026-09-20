@@ -1,0 +1,11 @@
+1) 对话出论文：state=DELIVER papers=8 reply=你之前提到想做多模态钓鱼网站检测，现在处于探索阶段，对深度学习有基础了解，目标是三个月内发表一篇SCI论文，只看2020…
+2) 对比表：8 行 × 4 列，cached=False note=None
+3) 单元格：有依据 16 / 未知 16 / 复核判编造 0
+4) 至少填了一格的行数：8/8
+   · An effective detection approach for phishing w
+       方法：使用URL和HTML特征进行钓鱼网站检测的方法
+       数据与任务：钓鱼网站
+   · Deep Learning for Phishing Detection: Taxonomy
+       方法：深度学习在钓鱼检测中的应用分类、当前挑战和未来方向
+       数据与任务：钓鱼网站
+   VERDICT=GREEN
