@@ -1,7 +1,7 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: H+0.8   phase: DONE（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
+clock: H+1.5   phase: DONE（Phase 7 已跑 3 轮迭代；剩余缺口见报告 §4/§7）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
 接手者第一件事：读 docs/YANBAN2_V2_UPGRADE_REPORT.md 的「门状态表」+「已知限制」，再看本文件
 
 ## 门
@@ -10,8 +10,8 @@ G2 typecheck=0 ✅（改动前基线，前端未动，动完必复跑）
 G3 build=0 ✅（同上）
 G4 对话质量=PASS(真实 GLM 本地) @H0.20 — UNIQUE 5/5、MAX_PAIRWISE_SIM 0.319→0.443、模板腔 0/5、降级 0/5、承接 4/4、问号 [2,1,1,2,1]（2 轮超 1 个问号，已加硬约束待复测）
 G5 流式=端点可用但首字 3.5–7.3s（目标 ≤2.5s，未达标，见 §13 已知限制）🟡
-G6 检索=RED @H0.27 — arXiv 406、OpenAlex 429、SemanticScholar 429（本机 IP 侧限流），Crossref 未报错待复测
-G7 知识库 UI=未开始   G8 首屏=未开始   G9 渲染=未开始
+G6 检索=PASS @H1.5 — 根因修复后中文主题 2.0/2（修复前 0.67/2）；云端逐源=crossref OK/openalex OK/arxiv 406/S2 429，可用源 2/4
+G7 知识库 UI=已实现+本地实拍/线上DOM断言（交互态未逐项取证）🟡   G8 首屏=实拍确认 ✅   G9 渲染=线上 mdNodes=40 ✅
 G10 云端=未同步（按相位里程碑做）
 G11 冻结面基线=docs/evidence/frozen_baseline.txt（注意：sslip https 与 8031 本机不可达 err=35，基线即"不可达"，复验按同口径比对）
 G12 凭据卫生=进行中（提交前必查 git status 清单）

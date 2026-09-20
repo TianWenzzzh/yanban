@@ -24,8 +24,8 @@
 | G4′ 对话质量（**线上**真实 GLM 流式） | 同上 | 🟡 5/5、**0.595（略超 0.55）**、0/5、0/5、承接 4/4、内联 1/5 轮、`QUESTIONS=[1,1,2,1,0]`（一轮 2 问） | `docs/evidence/g10_cloud_stream.txt` |
 | G5 流式 | SSE 端点可用 + 不被代理缓冲 | ✅ 直连首块 0.13s/77 事件；**经 vite 代理 0.05s/54 事件**（假设已证伪为"不缓冲"） | 本文件 §2、`evidence/vite.log` |
 | G5′ 首字时延 | 本地 ≤2.5s、线上 ≤3s | ❌ **未达标**：本地 3.5–7.8s、线上 5.0–14.7s（GLM 自身首 token 延迟，非代码路径） | `g4g5_stream_real.txt`、`g10_cloud_stream.txt` |
-| G6 检索 | 三主题 top5 相关性 ≥1.6/2 | 🟡 英文式 **2.0/2** ✅；中文式未英译 **0.67/2** ❌；arXiv 本机 406 全拒、OA/S2 429 | `docs/BENCHMARK.md` 附录 A/B |
-| G7 知识库/导图 | UI 可列/可读/双链跳转/backlinks/导出/点击 | ✅ 已实现并构建通过；❌ **未做浏览器截图取证**（本夜无法开可视化浏览器完成可复现截图） | `webui/src/pages/Companion.tsx` 的 KnowledgePanel |
+| G6 检索 | 三主题 top5 相关性 ≥1.6/2 | ✅ **修复后达标**：英文式 2.0/2；中文主题经英译后云端实跑 top5 全相关 2.0/2（修复前 0.67/2）；根因见 §7 与 BENCHMARK 附录 C | `BENCHMARK.md` 附录 A/C、`ITERATION_LOG.md` 轮 3 |
+| G7 知识库/导图 | UI 可列/可读/双链跳转/backlinks/导出/点击 | 🟡 已实现；取证为「本地 headless Edge 实拍 1440×900 + 线上 DOM 断言（paperCards=8、mdNodes=40、三 Tab 存在）」，**双链点击/backlinks 的交互态仍未逐项取证** | `docs/screenshots/local_companion_empty.png` |
 | G8 首屏 | 空状态 3 张示例卡 + 价值主张 | ✅ 代码落地 | 同上 `EXAMPLES` |
 | G9 渲染 | 助手消息走 `Markdown.tsx`，`[n]`→锚点 | ✅ 代码落地（无截图取证） | 同上 `linkifyCitations` |
 | G10 线上 | 新端点上线 + 健康 + **数据不丢** | ✅ 32→34 路径（新增 `/chat/stream`、`/knowledge/{pid}/export`，无消失端点）；`/health` 200；**项目数 7→7** | `openapi_after.json`、同步输出 |
@@ -89,7 +89,7 @@
 2. **G4′ 线上相似度 0.595 略超 0.55 门限**，且有一轮出现 2 个问号：模型偶发不遵守"最多一个问号"。可选下一步：把提问数做成生成后再校验（像论文标题那样）。
 3. **G7/G8/G9 缺浏览器截图取证**：本夜未能在无人值守下取得可复现截图（内置 viewport 在窗口隐藏时 0×0）。功能代码与构建均绿，但"眼见为实"这一步欠着。
 4. **G13 北极星盲测未执行**：需要真人被试。
-5. **arXiv 与 OpenAlex/S2 在本机不可用**（406 / 429），线上是否恢复未单独取证；因此多源目前实际主要靠 Crossref。
+5. 云端逐源实测：`crossref OK / openalex OK / arxiv 406 / semantic_scholar 429` → **实际可用检索源只有 4 个里的 2 个**；arXiv 406 在阿里云出口同样发生，属外部限制而非代码。
 6. **英译失败时静默回落中文原查询**，会把不相关文献直接给用户且界面无提示（`BENCHMARK.md` 附录 A 打分 0.67/2 即此路径）。建议加 `query_fallback` 标记，本次未做。
 7. 状态机 `SCREEN/READ/REFINE` 仍不可达；`route_plan` 仍不参与对话流；pdf.js 划词、暗色、移动端未做。
 8. **对线上演示实例的影响**：为取 G4′ 证据向线上发了 5 轮探测，会新增测试项目与对话记录（改造前后项目数对账为 7→7，是探测**前**的对账；探测后必然增加）。要清可执行：`DELETE FROM projects WHERE name LIKE '我想研究%'` 等级联清理。
@@ -109,3 +109,17 @@
 1. **补可视化取证**：起 `vite dev` + 后端，用可复现截图（headless Edge + CDP 定尺寸）把 G7/G8/G9 与流式效果坐实，并顺手做一次 G13 真人盲测（素材已备好）。
 2. **检索韧性**：给 `_english_query` 失败加 `query_fallback` 标记并在前端提示；线上复测 arXiv/OpenAlex/S2 是否恢复；若仍不可用，就在技术报告与答辩材料里如实说明"多源实际为 Crossref + （云端可用时）OpenAlex"。
 3. **把提问数做成硬校验**（像论文标题那样），并补 `used_memory[]` 让"它记得我说过什么"在界面上可见——这是与 ChatGPT Memory 差距最小、体感最大的一步。
+
+## 7. 迭代轮 1–3（00:05–00:27，Phase 7 实际执行记录）
+
+| 轮 | 维度 | 改动 | 度量前后 | 证据 |
+|---|---|---|---|---|
+| 1 | 正确性 | `query_fallback` 标记 + 前端提示条；`mentor.repair()` 把假标题与「问号>1」合成同一道重采样闸门（流式用 `amend` 覆盖） | 新增 10 条回归测试；G1 67→75 | `g1_iter2.txt` |
+| 2 | 取证 | headless Edge 实拍 + 线上 `evaluate_script` DOM 断言 | 拍到 2 个真缺陷：中文噪声卡 5/8、`citeAnchors=0` | `screenshots/local_companion_empty.png` |
+| 3 | 根因 | `_english_query` 由「按 JSON 解析关键词文本」改为按文本取词+清洗+中文回退校验；翻译成功时只用英文式送库 | 中文主题相关分 **0.67/2 → 2.0/2**；G1 → **77 passed** | `g1_iter5.txt`、`BENCHMARK.md` 附录 A/C |
+
+### 过程失误（同一类错误犯了两次，都当场公开纠正）
+1. `a231d27` 提交信息写「G1 77 passed」，实际 `1 failed / 76 passed` —— 因为我把 pytest 与 commit 串在一条命令里、没以退出码为闸门。由 `2de7bac` 跑绿并纠正。
+2. `58c1c2c` 标题写「BENCHMARK 用云端实测改写结论」，实际该脚本在替换附录 B 时断言失败提前退出，**BENCHMARK.md 一个字节都没改**（`git show --stat` 只有 ITERATION_LOG）。由 `18eca2a` 真正写入，并从此在文档补丁脚本里加「写后自校验，不通过就不提交」。
+
+教训已进 `docs/ITERATION_LOG.md`：任何"验证"必须是同一条命令链上游的退出码或写后 grep，不能是我记忆里跑过的东西。
