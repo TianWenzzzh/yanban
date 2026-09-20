@@ -1,0 +1,10 @@
+发送: 已发送
+已发送
+等论文: papers=8
+papers=8
+流结束后气泡数: {"回复开头出现次数":2,"服务端应有":1,"论文卡":8}
+{"回复开头出现次数":2,"服务端应有":1,"论文卡":8}
+进导图: {"导图工具页":true,"导图子页":true}
+{"导图工具页":true,"导图子页":true}
+渲染结果: {"svgRendered":true,"svgNodes":43,"fellBackToSource":false,"stats":"图上 8/8 篇，最高被引 215","citedInDom":"被引215 被引141 被引33"}
+VERDICT=GREEN

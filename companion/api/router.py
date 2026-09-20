@@ -345,13 +345,18 @@ async def translate(body: dict) -> dict:
 
 
 @router.get("/map/mindmap/{project_id}")
-def mindmap(project_id: str) -> dict:
+def mindmap(project_id: str, min_citations: int = 0, only_status: str | None = None,
+            cap: int = 6) -> dict:
+    """研究导图：段内按被引降序 + 标出被引数；可按被引下限/状态过滤掉噪声论文。"""
     intent = dialogue_manager.load_intent(project_id)
     if intent is None:
         raise HTTPException(404, f"project {project_id} 不存在")
     papers = paper_memory.list_papers(project_id)
-    mermaid = plugins.mindmap_from_project(intent, papers)
-    return {"project_id": project_id, "format": "mermaid-mindmap", "mermaid": mermaid}
+    kept = plugins.filter_papers(papers, min_citations=min_citations, only_status=only_status)
+    mermaid = plugins.mindmap_from_project(intent, kept, cap=cap)
+    return {"project_id": project_id, "format": "mermaid-mindmap", "mermaid": mermaid,
+            "shown": len(kept), "total": len(papers), "dropped": len(papers) - len(kept),
+            "top_cited": max((plugins.citations_of(p) for p in kept), default=0)}
 
 
 # ── 自生长知识库 ─────────────────────────────────────────────────────

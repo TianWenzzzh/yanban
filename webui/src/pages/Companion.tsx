@@ -157,9 +157,10 @@ export default function Companion() {
     setMessages(m => {
       const last = m[m.length - 1];
       if (last?.role === "assistant" && last.streaming) {
-        return [...m.slice(0, -1), { ...last, text, ...extra, streaming: false }];
+        // 流式期间保持 streaming:true，否则下一个 delta 就不再替换、而是又开一个气泡
+        return [...m.slice(0, -1), { ...last, text, ...extra, streaming: extra.streaming ?? true }];
       }
-      return [...m, { role: "assistant", text, ...extra }];
+      return [...m, { role: "assistant", text, streaming: false, ...extra }];
     });
   }, []);
 
@@ -212,11 +213,11 @@ export default function Companion() {
         }
       }
       pushAssistant(got || "（这次没答上来，你再说一遍？）",
-        { degraded: got.startsWith("[降级]") });
+        { degraded: got.startsWith("[降级]"), streaming: false });
     } catch (err) {
       if (ac.signal.aborted) {
         stopped = true;
-        pushAssistant(got ? got + " …（已停止）" : "（已停止）");
+        pushAssistant(got ? got + " …（已停止）" : "（已停止）", { streaming: false });
       } else {
         try {
           const r = await fetch(`${API}/chat`, {
@@ -227,9 +228,10 @@ export default function Companion() {
           absorb(d);
           if (d.chips) setChips(d.chips);
           if (d.suggestions) setSuggests(d.suggestions.filter((s: { say: string }) => s.say));
-          pushAssistant(d.reply || "", { degraded: String(d.reply || "").startsWith("[降级]") });
+          pushAssistant(d.reply || "", {
+            degraded: String(d.reply || "").startsWith("[降级]"), streaming: false });
         } catch {
-          pushAssistant("网络异常，研伴没能连上服务。", { error: true });
+          pushAssistant("网络异常，研伴没能连上服务。", { error: true, streaming: false });
         }
       }
     } finally {
@@ -304,12 +306,12 @@ export default function Companion() {
       });
       if (r.ok) {
         const d = await r.json();
-        pushAssistant(`**结合「${scope}」**：${d.answer}`);
+        pushAssistant(`**结合「${scope}」**：${d.answer}`, { streaming: false });
       } else {
-        pushAssistant("这一节没能问出结果，换一个章节或问全文试试。", { error: true });
+        pushAssistant("这一节没能问出结果，换一个章节或问全文试试。", { error: true, streaming: false });
       }
     } catch {
-      pushAssistant("网络异常，这次问答没送出去。", { error: true });
+      pushAssistant("网络异常，这次问答没送出去。", { error: true, streaming: false });
     } finally { setBusy(false); }
   }, [drawerPaper, drawerQa, pdfUrl, projectId, activeSection, pushAssistant]);
 
