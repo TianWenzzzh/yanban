@@ -29,3 +29,42 @@
 
 ## 轮 9（Phase E/F）
 - 维度：功能完整。改动：研究地图端点 v1；E2E test_beginner_research_flow； papers 入库持久化（对话检索结果先前未落 papers 表）。验证：E2E 25 tests 全绿。
+
+
+---
+
+## 2026-09-20/21 · 审计改造夜（Qoder 自主运行，迭代轮 1–3）
+
+### 轮 1 · 正确性：把「静默失败」变成可见状态
+- 选题依据：审计发现 `_english_query` 失败时静默回落中文原查询；一次一问的约束模型偶发不遵守。
+- 改动：`intent.extra.query_fallback` 标记 + 前端琥珀提示条；`mentor.repair()` 把「假论文标题」与
+  「问号 >1」合成同一道重采样闸门（非流式与流式共用，流式用 `amend` 事件覆盖已吐出的字）。
+- 度量：新增 8→10 条回归测试；G1 67 → 75 passed（无一条被跳过：collect-only 75 = passed 75）。
+- 验证：`docs/evidence/g1_iter2.txt`（75 passed，退出码 0）。
+
+### 轮 2 · 界面真实取证（此前只有代码，没有像素）
+- 做法：`VITE_DEFAULT_UI=companion npm run dev` + headless Edge（`--headless=new --window-size=1440,900
+  --virtual-time-budget --screenshot`）拍本地；内置浏览器 `evaluate_script` 驱动线上页面。
+- 结果：本地实拍确认 onboarding 三张示例卡 + 论文/知识库/导图·工具 三 Tab + 输入框渲染正确
+  （`docs/screenshots/local_companion_empty.png`）；线上 DOM 断言 paperCards=8、mdNodes=40、三 Tab 存在、无降级标记。
+- **拍到两个真缺陷**：① 8 张卡里 5 张是「变电站接地网/加油站VOCs」这类无关文献；② `citeAnchors=0`——
+  模型按 1./2./3. 内联但不写 [n]，引用角标跳转形同虚设。
+- 踩坑记录：`--screenshot` 输出路径里 `$SH` 未展开导致第一次静默没出图（不是 GBK 问题，是我引号写错）。
+
+### 轮 3 · P1-5 的真根因（比任务书的描述更严重）
+- 云端容器逐源探测：`crossref OK / openalex OK / arxiv FAIL 406 / semantic_scholar FAIL 429`
+  → 纠正附录 B 的推测：arXiv 406 **在阿里云出口同样发生**，不是本机 IP 特例；OpenAlex 只在本机 429。
+- 根因：`_english_query` 让模型「输出空格分隔的关键词」，代码却用 `chat_json` 按 JSON 解析 →
+  `json.loads` 每次失败被 `except` 吞掉 → **有真实 key 也从未翻译成功过**，中文原词一直裸送英文库。
+- 改动：按文本取词 + 去列表编号 + 逗号/分号统一成空格 + 「结果含中文就不采用」；翻译成功时只用英文式查询。
+- 度量（云端同一条中文主题「钓鱼网站检测」）：
+  修复前 top5 = 变电站接地网施工/加油站VOCs/校园网 phishing/通信工程… （人工相关分 0.67/2）
+  修复后 top5 = Phishing Detection: Visual Similarity(2017) / Phishing Attacks Comprehensive Study(2021) /
+  Web Phishing Detection Using Deep Learning(2018) / IoT security survey(2021) / Tutorial&critical analysis(2015)
+  → **5/5 直接相关（2.0/2），`query_fallback` 不再出现**。
+- 验证：`docs/evidence/g1_iter5.txt`（77 passed，退出码 0）+ 云端 `docker exec python -` 实跑输出。
+
+### 过程失误（如实记录）
+提交 `a231d27` 的信息写「验证：G1 77 passed」，**实际当时是 1 failed / 76 passed**：我把 pytest 与
+git commit 串在同一条命令里、没有以退出码为闸门就写了结论。已由 `2de7bac` 跑绿并公开纠正。
+教训：`cmd; git commit` 的串法会让"红测试"被提交信息掩盖——必须 `pytest && commit` 或显式判退出码。
