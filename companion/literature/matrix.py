@@ -27,10 +27,55 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()
 
 
-def source_text(paper: dict) -> str:
-    """只喂 Provider 给过的自由文本，标题/摘要/TLDR 之外的东西一律不进上下文。"""
-    parts = [paper.get("title", ""), paper.get("abstract", "") or "", paper.get("tldr", "") or ""]
+ABSTRACT_CHARS = 1200      # 只用摘要时的上下文上限
+FULLTEXT_CHARS = 2600      # 已解析 PDF 正文时放宽到这里
+
+
+def source_text(paper: dict, full: str = "") -> str:
+    """只喂 Provider 的标题/摘要/TLDR，外加这篇若已解析过的 PDF 正文；其余一律不进上下文。"""
+    parts = [paper.get("title", ""), paper.get("abstract", "") or "", paper.get("tldr", "") or "", full]
     return re.sub(r"\s+", " ", " ; ".join(p for p in parts if p)).strip()
+
+
+def _txt_cache(project_id: str, paper_id: str) -> pathlib.Path:
+    return MATRIX_DIR / project_id / f"{paper_id}.txt"
+
+
+def full_text(project_id: str, paper: dict) -> str:
+    """取已下载并解析过的 PDF 正文；解析结果落盘，避免每次重建表都重解一遍 PDF。"""
+    pid = str(paper.get("id") or "")
+    if not pid:
+        return ""
+    cache = _txt_cache(project_id, pid)
+    if cache.exists():
+        return cache.read_text(encoding="utf-8")[:FULLTEXT_CHARS]
+    try:
+        from companion.paper.downloader import pdf_path_for
+        from companion.paper.parser import parse_pdf
+        path = pdf_path_for(project_id, pid)
+        if not path:
+            return ""
+        sections = (parse_pdf(str(path)) or {}).get("sections") or {}
+        body = re.sub(r"\s+", " ", " ".join(str(v) for v in sections.values())).strip()
+    except Exception:  # noqa: BLE001 — 解析不了就退回只用摘要，不能让整张表挂掉
+        return ""
+    if body:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(body, encoding="utf-8")
+    return body[:FULLTEXT_CHARS]
+
+
+def _key_of(paper: dict) -> str:
+    return str(paper.get("id") or paper.get("title") or "")
+
+
+def collect_sources(project_id: str, papers: list[dict], *, use_fulltext: bool = True) -> dict[str, tuple[str, str]]:
+    """paper → (可用于落地校验的原文, 依据=全文/摘要)。use_fulltext=False 用来做 A/B 对照。"""
+    out: dict[str, tuple[str, str]] = {}
+    for p in papers:
+        body = full_text(project_id, p) if use_fulltext else ""
+        out[_key_of(p)] = (source_text(p, body), "全文" if body else "摘要")
+    return out
 
 
 def fabricated(cell: str, source: str) -> bool:
@@ -50,19 +95,26 @@ def fabricated(cell: str, source: str) -> bool:
     return False
 
 
-def _prompt(papers: list[dict], columns: list[tuple[str, str]]) -> str:
+def _prompt(papers: list[dict], columns: list[tuple[str, str]],
+            sources: dict[str, tuple[str, str]] | None = None) -> str:
+    sources = sources or {}
     fields = "、".join(f"{k}={label}" for k, label in columns)
-    blocks = "\n\n".join(f"[{i}] id={p.get('id')}\n标题：{p.get('title', '')}\n摘要：{source_text(p)[:1200]}"
-                         for i, p in enumerate(papers, 1))
-    return (f"下面给出 {len(papers)} 篇论文的真实标题与摘要（来自 Crossref/arXiv，未经改写）。\n"
+    blocks = []
+    for i, p in enumerate(papers, 1):
+        text = sources.get(_key_of(p), ("", ""))[0] or source_text(p)
+        blocks.append(f"[{i}] id={p.get('id')}\n标题：{p.get('title', '')}\n"
+                      f"原文：{text[:FULLTEXT_CHARS if len(text) > ABSTRACT_CHARS else ABSTRACT_CHARS]}")
+    return (f"下面给出 {len(papers)} 篇论文的真实原文（标题+摘要，部分含已解析的开放获取全文正文；未经改写）。\n"
             f"请**只依据每篇给出的文本**填写这些字段：{fields}。\n"
             f"规则：每个字段不超过 {MAX_CELL} 字，用中文短语；文本里找不到依据的字段必须原样写「{UNKNOWN}」；"
             f"禁止用你的先验知识补全，禁止编造数值、模型名、数据集名。同一句话里也别混入别的论文的内容。\n"
-            f'只输出 JSON 数组，每项形如 {{"id": "…", "{columns[0][0]}": "…", …}}，不要解释。\n\n{blocks}')
+            f'只输出 JSON 数组，每项形如 {{"id": "…", "{columns[0][0]}": "…", …}}，不要解释。\n\n' + "\n\n".join(blocks))
 
 
-def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]]) -> list[dict]:
+def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]],
+                sources: dict[str, tuple[str, str]] | None = None) -> list[dict]:
     """按 id 对齐（LLM 漏项/多项都不影响），并对每个单元格做落地校验。"""
+    sources = sources or {}
     items = raw if isinstance(raw, list) else (raw.get("items") if isinstance(raw, dict) else None) or []
     by_id = {str(it.get("id")): it for it in items if isinstance(it, dict)}
     by_title = {_norm(str(it.get("title", ""))): it for it in items if isinstance(it, dict)}
@@ -70,20 +122,22 @@ def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]]) ->
     for p in papers:
         pid = str(p.get("id") or "")
         it = by_id.get(pid) or by_title.get(_norm(p.get("title", ""))) or {}
-        src = source_text(p)
+        src, basis = sources.get(_key_of(p)) or (source_text(p), "摘要")
         cells: dict[str, str] = {}
         for key, _label in columns:
             val = str(it.get(key) or "").strip()[:MAX_CELL]
             cells[key] = val if val and not fabricated(val, src) else UNKNOWN
         rows.append({"id": pid, "title": p.get("title", ""), "year": p.get("year"),
-                     "doi": p.get("doi"), "cells": cells,
+                     "doi": p.get("doi"), "cells": cells, "basis": basis,
                      "unknown_count": sum(1 for v in cells.values() if v == UNKNOWN)})
     return rows
 
 
-def _cache_key(pid: str, papers: list[dict], columns: list[tuple[str, str]]) -> str:
-    """键与论文顺序无关：同一批论文换个顺序不该再花一次 LLM 调用。"""
-    payload = json.dumps([pid, sorted(str(p.get("id") or p.get("title") or "") for p in papers), columns],
+def _cache_key(project_id: str, picked: list[dict], columns: list[tuple[str, str]],
+               sources: dict[str, tuple[str, str]] | None = None) -> str:
+    """键与论文顺序无关；原文长度也进键——新解析出 PDF 全文后必须让旧缓存失效。"""
+    payload = json.dumps([project_id, sorted(_key_of(p) for p in picked), columns,
+                          {k: len(v[0]) for k, v in sorted((sources or {}).items())}],
                          ensure_ascii=False, sort_keys=True)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
@@ -106,7 +160,8 @@ def peek_cached(project_id: str, papers: list[dict]) -> dict | None:
     picked = [p for p in papers if p.get("title")][:MAX_PAPERS]
     if not picked:
         return None
-    rows = _load(project_id).get(_cache_key(project_id, picked, BASE_COLUMNS))
+    sources = collect_sources(project_id, picked)
+    rows = _load(project_id).get(_cache_key(project_id, picked, BASE_COLUMNS, sources))
     return {"columns": BASE_COLUMNS, "rows": rows} if rows else None
 
 
@@ -121,7 +176,7 @@ def normalize_columns(extra: Iterable[dict] | None) -> list[tuple[str, str]]:
 
 
 def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dict] | None = None,
-                 use_cache: bool = True) -> dict:
+                 use_cache: bool = True, use_fulltext: bool = True) -> dict:
     from llm import LLM_MOCK, chat_json, run_async
 
     papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
@@ -129,21 +184,27 @@ def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dic
     if not papers:
         return {"columns": columns, "rows": [], "note": "还没有可对比的论文"}
 
-    key = _cache_key(project_id, papers, columns)
+    sources = collect_sources(project_id, papers, use_fulltext=use_fulltext)
+    key = _cache_key(project_id, papers, columns, sources)
     cache = _load(project_id) if use_cache else {}
     if key in cache:
-        return {"columns": columns, "rows": cache[key], "cached": True}
+        return {"columns": columns, "rows": cache[key], "cached": True, **_basis(cache[key])}
 
     if LLM_MOCK:
-        rows = _parse_rows([], papers, columns)          # MOCK 不发网络请求，整表「未知」
+        rows = _parse_rows([], papers, columns, sources)   # MOCK 不发网络请求，整表「未知」
     else:
         try:
-            raw = run_async(chat_json(_prompt(papers, columns), max_tokens=1800, timeout=90.0))
+            raw = run_async(chat_json(_prompt(papers, columns, sources), max_tokens=1800, timeout=120.0))
         except Exception as exc:  # noqa: BLE001 — 抽取失败要如实标注，不给假表
             return {"columns": columns, "rows": [], "note": f"抽取暂时不可用（{str(exc)[:120]}）"}
-        rows = _parse_rows(raw, papers, columns)
+        rows = _parse_rows(raw, papers, columns, sources)
 
     cache[key] = rows
     if use_cache:
         _save(project_id, cache)
-    return {"columns": columns, "rows": rows, "cached": False}
+    return {"columns": columns, "rows": rows, "cached": False, **_basis(rows)}
+
+
+def _basis(rows: list[dict]) -> dict:
+    """这张表里有多少行是靠 PDF 全文抽出来的——填充率变化要能被量化到。"""
+    return {"fulltext_rows": sum(1 for r in rows if r.get("basis") == "全文"), "rows_total": len(rows)}

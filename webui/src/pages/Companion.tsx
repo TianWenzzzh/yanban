@@ -81,8 +81,8 @@ export default function Companion() {
   const [matrixBusy, setMatrixBusy] = useState(false);
   const [matrixErr, setMatrixErr] = useState("");
   const [matrix, setMatrix] = useState<{
-    columns: string[][]; rows: { id: string; title: string; year?: number; cells: Record<string, string> }[];
-    cached?: boolean; note?: string;
+    columns: string[][]; rows: { id: string; title: string; year?: number; basis?: string; cells: Record<string, string> }[];
+    cached?: boolean; note?: string; fulltext_rows?: number;
   } | null>(null);
 
   const loadMatrix = async (extra: { label: string }[]) => {
@@ -528,6 +528,9 @@ export default function Companion() {
                     <span className="font-medium text-gray-700">跨论文对比表</span>
                     <span className="text-gray-400">只从摘要原文抽取，找不到依据的格子写「未知」</span>
                     {matrix?.cached ? <span className="text-gray-400">· 用的上次结果</span> : null}
+                    {(matrix?.fulltext_rows ?? 0) > 0 ? (
+                      <span className="text-gray-400">· {matrix!.fulltext_rows} 行是按 PDF 全文抽的</span>
+                    ) : null}
                     <button onClick={() => loadMatrix(matrixCols)} disabled={matrixBusy}
                       className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
                       {matrixBusy ? "抽取中…" : "重新抽取"}
