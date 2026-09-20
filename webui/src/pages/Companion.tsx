@@ -67,6 +67,8 @@ export default function Companion() {
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
+  const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
+  const [fbEffects, setFbEffects] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
     if (d.project_id) setProjectId(d.project_id);
@@ -89,7 +91,7 @@ export default function Companion() {
     setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
     setBusy(true);
     setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
-    setChips([]); setSuggests([]);
+    setChips([]); setSuggests([]); setUsedMem([]); setFbEffects([]);
     let got = "";
     let stopped = false;
     const ac = new AbortController();
@@ -127,6 +129,8 @@ export default function Companion() {
               if (data.reply) got = data.reply;
               if (data.chips) setChips(data.chips);
               if (data.suggestions) setSuggests(data.suggestions.filter((s: { say: string }) => s.say));
+              if (data.used_memory) setUsedMem(data.used_memory);
+              if (data.feedback_effects) setFbEffects(data.feedback_effects);
             }
           }
         }
@@ -295,6 +299,17 @@ export default function Companion() {
             </div>
           )}
 
+          {usedMem.length > 0 && (
+            <details className="ml-1 rounded-xl bg-gray-100/70 px-3 py-2">
+              <summary className="cursor-pointer text-[11.5px] text-gray-500">
+                研伴这轮用了 {usedMem.length} 条你以前说过的话（点开看是哪几条）
+              </summary>
+              <ul className="mt-1 space-y-0.5 text-[11px] text-gray-400">
+                {usedMem.map((m, i) => <li key={i}>· [{m.source}] {m.text}</li>)}
+              </ul>
+            </details>
+          )}
+
           {!busy && (chips.length > 0 || suggests.length > 0) && (
             <div className="space-y-2.5 pt-1">
               {chips.map(g => (
@@ -310,6 +325,12 @@ export default function Companion() {
                   </div>
                 </div>
               ))}
+              {fbEffects.length > 0 && (
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-[11.5px] leading-5 text-emerald-700">
+                  <div className="mb-0.5 font-medium">这一轮因你的反馈做了调整</div>
+                  {fbEffects.map((s, i) => <div key={i}>· {s}</div>)}
+                </div>
+              )}
               {suggests.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {suggests.map(o => (

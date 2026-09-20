@@ -262,3 +262,20 @@ def test_suggestions_appear_after_a_searched_turn():
                         "research_constraints.compute": "有 GPU"})
     assert suggestions_for(ready, searched=True)
     assert suggestions_for(ready, searched=False) == []
+
+
+def test_used_memory_and_feedback_effects_are_visible_in_payload():
+    """记忆与反馈的影响必须能被界面呈现，不能只在后端悄悄发生。"""
+    from companion.conversation import dialogue_manager as dm
+    turn = {"memory_items": [{"role": "user", "content": "我只有两块 3080", "score": 1.2},
+                             {"kind": "intent_updated", "summary": "更新字段：research_stage"}],
+            "papers": [{"title": "A" * 50, "recommendation_reason": ["你之前标过不相关，已降权"]},
+                       {"title": "B", "recommendation_reason": ["与你收藏过的论文同一条路线"]},
+                       {"title": "C", "recommendation_reason": ["开放获取，可直接阅读全文"]}],
+            "intent": _intent(), "project_id": "p", "state": "DELIVER",
+            "changed": [], "still_clarifying": False}
+    mem = dm._used_memory(turn)
+    assert len(mem) == 2 and mem[0]["text"] == "我只有两块 3080" and mem[1]["source"] == "intent_updated"
+    eff = dm._feedback_effects(turn)
+    assert len(eff) == 2 and all("《" in s for s in eff)
+    assert not dm._feedback_effects({"papers": [{"title": "D", "recommendation_reason": ["标题匹配"]}]})
