@@ -1,0 +1,2 @@
+prompt 字数: 4006
+调用失败: LLMError GLM 调用失败（3 次）：Illegal header value b'Bearer '

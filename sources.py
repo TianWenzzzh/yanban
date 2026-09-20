@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -19,12 +20,17 @@ ATOMIC = "{http://www.w3.org/2005/Atom}"
 UA = {"User-Agent": "YanbanResearchAgent/1.0 (mailto:yanban-team@example.org)"}
 
 
+def clean_abstract(raw: str) -> str:
+    """Crossref 的摘要带 JATS 标记（<jats:p>…），不剥掉标签就是一堆噪声。"""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw or "")).strip()
+
+
 async def crossref_search(topic: str, limit: int) -> list[dict]:
     """Crossref：返回 [{title, authors, year, venue, doi, citations}]。"""
     params = {
         "query": topic,
         "rows": min(limit, 20),
-        "select": "title,author,issued,DOI,container-title,is-referenced-by-count",
+        "select": "title,author,issued,DOI,container-title,is-referenced-by-count,abstract",
         "sort": "relevance",
     }
     async with httpx.AsyncClient(timeout=30, headers=UA) as client:
@@ -44,6 +50,7 @@ async def crossref_search(topic: str, limit: int) -> list[dict]:
             "venue": (it.get("container-title") or [""])[0],
             "doi": it.get("DOI", ""),
             "citations": it.get("is-referenced-by-count", 0),
+            "abstract": clean_abstract(it.get("abstract"))[:1600],
         })
     return out
 

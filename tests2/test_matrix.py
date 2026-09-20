@@ -127,6 +127,49 @@ def test_extraction_runs_at_zero_temperature(tmp_matrix, monkeypatch):
     assert seen.get("temperature") == 0.0
 
 
+def test_verbatim_evidence_is_required_and_checked(tmp_matrix, monkeypatch):
+    async def fake(prompt, **kw):
+        return [{"id": "p1",
+                 "method": {"a": "用 CLIP 嵌入 URL", "e": "We use CLIP to embed URLs"},
+                 "dataset": {"a": "50000 个页面", "e": "这段片段是我编的 not in the source"},
+                 "metric": {"a": "准确率 99%", "e": "reaching 96.2% accuracy"},
+                 "limitation": "未知"}]
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+    row = matrix.build_matrix("projE", [P1])["rows"][0]
+    cells, ev = row["cells"], row["evidence"]
+    assert cells["method"].startswith("用 CLIP") and ev["method"].startswith("We use CLIP")
+    assert cells["dataset"] == matrix.UNKNOWN       # 证据不是原文逐字子串 → 整格作废
+    assert cells["metric"] == matrix.UNKNOWN        # 出处是真的，但答案里的 99% 原文没有
+    assert cells["limitation"] == matrix.UNKNOWN and ev["limitation"] == ""
+
+
+def test_plain_string_answer_falls_back_to_the_number_and_term_heuristic(tmp_matrix, monkeypatch):
+    async def fake(prompt, **kw):
+        return [{"id": "p1", "method": "用 CLIP 嵌入 URL 训练分类器"}]
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+    row = matrix.build_matrix("projE2", [P1])["rows"][0]
+    assert row["cells"]["method"] == "用 CLIP 嵌入 URL 训练分类器"
+    assert row["evidence"]["method"] == ""
+
+
+def test_prompt_asks_for_verbatim_span(tmp_matrix):
+    prompt = matrix._prompt([P1], matrix.BASE_COLUMNS, {"p1": (matrix.source_text(P1), "摘要")})
+    assert "一字不差" in prompt and '"e"' in prompt
+    assert P1["abstract"][:30] in prompt
+
+
+def test_no_content_answers_still_count_as_unknown(tmp_matrix):
+    src = matrix.source_text(P1)
+    assert matrix._cell({"a": "未提供具体数值", "e": "reaching 96.2% accuracy"}, src) == (matrix.UNKNOWN, "")
+    assert matrix._cell({"a": "准确率 96.2%", "e": "reaching 96.2% accuracy"}, src)[0] == "准确率 96.2%"
+
+
 def test_second_build_hits_cache(tmp_matrix, monkeypatch):
     calls = []
 
@@ -160,7 +203,8 @@ def test_custom_columns_are_capped_and_keyed_by_backend():
 def test_prompt_forbids_prior_knowledge_and_lists_columns(tmp_matrix):
     prompt = matrix._prompt([P1], matrix.normalize_columns([{"label": "开源了吗"}]))
     assert "只依据每篇给出的文本" in prompt and "未知" in prompt
-    assert "c3" not in prompt and "c1=开源了吗" in prompt
+    assert "c3" not in prompt and "c1＝开源了吗" in prompt
+    assert "该去抄" in prompt and "accuracy" in prompt      # 每列都告诉模型该抄什么，否则温度 0 下只填一列
     assert P1["abstract"][:40] in prompt          # 真摘要进上下文，不是只给标题
 
 

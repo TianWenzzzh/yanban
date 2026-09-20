@@ -81,7 +81,10 @@ export default function Companion() {
   const [matrixBusy, setMatrixBusy] = useState(false);
   const [matrixErr, setMatrixErr] = useState("");
   const [matrix, setMatrix] = useState<{
-    columns: string[][]; rows: { id: string; title: string; year?: number; basis?: string; cells: Record<string, string> }[];
+    columns: string[][]; rows: {
+      id: string; title: string; year?: number; basis?: string;
+      cells: Record<string, string>; evidence?: Record<string, string>;
+    }[];
     cached?: boolean; note?: string; fulltext_rows?: number;
   } | null>(null);
 
@@ -526,7 +529,7 @@ export default function Companion() {
                 <div className="rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                     <span className="font-medium text-gray-700">跨论文对比表</span>
-                    <span className="text-gray-400">只从摘要原文抽取，找不到依据的格子写「未知」</span>
+                    <span className="text-gray-400">只从原文抽取，每格悬停可看逐字出处；找不到依据写「未知」</span>
                     {matrix?.cached ? <span className="text-gray-400">· 用的上次结果</span> : null}
                     {(matrix?.fulltext_rows ?? 0) > 0 ? (
                       <span className="text-gray-400">· {matrix!.fulltext_rows} 行是按 PDF 全文抽的</span>
@@ -559,7 +562,8 @@ export default function Companion() {
                                 {row.year ? <span className="ml-1 text-gray-400">{row.year}</span> : null}
                               </td>
                               {matrix.columns.map(([key]) => (
-                                <td key={key} className="max-w-[220px] border-b border-gray-50 px-2 py-1.5">
+                                <td key={key} title={row.evidence?.[key] || "无逐字出处"}
+                                  className="max-w-[220px] cursor-help border-b border-gray-50 px-2 py-1.5">
                                   {row.cells[key] === "未知"
                                     ? <span className="text-gray-300">未知</span>
                                     : <span className="text-gray-700">{row.cells[key]}</span>}
