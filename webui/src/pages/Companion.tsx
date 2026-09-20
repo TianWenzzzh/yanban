@@ -105,6 +105,24 @@ export default function Companion() {
     const next = [...matrixCols, { label }];
     setMatrixCols(next); setNewCol(""); loadMatrix(next);
   };
+
+  const [report, setReport] = useState<{
+    title: string; body: string; words: number; papers: number; used_matrix: boolean;
+    removed_titles: string[];
+  } | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportErr, setReportErr] = useState("");
+
+  const makeReport = async () => {
+    if (!projectId) return;
+    setReportBusy(true); setReportErr("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}`, { method: "POST" });
+      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+      setReport(await r.json());
+    } catch (e) { setReportErr(`综述没写成：${(e as Error).message}`); }
+    finally { setReportBusy(false); }
+  };
   const abortRef = useRef<AbortController | null>(null);
 
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
@@ -498,6 +516,10 @@ export default function Companion() {
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
                     {showMatrix ? "收起对比表" : "跨论文对比表"}
                   </button>
+                  <button onClick={makeReport} disabled={reportBusy}
+                    className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">
+                    {reportBusy ? "写作中…" : "生成综述报告"}
+                  </button>
                 </div>
               )}
               {showMatrix && papers.length > 0 && (
@@ -560,6 +582,30 @@ export default function Companion() {
                       <span className="text-gray-400">（自定义列最多 3 个）</span>
                     </div>
                   )}
+                </div>
+              )}
+              {(report || reportErr) && (
+                <div className="rounded-xl bg-white p-3 shadow-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                    <span className="font-medium text-gray-700">{report?.title || "综述报告"}</span>
+                    {report ? (
+                      <span className="text-gray-400">
+                        {report.words} 字 · 依据 {report.papers} 篇 · {report.used_matrix ? "用上了对比表" : "没用对比表"}
+                      </span>
+                    ) : null}
+                    <button onClick={makeReport} disabled={reportBusy}
+                      className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
+                      {reportBusy ? "写作中…" : "重写"}
+                    </button>
+                  </div>
+                  {reportErr && <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">{reportErr}</div>}
+                  {(report?.removed_titles.length ?? 0) > 0 && (
+                    <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">
+                      已剔除 {report!.removed_titles.length} 处检索结果之外的论文标题：
+                      {report!.removed_titles.join("、")}
+                    </div>
+                  )}
+                  {report && <div className="report-prose mt-2"><Markdown text={report.body} /></div>}
                 </div>
               )}
               {fallback && (

@@ -1,0 +1,19 @@
+1) 对话：papers=8 state=DELIVER
+2) 对比表：8 行 × 4 列
+3) 综述：ok=True 字数=2298 依据=8篇 用了对比表=True 降级=False
+   小节：['研究背景与问题', '相关工作分类', '方法对比', '研究空白与可切入方向', '下一步建议', '引用论文']
+4) 标题复核：正文《》命中 0 处，其中检索结果之外的 0 处
+5) 角标：[1, 2, 3, 4, 5, 6]，越界 []
+6) 知识库：1 条笔记，综述笔记 = ['综述：多模态钓鱼网站']
+7) 双链：本项目还没有「论文：」笔记（收藏/排除时才生成），跳过
+   VERDICT=GREEN
+--- 正文前 700 字 ---
+## 研究背景与问题
+随着互联网的普及，网络钓鱼攻击成为网络安全领域的一大挑战。钓鱼网站通过模仿合法网站的外观和功能，诱骗用户输入敏感信息，从而造成经济损失和隐私泄露。因此，如何有效地检测钓鱼网站，成为网络安全研究的热点问题。
+
+## 相关工作分类
+现有的钓鱼网站检测方法主要分为以下几类：
+- **基于特征的检测**：如An effective detection approach for phishing websites using URL and HTML features [1] 使用URL和HTML特征进行检测。
+- **深度学习**：Deep Learning for Phishing Detection: Taxonomy, Current Challenges and Future Directions [2] 对深度学习在钓鱼检测中的应用进行了分类和讨论。
+- **对抗样本抵抗和防御机制**：A Study on Adversarial Sample Resistance and Defense Mechanism for Multimodal Learning-Based Phishing Website Detection [3] 研究了基于多模态学习的对抗样本抵抗和防御机制。
+- **多模态融合框架**：Shark-Eyes: A multimodal fusion framework for multi-view-based phishing website detection [4] 和 Multimodal and Temporal Graph F

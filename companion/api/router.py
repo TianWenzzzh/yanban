@@ -160,6 +160,21 @@ class MatrixBody(BaseModel):
     status: str | None = None
 
 
+@router.post("/report/{project_id}")
+def make_report(project_id: str) -> dict:
+    """一键综述报告：只喂本项目已检索到的论文，产出直接落进知识库笔记。"""
+    from companion.conversation import report
+    from companion.literature.matrix import peek_cached
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    papers = paper_memory.list_papers(project_id)
+    out = report.build_report(project_id, intent, papers, peek_cached(project_id, papers))
+    if not out.get("ok"):
+        raise HTTPException(400, out.get("note", "综述生成失败"))
+    return out
+
+
 @router.post("/literature/{project_id}/matrix")
 def literature_matrix(project_id: str, body: MatrixBody) -> dict:
     """跨论文结构化对比表：LLM 只从摘要原文抽取，过不了落地校验的单元格写「未知」。"""

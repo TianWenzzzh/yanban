@@ -1,0 +1,15 @@
+1) 对话：papers=8 state=DELIVER
+2) 对比表：8 行 × 4 列
+3) 综述：ok=True 字数=2033 依据=8篇 用了对比表=True 降级=False
+   小节：['研究背景与问题', '工作分类', '方法对比', '研究空白与可切入方向', '下一步建议', '引用论文']
+   ✗ 缺小节 ['相关工作分类']
+4) 标题复核：正文《》命中 0 处，其中检索结果之外的 0 处
+5) 角标：[1, 2, 4, 6]，越界 []
+Traceback (most recent call last):
+  File "E:\AIC智能体迁移包\输出\scripts\probe_report.py", line 87, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "E:\AIC智能体迁移包\输出\scripts\probe_report.py", line 65, in main
+    titles = [n["title"] for n in notes]
+              ~^^^^^^^^^
+KeyError: 'title'
