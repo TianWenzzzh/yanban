@@ -1,7 +1,8 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: H+0.3   phase: P3 任务A（对话灵魂）→ 转 P4 任务B（检索）   next_action: 修 arXiv 406 与 429 退避，然后做前端 SSE/Tab/onboarding
+clock: H+0.8   phase: DONE（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
+接手者第一件事：读 docs/YANBAN2_V2_UPGRADE_REPORT.md 的「门状态表」+「已知限制」，再看本文件
 
 ## 门
 G1 pytest=67 passed @H0.28 (33.42s) ✅
