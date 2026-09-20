@@ -121,6 +121,8 @@ Elicit 为一手官方 help；SciSpace 官网 403，取自第三方实测长文�
 
 **三主题均分（英文式）= 2.0/2 ≥ G6 目标 1.6**；中文式 0.67 → 说明 P1-5 的真实根因不是"翻译效果未验证"，而是**一旦英译不可用（MOCK/超时/失败回落原查询），中文查询等于裸送英文库**。
 
+**修复后复测（2026-09-21 00:24，云端容器内实跑，真实 GLM）**：中文主题「钓鱼网站检测」经英译后 top5 全部直接相关（Phishing Detection: Analysis of Visual Similarity Based Approaches 2017；Phishing Attacks: A Recent Comprehensive Study and a New Anatomy 2021；Web Phishing Detection Using a Deep Learning Framework 2018；IoT Applications, Security Challenges, Attacks 2021；Tutorial and critical analysis of phishing websites methods 2015）→ 相关分 **2.0/2**（修复前 0.67/2），`query_fallback` 不再出现。根因见附录 C。
+
 ## 附录 B · arXiv 406 归因矩阵（本机实测）
 
 | 用例 | 请求 | HTTP |
@@ -132,7 +134,19 @@ Elicit 为一手官方 help；SciSpace 官网 403，取自第三方实测长文�
 | E | 同 B + `Accept: application/atom+xml` | 406 |
 | F | 同 B + 自定义 `User-Agent: yanban-companion/2.0` | 406 |
 
-结论：**406 与 UA、参数格式、协议无关，连不带参数的裸端点都拒** → 是 arXiv 对本机出口 IP/ASN 的限制，不是代码缺陷。
+结论（已用云端复测修正）：**406 与 UA、参数格式、协议无关，连不带参数的裸端点都拒**。2026-09-21 在云端容器内逐源复测：`crossref OK / openalex OK / arxiv FAIL 406 / semantic_scholar FAIL 429`——**arXiv 406 在阿里云出口同样发生，不是本机 IP 特例**；OpenAlex 的 429 只是本机出口 IP 造成，云端可用。因此本项目**实际可用检索源 = Crossref + OpenAlex**（4 源里 2 源可用），技术报告与答辩材料须按此口径写，原「待云端复测」的推测到此闭合。
 本次仍把 `ArxivProvider` 从 `sources.arxiv_search_raw` 中拆出来自带实现（补 abstract/open_access/退避），
 以便在云端（阿里云出口 IP）复测；**若云端也 406，则 arXiv 源在本项目实际上长期不可用**，需在技术报告里如实写明。
 OpenAlex / Semantic Scholar 在本机为 429（共享出口 IP 无 Key 限流），已加指数退避重试，效果待云端复测。
+
+## 附录 C · P1-5 真根因：英译提示词与解析器不兼容
+
+`_english_query` 要求模型「翻译成 3-5 个英文检索关键词（空格分隔），不要输出其他内容」，
+却用 `chat_json()` 按 JSON 解析并取 `d["keywords"]`。模型返回的是纯文本关键词，`json.loads` 必然失败，
+异常被 `except Exception: pass` 吞掉后回落中文原查询——**即使配置了真实 GLM key，英译也从未成功过一次**。
+这就是任务书 §2 P1-5 写的「英译管线依赖 LLM，未验证效果」背后的真相：不是效果待验证，是结构性必然失败。
+
+修复：改用 `chat()` 取文本 → 去列表编号 → 逗号/分号/顿号统一为空格 → 折叠空白 →
+**结果仍含中文则不采用**；翻译失败时置 `intent.extra["query_fallback"]`，前端显示琥珀提示条。
+回归测试：`tests2/test_dialogue_llm.py::test_english_query_uses_text_and_rejects_chinese_echo`、
+`test_only_translated_query_is_sent_when_translation_works`。

@@ -1,0 +1,172 @@
+"""研伴 2.0 · 对话灵魂层与检索链的回归测试（全部在 LLM_MOCK 下，零真实调用）。
+
+覆盖本次审计改造引入的行为：回复走 LLM 通道、上下文装配、防幻觉硬闸门、
+一次一问的重采样、英译回退标记、反馈参与排序、TLDR 兜底、知识库导出。
+"""
+import os
+
+os.environ["LLM_MOCK"] = "1"  # 与同目录其它测试一致：import 期定值
+
+import pytest
+
+from companion import knowledge
+from companion.conversation import mentor
+from companion.intent import extractor
+from companion.intent.model import ResearchIntent
+from companion.literature import engine
+
+
+def _intent(topic="钓鱼网站检测", text="深度学习学过一点"):
+    it = ResearchIntent(project_id="t-llm", topic=topic)
+    it.apply_update(extractor.extract_update(text, it))
+    return it
+
+
+# ── mentor：回复来源与上下文装配 ─────────────────────────────────────
+def test_reply_comes_from_llm_channel_not_template():
+    """P0-1 的回归门：MOCK 下回复必须是 LLM 通道的产物，而不是写死的模板串。"""
+    it = _intent()
+    text, degraded = mentor.ask(user_text="我先说说我的想法", intent=it)
+    assert not degraded
+    assert text.startswith("[MOCK-LLM]")
+    assert "先跟你对齐两件事" not in text
+
+
+def test_prompt_carries_history_memory_and_intent():
+    it = _intent()
+    prompt = mentor.build_prompt(
+        user_text="我手头有一批 CSV 数据", intent=it,
+        history=[{"role": "user", "content": "我是第一次做科研"}, {"role": "assistant", "content": "那先把范围收窄"}],
+        memory_ctx="- [user] DL 学过一点", gaps=["publication_goal.type"],
+        papers=[{"title": "PhishGNN", "year": 2022, "recommendation_reason": ["被引 24"]}])
+    assert "我是第一次做科研" in prompt          # 承接上文：近 N 轮原文进上下文
+    assert "DL 学过一点" in prompt               # 记忆检索进上下文
+    assert "PhishGNN" in prompt                  # 候选论文（只能引用这些）
+    assert "publication_goal.type" in prompt     # 缺口驱动提问
+    assert "钓鱼网站检测" in mentor.intent_snapshot(it)
+    assert "深度学习" in mentor.intent_snapshot(it)
+
+
+# ── mentor：两条硬闸门 ───────────────────────────────────────────────
+def test_invented_paper_titles_are_stripped():
+    """竞赛红线：论文标题只能来自 Provider，模型编造就整句剔除。"""
+    reply = "先看这篇。《根本不存在的钓鱼检测大论文》很适合你。第二轮我再给你几篇综述。"
+    cleaned = mentor.strip_unverified(reply, [{"title": "PhishGNN: Graph Neural Networks"}])
+    assert "根本不存在的" not in cleaned
+    assert "第二轮" in cleaned                   # 只删违规句，不误伤其它内容
+    assert mentor.unverified_titles(reply, [{"title": "PhishGNN: Graph Neural Networks"}])
+
+
+def test_repair_resamples_when_more_than_one_question(monkeypatch):
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return ("你学过深度学习吗？那你时间够吗？" if len(calls) == 1
+                else "你说过深度学习学过一点，那先把范围收到检测上，可以吗？")
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())
+    assert not degraded
+    assert len(calls) == 2                       # 超标触发一次重采样
+    assert mentor.question_count(text) == 1
+    assert "注意" in calls[1]                    # 重采样带上了纠正语
+
+
+# ── engine：英译回退、反馈排序、TLDR ─────────────────────────────────
+async def test_query_fallback_is_marked_when_translation_unavailable(monkeypatch):
+    async def no_translation(q):
+        return q                                   # 模拟 MOCK/失败：中文原词直送英文库
+
+    async def empty(self, query, limit=10):
+        return []
+
+    monkeypatch.setattr(engine, "_english_query", no_translation)
+    from companion.literature.providers import crossref_arxiv, openalex, semantic_scholar
+    for cls in (crossref_arxiv.CrossrefProvider, crossref_arxiv.ArxivProvider,
+                openalex.OpenAlexProvider, semantic_scholar.SemanticScholarProvider):
+        monkeypatch.setattr(cls, "safe_search", empty)
+    it = ResearchIntent(project_id="t-cjk", topic="钓鱼网站检测")
+    await engine.search_for_intent_async(it, limit=3)
+    assert it.extra.get("query_fallback") is True   # 上层据此提示用户"相关性可能偏低"
+
+    it2 = ResearchIntent(project_id="t-en", topic="phishing website detection")
+    await engine.search_for_intent_async(it2, limit=3)
+    assert not it2.extra.get("query_fallback")      # 英文主题本就不需要翻译
+
+
+async def test_only_translated_query_is_sent_when_translation_works(monkeypatch):
+    """线上实测缺陷：中文原词与英译式一起送库会混进「变电站接地网」这类无关文献。"""
+    seen = []
+
+    async def translated(q):
+        return "phishing site detection"
+
+    async def record(self, query, limit=10):
+        seen.append(query)
+        return []
+
+    monkeypatch.setattr(engine, "_english_query", translated)
+    from companion.literature.providers import crossref_arxiv, openalex, semantic_scholar
+    for cls in (crossref_arxiv.CrossrefProvider, crossref_arxiv.ArxivProvider,
+                openalex.OpenAlexProvider, semantic_scholar.SemanticScholarProvider):
+        monkeypatch.setattr(cls, "safe_search", record)
+    it = ResearchIntent(project_id="t-mix", topic="钓鱼网站检测")
+    await engine.search_for_intent_async(it, limit=3)
+    assert seen and set(seen) == {"phishing site detection"}
+    assert not it.extra.get("query_fallback")
+
+
+async def test_english_query_uses_text_and_rejects_chinese_echo(monkeypatch):
+    """P1-5 根因回归：原实现按 JSON 解析关键词文本，导致英译永远失败、中文原词裸送英文库。"""
+    import llm
+
+    replies = {}
+
+    async def fake_chat(prompt, **kw):
+        return replies["text"]
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    replies["text"] = "phishing site detection, machine learning"
+    assert await engine._english_query("钓鱼网站检测") == "phishing site detection machine learning"
+    replies["text"] = "1. phishing\n2. detection"          # 带编号也清洗成干净查询串
+    assert await engine._english_query("钓鱼网站检测") == "phishing detection"
+    replies["text"] = "钓鱼网站 检测"                        # 模型回中文 → 不采用
+    assert await engine._english_query("钓鱼网站检测") == "钓鱼网站检测"
+    assert await engine._english_query("phishing detection") == "phishing detection"
+
+
+def test_paper_memory_feedback_changes_ranking():
+    """N-1：用户反馈必须改变排序（此前 engine 完全不读 Paper Memory）。"""
+    def mk(title, doi):
+        return {"title": title, "doi": doi, "year": 2024, "citation_count": 5,
+                "open_access": True, "scores": {}, "recommendation_reason": []}
+    it = ResearchIntent(project_id="t-fb", topic="phishing")
+    plain = [mk("Phishing A", "10.1/a"), mk("Phishing B", "10.1/b")]
+    engine._attach_reasons(plain, it)
+    scored = {p["title"]: p["scores"]["final"] for p in plain}
+
+    with_fb = [mk("Phishing A", "10.1/a"), mk("Phishing B", "10.1/b")]
+    engine._attach_reasons(with_fb, it, {"rejected": {"10.1/b"}, "favorite": set()})
+    fb = {p["title"]: p["scores"]["final"] for p in with_fb}
+    reasons = {p["title"]: p["recommendation_reason"] for p in with_fb}
+    assert fb["Phishing B"] < scored["Phishing B"]
+    assert any("降权" in r for r in reasons["Phishing B"])
+    assert not any("降权" in r for r in reasons["Phishing A"])
+
+
+async def test_tldr_falls_back_to_abstract_head_under_mock():
+    abstract = "X" * 300
+    papers = [{"title": "T", "abstract": abstract, "scores": {}, "recommendation_reason": []}]
+    await engine._attach_tldr(papers)
+    assert papers[0]["tldr"] == abstract[:120] + "…"
+
+
+# ── knowledge：导出 vault ────────────────────────────────────────────
+def test_export_zip_contains_grown_notes(tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    knowledge.auto_grow_from_paper("t-kb", {"title": "PhishGNN", "year": 2022, "abstract": "g"})
+    blob = knowledge.export_zip("t-kb")
+    assert blob[:2] == b"PK"
+    assert b"yanban-kb/" in blob

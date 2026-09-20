@@ -18,6 +18,11 @@ TITLE_RE = re.compile(r"《[^》]{4,200}》")
 # 提示词约束挡不住所有幻觉，所以论文标题另做一道硬校验：回复里出现的《标题》
 # 必须能在本轮真实检索结果里找到，否则整句剔除（竞赛诚信红线：元数据只能来自 Provider）。
 CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文标题。请重写，只写上面给过的论文；没给就一篇也别提。"
+CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，整条回复只保留最该问的那一个问题，全文只出现一个问号。"
+
+
+def question_count(text: str) -> int:
+    return (text or "").count("？") + (text or "").count("?")
 
 SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导师，正在和一位学生一对一聊 ta 的研究想法。
 下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
@@ -26,7 +31,7 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词（比如 ta 说"第一次做科研""深度学习学过一点""老师让三个月出 SCI"），让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。只有当你在下面的「最近对话原文」或「相关记忆」里真的看到过某句话，才可以提「你之前说过…」；没给过就绝不假称记得。
 2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
 3. 除了提问，还必须给出一个实质判断或可执行建议（例如"那第一轮我先不压 LLM 那条线的论文给你，容易被术语淹没"）。只提问不给东西＝失败。
-4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
+4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标 [n]（n 就是上面候选论文的编号，界面据此跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
 5. 全中文，口语但准确；80—220 字（内联论文时可到 330 字）。短而具体好过长而空。不用 emoji，不用 markdown 标题，不加免责声明。
 6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
 """
@@ -147,6 +152,29 @@ def strip_unverified(reply: str, papers: list[dict]) -> str:
     return clean("".join(kept))
 
 
+def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
+           memory_ctx: str = "", papers: list[dict] | None = None,
+           gaps: list[str] | None = None) -> str:
+    """违反硬约束就重采样一次（编造论文标题 / 问了不止一个问题），仍违规则把假标题句剔掉。
+
+    提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
+    """
+    papers = papers or []
+    bad = unverified_titles(text, papers)
+    many = question_count(text) > 1
+    if not bad and not many:
+        return text
+    suffix = (CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
+    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                          memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
+    try:
+        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=600,
+                                    retries=1, timeout=45.0)))
+    except LLMError:
+        pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
+    return strip_unverified(text, papers)
+
+
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
         timeout: float = 30.0) -> tuple[str, bool]:
@@ -158,14 +186,8 @@ def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memor
                               retries=1, timeout=timeout))
     except LLMError:
         return "", True
-    text = clean(text)
-    if unverified_titles(text, papers or []):
-        try:
-            retry = run_async(chat(prompt + CORRECTIVE, system=SYSTEM, temperature=0.3,
-                                   max_tokens=600, retries=1, timeout=timeout))
-        except LLMError:
-            retry = ""
-        text = strip_unverified(clean(retry) if retry else text, papers or [])
+    text = repair(clean(text), user_text=user_text, intent=intent, history=history,
+                  memory_ctx=memory_ctx, papers=papers, gaps=gaps)
     return ("", True) if not text else (text, False)
 
 

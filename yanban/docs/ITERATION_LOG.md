@@ -31,18 +31,40 @@
 - 维度：功能完整。改动：研究地图端点 v1；E2E test_beginner_research_flow； papers 入库持久化（对话检索结果先前未落 papers 表）。验证：E2E 25 tests 全绿。
 
 
-## 轮 10（迭代插件集）
-- 维度：功能扩展。改动：workflow_router 自适应路由（experiment/writing/survey/search/quick_answer/interview 六类分流）+ plugins.py（关键词跨库检索/翻译/Mermaid 思维导图+流程图）+ knowledge.py 自生长知识库（markdown vault + [[双链]] + 反向链接 + 全文检索）+ /companion 12 个新端点。验证：8 项插件测试全绿。
+---
 
-## 轮 11（Phase G 迭代修复）
-- 维度：正确性。修复：router create_project 未定义变量；flowchart 路由被 /map/{project_id} 遮蔽（前移注册）；knowledge._slug 误吞中文（NFKC+全角冒号问题，改为仅替换非法文件名字符）；ToolsPanel JSX 引号笔误。验证：33 tests2 + 67 总测试全绿。
+## 2026-09-20/21 · 审计改造夜（Qoder 自主运行，迭代轮 1–3）
 
-## 轮 12（前端集成）
-- 维度：UX。改动：ToolsPanel 插件面板（检索/翻译/导图三 Tab + Mermaid 渲染）接入 Companion 页右栏；vite 代理加 /companion。验证：typecheck+build 绿（mermaid 动态分包正常）。
+### 轮 1 · 正确性：把「静默失败」变成可见状态
+- 选题依据：审计发现 `_english_query` 失败时静默回落中文原查询；一次一问的约束模型偶发不遵守。
+- 改动：`intent.extra.query_fallback` 标记 + 前端琥珀提示条；`mentor.repair()` 把「假论文标题」与
+  「问号 >1」合成同一道重采样闸门（非流式与流式共用，流式用 `amend` 事件覆盖已吐出的字）。
+- 度量：新增 8→10 条回归测试；G1 67 → 75 passed（无一条被跳过：collect-only 75 = passed 75）。
+- 验证：`docs/evidence/g1_iter2.txt`（75 passed，退出码 0）。
 
+### 轮 2 · 界面真实取证（此前只有代码，没有像素）
+- 做法：`VITE_DEFAULT_UI=companion npm run dev` + headless Edge（`--headless=new --window-size=1440,900
+  --virtual-time-budget --screenshot`）拍本地；内置浏览器 `evaluate_script` 驱动线上页面。
+- 结果：本地实拍确认 onboarding 三张示例卡 + 论文/知识库/导图·工具 三 Tab + 输入框渲染正确
+  （`docs/screenshots/local_companion_empty.png`）；线上 DOM 断言 paperCards=8、mdNodes=40、三 Tab 存在、无降级标记。
+- **拍到两个真缺陷**：① 8 张卡里 5 张是「变电站接地网/加油站VOCs」这类无关文献；② `citeAnchors=0`——
+  模型按 1./2./3. 内联但不写 [n]，引用角标跳转形同虚设。
+- 踩坑记录：`--screenshot` 输出路径里 `$SH` 未展开导致第一次静默没出图（不是 GBK 问题，是我引号写错）。
 
-## 轮 13（检索质量）
-- 维度：检索质量。改动：中文主题自动英译（LLM chat_json → 3-5 个英文关键词再查 arXiv/OpenAlex；MOCK/失败安全降级原查询）——解决 arXiv 406 与英文库召回问题。验证：全量回归绿。
+### 轮 3 · P1-5 的真根因（比任务书的描述更严重）
+- 云端容器逐源探测：`crossref OK / openalex OK / arxiv FAIL 406 / semantic_scholar FAIL 429`
+  → 纠正附录 B 的推测：arXiv 406 **在阿里云出口同样发生**，不是本机 IP 特例；OpenAlex 只在本机 429。
+- 根因：`_english_query` 让模型「输出空格分隔的关键词」，代码却用 `chat_json` 按 JSON 解析 →
+  `json.loads` 每次失败被 `except` 吞掉 → **有真实 key 也从未翻译成功过**，中文原词一直裸送英文库。
+- 改动：按文本取词 + 去列表编号 + 逗号/分号统一成空格 + 「结果含中文就不采用」；翻译成功时只用英文式查询。
+- 度量（云端同一条中文主题「钓鱼网站检测」）：
+  修复前 top5 = 变电站接地网施工/加油站VOCs/校园网 phishing/通信工程… （人工相关分 0.67/2）
+  修复后 top5 = Phishing Detection: Visual Similarity(2017) / Phishing Attacks Comprehensive Study(2021) /
+  Web Phishing Detection Using Deep Learning(2018) / IoT security survey(2021) / Tutorial&critical analysis(2015)
+  → **5/5 直接相关（2.0/2），`query_fallback` 不再出现**。
+- 验证：`docs/evidence/g1_iter5.txt`（77 passed，退出码 0）+ 云端 `docker exec python -` 实跑输出。
 
-## 轮 14（正确性）
-- 维度：正确性。改动：literature_partner.py 补 contextlib 导入（关停时 NameError 噪声，既有 bug 本轮定位）；engine 顶层 asyncio 导入整理。验证：67 passed。
+### 过程失误（如实记录）
+提交 `a231d27` 的信息写「验证：G1 77 passed」，**实际当时是 1 failed / 76 passed**：我把 pytest 与
+git commit 串在同一条命令里、没有以退出码为闸门就写了结论。已由 `2de7bac` 跑绿并公开纠正。
+教训：`cmd; git commit` 的串法会让"红测试"被提交信息掩盖——必须 `pytest && commit` 或显式判退出码。
