@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -237,6 +237,24 @@ def mindmap(project_id: str) -> dict:
     papers = paper_memory.list_papers(project_id)
     mermaid = plugins.mindmap_from_project(intent, papers)
     return {"project_id": project_id, "format": "mermaid-mindmap", "mermaid": mermaid}
+
+
+@router.get("/paper/{project_id}/export")
+def paper_export(project_id: str, format: str = "ris", status: str | None = None) -> PlainTextResponse:
+    """导出论文元数据为 RIS / BibTeX（对标 Elicit 的引文导出）。
+
+    字段只取检索 Provider 给过的值，缺什么就不写那一行——不补全、不经 LLM。
+    """
+    from companion.literature import cite
+    papers = paper_memory.list_papers(project_id, status=status)
+    if format == "ris":
+        body, mime, ext = cite.to_ris(papers), "application/x-research-info-systems", "ris"
+    elif format == "bib":
+        body, mime, ext = cite.to_bibtex(papers), "application/x-bibtex", "bib"
+    else:
+        raise HTTPException(400, "format 只支持 ris 或 bib")
+    return PlainTextResponse(body, media_type=mime,
+                             headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 
 
 # ── 自生长知识库 ─────────────────────────────────────────────────────

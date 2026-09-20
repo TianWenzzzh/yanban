@@ -7,6 +7,8 @@ import os
 
 os.environ["LLM_MOCK"] = "1"  # 与同目录其它测试一致：import 期定值
 
+import re
+
 import pytest
 
 from companion import knowledge
@@ -292,3 +294,24 @@ def test_explicit_request_for_results_overrides_clarification():
     assert it.research_constraints.compute == "有 GPU"
     assert it.research_constraints.experiment_time == "一年内"
     assert it.user_goal == "导师要求的科研任务"
+
+
+def test_cite_export_uses_only_provider_metadata():
+    """导出只能搬运 Provider 给过的字段：缺 DOI 就不能出现 DO 行（不补全、不过 LLM）。"""
+    from companion.literature import cite
+    full = {"title": "PhishGNN: Graph Neural Networks", "authors": ["张三", "Li, W."], "year": 2022,
+            "venue": "IEEE Access", "doi": "10.1/abc", "url": "https://doi.org/10.1/abc",
+            "abstract": "g", "type": "journal-article"}
+    partial = {"title": "No DOI Paper", "year": 2020, "authors": [], "venue": "", "type": "proceedings-article"}
+    ris = cite.to_ris([full, partial])
+    assert "TY  - JOUR" in ris and "AU  - 张三" in ris and "DO  - 10.1/abc" in ris
+    assert "TY  - CONF" in ris                                       # 会议类映射
+    assert ris.count("DO  - ") == 1                                  # 没有 DOI 就不写 DO 行
+    assert "ER  -" in ris
+    bib = cite.to_bibtex([full, partial])
+    keys = re.findall(r"@article\{([^,]+),", bib)
+    assert keys and all(k.isascii() and k for k in keys)              # 引用键必须 ASCII
+    assert "anon2022phishgnn" in keys                                 # 中文姓氏 → anon 而不是塞进中文键
+    assert "title = {PhishGNN: Graph Neural Networks}" in bib
+    assert "doi = {10.1/abc}" in bib and bib.count("doi =") == 1
+    assert cite.to_ris([]) == "" and cite.to_bibtex([]) == ""

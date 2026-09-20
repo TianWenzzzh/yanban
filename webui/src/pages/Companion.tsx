@@ -55,6 +55,8 @@ export default function Companion() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"papers" | "knowledge" | "map">("papers");
+  const [yearFrom, setYearFrom] = useState(0);
+  const [oaOnly, setOaOnly] = useState(false);
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
@@ -218,6 +220,10 @@ export default function Companion() {
       if (r.ok) pushAssistant(`**结合这篇论文**：${(await r.json()).answer}`);
     } finally { setBusy(false); }
   }, [drawerPaper, drawerQa, pdfUrl, projectId, pushAssistant]);
+
+  const visiblePapers = papers
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom) && (!oaOnly || p.open_access));
 
   const locatePaper = useCallback((n: number) => {
     setTab("papers");
@@ -385,12 +391,32 @@ export default function Companion() {
         <div className="flex-1 overflow-y-auto px-4 pb-4 pt-3">
           {tab === "papers" && (
             <div className="space-y-2.5">
+              {papers.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
+                  <span className="text-gray-400">筛选</span>
+                  <select value={yearFrom} onChange={e => setYearFrom(Number(e.target.value))}
+                    className="rounded-lg border border-gray-200 px-1.5 py-0.5 text-[11.5px] outline-none">
+                    <option value={0}>不限年份</option>
+                    <option value={2025}>2025 年起</option>
+                    <option value={2022}>2022 年起</option>
+                    <option value={2018}>2018 年起</option>
+                  </select>
+                  <label className="flex items-center gap-1 text-gray-600">
+                    <input type="checkbox" checked={oaOnly} onChange={e => setOaOnly(e.target.checked)} />只要 OA
+                  </label>
+                  <span className="text-gray-400">{visiblePapers.length}/{papers.length} 篇</span>
+                  <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                    href={`${API}/paper/${projectId}/export?format=ris`} download>导出 RIS</a>
+                  <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                    href={`${API}/paper/${projectId}/export?format=bib`} download>BibTeX</a>
+                </div>
+              )}
               {fallback && (
                 <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
                   这次英译检索没有生效，是用中文原词直接查英文库的，相关性可能偏低——换个说法或让我再查一次会更好。
                 </div>
               )}
-              {papers.map((p, i) => (
+              {visiblePapers.map(({ p, i }) => (
                 <div key={p.id || p.title} id={`paper-${i + 1}`}
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
                   <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
