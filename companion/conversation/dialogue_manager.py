@@ -11,7 +11,7 @@ from typing import Any
 from companion import db
 from companion.conversation import mentor
 from companion.conversation.interview_agent import (compose_interview_reply, next_chips,
-                                                   suggestions_for)
+                                                   suggestions_for, wants_results)
 from companion.conversation.state_machine import State
 from companion.intent.clarification import clarification_gaps
 from companion.intent.extractor import extract_update
@@ -145,7 +145,7 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
                        f"更新字段：{','.join(changed)}", {"changed": changed})
         conn.commit()
 
-    still_clarifying = compose_interview_reply(intent) is not None
+    still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
     if still_clarifying:
         set_state(project_id, State.CLARIFY)
     return {"project_id": project_id, "intent": intent, "history": history, "papers": [],

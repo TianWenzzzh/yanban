@@ -279,3 +279,16 @@ def test_used_memory_and_feedback_effects_are_visible_in_payload():
     eff = dm._feedback_effects(turn)
     assert len(eff) == 2 and all("《" in s for s in eff)
     assert not dm._feedback_effects({"papers": [{"title": "D", "recommendation_reason": ["标题匹配"]}]})
+
+
+def test_explicit_request_for_results_overrides_clarification():
+    """学生明说要论文时不能继续只问不查（线上实测曾连 3 轮卡在 conf 0.231）。"""
+    from companion.conversation.interview_agent import wants_results
+    for say in ("那先看看有什么能上手的论文", "给我几篇文献", "直接开始吧", "别问了，先查查看"):
+        assert wants_results(say), say
+    assert not wants_results("我最近在考虑要不要换个方向")
+    it = ResearchIntent(project_id="t-want")
+    it.apply_update(extractor.extract_update("我想研究钓鱼网站检测，我只有两块 3080，导师要求明年三月前交稿", it))
+    assert it.research_constraints.compute == "有 GPU"
+    assert it.research_constraints.experiment_time == "一年内"
+    assert it.user_goal == "导师要求的科研任务"
