@@ -72,6 +72,7 @@ export default function Companion() {
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
+  const [blocked, setBlocked] = useState<string[]>([]);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
@@ -331,7 +332,30 @@ export default function Companion() {
                 研伴这轮用了 {usedMem.length} 条你以前说过的话（点开看是哪几条）
               </summary>
               <ul className="mt-1 space-y-0.5 text-[11px] text-gray-400">
-                {usedMem.map((m, i) => <li key={i}>· [{m.source}] {m.text}</li>)}
+                {usedMem.map((m, i) => (
+                  <li key={i} className="flex items-start gap-1.5">
+                    <span className="flex-1">· [{m.source}] {m.text}</span>
+                    <button
+                      onClick={() => {
+                        if (!projectId) return;
+                        const willBlock = !blocked.includes(m.text);
+                        void fetch(`${API}/memory/${projectId}/${willBlock ? "block" : "unblock"}`, {
+                          method: "POST", headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ text: m.text }),
+                        }).then(async r => {
+                          if (!r.ok) return;
+                          const d = await r.json();
+                          setBlocked(prev => willBlock
+                            ? Array.from(new Set([...prev, m.text]))
+                            : prev.filter(x => x !== m.text));
+                          void d;
+                        });
+                      }}
+                      className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10.5px] text-gray-500 hover:bg-gray-50">
+                      {blocked.includes(m.text) ? "恢复引用" : "不再引用"}
+                    </button>
+                  </li>
+                ))}
               </ul>
             </details>
           )}
