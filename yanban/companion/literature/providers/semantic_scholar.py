@@ -14,7 +14,7 @@ class SemanticScholarProvider(PaperProvider):
             "limit": min(limit, 20),
             "fields": "title,authors,year,venue,externalIds,citationCount,abstract,isOpenAccess",
         }
-        data = await get_json(self.BASE, params=params, timeout=20.0)
+        data = await get_json(self.BASE, params=params, timeout=20.0, name=self.name)
         out = []
         for it in data.get("data", [])[:limit]:
             out.append({

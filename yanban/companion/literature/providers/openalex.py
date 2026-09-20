@@ -14,7 +14,7 @@ class OpenAlexProvider(PaperProvider):
             "per-page": min(limit, 25),
             "mailto": "team@yanban.local",
         }
-        data = await get_json(self.BASE, params=params)
+        data = await get_json(self.BASE, params=params, name=self.name)
         out = []
         for it in data.get("results", [])[:limit]:
             year = it.get("publication_year")
