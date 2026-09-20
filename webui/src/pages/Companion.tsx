@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
 import ReportView from "../components/ReportView";
+import MemoryPanel from "./MemoryPanel";
 import ToolsPanel from "./ToolsPanel";
 
 // 研伴 2.0 认知层主界面（/companion）：流式对话 + 论文卡 + 知识库 + 导图 + PDF Drawer
@@ -55,7 +56,7 @@ export default function Companion() {
   const [papers, setPapers] = useState<Paper[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"papers" | "knowledge" | "map">("papers");
+  const [tab, setTab] = useState<"papers" | "knowledge" | "map" | "memory">("papers");
   const [yearFrom, setYearFrom] = useState(0);
   const [oaOnly, setOaOnly] = useState(false);
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
@@ -505,7 +506,7 @@ export default function Companion() {
       {/* 右栏：Tab 化（论文 / 知识库 / 导图与工具） */}
       <div className={`${panelOpen ? "flex" : "hidden"} fixed inset-y-0 right-0 z-30 w-[min(460px,100vw)] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50 shadow-2xl lg:static lg:flex lg:bg-gray-50/60 lg:shadow-none`}>
         <div className="flex gap-1 border-b border-gray-100 px-3 py-2">
-          {([["papers", "论文"], ["knowledge", "知识库"], ["map", "导图·工具"]] as const).map(([k, label]) => (
+          {([["papers", "论文"], ["knowledge", "知识库"], ["memory", "记忆"], ["map", "导图·工具"]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`rounded-lg px-3 py-1 text-[12.5px] ${
                 tab === k ? "bg-primary-600 text-white" : "text-gray-500 hover:bg-gray-100"}`}>
@@ -682,6 +683,10 @@ export default function Companion() {
             <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
           )}
 
+          {tab === "memory" && projectId && <MemoryPanel projectId={projectId} />}
+          {tab === "memory" && !projectId && (
+            <div className="px-1 text-[12px] text-gray-400">聊几句之后，这里会列出研伴记得关于你的每件事，可以逐条屏蔽或删掉自己写的笔记。</div>
+          )}
           {tab === "map" && projectId && (
             <div onClickCapture={e => {
               const label = (e.target as Element).textContent?.trim() || "";

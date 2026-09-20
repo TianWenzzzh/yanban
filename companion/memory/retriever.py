@@ -11,6 +11,8 @@ from collections import Counter
 
 from companion import db
 
+NOTE_BONUS = 0.35   # 学生显式说「记住这件事」的加权，让它在 Top-K 里排到前面
+
 
 def _tokenize(text: str) -> list[str]:
     return re.findall(r"[a-zA-Z]{2,}|[\u4e00-\u9fff]", (text or "").lower())
@@ -46,7 +48,7 @@ def retrieve(project_id: str, query: str, k: int = 5) -> list[dict]:
         (project_id,),
     ).fetchall()
     evts = conn.execute(
-        "SELECT kind, summary, created_at FROM events WHERE project_id=? ORDER BY id DESC LIMIT 100",
+        "SELECT id, kind, summary, created_at FROM events WHERE project_id=? ORDER BY id DESC LIMIT 100",
         (project_id,),
     ).fetchall()
     docs = [f"{m['role']}: {m['content']}" for m in msgs] + [f"[{e['kind']}] {e['summary']}" for e in evts]
@@ -55,10 +57,17 @@ def retrieve(project_id: str, query: str, k: int = 5) -> list[dict]:
         return []
     k = min(k, len(docs))
     picks = _TfIdf(docs).top_k(query, k)
+    chosen = [i for _s, i in picks]
+    # 学生显式「记住这件事」优先想起来，哪怕这句查询没命中关键词
+    note_idx = [i for i, m in enumerate(meta) if m.get("kind") == "user_note"]
+    for i in reversed(note_idx):
+        if i not in chosen:
+            chosen.insert(0, i)
     out = []
-    for s, i in picks:
+    for i in chosen[:k]:
         m = dict(meta[i])
-        m["score"] = round(float(s), 3)
+        rank = next((float(s) for s, j in picks if j == i), 0.0)
+        m["score"] = round(rank + (NOTE_BONUS if m.get("kind") == "user_note" else 0.0), 3)
         out.append(m)
     return out
 

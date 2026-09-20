@@ -98,11 +98,13 @@ def get_conn(db_path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
-def write_event(conn: sqlite3.Connection, project_id: str, kind: str, summary: str, detail: dict | None = None) -> None:
-    conn.execute(
+def write_event(conn: sqlite3.Connection, project_id: str, kind: str, summary: str,
+                detail: dict | None = None) -> int:
+    cur = conn.execute(
         "INSERT INTO events (project_id, kind, summary, detail_json, created_at) VALUES (?,?,?,?,?)",
         (project_id, kind, summary, json.dumps(detail or {}, ensure_ascii=False), utcnow()),
     )
+    return int(cur.lastrowid or 0)
 
 
 def dumps(obj) -> str:

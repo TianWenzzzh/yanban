@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useState } from "react";
+
+const API = "/companion";
+
+const KIND_LABEL: Record<string, string> = {
+  user_note: "你让我记住", intent_updated: "意图变化", paper_feedback: "论文反馈",
+  search_error: "检索异常", state_change: "阶段", tool_call: "工具",
+};
+
+type Mem = { id: number; kind: string; text: string; created_at: string; blocked: boolean; deletable: boolean };
+
+/** 记忆抽屉：系统记得什么、哪些被「不再引用」、显式补写一条、删掉自己写的笔记。 */
+export default function MemoryPanel({ projectId }: { projectId: string }) {
+  const [items, setItems] = useState<Mem[]>([]);
+  const [blocked, setBlocked] = useState<string[]>([]);
+  const [text, setText] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await fetch(`${API}/memory/${projectId}/all`);
+    if (r.ok) {
+      const d = await r.json();
+      setItems(d.memories || []); setBlocked(d.blocked || []);
+    } else setMsg("记忆清单没读到");
+  }, [projectId]);
+  useEffect(() => { void load(); }, [load]);
+
+  const run = async (fn: () => Promise<void>, ok: string) => {
+    setBusy(true); setMsg("");
+    try { await fn(); if (ok) setMsg(ok); } catch (e) { setMsg(`操作失败：${(e as Error).message}`); }
+    finally { setBusy(false); }
+  };
+
+  const add = () => run(async () => {
+    const t = text.trim();
+    if (!t) return;
+    const r = await fetch(`${API}/memory/${projectId}/note`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t }) });
+    if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+    setText(""); await load();
+  }, "已记住，之后会优先想起来");
+
+  const toggleBlock = (m: Mem) => run(async () => {
+    const verb = m.blocked ? "unblock" : "block";
+    const r = await fetch(`${API}/memory/${projectId}/${verb}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: m.text }) });
+    if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+    await load();
+  }, "");
+
+  const forget = (m: Mem) => run(async () => {
+    const r = await fetch(`${API}/memory/${projectId}/note/${m.id}`, { method: "DELETE" });
+    if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+    await load();
+  }, "这条笔记已删除");
+
+  return (
+    <div className="space-y-2">
+      <div className="rounded-xl bg-white p-3 shadow-sm">
+        <div className="text-[12.5px] font-medium text-gray-700">告诉研伴一件要记住的事</div>
+        <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
+          显式记下的内容会在之后每轮优先被想起来；只有这类笔记能直接删除，对话记录只能「不再引用」。
+        </div>
+        <div className="mt-2 flex gap-1.5">
+          <input value={text} onChange={e => setText(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && text.trim() && !busy) void add(); }}
+            placeholder="例如：我导师只认中文核心期刊"
+            className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-[12px] outline-none focus:border-primary-400" />
+          <button onClick={() => void add()} disabled={!text.trim() || busy}
+            className="rounded-lg bg-primary-600 px-3 text-[12px] text-white hover:bg-primary-700 disabled:opacity-40">
+            记住
+          </button>
+        </div>
+        {msg && <div className="mt-1.5 text-[11.5px] text-gray-500">{msg}</div>}
+      </div>
+
+      <div className="rounded-xl bg-white p-3 shadow-sm">
+        <div className="mb-1.5 flex items-center gap-2 text-[11.5px]">
+          <span className="font-medium text-gray-700">系统记得的 {items.length} 条</span>
+          {blocked.length > 0 && <span className="text-gray-400">其中 {blocked.length} 条已屏蔽引用</span>}
+          <button onClick={() => void load()} disabled={busy}
+            className="ml-auto rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">刷新</button>
+        </div>
+        {items.length === 0 && <div className="text-[11.5px] text-gray-400">还没有记忆。聊几句或写一条，这里就会长出来。</div>}
+        <div className="max-h-[46vh] space-y-1.5 overflow-y-auto">
+          {items.map(m => (
+            <div key={m.id} className={`rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-5 ${
+              m.blocked ? "border-gray-100 bg-gray-50 text-gray-400" : "border-gray-100 bg-white text-gray-700"}`}>
+              <div className="flex items-start gap-1.5">
+                <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10.5px] text-primary-700">
+                  {KIND_LABEL[m.kind] || m.kind}
+                </span>
+                <span className={m.blocked ? "line-through" : ""}>{m.text}</span>
+              </div>
+              <div className="mt-1 flex gap-1.5 text-[11px]">
+                <button onClick={() => void toggleBlock(m)} disabled={busy}
+                  className="rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">
+                  {m.blocked ? "恢复引用" : "不再引用"}
+                </button>
+                {m.deletable && (
+                  <button onClick={() => void forget(m)} disabled={busy}
+                    className="rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">删除</button>
+                )}
+                <span className="ml-auto text-[10.5px] text-gray-300">{(m.created_at || "").slice(5, 16).replace("T", " ")}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

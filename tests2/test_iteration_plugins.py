@@ -176,6 +176,54 @@ def test_dark_mode_is_app_scoped_not_page_scoped():
     assert "classList.toggle" not in comp and "yanban-dark" not in comp
 
 
+# ── 记忆管理抽屉（轮 28）：显式笔记、全量清单、优先召回与删除边界 ──────────
+def test_explicit_note_is_listed_and_preferred_by_retriever(client):
+    from companion.memory import retriever
+    pid = client.post("/companion/project", json={"name": "显式记忆"}).json()["project_id"]
+    conn = db_module.get_conn()
+    for i in range(3):
+        db_module.write_event(conn, pid, "intent_updated", f"更新字段：topic 第{i}次", {})
+    conn.commit()
+
+    r = client.post(f"/companion/memory/{pid}/note", json={"text": "我导师要求只用中文文献"})
+    assert r.status_code == 200 and r.json()["id"] > 0
+
+    got = retriever.retrieve(pid, "钓鱼网站检测", k=1)
+    assert got and got[0]["kind"] == "user_note"          # 学生显式让记住的事优先想起来
+    assert got[0]["score"] > 0
+
+    lst = client.get(f"/companion/memory/{pid}/all").json()
+    notes = [m for m in lst["memories"] if m["kind"] == "user_note"]
+    assert notes and notes[0]["deletable"] is True and notes[0]["blocked"] is False
+    assert sum(1 for m in lst["memories"] if m["deletable"]) == 1
+
+
+def test_note_deletion_boundary(client):
+    pid = client.post("/companion/project", json={"name": "删记忆"}).json()["project_id"]
+    nid = client.post(f"/companion/memory/{pid}/note", json={"text": "记住：我只用 Linux"}).json()["id"]
+    assert client.delete(f"/companion/memory/{pid}/note/{nid}").status_code == 200
+    assert all(m["id"] != nid for m in client.get(f"/companion/memory/{pid}/all").json()["memories"])
+    assert client.delete(f"/companion/memory/{pid}/note/{nid}").status_code == 404
+
+    conn = db_module.get_conn()
+    eid = db_module.write_event(conn, pid, "paper_feedback", "论文[某篇] 状态→favorite", {})
+    conn.commit()
+    refused = client.delete(f"/companion/memory/{pid}/note/{eid}")
+    assert refused.status_code == 400 and "不再引用" in refused.json()["detail"]
+
+
+def test_memory_list_marks_blocked_and_validates_input(client):
+    pid = client.post("/companion/project", json={"name": "屏蔽标记"}).json()["project_id"]
+    client.post(f"/companion/memory/{pid}/note", json={"text": "我只有两块3080"})
+    client.post(f"/companion/memory/{pid}/block", json={"text": "两块3080"})
+    lst = client.get(f"/companion/memory/{pid}/all").json()
+    hit = [m for m in lst["memories"] if m["kind"] == "user_note"]
+    assert hit[0]["blocked"] is True and lst["blocked"] == ["两块3080"]
+    assert client.post(f"/companion/memory/{pid}/note", json={"text": "  "}).status_code == 400
+    assert client.get("/companion/memory/ghost/all").status_code == 404
+    assert client.post("/companion/memory/ghost/note", json={"text": "x"}).status_code == 404
+
+
 def test_report_view_exposes_stable_dom_hooks():
     """UI 回归门按 .report-view > div[data-section] 数节；Markdown 自带 report-prose，不能再套一层。"""
     src = _webui_src("components/ReportView.tsx")
