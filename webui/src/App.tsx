@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Sidebar, { type PageKey } from "./components/Sidebar";
 import Companion from "./pages/Companion";
 import Workbench from "./pages/Workbench";
@@ -7,10 +7,28 @@ import DataOverview from "./pages/DataOverview";
 import ProtocolDemo from "./pages/ProtocolDemo";
 import Settings from "./pages/Settings";
 
+const PAGES: PageKey[] = ["companion", "workbench", "history", "data", "protocol", "settings"];
+
+/** 主题与落地页提到 App 层：暗色要覆盖全部页面，深链要能直达任意一页。 */
+function readQuery(key: string): string {
+  return new URLSearchParams(window.location.search).get(key) || "";
+}
+
 export default function App() {
   const defaultPage = (import.meta.env.VITE_DEFAULT_UI as PageKey) || "workbench";
-  const [page, setPage] = useState<PageKey>(defaultPage === "companion" ? "companion" : defaultPage);
+  const [page, setPage] = useState<PageKey>(() => {
+    const fromUrl = readQuery("page");
+    return PAGES.includes(fromUrl as PageKey) ? (fromUrl as PageKey) : defaultPage;
+  });
+  const [dark, setDark] = useState(
+    () => localStorage.getItem("yanban-dark") === "1" || readQuery("dark") === "1",
+  );
   const [reopenTaskId, setReopenTaskId] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("yanban-dark", dark ? "1" : "0");
+  }, [dark]);
 
   const openTask = (taskId: string) => {
     setReopenTaskId(taskId);
@@ -24,7 +42,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen bg-gray-50 text-gray-900">
-      <Sidebar page={page} onNavigate={navigate} />
+      <Sidebar page={page} onNavigate={navigate} dark={dark} onToggleDark={() => setDark(v => !v)} />
       <main className="flex min-w-0 flex-1 flex-col">
         {page === "companion" && <Companion />}
         {page === "workbench" && <Workbench reopenTaskId={reopenTaskId} />}

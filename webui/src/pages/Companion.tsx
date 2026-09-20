@@ -75,15 +75,7 @@ export default function Companion() {
   const [blocked, setBlocked] = useState<string[]>([]);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
-  const [dark, setDark] = useState(
-    () => localStorage.getItem("yanban-dark") === "1" ||
-      new URLSearchParams(window.location.search).get("dark") === "1",   // 支持 ?dark=1 深链
-  );
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("yanban-dark", dark ? "1" : "0");
-  }, [dark]);
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
@@ -275,10 +267,6 @@ export default function Companion() {
             <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
           )}
           </div>
-          <button onClick={() => setDark(v => !v)} title="暗色模式（偏好会记住）"
-            className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50">
-            {dark ? "☀ 浅色" : "☾ 暗色"}
-          </button>
         </header>
 
         <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">

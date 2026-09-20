@@ -1,0 +1,7 @@
+检索到 5 篇，state=DELIVER
+  下载失败: HTTP Error 404: Not Found
+  下载失败: HTTP Error 404: Not Found
+  下载失败: HTTP Error 404: Not Found
+解析出章节 3 个: method, experiments, references
+按节问答 section=method → 实际用的节=['method']
+回答片段: 这一节的核心做法是结合静态签名数据库和人工智能技术来提高钓鱼网站检测的效率与准确性。  具体来说，以下是核心做法的几个方面：  1. **静态签名数据库**：系统维护一个包含已知攻击签名或指纹的静态数据库。这种方法类似于Google Safe Browsing等服务，通过检查用户访问的URL是否在数

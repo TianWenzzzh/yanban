@@ -1,0 +1,3 @@
+修复前 App.tsx 持有 html.dark 副作用 : False (期望 False)
+修复前 Companion.tsx 持有 html.dark  : True (期望 True → 守卫会红)
+修复前 App.tsx 有 ?page= 深链        : False (期望 False)

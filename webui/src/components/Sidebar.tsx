@@ -65,7 +65,12 @@ const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
   },
 ];
 
-export default function Sidebar({ page, onNavigate }: { page: PageKey; onNavigate: (p: PageKey) => void }) {
+export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
+  page: PageKey;
+  onNavigate: (p: PageKey) => void;
+  dark: boolean;
+  onToggleDark: () => void;
+}) {
   return (
     <aside className="flex h-screen w-56 shrink-0 flex-col border-r border-gray-100 bg-white">
       <div className="flex items-center gap-2.5 px-5 pb-5 pt-6">
@@ -95,6 +100,15 @@ export default function Sidebar({ page, onNavigate }: { page: PageKey; onNavigat
         })}
       </nav>
       <footer className="border-t border-gray-100 px-5 py-4 text-[11px] leading-[1.7] text-gray-400">
+        <button onClick={onToggleDark} title="切换暗色（偏好会记住，也可用 ?dark=1 深链）"
+          className="mb-3 flex w-full items-center gap-2 rounded-lg border border-gray-200 px-3 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+            {dark
+              ? <><circle cx="10" cy="10" r="4" /><path d="M10 2.5 v2 M10 15.5 v2 M2.5 10 h2 M15.5 10 h2 M4.7 4.7 l1.4 1.4 M13.9 13.9 l1.4 1.4 M15.3 4.7 l-1.4 1.4 M6.1 13.9 l-1.4 1.4" strokeLinecap="round" /></>
+              : <path d="M16 12.5 A7 7 0 1 1 7.5 4 A5.5 5.5 0 0 0 16 12.5 Z" strokeLinejoin="round" />}
+          </svg>
+          {dark ? "浅色模式" : "暗色模式"}
+        </button>
         {FOOTER_TEXT}
       </footer>
     </aside>

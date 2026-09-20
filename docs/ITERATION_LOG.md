@@ -138,3 +138,46 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
   回复逐字复述条件并带 `[1][2][3]`；RIS 1161 字节、BibTeX 1349 字节，
   DOI/作者/年份全为 Provider 原值，引用键 `oyeleke2026neural` 为 ASCII。
 - G1 67 → **89 passed**（本夜新增 22 条测试，全部退出码判定）。
+
+### 轮 14–15 · 按节问答 + 追问建议与本轮内容绑定
+- `paper/qa.py` 加 `section` 参数：只把被问的那一节正文喂给 LLM（问答上下文从"整篇"收窄到"该节"），
+  并修掉一个必崩 bug——`chat(...)` 是同步阻塞调用，异步路由里直接调用会卡死事件循环，改为 `run_async`。
+- 前端 PDF Drawer 重做：章节圆片导航（按解析出的标题切段）+「只问这一节」，问答气泡显示依据节名。
+- 轮 15：`suggestions_for` 的规则版建议是**与内容无关的通用话术**（"只看近两年的"），改为
+  `mentor.followups()` 用 LLM 基于本轮真实回复与候选论文生成 3 条追问，MOCK/失败才回落到规则版。
+
+### 轮 16 · 建议去编号前缀 + 记忆「不再引用」补上界面入口
+- 线上实测发现建议条目带 "1. 2. 3." 前缀（点击后把编号当问题发出去），改为纯文本 + 逐条绑定 `say`。
+- `POST /companion/memory/{pid}/block|unblock` + 记忆区「不再引用」按钮：blocklist 落 `intent.extra`，
+  检索与提问都不再消费该条记忆。
+- **线上实测**（`docs/evidence/g22_block_live.txt`）：本轮 `used_memory=2` → 点「不再引用」把「两块3080」
+  拉黑 → 同一句重发，`used_memory=0` 且回复不再提到该算力条件。
+- 提交信息纪律：`7c3cf66` 写 "91 passed" 实为 91 但 `a231d27` 曾写 "77 passed" 实为 1 failed；
+  `758856e` 公开纠正，并把"验证结论必须与产生它的命令同链"写进记忆。
+
+### 轮 17 · 暗色模式（反相式全局主题）
+- `index.css` 加 `html.dark { filter: invert(0.94) hue-rotate(180deg) }`，img/video/canvas/iframe 二次反相保原色，
+  阴影改白色低透明；开关偏好写 localStorage。选反相而非手工 `dark:` 色板是因为要一次覆盖 6 个页面，
+  代价是这不是设计过的深色配色（已在代码注释与本文档如实标注）。
+- **本夜第 4 次证据返工**：`ef257ca` 声称"补线上暗色实拍"，但截图里是**亮色的「新任务」页**——
+  当时 `?dark=1` 挂在 Companion 组件内，而根路径默认渲染 Workbench，主题根本没生效。
+  结论：截图当时不支持该论断。轮 18 修根因后重新采集，见下。
+
+### 轮 18 · 主题与落地页提到 App 层（修轮 17 的假证据根因）
+- 根因：dark 状态与 `html.dark` 副作用写在 `pages/Companion.tsx` 里 → 只有停在研伴页才有暗色，
+  其余 5 个页面永远亮色，且任何深链落到默认 Workbench 时 `?dark=1` 完全无效。
+- 改动：`App.tsx` 持有 dark 状态与副作用（全局生效），并新增 `?page=` 深链白名单
+  （`companion|workbench|history|data|protocol|settings`，非法值回落默认页）；
+  开关移到 Sidebar 底部（SVG 图标，每页可达），Companion 内的按钮与本地状态删除；emoji ☀/☾ 换成矢量图标。
+- 验证（全部退出码判定）：`tsc --noEmit` **G2_EXIT=0**、`vite build` **G3_EXIT=0**（13.36s）、
+  G1 **93 passed / G1_EXIT=0**（`docs/evidence/g23_g1_full.txt`）；
+  `sync_cloud.py` **SYNC_EXIT=0**（健康 OK，项目数对账 33 → 33）。
+- 新增 2 条源码级守卫（`g23_guard_tests.txt`），并按"守卫要先证明它会红"的纪律做了一次变异校验
+  （`g23_dark_guard_mutation.txt`）：把断言跑在 `git show HEAD:` 的修复前代码上，
+  Companion 仍持有 `classList.toggle("dark")`、App 无 `readQuery("page")` → 两条守卫都会红。
+  写这两条守卫时第一条就因为漏 `.strip()` 先红过一次，属于校验器自身被验证的顺带收益。
+- **线上实拍复验**（headless Edge 1440×900，两条深链各一张）：
+  `?page=companion&dark=1` → 研伴页整页暗色、侧栏按钮显示「浅色模式」、猫头鹰 logo 未被涂黑、
+  输入框/示例卡对比度可读（`docs/screenshots/cloud_companion_dark.png`）；
+  `?page=companion` → 同页亮色、按钮显示「暗色模式」（`docs/screenshots/cloud_companion_light.png`）。
+- 度量：暗色**可达页面数 1/6 → 6/6**；深链能直达的页面数 0 → 6（演示与取证都不再需要先手点侧栏）。
