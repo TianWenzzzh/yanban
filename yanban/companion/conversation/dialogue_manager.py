@@ -10,7 +10,8 @@ from typing import Any
 
 from companion import db
 from companion.conversation import mentor
-from companion.conversation.interview_agent import compose_interview_reply
+from companion.conversation.interview_agent import (compose_interview_reply, next_chips,
+                                                   suggestions_for)
 from companion.conversation.state_machine import State
 from companion.intent.clarification import clarification_gaps
 from companion.intent.extractor import extract_update
@@ -125,11 +126,8 @@ def recent_messages(project_id: str, limit: int = 12) -> list[dict]:
     return [dict(r) for r in reversed(rows)]
 
 
-def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any]:
-    """推进一轮：落库用户消息 → 规则通道更新意图 → 判断是否够了 → （够了就）真实检索。
-
-    只负责结构化状态与检索，不产出回复文本——回复一律交给 mentor 用 LLM 生成。
-    """
+def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, Any]:
+    """落库用户消息 + 规则通道更新结构化意图。不检索——检索单独一步，好让流式能分步展示进度。"""
     if not project_id:
         project_id = create_project(name=user_text[:24])
     conn = _conn()
@@ -139,8 +137,7 @@ def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any
     history = recent_messages(project_id)
     add_message(project_id, "user", user_text)
 
-    # 结构化提取（后台通道：更新 ResearchIntent，不再决定回复文本）
-    update = extract_update(user_text, intent)
+    update = extract_update(user_text, intent)      # 后台结构化通道，不决定回复文本
     changed = intent.apply_update(update)
     if changed:
         save_intent(intent)
@@ -148,29 +145,41 @@ def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any
                        f"更新字段：{','.join(changed)}", {"changed": changed})
         conn.commit()
 
-    papers: list[dict] = []
     still_clarifying = compose_interview_reply(intent) is not None
     if still_clarifying:
         set_state(project_id, State.CLARIFY)
-    else:
-        set_state(project_id, State.SEARCH)
-        try:
-            from companion.literature.engine import search_for_intent
-            from companion.memory import paper_memory
-            papers = search_for_intent(intent, limit=8)
-            if papers:
-                paper_memory.save_many(project_id, papers, status="recommended")
-        except Exception as exc:  # noqa: BLE001 — 检索失败不阻断对话，但要如实说明
-            papers = []
-            add_message(project_id, "assistant",
-                        f"[系统] 文献检索这一步暂时不可用（{str(exc)[:120]}），先按已有信息继续和你讨论。",
-                        {"kind": "search_error", "error": str(exc)[:200]})
-        set_state(project_id, State.DELIVER)
-
-    gaps = list(clarification_gaps(intent))[:3] if still_clarifying else []
-    return {"project_id": project_id, "intent": intent, "history": history, "papers": papers,
-            "gaps": gaps, "changed": changed, "state": get_state(project_id).value,
+    return {"project_id": project_id, "intent": intent, "history": history, "papers": [],
+            "gaps": list(clarification_gaps(intent))[:3] if still_clarifying else [],
+            "changed": changed, "state": get_state(project_id).value,
             "still_clarifying": still_clarifying}
+
+
+def run_search(turn: dict[str, Any]) -> dict[str, Any]:
+    """信息够了才真检索；失败写一条带原因的 [系统] 消息，不再留空气泡。"""
+    if turn["still_clarifying"]:
+        return turn
+    project_id, intent = turn["project_id"], turn["intent"]
+    set_state(project_id, State.SEARCH)
+    papers: list[dict] = []
+    try:
+        from companion.literature.engine import search_for_intent
+        from companion.memory import paper_memory
+        papers = search_for_intent(intent, limit=8)
+        if papers:
+            paper_memory.save_many(project_id, papers, status="recommended")
+    except Exception as exc:  # noqa: BLE001 — 检索失败不阻断对话
+        add_message(project_id, "assistant",
+                    f"[系统] 文献检索这一步暂时不可用（{str(exc)[:120]}），先按已有信息继续和你讨论。",
+                    {"kind": "search_error", "error": str(exc)[:200]})
+    turn["papers"] = papers
+    turn["gaps"] = []
+    turn["state"] = State.DELIVER.value
+    return turn
+
+
+def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any]:
+    """非流式入口：准备上下文 + （必要时）检索。"""
+    return run_search(prepare_context(user_text, project_id))
 
 
 def _template_fallback(turn: dict[str, Any]) -> str:
@@ -197,7 +206,9 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[s
                  "paper_count": len(turn["papers"])})
     out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
                            "reply": reply, "intent": turn["intent"].model_dump(),
-                           "degraded": degraded}
+                           "degraded": degraded,
+                           "chips": next_chips(turn["intent"]),
+                           "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
     else:
@@ -216,16 +227,20 @@ def handle_message(user_text: str, project_id: str | None = None) -> dict[str, A
     return finalize_turn(turn, reply, degraded=degraded)
 
 
-async def stream_events(turn: dict[str, Any], user_text: str):
-    """流式产出一轮回复：调用方先用 prepare_turn 备好上下文，这里逐段吐字并持久化。
+def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
+    return {"project_id": turn["project_id"], "state": turn["state"],
+            "intent": turn["intent"].model_dump(), "gaps": turn["gaps"],
+            "papers": turn["papers"], "still_clarifying": turn["still_clarifying"],
+            "chips": next_chips(turn["intent"]),
+            "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
 
-    产出 (event, payload) 二元组，由 API 层序列化成 SSE。
+
+async def stream_reply(turn: dict[str, Any], user_text: str):
+    """流式吐字并持久化；客户端中途断开也要把已生成的部分落库，不留半截空会话。
+
+    产出 (event, payload) 二元组，由 API 层序列化成 SSE。步骤事件由 API 层发（它才知道何时开始检索）。
     """
-    yield ("meta", {"project_id": turn["project_id"], "state": turn["state"],
-                    "intent": turn["intent"].model_dump(), "gaps": turn["gaps"],
-                    "papers": turn["papers"], "still_clarifying": turn["still_clarifying"]})
     pieces: list[str] = []
-    turn_error = ""
     try:
         async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text)):
             pieces.append(delta)
@@ -235,13 +250,22 @@ async def stream_events(turn: dict[str, Any], user_text: str):
         fallback = _template_fallback(turn)
         yield ("delta", {"text": fallback})
         pieces = [fallback]
+        streamed = mentor.clean("".join(pieces))
+        reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or fallback
+        result = finalize_turn(turn, reply, degraded=True)
+        result["llm_error"] = turn_error
+        yield ("done", result)
+        return
+    except BaseException:      # GeneratorExit / 取消：用户点了「停止生成」
+        partial = mentor.clean("".join(pieces))
+        if partial:
+            finalize_turn(turn, partial + " …（已停止）", degraded=False)
+        raise
+
     streamed = mentor.clean("".join(pieces))
     reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or _template_fallback(turn)
-    if reply != streamed:  # 硬闸门改过内容（假标题或一次问太多）→ 用 amend 覆盖前端已吐的字
+    if reply != streamed:      # 硬闸门改过内容 → amend 覆盖前端已吐的字
         yield ("amend", {"reply": reply,
                          "removed_titles": mentor.unverified_titles(streamed, turn["papers"]),
                          "question_count": mentor.question_count(streamed)})
-    result = finalize_turn(turn, reply, degraded=bool(turn_error))
-    if turn_error:
-        result["llm_error"] = turn_error
-    yield ("done", result)
+    yield ("done", finalize_turn(turn, reply, degraded=False))
