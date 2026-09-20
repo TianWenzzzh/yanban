@@ -252,6 +252,52 @@ def unblock_memory(project_id: str, body: dict) -> dict:
     return {"ok": True, "blocked": len(block)}
 
 
+@router.post("/memory/{project_id}/note")
+def add_memory_note(project_id: str, body: dict) -> dict:
+    """学生显式「记住这件事」→ 落成一条 user_note，检索时被优先召回，可单独删除。"""
+    text = (body or {}).get("text", "").strip()[:200]
+    if not text:
+        raise HTTPException(400, "text 必填")
+    conn = db.get_conn()
+    if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
+        raise HTTPException(404, f"project {project_id} 不存在")
+    nid = db.write_event(conn, project_id, "user_note", text, {"explicit": True})
+    conn.commit()
+    return {"ok": True, "id": nid, "text": text}
+
+
+@router.get("/memory/{project_id}/all")
+def list_memories(project_id: str, limit: int = 40) -> dict:
+    """把系统记得的东西全列出来（对话片段 / 事件 / 显式笔记），并标出哪些已被「不再引用」。"""
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    conn = db.get_conn()
+    rows = conn.execute(
+        "SELECT id, kind, summary, created_at FROM events WHERE project_id=? "
+        "ORDER BY id DESC LIMIT ?", (project_id, max(1, min(limit, 200)))).fetchall()
+    block = intent.extra.get("memory_blocklist") or []
+    out = [{"id": r["id"], "kind": r["kind"], "text": r["summary"][:200], "created_at": r["created_at"],
+            "blocked": any(b in r["summary"] for b in block),
+            "deletable": r["kind"] == "user_note"} for r in rows]
+    return {"memories": out, "blocked": block, "total": len(out)}
+
+
+@router.delete("/memory/{project_id}/note/{note_id}")
+def delete_memory_note(project_id: str, note_id: int) -> dict:
+    """只删学生自己写的笔记；对话与事件是审计痕迹，不想被再提走「不再引用」。"""
+    conn = db.get_conn()
+    row = conn.execute("SELECT kind FROM events WHERE id=? AND project_id=?",
+                       (note_id, project_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "没有这条记忆")
+    if row["kind"] != "user_note":
+        raise HTTPException(400, "只有你显式让我记住的笔记能删除；对话记录请用「不再引用」")
+    conn.execute("DELETE FROM events WHERE id=? AND project_id=?", (note_id, project_id))
+    conn.commit()
+    return {"ok": True, "deleted": note_id}
+
+
 @router.get("/memory/{user_id}")
 def memory_snapshot(user_id: str) -> dict:
     return user_memory.snapshot(user_id)
