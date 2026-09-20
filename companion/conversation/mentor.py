@@ -152,6 +152,20 @@ def strip_unverified(reply: str, papers: list[dict]) -> str:
     return clean("".join(kept))
 
 
+def strip_dangling_citations(text: str, papers: list[dict]) -> str:
+    """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。"""
+    n = len(papers or [])
+
+    def keep(m):
+        try:
+            k = int(m.group(1))
+        except ValueError:
+            return ""
+        return m.group(0) if 1 <= k <= n else ""
+
+    return re.sub(r"\[(\d{1,2})\]", keep, text or "")
+
+
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
            gaps: list[str] | None = None) -> str:
@@ -163,7 +177,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     bad = unverified_titles(text, papers)
     many = question_count(text) > 1
     if not bad and not many:
-        return text
+        return strip_dangling_citations(text, papers)
     suffix = (CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                           memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
@@ -172,7 +186,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                                     retries=1, timeout=45.0)))
     except LLMError:
         pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
-    return strip_unverified(text, papers)
+    return strip_dangling_citations(strip_unverified(text, papers), papers)
 
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",

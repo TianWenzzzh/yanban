@@ -198,3 +198,13 @@ def test_system_prompt_has_no_borrowable_example_sentences():
     for leak in ("深度学习学过一点", "第一次做科研", "三个月出 SCI", "老板让我三个月"):
         assert leak not in mentor.SYSTEM, f"SYSTEM 含可被复述成假记忆的示例句: {leak}"
     assert "不要写字母 n" in mentor.SYSTEM          # 角标措辞不能被照抄成 [n]
+
+
+def test_dangling_citation_markers_are_stripped():
+    """没给候选论文时模型仍会写 [1]，前端会变成指向不存在卡片的死锚点。"""
+    assert mentor.strip_dangling_citations("先看这篇[1]，它很基础。", []) == "先看这篇，它很基础。"
+    assert mentor.strip_dangling_citations("1. A[1] 2. B[2] 3. C[7]",
+                                           [{"title": "A"}, {"title": "B"}]) == "1. A[1] 2. B[2] 3. C"
+    import re
+    text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())   # 无候选 → 不应残留数字角标
+    assert not degraded and not re.search(r"\[\d{1,2}\]", text)   # MOCK 标记 [MOCK-LLM] 不算角标
