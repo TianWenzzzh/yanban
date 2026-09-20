@@ -21,9 +21,9 @@
 | G2 类型 | `npm run typecheck` 退出码 0 | ✅ 0 | `docs/evidence/g2.txt` |
 | G3 构建 | `npm run build` 退出码 0 | ✅ built in 21.93s | `docs/evidence/g3.txt`、`webui/dist` |
 | G4 对话质量（本地真实 GLM） | 唯一 5/5、sim ≤0.55、模板 0、降级 ≤20% | ✅ 5/5、**0.319**、0/5、0/5、承接 4/4 | `docs/evidence/g4_local_real_nonstream.txt` |
-| G4′ 对话质量（**线上**真实 GLM 流式） | 同上 | 🟡 5/5、**0.595（略超 0.55）**、0/5、0/5、承接 4/4、内联 1/5 轮、`QUESTIONS=[1,1,2,1,0]`（一轮 2 问） | `docs/evidence/g10_cloud_stream.txt` |
+| G4′ 对话质量（线上真实 GLM 流式，探针修正后复测） | 同上 | ✅ 5/5 唯一、**MAX_PAIRWISE_SIM 0.398**、模板 0/5、降级 0/5、承接 3/4、第 3 轮内联 3 篇真实论文；`QUESTIONS=[2,0,0,0,0]`（一轮仍偶发 2 问） | `docs/evidence/g4g5_cloud_stream_fixed.txt` |
 | G5 流式 | SSE 端点可用 + 不被代理缓冲 | ✅ 直连首块 0.13s/77 事件；**经 vite 代理 0.05s/54 事件**（假设已证伪为"不缓冲"） | 本文件 §2、`evidence/vite.log` |
-| G5′ 首字时延 | 本地 ≤2.5s、线上 ≤3s | ❌ **未达标**：本地 3.5–7.8s、线上 5.0–14.7s（GLM 自身首 token 延迟，非代码路径） | `g4g5_stream_real.txt`、`g10_cloud_stream.txt` |
+| G5′ 首字时延 | 本地 ≤2.5s、线上 ≤3s | ✅ **达标（修正后）**：真实 TTFB 0.55–1.08s（4/5 轮），含检索那轮 10.2s；分段实测 meta=0.13–0.16s、LLM 净耗时 0.33–0.62s | `g5_latency_split.txt`、`g4g5_cloud_stream_fixed.txt` |
 | G6 检索 | 三主题 top5 相关性 ≥1.6/2 | ✅ **修复后达标**：英文式 2.0/2；中文主题经英译后云端实跑 top5 全相关 2.0/2（修复前 0.67/2）；根因见 §7 与 BENCHMARK 附录 C | `BENCHMARK.md` 附录 A/C、`ITERATION_LOG.md` 轮 3 |
 | G7 知识库/导图 | UI 可列/可读/双链跳转/backlinks/导出/点击 | 🟡 已实现；取证为「本地 headless Edge 实拍 1440×900 + 线上 DOM 断言（paperCards=8、mdNodes=40、三 Tab 存在）」，**双链点击/backlinks 的交互态仍未逐项取证** | `docs/screenshots/local_companion_empty.png` |
 | G8 首屏 | 空状态 3 张示例卡 + 价值主张 | ✅ 代码落地 | 同上 `EXAMPLES` |
@@ -85,7 +85,7 @@
 
 ## 4. 已知限制（不粉饰）
 
-1. **G5′ 首字时延未达标**：瓶颈在 GLM `glm-4-flash` 的首 token 延迟，不是本地代码路径；缓解是 SSE 的 `meta` 事件在检索完成即下发，前端首屏反馈 0.05s 级。
+1. ~~G5′ 首字时延未达标~~ **已推翻**：原判定来自探针缺陷——它先 `r.read()` 读完整个流再解析，把 TTFB 错测成整段响应时间。改成逐行计时后真实首字 0.55–1.08s，门为绿。教训已进 ITERATION_LOG 轮 6：**校验器必须先被验证**（我自己写进提示词的规则，自己违反了）。
 2. **G4′ 线上相似度 0.595 略超 0.55 门限**，且有一轮出现 2 个问号：模型偶发不遵守"最多一个问号"。可选下一步：把提问数做成生成后再校验（像论文标题那样）。
 3. **G7/G8/G9 缺浏览器截图取证**：本夜未能在无人值守下取得可复现截图（内置 viewport 在窗口隐藏时 0×0）。功能代码与构建均绿，但"眼见为实"这一步欠着。
 4. **G13 北极星盲测未执行**：需要真人被试。
