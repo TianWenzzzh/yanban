@@ -1,7 +1,7 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: H+2.0   phase: DONE（Phase 7 跑了 5 轮迭代；G1 67→81；剩余缺口见报告 §4/§7/§8）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
+clock: H+2.6   phase: 迭代中（轮 1-9 完成；G1 67→84；剩余缺口见报告 §4/§7/§8）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
 接手者第一件事：读 docs/YANBAN2_V2_UPGRADE_REPORT.md 的「门状态表」+「已知限制」，再看本文件
 
 ## 门

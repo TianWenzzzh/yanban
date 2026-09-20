@@ -38,6 +38,8 @@ P0-1 ✅ 已修（回复走 GLM，5/5 唯一、sim 0.398）· P0-2 ✅ 已修（
 | G10 线上 | 新端点上线 + 健康 + **数据不丢** | ✅ 32→34 路径（新增 `/chat/stream`、`/knowledge/{pid}/export`，无消失端点）；`/health` 200；**项目数 7→7** | `openapi_after.json`、同步输出 |
 | G11 冻结面 | master/网关/梧桐链路未受影响 | ✅ `master` 零提交（HEAD 仍 `230e12e`）、本夜对 `code/mcp-aip-gateway` 零改动（该仓有一项**既有**未提交改动 `docs/conformance_report.md`，mtime 2026-09-20 01:22 早于本次运行，非本夜所为）；未执行任何 compose/systemctl/端口绑定命令；`/health` 与 `/protocol/aip` 与开工基线逐字一致（sslip https 项复验时漏跑，其基线本身为「本机不可达 err=35」） | `frozen_baseline.txt` vs `frozen_after.txt` + 两仓 git status |
 | G12 凭据卫生 | 无密钥/口令进入文件、日志、提交 | ✅ 全程未读 `.env` 值（只 `source` 进子进程环境）；云端口令经 `DEPLOY_PW`/就地读取，未打印未落盘；提交清单逐条核对（`data/yanban.db` 与 vault 未提交） | 本文件 §5 |
+| G14 反问点选化 | 缺口可一键回答、点选后结构化状态必须推进 | ✅ 线上实测：点「发 SCI」理解度 42%→54% 并当场出真实论文卡；每个 chip 话术都有测试断言能被 extractor 接住 | `ITERATION_LOG.md` 轮 8-9 |
+| G15 进度透明与可中断 | 步骤清单可见、生成可停 | ✅ SSE `step` 事件 + 前端 ✓/◦ 清单 + AbortController；服务端断开时保留已生成内容 | 同上 |
 | G13 北极星盲测 | 不懂技术的真人指认 AI 答对率 ≤50% | ❌ **未通过（模型评委口径 5/9 = 56%）**：3 组「人类导师风格参考 vs 研伴线上实际回复」，GLM 评委三轮判对 2/2/1；参考文本由我（另一模型）撰写、评委与选手同源、判据是表面线索 → 口径本身不可靠，**真人盲测仍未做**，详见 §8 | 本文 §8 |
 | 防幻觉 | 回复里的论文标题必须来自真实检索 | ✅ 本地一度**实测到编造**（无候选时模型自写《基于多智能体协作的钓鱼网站检测方法》）→ 加程序化校验后本地与线上均 `HALLUCINATED_PAPERS=[]` | `mentor.unverified_titles`、`g5_stream_v2.txt`(修复前) vs `g10_cloud_stream.txt` |
 

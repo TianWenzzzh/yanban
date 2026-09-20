@@ -106,3 +106,18 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
 - 改动：`providers/base` 加 `ProviderUnavailable` + 120s 熔断（406/403/429/5xx 触发），`safe_search` 熔断期内直接返回空；
   arxiv 与 openalex/S2 都把状态码带上源名抛出，冷却到期自动恢复（不永久丢弃源，OpenAlex 在云端可用就不会被熔断）。
 - 度量（本机连续两次真实检索）：**7.78s → 1.60s（−80%）**；G1 82 passed（新增 `test_dead_provider_is_tripped_and_skipped`）。
+
+### 轮 8-9 · 点选式反问 + 进度清单 + 可中断（对标 Codex / Claude Code / Perplexity）
+- 改动：`interview_agent.CHIP_OPTIONS/next_chips`（缺口→有限选项）、`suggestions_for`（检索后给可点的下一步）、
+  SSE 新增 `step` 事件（读你这句 → 检索文献(含篇数) → 组织回复）、前端 ✓/◦ 清单与「停止」按钮（AbortController），
+  服务端在 GeneratorExit 时把已生成部分落库并标注「（已停止）」。
+- 为让 chip 不是死按钮，扩了规则通道：发表类型补 会议/毕业论文/比赛；**算力与数据约束此前零规则**；
+  dl/llm/paper_reading 补自然语序；开放获取补否定说法。测试逐个选项断言必须被 extractor 接住。
+- 测试当场抓到两个真 bug：`next_chips` 用了未导入的 `clarification_gaps`（会让 /chat 直接 500）、
+  `suggestions_for` 返回过 say 为空的占位项。
+- **线上实测（47.114.38.125:8041，真实浏览器）**：
+  第 1 句"第一次做科研"→ 理解度 42%，出现 chip 组「目标是什么类型：发 SCI/投会议/毕业论文/参加比赛」；
+  **点一下「发 SCI」→ 理解度 42%→54% 跨过检索阈值 → 当场返回真实论文卡**
+  （IEEE Access 2022 被引202 OA；Knowledge and Information Systems 2022 被引152 OA）；
+  流式期间步骤清单与「停止」按钮均出现；检索后 chips 自动切换为追问建议（只看近两年/只要 OA/挑一篇最适合入门/换角度再查）。
+- 度量：**从不问不搜到出文献所需用户输入：改造前 ≥3 轮自由文本 → 现在 1 句 + 1 次点击**；G1 82→84 passed。
