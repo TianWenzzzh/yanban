@@ -75,6 +75,12 @@ export default function Companion() {
   const [blocked, setBlocked] = useState<string[]>([]);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const [dark, setDark] = useState(() => localStorage.getItem("yanban-dark") === "1");
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("yanban-dark", dark ? "1" : "0");
+  }, [dark]);
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
@@ -255,7 +261,8 @@ export default function Companion() {
     <div className="flex h-screen flex-1 overflow-hidden">
       {/* 主对话区 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="border-b border-gray-100 bg-white px-6 py-3">
+        <header className="flex items-start justify-between gap-3 border-b border-gray-100 bg-white px-6 py-3">
+          <div>
           <div className="text-[15px] font-semibold text-gray-800">研伴 · 认知层</div>
           {intent ? (
             <div className="text-[11.5px] text-gray-400">
@@ -264,6 +271,11 @@ export default function Companion() {
           ) : (
             <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
           )}
+          </div>
+          <button onClick={() => setDark(v => !v)} title="暗色模式（偏好会记住）"
+            className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50">
+            {dark ? "☀ 浅色" : "☾ 暗色"}
+          </button>
         </header>
 
         <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
