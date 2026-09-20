@@ -21,6 +21,7 @@ _STAGE_HINTS = [
 ]
 
 _GOAL_HINTS = [
+    (r"(老师让|导师让|导师要求|老板让|老板要求|组会要求)", "导师要求的科研任务"),
     (r"(一年|1年|一年左右).*(SCI|投稿|论文|发表)", "一年左右发表 SCI"),
     (r"毕业(论文|设计)", "完成毕业论文"),
     (r"(比赛|竞赛)", "参加竞赛"),
@@ -55,12 +56,13 @@ _LEVEL_HINTS: dict[str, list[tuple[str, str]]] = {
 
 # 算力/数据等现实约束：此前完全没有规则，用户说了也进不了 intent
 _CONSTRAINT_HINTS: list[tuple[str, str, str]] = [
-    ("research_constraints.compute", r"(有 ?GPU|有显卡|能跑实验|GPU 随便用)", "有 GPU"),
+    ("research_constraints.compute", r"(有 ?GPU|有显卡|能跑实验|GPU 随便用|[0-9一两三四五六七八九十]+ ?块? ?(3080|3090|4090|A100|V100|T4|显卡))", "有 GPU"),
     ("research_constraints.compute", r"(没有 ?GPU|没显卡|跑不了实验|只能轻量)", "无 GPU"),
     ("research_constraints.compute", r"(只有.{0,6}(笔记本|轻薄本|电脑))", "仅笔记本"),
     ("research_constraints.dataset", r"(自己采集|没有数据集|找不到数据集)", "缺数据集"),
     ("research_constraints.dataset", r"(有.{0,6}(数据集|标注数据))", "已有数据集"),
     ("research_constraints.experiment_time", r"(三个月|3 个月|3个月).{0,8}(内|要|得|出)", "三个月内"),
+    ("research_constraints.experiment_time", r"(明年|今年).{0,4}(三月|3 ?月|年中|底|毕业|前)", "一年内"),
     ("research_constraints.coding_difficulty", r"(不想写代码|代码能力(弱|差)|不会写代码)", "回避编码"),
 ]
 

@@ -7,6 +7,8 @@ import os
 
 os.environ["LLM_MOCK"] = "1"  # 与同目录其它测试一致：import 期定值
 
+import re
+
 import pytest
 
 from companion import knowledge
@@ -262,3 +264,74 @@ def test_suggestions_appear_after_a_searched_turn():
                         "research_constraints.compute": "有 GPU"})
     assert suggestions_for(ready, searched=True)
     assert suggestions_for(ready, searched=False) == []
+
+
+def test_used_memory_and_feedback_effects_are_visible_in_payload():
+    """记忆与反馈的影响必须能被界面呈现，不能只在后端悄悄发生。"""
+    from companion.conversation import dialogue_manager as dm
+    turn = {"memory_items": [{"role": "user", "content": "我只有两块 3080", "score": 1.2},
+                             {"kind": "intent_updated", "summary": "更新字段：research_stage"}],
+            "papers": [{"title": "A" * 50, "recommendation_reason": ["你之前标过不相关，已降权"]},
+                       {"title": "B", "recommendation_reason": ["与你收藏过的论文同一条路线"]},
+                       {"title": "C", "recommendation_reason": ["开放获取，可直接阅读全文"]}],
+            "intent": _intent(), "project_id": "p", "state": "DELIVER",
+            "changed": [], "still_clarifying": False}
+    mem = dm._used_memory(turn)
+    assert len(mem) == 2 and mem[0]["text"] == "我只有两块 3080" and mem[1]["source"] == "intent_updated"
+    eff = dm._feedback_effects(turn)
+    assert len(eff) == 2 and all("《" in s for s in eff)
+    assert not dm._feedback_effects({"papers": [{"title": "D", "recommendation_reason": ["标题匹配"]}]})
+
+
+def test_explicit_request_for_results_overrides_clarification():
+    """学生明说要论文时不能继续只问不查（线上实测曾连 3 轮卡在 conf 0.231）。"""
+    from companion.conversation.interview_agent import wants_results
+    for say in ("那先看看有什么能上手的论文", "给我几篇文献", "直接开始吧", "别问了，先查查看"):
+        assert wants_results(say), say
+    assert not wants_results("我最近在考虑要不要换个方向")
+    it = ResearchIntent(project_id="t-want")
+    it.apply_update(extractor.extract_update("我想研究钓鱼网站检测，我只有两块 3080，导师要求明年三月前交稿", it))
+    assert it.research_constraints.compute == "有 GPU"
+    assert it.research_constraints.experiment_time == "一年内"
+    assert it.user_goal == "导师要求的科研任务"
+
+
+def test_cite_export_uses_only_provider_metadata():
+    """导出只能搬运 Provider 给过的字段：缺 DOI 就不能出现 DO 行（不补全、不过 LLM）。"""
+    from companion.literature import cite
+    full = {"title": "PhishGNN: Graph Neural Networks", "authors": ["张三", "Li, W."], "year": 2022,
+            "venue": "IEEE Access", "doi": "10.1/abc", "url": "https://doi.org/10.1/abc",
+            "abstract": "g", "type": "journal-article"}
+    partial = {"title": "No DOI Paper", "year": 2020, "authors": [], "venue": "", "type": "proceedings-article"}
+    ris = cite.to_ris([full, partial])
+    assert "TY  - JOUR" in ris and "AU  - 张三" in ris and "DO  - 10.1/abc" in ris
+    assert "TY  - CONF" in ris                                       # 会议类映射
+    assert ris.count("DO  - ") == 1                                  # 没有 DOI 就不写 DO 行
+    assert "ER  -" in ris
+    bib = cite.to_bibtex([full, partial])
+    keys = re.findall(r"@article\{([^,]+),", bib)
+    assert keys and all(k.isascii() and k for k in keys)              # 引用键必须 ASCII
+    assert "anon2022phishgnn" in keys                                 # 中文姓氏 → anon 而不是塞进中文键
+    assert "title = {PhishGNN: Graph Neural Networks}" in bib
+    assert "doi = {10.1/abc}" in bib and bib.count("doi =") == 1
+    assert cite.to_ris([]) == "" and cite.to_bibtex([]) == ""
+
+
+def test_ready_for_search_allows_rich_info_without_stage():
+    """把目标/年限/水平/算力/OA 都说清的学生，不该因未提阶段而一直只问不查。"""
+    from companion.intent import clarification as cl
+    sparse = ResearchIntent(project_id="t-s", topic="钓鱼网站检测")
+    sparse.apply_update({"research_stage": "exploration"})
+    assert cl.ready_for_search(sparse)[0] is False          # 只有主题+阶段，信息仍少 → 继续问
+
+    rich = ResearchIntent(project_id="t-r", topic="钓鱼网站检测")
+    rich.apply_update({"user_goal": "发 SCI", "publication_goal.type": "SCI",
+                       "paper_preferences.year_from": 2024, "user_background.dl_level": "intermediate",
+                       "user_background.llm_level": "basic",
+                       "paper_preferences.open_access_preferred": True,
+                       "research_constraints.compute": "有 GPU"})
+    ok, conf = cl.ready_for_search(rich)
+    assert rich.research_stage == "unknown" and ok is True and conf >= 0.57
+
+    no_topic = ResearchIntent(project_id="t-n")
+    assert cl.ready_for_search(no_topic)[0] is False        # 没主题绝不检索

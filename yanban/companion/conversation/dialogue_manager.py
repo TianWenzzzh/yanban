@@ -11,7 +11,7 @@ from typing import Any
 from companion import db
 from companion.conversation import mentor
 from companion.conversation.interview_agent import (compose_interview_reply, next_chips,
-                                                   suggestions_for)
+                                                   suggestions_for, wants_results)
 from companion.conversation.state_machine import State
 from companion.intent.clarification import clarification_gaps
 from companion.intent.extractor import extract_update
@@ -145,7 +145,7 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
                        f"更新字段：{','.join(changed)}", {"changed": changed})
         conn.commit()
 
-    still_clarifying = compose_interview_reply(intent) is not None
+    still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
     if still_clarifying:
         set_state(project_id, State.CLARIFY)
     return {"project_id": project_id, "intent": intent, "history": history, "papers": [],
@@ -194,9 +194,31 @@ def _template_fallback(turn: dict[str, Any]) -> str:
 
 def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     intent = turn["intent"]
+    if "memory_items" not in turn:
+        turn["memory_items"] = retriever.retrieve(turn["project_id"], intent.topic or "", k=5)
+    items = turn["memory_items"]
+    memory_ctx = "\n".join(
+        f"- [{m.get('kind') or m.get('role') or '?'}] {(m.get('summary') or m.get('content') or '')[:160]}"
+        for m in items)
     return {"user_text": user_text, "intent": intent, "history": turn["history"],
-            "memory_ctx": retriever.summarize_context(turn["project_id"], intent.topic or "", k=5),
-            "papers": turn["papers"], "gaps": turn["gaps"]}
+            "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"]}
+
+
+def _used_memory(turn: dict[str, Any]) -> list[dict[str, Any]]:
+    """把本轮真正注入模型的记忆列出来，让"它记得我"在界面上可查（对标 ChatGPT Memory）。"""
+    return [{"source": m.get("kind") or m.get("role") or "?",
+             "text": (m.get("summary") or m.get("content") or "").strip()[:160],
+             "score": m.get("score")} for m in turn.get("memory_items", []) if m][:5]
+
+
+def _feedback_effects(turn: dict[str, Any]) -> list[str]:
+    """用户的收藏/排除怎样改变了这一轮结果——把隐藏的排序影响说给用户听。"""
+    out = []
+    for p in turn.get("papers", []):
+        for r in p.get("recommendation_reason") or []:
+            if "降权" in r or "收藏" in r or "同一条路线" in r:
+                out.append(f"《{(p.get('title') or '')[:36]}》：{r}")
+    return out[:6]
 
 
 def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[str, Any]:
@@ -207,12 +229,16 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[s
     out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
                            "reply": reply, "intent": turn["intent"].model_dump(),
                            "degraded": degraded,
+                           "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
                            "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
     else:
         out["papers"] = turn["papers"]
+        effects = _feedback_effects(turn)
+        if effects:
+            out["feedback_effects"] = effects
         if turn["intent"].extra.get("query_fallback"):
             out["query_fallback"] = True
     return out
@@ -231,6 +257,7 @@ def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
     return {"project_id": turn["project_id"], "state": turn["state"],
             "intent": turn["intent"].model_dump(), "gaps": turn["gaps"],
             "papers": turn["papers"], "still_clarifying": turn["still_clarifying"],
+            "used_memory": _used_memory(turn),
             "chips": next_chips(turn["intent"]),
             "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
 

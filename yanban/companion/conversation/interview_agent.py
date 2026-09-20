@@ -4,8 +4,20 @@
 """
 from __future__ import annotations
 
+import re
+
 from companion.intent.clarification import clarification_gaps, next_questions, ready_for_search
 from companion.intent.model import ResearchIntent
+
+
+# 学生明说"先给我看看论文"这类话时，再追问就是查户口——先用手里信息给一轮结果才是导师做法
+WANTS_RESULTS = re.compile(
+    r"(先看看|有什么(能)?(上手|做)?的?(论文|文献|文章)|给我(几篇|来几篇|一些|几篇)|查(一下|几篇|些)?(论文|文献|资料)"
+    r"|直接(给|开始|上)|开始吧|看看结果|别问了|哪一篇最适合)")
+
+
+def wants_results(user_text: str) -> bool:
+    return bool(WANTS_RESULTS.search(user_text or ""))
 
 
 def should_interview(intent: ResearchIntent) -> bool:

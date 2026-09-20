@@ -104,3 +104,13 @@ def test_kb_search(client, tmp_path, monkeypatch):
     client.post(f"/companion/knowledge/{pid}/note", json={"title": "实验记录", "body": "CLIP 基线复现成功"})
     hits = client.get(f"/companion/knowledge/{pid}/search", params={"q": "CLIP"}).json()["hits"]
     assert hits and "CLIP" in hits[0]["context"]
+
+
+def test_citation_export_route_is_not_shadowed(client):
+    """GET /companion/paper/{pid}/export 曾被 /paper/{pid}/{filename} 抢先匹配成 404「PDF 未缓存」。"""
+    pid = client.post("/companion/project", json={"name": "导出路由"}).json()["project_id"]
+    r = client.get(f"/companion/paper/{pid}/export", params={"format": "ris"})
+    assert r.status_code == 200, r.text
+    assert r.text.strip() == ""                      # 还没有论文 → 空导出，而不是 404
+    bad = client.get(f"/companion/paper/{pid}/export", params={"format": "xlsx"})
+    assert bad.status_code == 400
