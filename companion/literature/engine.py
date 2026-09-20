@@ -196,6 +196,10 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     if not base_query:
         return []
     en_query = await _english_query(base_query)
+    if _needs_en_translation(base_query) and en_query == base_query:
+        # 英译没生效（MOCK/超时/失败）会拿中文原词直送英文库，实测召回大量无关文献——
+        # 标记出来让上层能如实提示，而不是静默把噪声给用户。
+        intent.extra["query_fallback"] = True
     queries = [q for q in dict.fromkeys([base_query, en_query]) if q]
     providers = [CrossrefProvider(), ArxivProvider(), OpenAlexProvider(), SemanticScholarProvider()]
     per = max(limit, 6)

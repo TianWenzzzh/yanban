@@ -63,10 +63,12 @@ export default function Companion() {
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
-  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[] }) => {
+  const [fallback, setFallback] = useState(false);
+  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
+    if (d.papers?.length) setFallback(Boolean(d.query_fallback));
   }, []);
 
   const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
@@ -278,6 +280,11 @@ export default function Companion() {
         <div className="flex-1 overflow-y-auto px-4 pb-4 pt-3">
           {tab === "papers" && (
             <div className="space-y-2.5">
+              {fallback && (
+                <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
+                  这次英译检索没有生效，是用中文原词直接查英文库的，相关性可能偏低——换个说法或让我再查一次会更好。
+                </div>
+              )}
               {papers.map((p, i) => (
                 <div key={p.id || p.title} id={`paper-${i + 1}`}
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">

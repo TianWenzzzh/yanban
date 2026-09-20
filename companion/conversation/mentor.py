@@ -18,6 +18,11 @@ TITLE_RE = re.compile(r"《[^》]{4,200}》")
 # 提示词约束挡不住所有幻觉，所以论文标题另做一道硬校验：回复里出现的《标题》
 # 必须能在本轮真实检索结果里找到，否则整句剔除（竞赛诚信红线：元数据只能来自 Provider）。
 CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文标题。请重写，只写上面给过的论文；没给就一篇也别提。"
+CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，整条回复只保留最该问的那一个问题，全文只出现一个问号。"
+
+
+def question_count(text: str) -> int:
+    return (text or "").count("？") + (text or "").count("?")
 
 SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导师，正在和一位学生一对一聊 ta 的研究想法。
 下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
@@ -147,6 +152,29 @@ def strip_unverified(reply: str, papers: list[dict]) -> str:
     return clean("".join(kept))
 
 
+def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
+           memory_ctx: str = "", papers: list[dict] | None = None,
+           gaps: list[str] | None = None) -> str:
+    """违反硬约束就重采样一次（编造论文标题 / 问了不止一个问题），仍违规则把假标题句剔掉。
+
+    提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
+    """
+    papers = papers or []
+    bad = unverified_titles(text, papers)
+    many = question_count(text) > 1
+    if not bad and not many:
+        return text
+    suffix = (CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
+    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                          memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
+    try:
+        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=600,
+                                    retries=1, timeout=45.0)))
+    except LLMError:
+        pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
+    return strip_unverified(text, papers)
+
+
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
         timeout: float = 30.0) -> tuple[str, bool]:
@@ -158,14 +186,8 @@ def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memor
                               retries=1, timeout=timeout))
     except LLMError:
         return "", True
-    text = clean(text)
-    if unverified_titles(text, papers or []):
-        try:
-            retry = run_async(chat(prompt + CORRECTIVE, system=SYSTEM, temperature=0.3,
-                                   max_tokens=600, retries=1, timeout=timeout))
-        except LLMError:
-            retry = ""
-        text = strip_unverified(clean(retry) if retry else text, papers or [])
+    text = repair(clean(text), user_text=user_text, intent=intent, history=history,
+                  memory_ctx=memory_ctx, papers=papers, gaps=gaps)
     return ("", True) if not text else (text, False)
 
 

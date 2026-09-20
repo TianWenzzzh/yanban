@@ -202,6 +202,8 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[s
         out["gaps"] = turn["gaps"]
     else:
         out["papers"] = turn["papers"]
+        if turn["intent"].extra.get("query_fallback"):
+            out["query_fallback"] = True
     return out
 
 
@@ -233,11 +235,12 @@ async def stream_events(turn: dict[str, Any], user_text: str):
         fallback = _template_fallback(turn)
         yield ("delta", {"text": fallback})
         pieces = [fallback]
-    reply = mentor.clean("".join(pieces)) or _template_fallback(turn)
-    bad = mentor.unverified_titles(reply, turn["papers"])
-    if bad:
-        reply = mentor.strip_unverified(reply, turn["papers"]) or _template_fallback(turn)
-        yield ("amend", {"reply": reply, "removed_titles": bad})
+    streamed = mentor.clean("".join(pieces))
+    reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or _template_fallback(turn)
+    if reply != streamed:  # 硬闸门改过内容（假标题或一次问太多）→ 用 amend 覆盖前端已吐的字
+        yield ("amend", {"reply": reply,
+                         "removed_titles": mentor.unverified_titles(streamed, turn["papers"]),
+                         "question_count": mentor.question_count(streamed)})
     result = finalize_turn(turn, reply, degraded=bool(turn_error))
     if turn_error:
         result["llm_error"] = turn_error
