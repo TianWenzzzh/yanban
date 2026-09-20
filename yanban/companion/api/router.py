@@ -156,6 +156,50 @@ def paper_export(project_id: str, format: str = "ris", status: str | None = None
                              headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 
 
+@router.get("/paper/{project_id}/{filename}/sections")
+def paper_sections(project_id: str, filename: str) -> dict:
+    """列出已解析论文的章节名与篇幅，供前端做「选一段来问」的按钮。"""
+    from companion.paper.downloader import PDF_DIR
+    from companion.paper.parser import parse_pdf
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "非法文件名")
+    path = PDF_DIR / project_id / filename
+    if not path.exists():
+        raise HTTPException(404, "PDF 未缓存")
+    sections = parse_pdf(str(path)).get("sections", {})
+    return {"sections": [{"name": k, "chars": len(v or "")} for k, v in sections.items()
+                         if (v or "").strip()]}
+
+
+@router.post("/memory/{project_id}/block")
+def block_memory(project_id: str, body: dict) -> dict:
+    """学生说「这条别再提」——把该记忆片段排除出后续上下文（非删除，可撤销）。"""
+    text = (body or {}).get("text", "").strip()[:160]
+    if not text:
+        raise HTTPException(400, "text 必填")
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    block = intent.extra.get("memory_blocklist") or []
+    if text not in block:
+        block.append(text)
+    intent.extra["memory_blocklist"] = block
+    dialogue_manager.save_intent(intent)
+    return {"ok": True, "blocked": len(block)}
+
+
+@router.post("/memory/{project_id}/unblock")
+def unblock_memory(project_id: str, body: dict) -> dict:
+    text = (body or {}).get("text", "").strip()[:160]
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    block = [b for b in (intent.extra.get("memory_blocklist") or []) if b != text]
+    intent.extra["memory_blocklist"] = block
+    dialogue_manager.save_intent(intent)
+    return {"ok": True, "blocked": len(block)}
+
+
 @router.get("/memory/{user_id}")
 def memory_snapshot(user_id: str) -> dict:
     return user_memory.snapshot(user_id)
@@ -208,6 +252,7 @@ def parse_paper_pdf(project_id: str, filename: str) -> dict:
 class QABody(BaseModel):
     question: str
     filename: str
+    section: str = ""   # 只问某一节（高亮即上下文），留空则自动选相关节
 
 
 @router.get("/map/flowchart")
@@ -331,4 +376,4 @@ def paper_qa(project_id: str, body: QABody) -> dict:
     path = PDF_DIR / project_id / body.filename
     if not path.exists():
         raise HTTPException(404, "PDF 未缓存")
-    return answer_with_paper(body.question, str(path), project_id)
+    return answer_with_paper(body.question, str(path), project_id, body.section)

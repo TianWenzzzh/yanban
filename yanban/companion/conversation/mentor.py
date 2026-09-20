@@ -205,6 +205,36 @@ def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memor
     return ("", True) if not text else (text, False)
 
 
+def followups(*, user_text: str, intent: Any, reply: str, papers: list[dict] | None = None) -> list[str]:
+    """3 条与本轮内容绑定的追问建议（对标 Perplexity 的 related questions）。
+
+    失败或 MOCK 时返回空列表，由调用方回落到规则建议——建议是锦上添花，不该拖慢或卡住回复。
+    """
+    from llm import LLM_MOCK, chat_json, run_async
+
+    NL = chr(10)
+    if LLM_MOCK or not reply:
+        return []
+    lines = [f"- {(p.get('title') or '')[:70]}" for p in (papers or [])[:5] if p.get("title")]
+    titles = NL.join(lines)
+    parts = [f"学生刚说：{user_text[:140]}", f"导师刚回：{reply[:260]}"]
+    if titles:
+        parts.append("刚检索到的论文：" + NL + titles)
+    parts.append("请给出这个学生下一步最可能想问的 3 个短问题（每条不超过 18 个字，中文，"
+                 "要具体到可以直接发出去问，不要客套话）。"
+                 '只输出 JSON：{"items": ["问题一", "问题二", "问题三"]}')
+    prompt = NL.join(parts)
+    try:
+        data = run_async(chat_json(prompt, temperature=0.5, max_tokens=220, retries=1, timeout=25.0))
+        items = data.get("items") if isinstance(data, dict) else None
+        raw = [str(x).strip() for x in (items or []) if str(x).strip()]
+        cleaned = [re.sub(r"^(?:问题\s*[一二三四五六七八九十\d]+\s*[:：、]|\d+\s*[\.、\)])\s*", "", s)[:24]
+                   for s in raw]
+        return [c for c in dict.fromkeys(cleaned) if len(c) >= 4][:3]
+    except Exception:  # noqa: BLE001 — 建议生成失败就回落规则版
+        return []
+
+
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
                      gaps: list[str] | None = None) -> AsyncIterator[str]:

@@ -1,0 +1,36 @@
+..............................................F......................... [ 90%]
+........                                                                 [100%]
+================================== FAILURES ===================================
+___________ test_system_prompt_has_no_borrowable_example_sentences ____________
+
+    def test_system_prompt_has_no_borrowable_example_sentences():
+        """SYSTEM 里举的示例句会被模型当成学生真说过的话复述（实测泄漏过「深度学习学过一点」）。"""
+        for leak in ("深度学习学过一点", "第一次做科研", "三个月出 SCI", "老板让我三个月"):
+>           assert leak not in mentor.SYSTEM, f"SYSTEM 含可被复述成假记忆的示例句: {leak}"
+E           AssertionError: SYSTEM 含可被复述成假记忆的示例句: 深度学习学过一点
+E           assert '深度学习学过一点' not in '你是「研伴」，一位温和...己是 AI 或模型。\n'
+E             
+E             '深度学习学过一点' is contained here:
+E               说"第一次做科研""深度学习学过一点""老师让三个月出 SCI"），让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。只有当你在下面的「最近对话原文」或「相关记忆」里真的看到过某句话，才可以提「你之前说过…」；没给过就绝不假称记得。
+E             ?           ++++++++
+E               2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
+E               3. 除了提问，还必须给出一个实质判断或可执行建议（例如"那第一轮我先不压 LLM 那条线的论文给你，容易被术语淹没"）。只提问不给东西＝失败。
+E               4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标 [n]（n 就是上面候选论文的编号，界面据此跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
+E               5. 全中文，口语但准确；80—220 字（内联论文时可到 330 字）。短而具体...
+E             
+E             ...Full output truncated (2 lines hidden), use '-vv' to show
+
+tests2\test_dialogue_llm.py:199: AssertionError
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+.venv\Lib\site-packages\starlette\testclient.py:53
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\starlette\testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests2/test_dialogue_llm.py::test_system_prompt_has_no_borrowable_example_sentences
+1 failed, 79 passed, 5 deselected, 2 warnings in 59.88s

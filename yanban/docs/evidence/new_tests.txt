@@ -1,0 +1,27 @@
+...F....                                                                 [100%]
+================================== FAILURES ===================================
+______________ test_repair_resamples_when_more_than_one_question ______________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001CF5B65FBB0>
+
+    def test_repair_resamples_when_more_than_one_question(monkeypatch):
+        calls = []
+    
+        async def fake_chat(prompt, **kw):
+            calls.append(prompt)
+            return ("你学过深度学习吗？那你时间够吗？" if len(calls) == 1
+                    else "你说过深度学习学过一点，那先把范围收到检测上。")
+    
+        monkeypatch.setattr(mentor, "chat", fake_chat)
+        text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())
+        assert not degraded
+        assert len(calls) == 2                       # 超标触发一次重采样
+>       assert mentor.question_count(text) == 1
+E       AssertionError: assert 0 == 1
+E        +  where 0 = <function question_count at 0x000001CF5B0DFAB0>('你说过深度学习学过一点，那先把范围收到检测上。')
+E        +    where <function question_count at 0x000001CF5B0DFAB0> = mentor.question_count
+
+tests2\test_dialogue_llm.py:72: AssertionError
+=========================== short test summary info ===========================
+FAILED tests2/test_dialogue_llm.py::test_repair_resamples_when_more_than_one_question
+1 failed, 7 passed in 0.67s

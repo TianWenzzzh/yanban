@@ -1,0 +1,37 @@
+....................................F..............................      [100%]
+================================== FAILURES ===================================
+_________________________ test_keyword_search_plugin __________________________
+
+client = <starlette.testclient.TestClient object at 0x00000258595AD130>
+tmp_path = WindowsPath('C:/Users/天问/AppData/Local/Temp/pytest-of-天问/pytest-103/test_keyword_search_plugin0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000025857F7A690>
+
+    def test_keyword_search_plugin(client, tmp_path, monkeypatch):
+        monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+        pid = client.post("/companion/project", json={"name": "钓鱼检测"}).json()["project_id"]
+        client.post("/companion/paper/feedback", json={
+            "project_id": pid, "paper": {"id": "k1", "title": "Visual Phishing Detection", "year": 2025},
+            "status": "favorite", "reason": ""})
+        knowledge.upsert_note(pid, "研究计划", "先看综述，再跑 CLIP 基线")
+        r = client.get("/companion/search/keywords", params={"project_id": pid, "q": "phishing"}).json()
+        assert any("Visual Phishing" in p["title"] for p in r["papers"])
+>       assert r["notes"] and "研究计划" in r["notes"][0]["note"] or r["notes"] == []
+E       AssertionError: assert (([{'note': '论文：Visual Phishing Detection', 'context': '--- title: 论文：Visual Phishing Detection tags: [paper] updated: 2026-09-20T23:33:04 ---  # Visual Phis'}] and '研究计划' in '论文：Visual Phishing Detection') or [{'note': '论文...Visual Phis'}] == []
+E         
+E         Left contains one more item: {'note': '论文：Visual Phishing Detection', 'context': '--- title: 论文：Visual Phishing Detection tags: [paper] updated: 2026-09-20T23:33:04 ---  # Visual Phis'}
+E         Use -v to get more diff)
+
+tests2\test_iteration_plugins.py:55: AssertionError
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+.venv\Lib\site-packages\starlette\testclient.py:53
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\starlette\testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests2/test_iteration_plugins.py::test_keyword_search_plugin - Asserti...
+1 failed, 66 passed, 5 deselected, 2 warnings in 60.87s (0:01:00)

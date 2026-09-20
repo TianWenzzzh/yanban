@@ -5,3 +5,6 @@ __pycache__/
 *.key
 *.pem
 *.jsonl
+data/knowledge/
+data/yanban.db-wal
+data/yanban.db-shm

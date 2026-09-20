@@ -1,0 +1,18 @@
+INFO:     Started server process [43136]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8041 (Press CTRL+C to quit)
+INFO:     127.0.0.1:55044 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55051 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53225 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53055 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53064 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53079 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+provider arxiv failed: arXiv 不可用：HTTP 406
+provider openalex failed: https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar failed: https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+INFO:     127.0.0.1:55879 - "GET /companion/project/6b3aa143ec72 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55881 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62442 - "POST /companion/chat/stream HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62456 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62458 - "GET /health HTTP/1.1" 200 OK

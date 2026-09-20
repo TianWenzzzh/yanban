@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import sys
 
 os.environ["LLM_MOCK"] = "1"
@@ -114,3 +115,24 @@ def test_citation_export_route_is_not_shadowed(client):
     assert r.text.strip() == ""                      # 还没有论文 → 空导出，而不是 404
     bad = client.get(f"/companion/paper/{pid}/export", params={"format": "xlsx"})
     assert bad.status_code == 400
+
+
+# ── 前端主题与作用域（轮 18 根因：暗色曾只挂在 Companion 一页）────────
+def _webui_src(rel: str) -> str:
+    return (pathlib.Path(__file__).resolve().parent.parent / "webui" / "src" / rel).read_text(encoding="utf-8")
+
+
+def test_dark_mode_is_app_scoped_not_page_scoped():
+    app = _webui_src("App.tsx")
+    assert 'classList.toggle("dark"' in app and 'readQuery("dark")' in app
+    comp = _webui_src("pages/Companion.tsx")
+    assert "classList.toggle" not in comp and "yanban-dark" not in comp
+
+
+def test_page_deeplink_whitelist_covers_every_rendered_page():
+    app = _webui_src("App.tsx")
+    rendered = set(re.findall(r'page === "([a-z]+)"', app))
+    whitelist = {k.strip() for k in re.search(r"const PAGES: PageKey\[\] = \[(.*?)\]", app, re.S)
+                 .group(1).replace('"', "").split(",")}
+    assert rendered and rendered <= whitelist
+    assert 'readQuery("page")' in app
