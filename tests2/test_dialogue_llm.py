@@ -170,3 +170,14 @@ def test_export_zip_contains_grown_notes(tmp_path, monkeypatch):
     blob = knowledge.export_zip("t-kb")
     assert blob[:2] == b"PK"
     assert b"yanban-kb/" in blob
+
+
+def test_list_notes_and_note_view_hide_front_matter(tmp_path, monkeypatch):
+    """知识库列表/正文曾把 YAML front-matter 直接当摘要露给用户。"""
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    knowledge.upsert_note("p-fm", "论文：PhishGNN", "## 摘要\n图神经网络方法", tags=["paper"])
+    item = knowledge.list_notes("p-fm")[0]
+    assert not item["head"].lstrip().startswith("---") and "title:" not in item["head"]
+    assert item["tags"] == ["paper"] and "图神经网络方法" in item["head"]
+    body, tags = knowledge.strip_front(knowledge.get_note("p-fm", "论文：PhishGNN"))
+    assert body.startswith("## 摘要") and tags == ["paper"]
