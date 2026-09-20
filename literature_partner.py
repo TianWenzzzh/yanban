@@ -39,7 +39,7 @@ from fastapi import FastAPI
 from sources import multi_source_search
 
 # 占位 AIC（梧桐审核通过后替换为平台分配的正式 AIC）
-PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.SCLPMS.5HD819.13DW"
+PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
 PARTNER_NAME = "yanban-literature"
 
 GLM_API_KEY = os.environ.get("GLM_API_KEY", "")
