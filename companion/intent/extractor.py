@@ -33,19 +33,44 @@ _LEVEL_HINTS: dict[str, list[tuple[str, str]]] = {
         (r"深度学习(学过一点|学过|基础|跑过|入门)", "basic"),
         (r"深度学习.*(熟练|熟悉|精通|较多)", "intermediate"),
         (r"(没|不).{0,2}(接触|了解|会).{0,3}深度学习", "none"),
+        (r"深度学习.{0,4}(完全|根本)?(没|不)(接触|了解|学过|会)", "none"),
     ],
     "llm_level": [
         (r"(LLM|大模型).{0,4}(不|没).{0,2}(了解|熟|会|接触)", "none"),
+        (r"(LLM|大模型).{0,6}(不太|不|没).{0,3}(了解|熟|会)", "none"),
         (r"(了解|用过|学过).{0,4}(LLM|大模型)", "basic"),
+        (r"(LLM|大模型).{0,6}(用过|熟悉|了解|调过)", "basic"),
+        (r"(LLM|大模型).{0,6}(微调|部署|训练过)", "intermediate"),
     ],
     "ml_level": [
         (r"机器学习.*(基础|学过|入门)", "basic"),
     ],
     "paper_reading_level": [
         (r"(第一次|没怎么|很少).{0,4}(读|看).{0,3}论文", "needs_explanation"),
+        (r"(读|看).{0,4}(英文)?论文.{0,6}(吃力|困难|费劲|头疼)", "needs_explanation"),
         (r"(读过大量|读过很多|经常读).{0,3}论文", "advanced"),
+        (r"(论文|英文文献).{0,6}(还行|没问题|没什么问题|不费劲)", "advanced"),
     ],
 }
+
+# 算力/数据等现实约束：此前完全没有规则，用户说了也进不了 intent
+_CONSTRAINT_HINTS: list[tuple[str, str, str]] = [
+    ("research_constraints.compute", r"(有 ?GPU|有显卡|能跑实验|GPU 随便用)", "有 GPU"),
+    ("research_constraints.compute", r"(没有 ?GPU|没显卡|跑不了实验|只能轻量)", "无 GPU"),
+    ("research_constraints.compute", r"(只有.{0,6}(笔记本|轻薄本|电脑))", "仅笔记本"),
+    ("research_constraints.dataset", r"(自己采集|没有数据集|找不到数据集)", "缺数据集"),
+    ("research_constraints.dataset", r"(有.{0,6}(数据集|标注数据))", "已有数据集"),
+    ("research_constraints.experiment_time", r"(三个月|3 个月|3个月).{0,8}(内|要|得|出)", "三个月内"),
+    ("research_constraints.coding_difficulty", r"(不想写代码|代码能力(弱|差)|不会写代码)", "回避编码"),
+]
+
+# 发表类型：原来只认 SCI/CCF，会议/毕业论文/比赛说了也进不去
+_PUB_TYPE_HINTS = [
+    (r"SCI", "SCI"), (r"CCF", "CCF"),
+    (r"(投|发|开|参加)?.{0,3}(会议|conference|workshop|顶会)", "conference"),
+    (r"毕业(论文|设计)", "thesis"),
+    (r"(参加|打)?(比赛|竞赛)", "competition"),
+]
 
 _YEAR_HINTS = [
     (r"近两年|最近两年", 2024, 2026),
@@ -55,7 +80,8 @@ _YEAR_HINTS = [
     (r"最新|这两年", 2024, 2026),
 ]
 
-_OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)", True)]
+_OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)", True),
+             (r"(付费也行|不用管|无所谓|不需要|不在乎).{0,8}(开放获取|OA|全文|下载)", False)]
 
 
 def extract_update(message: str, intent) -> dict:
@@ -92,11 +118,15 @@ def extract_update(message: str, intent) -> dict:
             update["paper_preferences.open_access_preferred"] = flag
             break
 
-    # 发布类型
-    if re.search(r"SCI", text, re.I):
-        update["publication_goal.type"] = "SCI"
-    elif re.search(r"CCF", text, re.I):
-        update["publication_goal.type"] = "CCF"
+    for field, pat, val in _CONSTRAINT_HINTS:
+        if field not in update and re.search(pat, text, re.I):
+            update[field] = val
+
+    # 发表类型：顺序即优先级（SCI > CCF > 会议 > 毕业论文 > 比赛）
+    for pat, val in _PUB_TYPE_HINTS:
+        if re.search(pat, text, re.I):
+            update["publication_goal.type"] = val
+            break
 
     # 主题捕获：仅当 topic 为空时从"研究X / X方向 / 做X"捕获（避免覆盖明确主题）
     if not getattr(intent, "topic", ""):

@@ -64,6 +64,10 @@ export default function Companion() {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
+  const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
+  const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
+  const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
@@ -84,11 +88,17 @@ export default function Companion() {
   const runTurn = useCallback(async (text: string) => {
     setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
     setBusy(true);
+    setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
+    setChips([]); setSuggests([]);
     let got = "";
+    let stopped = false;
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
       const r = await fetch(`${API}/chat/stream`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_text: text, project_id: projectId }),
+        signal: ac.signal,
       });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const reader = r.body.getReader();
@@ -106,28 +116,55 @@ export default function Companion() {
             const data = JSON.parse(line.slice(5).trim());
             if (evt === "delta") { got += data.text || ""; pushAssistant(got); }
             else if (evt === "amend") { got = data.reply || got; }
-            else if (evt === "meta" || evt === "done") { absorb(data); if (data.reply) got = data.reply; }
+            else if (evt === "step") {
+              setSteps(prev => {
+                const rest = prev.filter(s => s.id !== data.id);
+                return [...rest, { id: data.id, label: data.label, status: data.status, count: data.count }];
+              });
+            }
+            else if (evt === "meta" || evt === "done") {
+              absorb(data);
+              if (data.reply) got = data.reply;
+              if (data.chips) setChips(data.chips);
+              if (data.suggestions) setSuggests(data.suggestions.filter((s: { say: string }) => s.say));
+            }
           }
         }
       }
       pushAssistant(got || "（这次没答上来，你再说一遍？）",
         { degraded: got.startsWith("[降级]") });
-    } catch {
-      try {
-        const r = await fetch(`${API}/chat`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ user_text: text, project_id: projectId }),
-        });
-        const d = await r.json();
-        absorb(d);
-        pushAssistant(d.reply || "", { degraded: String(d.reply || "").startsWith("[降级]") });
-      } catch {
-        pushAssistant("网络异常，研伴没能连上服务。", { error: true });
+    } catch (err) {
+      if (ac.signal.aborted) {
+        stopped = true;
+        pushAssistant(got ? got + " …（已停止）" : "（已停止）");
+      } else {
+        try {
+          const r = await fetch(`${API}/chat`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user_text: text, project_id: projectId }),
+          });
+          const d = await r.json();
+          absorb(d);
+          if (d.chips) setChips(d.chips);
+          if (d.suggestions) setSuggests(d.suggestions.filter((s: { say: string }) => s.say));
+          pushAssistant(d.reply || "", { degraded: String(d.reply || "").startsWith("[降级]") });
+        } catch {
+          pushAssistant("网络异常，研伴没能连上服务。", { error: true });
+        }
       }
     } finally {
+      if (!stopped) setSteps(prev => prev.map(s => ({ ...s, status: "done" })));
       setBusy(false);
+      abortRef.current = null;
     }
   }, [projectId, absorb, pushAssistant]);
+
+  const answerWith = useCallback((say: string) => {
+    if (!say || busy) return;
+    setInput("");
+    lastUserText.current = say;
+    void runTurn(say);
+  }, [busy, runTurn]);
 
   const send = useCallback(() => {
     const text = input.trim();
@@ -245,6 +282,46 @@ export default function Companion() {
               )}
             </div>
           ))}
+          {busy && steps.length > 0 && (
+            <div className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
+              {steps.map(s => (
+                <div key={s.id} className="flex items-center gap-1.5 text-[11.5px] text-gray-500">
+                  <span className={s.status === "doing" ? "text-primary-600" : "text-emerald-600"}>
+                    {s.status === "done" ? "✓" : "◦"}</span>
+                  <span className={s.status === "doing" ? "text-primary-700" : ""}>{s.label}</span>
+                  {typeof s.count === "number" && <span className="text-gray-400">{s.count} 篇</span>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!busy && (chips.length > 0 || suggests.length > 0) && (
+            <div className="space-y-2.5 pt-1">
+              {chips.map(g => (
+                <div key={g.field}>
+                  <div className="text-[11px] text-gray-400">{g.question} · 点一下就行，也可以自己说</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {g.options.map(o => (
+                      <button key={o.label} onClick={() => answerWith(o.say)}
+                        className="rounded-full border border-primary-200 bg-white px-3 py-1 text-[12px] text-primary-700 hover:bg-primary-50">
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {suggests.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {suggests.map(o => (
+                    <button key={o.label} onClick={() => answerWith(o.say)}
+                      className="rounded-full bg-gray-100 px-3 py-1 text-[12px] text-gray-600 hover:bg-gray-200">
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
 
@@ -257,10 +334,17 @@ export default function Companion() {
               placeholder="说说你想研究什么…"
               className="h-11 flex-1 rounded-xl border border-gray-200 px-4 text-[14px] outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
             />
-            <button onClick={send} disabled={busy || !input.trim()}
-              className="h-11 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
-              发送
-            </button>
+            {busy ? (
+              <button onClick={() => abortRef.current?.abort()}
+                className="h-11 rounded-xl border border-gray-200 bg-white px-4 text-[13.5px] text-gray-600 hover:bg-gray-50">
+                停止
+              </button>
+            ) : (
+              <button onClick={send} disabled={!input.trim()}
+                className="h-11 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
+                发送
+              </button>
+            )}
           </div>
         </div>
       </div>

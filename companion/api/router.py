@@ -70,19 +70,35 @@ def chat(body: ChatBody) -> dict:
 
 @router.post("/chat/stream")
 async def chat_stream(body: ChatBody) -> StreamingResponse:
-    """SSE 流式对话：meta → delta* → done（与 /chat 同一套回复语义，边生成边吐字）。"""
+    """SSE 流式对话：step* → meta → delta* → amend? → done。
+
+    步骤事件让前端能把"它在干什么"显示成清单（对标 Codex/Claude Code 的进度透明），
+    而不是只有一句"思考中"；检索单独占一步，因为它最慢。
+    """
     if not body.user_text.strip():
         raise HTTPException(400, "user_text 不能为空")
     text = body.user_text.strip()
 
     async def events():
+        read = {"id": "read", "label": "读你这句话，顺便翻相关记忆"}
+        yield _sse("step", {**read, "status": "doing"})
         try:
-            turn = await run_in_threadpool(dialogue_manager.prepare_turn, text, body.project_id)
+            turn = await run_in_threadpool(dialogue_manager.prepare_context, text, body.project_id)
         except ValueError as exc:
             yield _sse("error", {"detail": str(exc)})
             return
-        async for name, payload in dialogue_manager.stream_events(turn, text):
+        yield _sse("step", {**read, "status": "done", "changed": turn["changed"]})
+        if not turn["still_clarifying"]:
+            find = {"id": "search", "label": "检索文献（Crossref / OpenAlex / arXiv / Semantic Scholar）"}
+            yield _sse("step", {**find, "status": "doing"})
+            turn = await run_in_threadpool(dialogue_manager.run_search, turn)
+            yield _sse("step", {**find, "status": "done", "count": len(turn["papers"])})
+        yield _sse("meta", dialogue_manager.meta_event(turn))
+        write = {"id": "write", "label": "组织回复"}
+        yield _sse("step", {**write, "status": "doing"})
+        async for name, payload in dialogue_manager.stream_reply(turn, text):
             yield _sse(name, payload)
+        yield _sse("step", {**write, "status": "done"})
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

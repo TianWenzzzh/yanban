@@ -232,3 +232,33 @@ async def test_dead_provider_is_tripped_and_skipped(monkeypatch):
     base.trip("dead_source", 0.0)
     assert not base.breaker_open("dead_source")  # 冷却到期自动恢复
     base.reset_breakers()
+
+
+def test_chips_exist_for_gaps_and_are_parsed_by_extractor():
+    """点选式反问：每个选项点出去的那句话，必须真能被规则提取通道接住（否则是死按钮）。"""
+    from companion.conversation.interview_agent import CHIP_OPTIONS, next_chips
+    from companion.intent import extractor as ex
+
+    it = ResearchIntent(project_id="t-chips")            # 全空 → 缺口最多
+    chips = next_chips(it)
+    assert chips and chips[0]["options"], "信息全空时应给出可点选项"
+    assert all(o["say"].strip() for g in chips for o in g["options"])
+
+    for field, (_q, opts) in CHIP_OPTIONS.items():
+        fresh = ResearchIntent(project_id="t-chips")
+        for label, say in opts:
+            upd = ex.extract_update(say, fresh)
+            assert field in upd and upd[field] not in (None, "", []), \
+                f"选项「{label}」的话术没被提取器接住：{say} → {upd}"
+
+
+def test_suggestions_appear_after_a_searched_turn():
+    from companion.conversation.interview_agent import suggestions_for
+    ready = _intent(topic="phishing detection")
+    ready.apply_update({"research_stage": "experiment", "user_goal": "做检测",
+                        "publication_goal.type": "SCI", "paper_preferences.year_from": 2024,
+                        "user_background.dl_level": "basic", "user_background.llm_level": "none",
+                        "paper_preferences.open_access_preferred": True,
+                        "research_constraints.compute": "有 GPU"})
+    assert suggestions_for(ready, searched=True)
+    assert suggestions_for(ready, searched=False) == []
