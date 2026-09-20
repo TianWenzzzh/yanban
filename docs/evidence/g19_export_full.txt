@@ -1,0 +1,20 @@
+state=DELIVER conf=0.592 papers=4
+回复片段: 你说你想研究钓鱼网站检测，目标是发表SCI论文，想看近两年的论文，对深度学习比较熟练，有GPU资源，优先考虑开放获取的文献。我这就去查几篇相关的论文。[1][2][3]
+RIS 1161 字节 / BIB 1349 字节
+TY  - JOUR
+TI  - Neural Representation Learning for Phishing Website Identification: URL Semantics, Web Characteristics, and Cyber Threat Classification
+AU  - Success A. Oyeleke
+PY  - 2026
+DO  - 10.2139/ssrn.7466418
+UR  - https://doi.org/10.2139/ssrn.7466418
+ER  - 
+
+TY  - JOUR
+...
+@article{oyeleke2026neural,
+  title = {Neural Representation Learning for Phishing Website Identification: URL Semantics, Web Characteristics, and Cyber Threat Classification},
+  author = {Success A. Oyeleke},
+  year = {2026},
+  doi = {10.2139/ssrn.7466418},
+  url = {https://doi.org/10.2139/ssrn.7466418}
+}

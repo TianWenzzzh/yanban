@@ -121,3 +121,20 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
   （IEEE Access 2022 被引202 OA；Knowledge and Information Systems 2022 被引152 OA）；
   流式期间步骤清单与「停止」按钮均出现；检索后 chips 自动切换为追问建议（只看近两年/只要 OA/挑一篇最适合入门/换角度再查）。
 - 度量：**从不问不搜到出文献所需用户输入：改造前 ≥3 轮自由文本 → 现在 1 句 + 1 次点击**；G1 82→84 passed。
+
+### 轮 12 · Elicit 式筛选器 + RIS/BibTeX 引文导出
+- 新增 `companion/literature/cite.py`（to_ris/to_bibtex，只搬运 Provider 字段，缺 DOI 就不写 DO 行）、
+  `GET /companion/paper/{pid}/export?format=ris|bib[&status=favorite]`；
+  前端论文 Tab 顶部筛选条（年份下限 / 只要 OA / N-M 篇计数 / 两个导出按钮），筛选后仍保留 paper-n 原编号，
+  回复里的 [n] 角标不会指错。
+- 测试连抓三个真缺陷并全部修掉：① RIS 的 `ER` 行缺 "  - " 前缀（不合规范）；
+  ② BibTeX 引用键混入中文（`@article{张三2022…`）会让 Zotero/LaTeX 出错 → 键改纯 ASCII、中文姓氏回落 anon；
+  ③ **路由遮蔽**：`/paper/{pid}/export` 被前面声明的 `/paper/{pid}/{filename}` 抢先匹配，线上返回
+  404 "PDF 未缓存" → 导出路由提前声明，并加 `test_citation_export_route_is_not_shadowed` 防再犯。
+- 轮 13 · 放宽硬闸门：线上实测学生把目标/年限/水平/算力/OA 全说了（conf 0.592 已越阈值），
+  却因 research_stage 仍 unknown 被连着只问不查、导出为空 → 主题仍是硬前提，
+  阶段未知改为要求 conf ≥ threshold+0.05；新增正反例测试各一条。
+- **线上端到端复验**（`docs/evidence/g19_export_full.txt`）：一句话 → `state=DELIVER papers=4`，
+  回复逐字复述条件并带 `[1][2][3]`；RIS 1161 字节、BibTeX 1349 字节，
+  DOI/作者/年份全为 Provider 原值，引用键 `oyeleke2026neural` 为 ASCII。
+- G1 67 → **89 passed**（本夜新增 22 条测试，全部退出码判定）。
