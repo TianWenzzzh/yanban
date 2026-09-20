@@ -204,6 +204,15 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
             "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"]}
 
 
+def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[str, str]]:
+    """优先用 LLM 生成的、与本轮内容绑定的追问建议；拿不到就回落到规则建议。"""
+    gen = mentor.followups(user_text=user_text, intent=turn["intent"], reply=reply,
+                           papers=turn["papers"])
+    if gen:
+        return [{"label": s, "say": s} for s in gen]
+    return [s for s in suggestions_for(turn["intent"], searched=bool(turn["papers"])) if s["say"]]
+
+
 def _used_memory(turn: dict[str, Any]) -> list[dict[str, Any]]:
     """把本轮真正注入模型的记忆列出来，让"它记得我"在界面上可查（对标 ChatGPT Memory）。"""
     return [{"source": m.get("kind") or m.get("role") or "?",
@@ -221,7 +230,7 @@ def _feedback_effects(turn: dict[str, Any]) -> list[str]:
     return out[:6]
 
 
-def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[str, Any]:
+def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text: str = "") -> dict[str, Any]:
     add_message(turn["project_id"], "assistant", reply,
                 {"kind": "clarify" if turn["still_clarifying"] else "deliver",
                  "changed": turn["changed"], "llm": not degraded,
@@ -231,7 +240,7 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool) -> dict[s
                            "degraded": degraded,
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
-                           "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
+                           "suggestions": _suggestions(turn, reply, user_text)}
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
     else:
@@ -250,7 +259,7 @@ def handle_message(user_text: str, project_id: str | None = None) -> dict[str, A
     reply, degraded = mentor.ask(**_mentor_kwargs(turn, user_text))
     if degraded:
         reply = _template_fallback(turn)
-    return finalize_turn(turn, reply, degraded=degraded)
+    return finalize_turn(turn, reply, degraded=degraded, user_text=user_text)
 
 
 def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
@@ -279,14 +288,14 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         pieces = [fallback]
         streamed = mentor.clean("".join(pieces))
         reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or fallback
-        result = finalize_turn(turn, reply, degraded=True)
+        result = finalize_turn(turn, reply, degraded=True, user_text=user_text)
         result["llm_error"] = turn_error
         yield ("done", result)
         return
     except BaseException:      # GeneratorExit / 取消：用户点了「停止生成」
         partial = mentor.clean("".join(pieces))
         if partial:
-            finalize_turn(turn, partial + " …（已停止）", degraded=False)
+            finalize_turn(turn, partial + " …（已停止）", degraded=False, user_text=user_text)
         raise
 
     streamed = mentor.clean("".join(pieces))
@@ -295,4 +304,4 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         yield ("amend", {"reply": reply,
                          "removed_titles": mentor.unverified_titles(streamed, turn["papers"]),
                          "question_count": mentor.question_count(streamed)})
-    yield ("done", finalize_turn(turn, reply, degraded=False))
+    yield ("done", finalize_turn(turn, reply, degraded=False, user_text=user_text))

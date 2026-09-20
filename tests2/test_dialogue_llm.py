@@ -357,3 +357,23 @@ def test_section_scoped_qa_only_feeds_that_section(monkeypatch):
     assert "EXP-TEXT-SHOULD-NOT-APPEAR" not in captured["prompt"]
     assert out["sections_used"] == ["Introduction"] and out["section"] == "Introduction"
     assert "论文「Introduction」一节" in captured["prompt"]
+
+
+def test_followups_use_llm_when_available_and_fall_back_otherwise(monkeypatch):
+    """追问建议要绑定本轮内容；MOCK 或失败时回落规则建议，不能卡住回复。"""
+    import llm
+    from companion.conversation import interview_agent as ia
+    assert mentor.followups(user_text="x", intent=_intent(), reply="一段回复") == []   # LLM_MOCK=1
+    items = {"items": ["只看近两年的呢", "哪篇最适合先读", "有代码的有哪些"]}
+    async def fake_json(prompt, **kw):
+        assert "学生刚说" in prompt and "导师刚回" in prompt
+        return items
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake_json)
+    got = mentor.followups(user_text="我想研究钓鱼检测", intent=_intent(), reply="先看这三篇", papers=[])
+    assert got == ["只看近两年的呢", "哪篇最适合先读", "有代码的有哪些"]
+    async def boom(prompt, **kw):
+        raise llm.LLMError("down")
+    monkeypatch.setattr(llm, "chat_json", boom)
+    assert mentor.followups(user_text="x", intent=_intent(), reply="y") == []
+    assert ia.suggestions_for(_intent(), searched=True)                  # 规则兜底仍在
