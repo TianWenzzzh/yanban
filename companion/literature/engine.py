@@ -44,8 +44,9 @@ async def _english_query(query: str) -> str:
             "把下面的中文研究主题转成英文学术检索关键词。只输出 3-5 个关键词本身，用空格分隔，"
             "不要编号、不要标点、不要解释：\n主题：" + query,
             temperature=0.1, max_tokens=80, retries=1, timeout=25.0)
-        words = " ".join((text or "").split()).strip(" 。.、,，;；:：\"'“”‘’（）()[]【】")
-        words = re.sub(r"(?m)^\s*\d+\s*[\.、）)]\s*", "", words).strip()
+        words = re.sub(r"\b\d+\s*[\.、）)]\s*", " ", text or "")   # 去掉 "1. " 之类的列表编号
+        words = re.sub(r"[,;，；、]+", " ", words)                  # 分隔符统一成空格
+        words = " ".join(words.split()).strip(" 。.=\"'“”‘’（）()[]【】")
         if words and not _needs_en_translation(words) and len(words) <= 160:
             return words
     except Exception:  # noqa: BLE001 — 翻译失败用原查询，但上层会打 query_fallback 标记
