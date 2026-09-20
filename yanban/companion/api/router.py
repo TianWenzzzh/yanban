@@ -176,15 +176,16 @@ def make_report(project_id: str) -> dict:
 
 
 @router.post("/literature/{project_id}/matrix")
-def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, deep: bool = True) -> dict:
+def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, deep: bool = True,
+                      strict: bool = True) -> dict:
     """跨论文结构化对比表：LLM 只从摘要/已解析全文原文抽取，过不了落地校验的单元格写「未知」。
 
-    fresh=1 跳过缓存重抽一次、deep=0 只用摘要——两个开关合起来是给 A/B 量方差用的，不是日常入口。
+    fresh=1 跳缓存、deep=0 只用摘要、strict=0 跳过逐字出处比对——三个开关是给 A/B 量数用的，不是日常入口。
     """
     from companion.literature import matrix
     papers = paper_memory.list_papers(project_id, status=body.status)
     return matrix.build_matrix(project_id, papers, extra_columns=body.columns,
-                               use_cache=not fresh, use_fulltext=deep)
+                               use_cache=not fresh, use_fulltext=deep, strict=strict)
 
 
 @router.get("/paper/{project_id}/{filename}/sections")

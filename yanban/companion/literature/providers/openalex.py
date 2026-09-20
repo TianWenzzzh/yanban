@@ -4,6 +4,18 @@ from __future__ import annotations
 from .base import PaperProvider, get_json
 
 
+def from_inverted(index: dict | None) -> str:
+    """OpenAlex 不给摘要文本，只给倒排索引 {词: [位置…]}——不还原就等于每篇都没摘要（实测过）。"""
+    if not isinstance(index, dict):
+        return ""
+    words: dict[int, str] = {}
+    for word, positions in index.items():
+        for pos in positions or []:
+            if isinstance(pos, int):
+                words[pos] = str(word)
+    return " ".join(words[i] for i in sorted(words)).strip()
+
+
 class OpenAlexProvider(PaperProvider):
     name = "openalex"
     BASE = "https://api.openalex.org/works"
@@ -25,7 +37,7 @@ class OpenAlexProvider(PaperProvider):
                 "venue": ((it.get("primary_location") or {}).get("source") or {}).get("display_name", "") or "",
                 "doi": (it.get("doi") or "").replace("https://doi.org/", ""),
                 "citations": it.get("cited_by_count", 0),
-                "abstract": "",
+                "abstract": from_inverted(it.get("abstract_inverted_index")),
                 "open_access": bool((it.get("open_access") or {}).get("is_oa")),
                 "url": (it.get("primary_location") or {}).get("landing_page_url", ""),
             })

@@ -16,6 +16,14 @@ UNKNOWN = "未知"
 BASE_COLUMNS: list[tuple[str, str]] = [
     ("method", "方法"), ("dataset", "数据与任务"), ("metric", "指标与结果"), ("limitation", "局限"),
 ]
+# 温度锁 0 之后模型只肯填「方法」一列（线上实测 8/32）；逐字闸门并不背锅（strict 两臂结果完全一致），
+# 缺的是"这一列该去抄什么"的说明。
+COLUMN_HINTS = {
+    "method": "提出/使用的模型、算法、框架名（如 CLIP、CNN、Shark-Eyes）",
+    "dataset": "数据集/语料/样本规模与任务类型（如 50000 pages、PhishTank、二分类）",
+    "metric": "指标名与数值（accuracy、F1、AUC、召回率、%），原文出现数字就照抄",
+    "limitation": "limitations / future work / however / still challenging 那类句子",
+}
 MAX_PAPERS = 8
 MAX_CELL = 60
 EXTRACT_TEMPERATURE = 0.0   # 抽取不是创作：线上实测同一批论文重复抽，填充率极差能有 25 个百分点
@@ -99,7 +107,8 @@ def fabricated(cell: str, source: str) -> bool:
 def _prompt(papers: list[dict], columns: list[tuple[str, str]],
             sources: dict[str, tuple[str, str]] | None = None) -> str:
     sources = sources or {}
-    fields = "、".join(f"{k}={label}" for k, label in columns)
+    fields = "；\n".join(f"{k}＝{label}" + (f"（该去抄：{COLUMN_HINTS[k]}）" if k in COLUMN_HINTS
+                                        else "（按这个提问去原文里找对应句子）") for k, label in columns)
     blocks = []
     for i, p in enumerate(papers, 1):
         text = sources.get(_key_of(p), ("", ""))[0] or source_text(p)
@@ -107,13 +116,36 @@ def _prompt(papers: list[dict], columns: list[tuple[str, str]],
                       f"原文：{text[:FULLTEXT_CHARS if len(text) > ABSTRACT_CHARS else ABSTRACT_CHARS]}")
     return (f"下面给出 {len(papers)} 篇论文的真实原文（标题+摘要，部分含已解析的开放获取全文正文；未经改写）。\n"
             f"请**只依据每篇给出的文本**填写这些字段：{fields}。\n"
-            f"规则：每个字段不超过 {MAX_CELL} 字，用中文短语；文本里找不到依据的字段必须原样写「{UNKNOWN}」；"
-            f"禁止用你的先验知识补全，禁止编造数值、模型名、数据集名。同一句话里也别混入别的论文的内容。\n"
-            f'只输出 JSON 数组，每项形如 {{"id": "…", "{columns[0][0]}": "…", …}}，不要解释。\n\n' + "\n\n".join(blocks))
+            f"每个字段都写成对象：{{\"a\": \"中文短语（≤{MAX_CELL} 字）\", \"e\": \"支撑它的原文逐字片段\"}}；\n"
+            f"「e」必须是从上面原文里**一字不差抄下来**的一段（英文照抄即可，别翻译、别改写、别拼凑），"
+            f"抄不出来就整个字段写字符串「{UNKNOWN}」；\n"
+            f"禁止用先验知识补全，禁止编造数值、模型名、数据集名；也别把别的论文的内容混进来。\n"
+            f'只输出 JSON 数组，每项形如 {{\"id\": \"…\", \"{columns[0][0]}\": {{\"a\": \"…\", \"e\": \"…\"}}}}，不要解释。\n\n'
+            + "\n\n".join(blocks))
+
+
+NO_CONTENT = ("未提供", "没有提供", "未提及", "未说明", "未给出", "原文未", "not provided", "未报告")
+
+
+def _cell(val: Any, src: str, strict: bool = True) -> tuple[str, str]:
+    """(显示值, 逐字证据)。证据片段不是原文子串，或答案里冒出原文没有的数值/专名 → 整格判「未知」。
+
+    strict=False 只用于 A/B 量闸门成本：跳过逐字比对，仍保留数值/专名启发式。
+    「未提供具体数值」这类回答不算信息——它就是把「未知」说了三遍，留着的唯一作用是让表看起来更满。
+    """
+    if isinstance(val, dict):
+        ans, ev = str(val.get("a") or "").strip()[:MAX_CELL], str(val.get("e") or "").strip()
+    else:
+        ans, ev = str(val or "").strip()[:MAX_CELL], ""
+    if not ans or ans == UNKNOWN or any(t in ans for t in NO_CONTENT):
+        return UNKNOWN, ""
+    if fabricated(ans, src) or (strict and ev and _norm(ev) not in _norm(src)):
+        return UNKNOWN, ""
+    return ans, ev[:220]
 
 
 def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]],
-                sources: dict[str, tuple[str, str]] | None = None) -> list[dict]:
+                sources: dict[str, tuple[str, str]] | None = None, *, strict: bool = True) -> list[dict]:
     """按 id 对齐（LLM 漏项/多项都不影响），并对每个单元格做落地校验。"""
     sources = sources or {}
     items = raw if isinstance(raw, list) else (raw.get("items") if isinstance(raw, dict) else None) or []
@@ -125,11 +157,11 @@ def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]],
         it = by_id.get(pid) or by_title.get(_norm(p.get("title", ""))) or {}
         src, basis = sources.get(_key_of(p)) or (source_text(p), "摘要")
         cells: dict[str, str] = {}
+        evidence: dict[str, str] = {}
         for key, _label in columns:
-            val = str(it.get(key) or "").strip()[:MAX_CELL]
-            cells[key] = val if val and not fabricated(val, src) else UNKNOWN
+            cells[key], evidence[key] = _cell(it.get(key), src, strict)
         rows.append({"id": pid, "title": p.get("title", ""), "year": p.get("year"),
-                     "doi": p.get("doi"), "cells": cells, "basis": basis,
+                     "doi": p.get("doi"), "cells": cells, "evidence": evidence, "basis": basis,
                      "unknown_count": sum(1 for v in cells.values() if v == UNKNOWN)})
     return rows
 
@@ -177,7 +209,7 @@ def normalize_columns(extra: Iterable[dict] | None) -> list[tuple[str, str]]:
 
 
 def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dict] | None = None,
-                 use_cache: bool = True, use_fulltext: bool = True) -> dict:
+                 use_cache: bool = True, use_fulltext: bool = True, strict: bool = True) -> dict:
     from llm import LLM_MOCK, chat_json, run_async
 
     papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
@@ -186,20 +218,20 @@ def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dic
         return {"columns": columns, "rows": [], "note": "还没有可对比的论文"}
 
     sources = collect_sources(project_id, papers, use_fulltext=use_fulltext)
-    key = _cache_key(project_id, papers, columns, sources)
+    key = _cache_key(project_id, papers, columns, sources) + ("" if strict else "-loose")
     cache = _load(project_id) if use_cache else {}
     if key in cache:
         return {"columns": columns, "rows": cache[key], "cached": True, **_basis(cache[key])}
 
     if LLM_MOCK:
-        rows = _parse_rows([], papers, columns, sources)   # MOCK 不发网络请求，整表「未知」
+        rows = _parse_rows([], papers, columns, sources, strict=strict)   # MOCK 不发网络请求，整表「未知」
     else:
         try:
             raw = run_async(chat_json(_prompt(papers, columns, sources), max_tokens=1800, timeout=120.0,
                                       temperature=EXTRACT_TEMPERATURE))
         except Exception as exc:  # noqa: BLE001 — 抽取失败要如实标注，不给假表
             return {"columns": columns, "rows": [], "note": f"抽取暂时不可用（{str(exc)[:120]}）"}
-        rows = _parse_rows(raw, papers, columns, sources)
+        rows = _parse_rows(raw, papers, columns, sources, strict=strict)
 
     cache[key] = rows
     if use_cache:

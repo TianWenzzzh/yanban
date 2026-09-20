@@ -123,6 +123,32 @@ def test_strip_empty_numbering_keeps_real_lists_and_numbers():
     assert mentor.strip_empty_numbering("收到 3.5 分") == "收到 3.5 分"
 
 
+# ── Provider 摘要：OpenAlex 倒排索引与 Crossref JATS（对比表填充率的真根因）──
+def test_openalex_inverted_index_is_reconstructed():
+    from companion.literature.providers.openalex import from_inverted
+
+    idx = {"Deep": [0], "learning": [1], "for": [2, 5], "phishing": [3], "detection": [4], "URLs": [6]}
+    assert from_inverted(idx) == "Deep learning for phishing detection for URLs"
+    assert from_inverted(None) == "" and from_inverted({}) == ""
+    assert from_inverted({"bad": "不是列表", "ok": [0, "x"]}) == "ok"
+
+
+def test_crossref_abstract_strips_jats_markup():
+    from sources import clean_abstract
+
+    raw = "<jats:p>We propose <jats-bold>Shark-Eyes</jats-bold>, a multimodal framework.</jats:p>"
+    assert clean_abstract(raw) == "We propose Shark-Eyes , a multimodal framework."
+    assert clean_abstract("") == ""
+
+
+def test_crossref_select_asks_for_abstract():
+    path = os.path.join(os.path.dirname(__file__), os.pardir, "sources.py")
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    line = next(l for l in src.splitlines() if '"select":' in l)
+    assert "abstract" in line
+
+
 # ── engine：英译回退、反馈排序、TLDR ─────────────────────────────────
 async def test_query_fallback_is_marked_when_translation_unavailable(monkeypatch):
     async def no_translation(q):

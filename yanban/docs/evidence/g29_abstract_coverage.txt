@@ -1,0 +1,12 @@
+论文 8 篇；摘要字数 [1600, 1600, 1600, 830, 0, 1504, 0, 1600]
+有摘要（>80字）：6/8
+    1600 字  An effective detection approach for phishing website
+    1600 字  Deep Learning for Phishing Detection: Taxonomy, Curr
+    1600 字  A Study on Adversarial Sample Resistance and Defense
+     830 字  Shark-Eyes: A multimodal fusion framework for multi-
+       0 字  Multimodal and Temporal Graph Fusion Framework for A
+    1504 字  A Multimodal Phishing Website Detection System Using
+       0 字  Application of word embedding and machine learning i
+    1600 字  Multimodal Large Language Models for Phishing Webpag
+只用摘要重抽：6/32 = 19%（此前 8/32 = 25%）
+带逐字出处的格子：6；判编造复核： 0
