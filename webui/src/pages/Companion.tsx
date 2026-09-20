@@ -60,6 +60,8 @@ export default function Companion() {
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
+  const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
+  const [activeSection, setActiveSection] = useState("");
   const lastUserText = useRef("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -187,12 +189,22 @@ export default function Companion() {
   const openPdf = useCallback(async (p: Paper) => {
     setDrawerPaper(p);
     setPdfUrl(null);
+    setSections([]); setActiveSection("");
     try {
       const r = await fetch(`${API}/paper/fetch-pdf`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: projectId, paper: p }),
       });
-      setPdfUrl(r.ok ? (await r.json()).pdf_url : "__none__");
+      if (!r.ok) { setPdfUrl("__none__"); return; }
+      const d = await r.json();
+      setPdfUrl(d.pdf_url);
+      const fn = String(d.pdf_url || "").split("/").pop();
+      if (fn) {
+        try {
+          const s = await fetch(`${API}/paper/${projectId}/${encodeURIComponent(fn)}/sections`);
+          if (s.ok) setSections((((await s.json()).sections) || []).slice(0, 12));
+        } catch { setSections([]); }
+      }
     } catch { setPdfUrl("__none__"); }
   }, [projectId]);
 
@@ -209,17 +221,25 @@ export default function Companion() {
   const drawerQaAsk = useCallback(async () => {
     if (!drawerPaper || !drawerQa.trim() || !pdfUrl || pdfUrl === "__none__") return;
     const q = drawerQa.trim();
-    setMessages(m => [...m, { role: "user", text: `〔${drawerPaper.title.slice(0, 24)}〕${q}` }]);
+    const scope = activeSection || "全文";
+    setMessages(m => [...m, { role: "user", text: `〔${drawerPaper.title.slice(0, 24)} · ${scope}〕${q}` }]);
     setDrawerQa("");
     setBusy(true);
     try {
       const r = await fetch(`${API}/paper/${projectId}/qa`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, filename: pdfUrl.split("/").pop() || "" }),
+        body: JSON.stringify({ question: q, filename: pdfUrl.split("/").pop() || "", section: activeSection }),
       });
-      if (r.ok) pushAssistant(`**结合这篇论文**：${(await r.json()).answer}`);
+      if (r.ok) {
+        const d = await r.json();
+        pushAssistant(`**结合「${scope}」**：${d.answer}`);
+      } else {
+        pushAssistant("这一节没能问出结果，换一个章节或问全文试试。", { error: true });
+      }
+    } catch {
+      pushAssistant("网络异常，这次问答没送出去。", { error: true });
     } finally { setBusy(false); }
-  }, [drawerPaper, drawerQa, pdfUrl, projectId, pushAssistant]);
+  }, [drawerPaper, drawerQa, pdfUrl, projectId, activeSection, pushAssistant]);
 
   const visiblePapers = papers
     .map((p, i) => ({ p, i }))
@@ -499,6 +519,22 @@ export default function Companion() {
                 <button onClick={drawerQaAsk}
                   className="h-9 rounded-lg bg-primary-600 px-3 text-[12.5px] text-white hover:bg-primary-700">问研伴</button>
               </div>
+              {sections.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-100 px-3 py-1.5">
+                  <span className="text-[11px] text-gray-400">只问某一节</span>
+                  <button onClick={() => setActiveSection("")}
+                    className={`rounded-full px-2 py-0.5 text-[11.5px] ${!activeSection ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+                    全文
+                  </button>
+                  {sections.map(s => (
+                    <button key={s.name} onClick={() => setActiveSection(s.name)}
+                      title={`${s.chars} 字`}
+                      className={`rounded-full px-2 py-0.5 text-[11.5px] ${activeSection === s.name ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               <iframe title="pdf" src={pdfUrl} className="flex-1" />
             </div>
           ) : (
