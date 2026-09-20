@@ -1,0 +1,11 @@
+✓ 发送: ok sent=true
+✓ 气泡数=1: {"papers":8,"asstBubbles":1,"判定":true}
+✓ 对比表: {"rows":8,"filled":23,"sourced":16,"出处比例":"70%","判定":true}
+✓ 综述生成: {"sections":6,"rewriteBtns":5,"判定":true,"headList":["研究背景与问题","相关工作分类","方法对比","研究空白与可切入方向","下一步建议","引用论文"]}
+✓ 逐节重写: {"changedSection":"方法对比","othersSame":true,"判定":true}
+✓ 导图渲染: {"svgNodes":43,"stats":"图上 8/8 篇，最高被引 215","cited":"被引215 被引141 被引33","判定":true}
+✓ 暗色开关: {"before":false,"after":true,"toggled":true,"判定":true}
+截图已存 E:/AIC智能体迁移包/code/yanban/docs/screenshots/cloud_ui_regression.png
+
+共 7 项，失败 0 项
+VERDICT=GREEN

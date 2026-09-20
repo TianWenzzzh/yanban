@@ -176,6 +176,13 @@ def test_dark_mode_is_app_scoped_not_page_scoped():
     assert "classList.toggle" not in comp and "yanban-dark" not in comp
 
 
+def test_report_view_exposes_stable_dom_hooks():
+    """UI 回归门按 .report-view > div[data-section] 数节；Markdown 自带 report-prose，不能再套一层。"""
+    src = _webui_src("components/ReportView.tsx")
+    assert '"report-view mt-2"' in src and "data-section={s.head}" in src
+    assert src.count('className="report-prose"') == 0
+
+
 def test_page_deeplink_whitelist_covers_every_rendered_page():
     app = _webui_src("App.tsx")
     rendered = set(re.findall(r'page === "([a-z]+)"', app))
