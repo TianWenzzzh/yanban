@@ -18,6 +18,7 @@ BASE_COLUMNS: list[tuple[str, str]] = [
 ]
 MAX_PAPERS = 8
 MAX_CELL = 60
+EXTRACT_TEMPERATURE = 0.0   # 抽取不是创作：线上实测同一批论文重复抽，填充率极差能有 25 个百分点
 
 _STOP = {"the", "and", "for", "with", "our", "we", "can", "may", "use", "used", "uses",
          "based", "via", "from", "that", "this", "are", "was", "were", "proposed", "novel"}
@@ -194,7 +195,8 @@ def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dic
         rows = _parse_rows([], papers, columns, sources)   # MOCK 不发网络请求，整表「未知」
     else:
         try:
-            raw = run_async(chat_json(_prompt(papers, columns, sources), max_tokens=1800, timeout=120.0))
+            raw = run_async(chat_json(_prompt(papers, columns, sources), max_tokens=1800, timeout=120.0,
+                                      temperature=EXTRACT_TEMPERATURE))
         except Exception as exc:  # noqa: BLE001 — 抽取失败要如实标注，不给假表
             return {"columns": columns, "rows": [], "note": f"抽取暂时不可用（{str(exc)[:120]}）"}
         rows = _parse_rows(raw, papers, columns, sources)
