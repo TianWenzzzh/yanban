@@ -13,7 +13,7 @@ import httpx
 
 from sources import crossref_search
 
-from .base import RETRY_STATUS, UA, PaperProvider
+from .base import BREAKER_STATUS, RETRY_STATUS, UA, PaperProvider, ProviderUnavailable
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 
@@ -44,6 +44,8 @@ class ArxivProvider(PaperProvider):
                         root = ET.fromstring(re.sub(r"(?s)<!DOCTYPE.*?>", "", r.text))
                         break
                     last = f"HTTP {r.status_code}"
+                    if r.status_code in BREAKER_STATUS:
+                        raise ProviderUnavailable(self.name, f"arXiv 不可用：{last}")
                     if r.status_code not in RETRY_STATUS:
                         break
                 except (httpx.TimeoutException, httpx.TransportError) as exc:

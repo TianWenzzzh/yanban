@@ -208,3 +208,27 @@ def test_dangling_citation_markers_are_stripped():
     import re
     text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())   # 无候选 → 不应残留数字角标
     assert not degraded and not re.search(r"\[\d{1,2}\]", text)   # MOCK 标记 [MOCK-LLM] 不算角标
+
+
+async def test_dead_provider_is_tripped_and_skipped(monkeypatch):
+    """必然失败的源不该每轮检索都拖一次超时：首次判定不可用后进入熔断。"""
+    from companion.literature.providers import base
+
+    base.reset_breakers()
+    calls = {"n": 0}
+
+    class Dead(base.PaperProvider):
+        name = "dead_source"
+
+        async def search(self, query, limit=10):
+            calls["n"] += 1
+            raise base.ProviderUnavailable(self.name, "HTTP 406")
+
+    assert await Dead().safe_search("x") == []
+    assert calls["n"] == 1 and base.breaker_open("dead_source")
+    assert await Dead().safe_search("x") == []
+    assert calls["n"] == 1                       # 第二次直接跳过，不再发起请求
+    monkeypatch.setattr(base, "COOLDOWN", 0.0)
+    base.trip("dead_source", 0.0)
+    assert not base.breaker_open("dead_source")  # 冷却到期自动恢复
+    base.reset_breakers()
