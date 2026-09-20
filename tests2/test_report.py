@@ -1,6 +1,7 @@
 """一键综述报告（轮 20）：硬闸门、知识库落盘、双链回指与 API。"""
 from __future__ import annotations
 
+import asyncio
 import os
 import pathlib
 import sys
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 
 import companion.db as db_module
 import companion.knowledge as knowledge
+import llm
 from companion.conversation import mentor, report
 from companion.intent.model import ResearchIntent
 from companion.memory import paper_memory
@@ -127,3 +129,74 @@ def test_report_endpoint_reuses_cached_matrix_without_new_llm_call(client, tmp_p
 
 def test_report_endpoint_404_for_unknown_project(client):
     assert client.post("/companion/report/does-not-exist").status_code == 404
+
+
+# ── 逐节重写（轮 25）──────────────────────────────────────────────────
+def test_split_and_join_roundtrip():
+    body = "前言\n\n## 方法对比\nA段\n\n## 引用论文\n- x\n"
+    secs = report.split_sections(body)
+    assert [h for h, _ in secs] == ["", "方法对比", "引用论文"]
+    assert report.join_sections(secs) == body
+
+
+def _use_real_llm(monkeypatch, reply):
+    async def fake(prompt, **kw):
+        fake.prompt = prompt
+        return reply
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+    return fake
+
+
+def test_rewrite_section_touches_only_that_section(tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    built = report.build_report("projR", _intent(), PAPERS)          # MOCK 骨架
+    fake = _use_real_llm(monkeypatch, "两条线各有取舍 [1]，第二条更省算力。")
+
+    out = report.rewrite_section("projR", _intent(), PAPERS, built["title"], "方法对比", "更具体一点")
+    assert out["ok"] and out["degraded"] is False
+    assert "只重写「方法对比」" in fake.prompt and "更具体一点" in fake.prompt
+    assert out["text"].startswith("两条线")
+    assert "（降级骨架，未调用 LLM）" in out["body"]                  # 其余节原样
+    assert "方法对比" not in out["untouched"] and "下一步建议" in out["untouched"]
+    assert out["text"] in knowledge.get_note("projR", built["title"])   # 真的落回笔记
+
+
+def test_rewrite_section_still_runs_the_gates(tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    built = report.build_report("projR2", _intent(), PAPERS)
+    _use_real_llm(monkeypatch, "如《不存在的论文》所示 [1]，另有 [9]。")
+    out = report.rewrite_section("projR2", _intent(), PAPERS, built["title"], "方法对比")
+    assert "不存在的论文" not in out["body"] and "[9]" not in out["body"]
+    assert out["removed_titles"] == ["《不存在的论文》"]
+
+
+def test_locked_missing_and_unknown_targets_refuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    built = report.build_report("projR3", _intent(), PAPERS)
+    locked = report.rewrite_section("projR3", _intent(), PAPERS, built["title"], "引用论文")
+    assert locked["ok"] is False and "自动生成" in locked["note"]
+    missing = report.rewrite_section("projR3", _intent(), PAPERS, built["title"], "不存在的小节")
+    assert missing["ok"] is False and "不存在的小节" in missing["note"]
+    nofile = report.rewrite_section("projR3", _intent(), PAPERS, "综述：没这篇", "方法对比")
+    assert nofile["ok"] is False and "没有找到笔记" in nofile["note"]
+
+
+def test_section_endpoint(client, tmp_path, monkeypatch):
+    pid = client.post("/companion/project", json={"name": "逐节重写"}).json()["project_id"]
+    client.post("/companion/chat", json={"user_text": "我想做多模态钓鱼网站检测", "project_id": pid})
+    paper_memory.save_many(pid, PAPERS)
+    title = client.post(f"/companion/report/{pid}").json()["title"]
+
+    ok = client.post(f"/companion/report/{pid}/section",
+                     json={"title": title, "section": "方法对比", "instruction": "带上数据集规模"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["section"] == "方法对比" and ok.json()["degraded"] is True
+
+    bad = client.post(f"/companion/report/{pid}/section",
+                      json={"title": title, "section": "引用论文"})
+    assert bad.status_code == 400 and "自动生成" in bad.json()["detail"]
+    assert client.post("/companion/report/ghost/section",
+                       json={"title": title, "section": "方法对比"}).status_code == 404

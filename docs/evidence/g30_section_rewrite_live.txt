@@ -1,0 +1,28 @@
+1) 对话：papers=8 state=DELIVER
+2) 对比表：8 行 × 4 列
+3) 综述：ok=True 字数=1992 依据=8篇 用了对比表=True 降级=False
+   小节：['研究背景与问题', '相关工作分类', '方法对比', '研究空白与可切入方向', '下一步建议', '引用论文']
+4) 标题复核：正文《》命中 0 处，其中检索结果之外的 0 处
+5) 角标：[1, 2, 3, 4]，越界 []
+6) 知识库：1 条笔记，综述笔记 = ['综述：多模态钓鱼网站']
+7) 双链：本项目还没有「论文：」笔记（收藏/排除时才生成），跳过
+8) 逐节重写：变动节=['方法对比'] 其余节逐字不变=True 剔除假标题=[]
+   新内容：1. **基于特征的方法**：An effective detection approach for phishing websites using URL and HTML features [1]采用XGBoost分类器进行钓鱼网站检测，该研究主要针对URL和HTML特征，但缺乏公开的大规模钓鱼数据集。
+2. **基于机器学习的方法*
+   落地复核：列表外标题 0 处，角标 [1, 2, 3, 4, 5, 6] 越界 []
+   VERDICT=GREEN
+--- 正文前 700 字 ---
+## 研究背景与问题
+随着互联网的普及，网络钓鱼攻击日益猖獗，给用户和机构带来巨大的经济损失。钓鱼网站通过模仿合法网站的外观和功能，诱导用户输入敏感信息，从而窃取用户的财产和隐私。因此，开发有效的钓鱼网站检测技术成为网络安全领域的重要研究方向。
+
+## 相关工作分类
+钓鱼网站检测技术的研究可以分为以下几类：
+1. **基于特征的方法**：通过分析URL、HTML等特征进行钓鱼网站检测。
+2. **基于机器学习的方法**：利用机器学习算法对钓鱼网站进行分类和检测。
+3. **基于深度学习的方法**：利用深度学习模型对钓鱼网站进行识别。
+4. **多模态融合方法**：结合多种数据源，如文本、图像、音频等，进行钓鱼网站检测。
+
+## 方法对比
+1. **基于特征的方法**：如An effective detection approach for phishing websites using URL and HTML features [1]中，采用XGBoost分类器进行钓鱼网站检测，但缺乏公开的大规模钓鱼数据集。
+2. **基于机器学习的方法**：Deep Learning for Phishing Detection: Taxonomy, Current Challenges and Future Directions [2]综述了现有钓鱼检测技术，指出性能和准确性不足的问题。
+3. **基于深度学习的方法**：A Study on Adversarial Sample Resistance and Defense Mechanism for Multimodal Learni
