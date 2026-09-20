@@ -27,23 +27,28 @@ def _needs_en_translation(text: str) -> bool:
 
 
 async def _english_query(query: str) -> str:
-    """中文主题 → 英文检索关键词（LLM；MOCK/失败时返回原查询）。"""
-    from llm import LLM_MOCK, chat_json
+    """中文主题 → 英文检索关键词。
+
+    线上实测根因：原实现让模型"输出空格分隔的关键词"却用 chat_json 按 JSON 解析，
+    于是**每次**都解析失败被静默吞掉，英译从未真正生效过（有真实 key 也一样）。
+    改为按文本取词，并校验结果确实不含中文才采用。
+    """
+    from llm import LLM_MOCK, chat
 
     if not _needs_en_translation(query):
         return query
     if LLM_MOCK:
         return query
     try:
-        d = await chat_json(
-            f'把研究主题翻译成 3-5 个英文检索关键词（学术用语，空格分隔），不要输出其他内容：\n主题：{query}',
-            temperature=0.1, max_tokens=60)
-        kws = d.get("keywords") if isinstance(d, dict) else None
-        if isinstance(kws, list) and kws:
-            return " ".join(str(k) for k in kws)
-        if isinstance(d, dict) and d.get("mock"):
-            return query
-    except Exception:  # noqa: BLE001 — 翻译失败用原查询
+        text = await chat(
+            "把下面的中文研究主题转成英文学术检索关键词。只输出 3-5 个关键词本身，用空格分隔，"
+            "不要编号、不要标点、不要解释：\n主题：" + query,
+            temperature=0.1, max_tokens=80, retries=1, timeout=25.0)
+        words = " ".join((text or "").split()).strip(" 。.、,，;；:：\"'“”‘’（）()[]【】")
+        words = re.sub(r"(?m)^\s*\d+\s*[\.、）)]\s*", "", words).strip()
+        if words and not _needs_en_translation(words) and len(words) <= 160:
+            return words
+    except Exception:  # noqa: BLE001 — 翻译失败用原查询，但上层会打 query_fallback 标记
         pass
     return query
 

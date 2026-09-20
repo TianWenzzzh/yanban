@@ -1,0 +1,40 @@
+........................................F............................... [ 93%]
+.....                                                                    [100%]
+================================== FAILURES ===================================
+____________ test_english_query_uses_text_and_rejects_chinese_echo ____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000287140CF930>
+
+    async def test_english_query_uses_text_and_rejects_chinese_echo(monkeypatch):
+        """P1-5 根因回归：原实现按 JSON 解析关键词文本，导致英译永远失败、中文原词裸送英文库。"""
+        import llm
+    
+        replies = {}
+    
+        async def fake_chat(prompt, **kw):
+            return replies["text"]
+    
+        monkeypatch.setattr(llm, "chat", fake_chat)
+        monkeypatch.setattr(llm, "LLM_MOCK", False)
+        replies["text"] = "phishing site detection, machine learning"
+>       assert await engine._english_query("钓鱼网站检测") == "phishing site detection machine learning"
+E       AssertionError: assert 'phishing sit...hine learning' == 'phishing sit...hine learning'
+E         
+E         - phishing site detection machine learning
+E         + phishing site detection, machine learning
+E         ?                        +
+
+tests2\test_dialogue_llm.py:132: AssertionError
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+.venv\Lib\site-packages\starlette\testclient.py:53
+  E:\AIC智能体迁移包\code\yanban\.venv\Lib\site-packages\starlette\testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests2/test_dialogue_llm.py::test_english_query_uses_text_and_rejects_chinese_echo
+1 failed, 76 passed, 5 deselected, 2 warnings in 61.93s (0:01:01)

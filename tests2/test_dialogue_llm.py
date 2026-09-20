@@ -117,6 +117,26 @@ async def test_only_translated_query_is_sent_when_translation_works(monkeypatch)
     assert not it.extra.get("query_fallback")
 
 
+async def test_english_query_uses_text_and_rejects_chinese_echo(monkeypatch):
+    """P1-5 根因回归：原实现按 JSON 解析关键词文本，导致英译永远失败、中文原词裸送英文库。"""
+    import llm
+
+    replies = {}
+
+    async def fake_chat(prompt, **kw):
+        return replies["text"]
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    replies["text"] = "phishing site detection, machine learning"
+    assert await engine._english_query("钓鱼网站检测") == "phishing site detection machine learning"
+    replies["text"] = "1. phishing\n2. detection"          # 带编号也清洗成干净查询串
+    assert await engine._english_query("钓鱼网站检测") == "phishing detection"
+    replies["text"] = "钓鱼网站 检测"                        # 模型回中文 → 不采用
+    assert await engine._english_query("钓鱼网站检测") == "钓鱼网站检测"
+    assert await engine._english_query("phishing detection") == "phishing detection"
+
+
 def test_paper_memory_feedback_changes_ranking():
     """N-1：用户反馈必须改变排序（此前 engine 完全不读 Paper Memory）。"""
     def mk(title, doi):
