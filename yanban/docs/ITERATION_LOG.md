@@ -207,3 +207,29 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
   `offenders=[]`；修复前 724px 的命中测试是 `coveredBy=DIV.flex-1 overflow-y-auto`。
 - 度量：跨论文比较从 0 → **8 篇并排 × 4 列（可扩到 7 列）**；窄屏可点开的核心控件从坏 → 好；
   移动端从"未测" → 有 390px 实测截图与数值。
+
+### 轮 20 · 一键综述报告（结构化五节 + 落知识库 + 引用完整性复核）
+- 差距判断：顶级科研 agent 的交付物是"能带走的文档"，我们此前只有一堆论文卡和一张表。
+- 新增 `companion/conversation/report.py`：把本项目已检索到的论文（≤12 篇）+ **已缓存的对比表**
+  （`matrix.peek_cached`，只读缓存、绝不再花一次 LLM 调用）喂给 GLM，产出固定五节
+  （研究背景与问题 / 相关工作分类 / 方法对比 / 研究空白与可切入方向 / 下一步建议）+「引用论文」双链清单，
+  `knowledge.upsert_note` 落成 `综述：<主题>` 笔记 → 知识库面板、backlinks、zip 导出全部自动可用。
+  闸门复用 mentor 既有三件套（`strip_unverified` 剔假标题、`strip_dangling_citations` 剪越界角标），
+  并如实返回 `removed_titles`。
+- **本夜第 5 次"提示词挡不住"实证**：第一次线上跑，模型把小节名 `相关工作分类` 自己简写成 `工作分类`
+  （`docs/evidence/g25_report_live_first_run.txt` 第 3 行 ✗ 缺小节）。
+  提示词点名没用 → 加代码闸门 `normalize_sections()`：近似小节名改回契约名、真缺的节补占位并上报
+  `sections_missing`，配一条单测锁住这个行为。
+- API：`POST /companion/report/{project_id}`（无论文 → 400 并说明原因；项目不存在 → 404）；
+  前端论文 Tab 加「生成综述报告」按钮，正文用现成 `Markdown` + `report-prose` 渲染，
+  标题栏显示「字数 · 依据 N 篇 · 是否用上了对比表」，剔除了假标题时黄条如实播报。
+- 验证（退出码判定）：G1 **113 passed**（本夜 +11 条：小节闸门、双链回指、越界角标、假标题整句剔除、
+  缓存复用不二次调用 LLM、降级必须带 `[降级]` 前缀、三个 API 用例）；G2_EXIT=0；G3_EXIT=0（16.06s）；
+  `sync_cloud.py` SYNC_EXIT=0（健康 OK，项目数 36 → 36）。
+- **线上真实 LLM 端到端**（`docs/evidence/g25_report_live.txt`，探针 `输出/scripts/probe_report.py`）：
+  一句话 → 8 篇 → 对比表 8×4 → 综述 **2298 字、五节齐全、依据 8 篇、used_matrix=True、degraded=False**；
+  探针在服务端之外独立复核：正文《》标题 0 处、检索结果之外的标题 **0 处**、
+  角标 `[1..6]` 全部在范围内（越界 0）、笔记确实出现在 `/knowledge` 清单里 → VERDICT=GREEN。
+- 已知限制（不粉饰）：① 假标题复核沿用《》口径，模型若裸写英文标题则检不出来（本轮实测它用 [n] 指代，
+  未出现该情形）；② 双链的「论文：」笔记只在收藏/排除时生成，本轮线上项目没点过收藏，
+  所以 backlinks 只在单测里验过，线上那一步探针如实打了"跳过"；③ 综述一次性生成，不能选中段落局部重写。

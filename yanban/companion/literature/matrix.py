@@ -82,7 +82,9 @@ def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]]) ->
 
 
 def _cache_key(pid: str, papers: list[dict], columns: list[tuple[str, str]]) -> str:
-    payload = json.dumps([pid, [p.get("id") for p in papers], columns], ensure_ascii=False, sort_keys=True)
+    """键与论文顺序无关：同一批论文换个顺序不该再花一次 LLM 调用。"""
+    payload = json.dumps([pid, sorted(str(p.get("id") or p.get("title") or "") for p in papers), columns],
+                         ensure_ascii=False, sort_keys=True)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -97,6 +99,15 @@ def _load(pid: str) -> dict:
 def _save(pid: str, cache: dict) -> None:
     MATRIX_DIR.mkdir(parents=True, exist_ok=True)
     (MATRIX_DIR / f"{pid}.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+
+def peek_cached(project_id: str, papers: list[dict]) -> dict | None:
+    """只读缓存，绝不再花一次 LLM 调用（综述生成用得上就带上）。"""
+    picked = [p for p in papers if p.get("title")][:MAX_PAPERS]
+    if not picked:
+        return None
+    rows = _load(project_id).get(_cache_key(project_id, picked, BASE_COLUMNS))
+    return {"columns": BASE_COLUMNS, "rows": rows} if rows else None
 
 
 def normalize_columns(extra: Iterable[dict] | None) -> list[tuple[str, str]]:
