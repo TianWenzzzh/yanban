@@ -75,6 +75,54 @@ def test_repair_resamples_when_more_than_one_question(monkeypatch):
     assert "注意" in calls[1]                    # 重采样带上了纠正语
 
 
+# ── 首轮假称记得（线上实测 1/3 概率，probe_memory_phrasing.py）──────────
+def test_false_memory_only_counts_when_there_is_no_history():
+    assert mentor.false_memory("你之前提到想做检测", [])
+    assert mentor.false_memory("你之前提到想做检测", [{"role": "user", "content": "我想做检测"}]) == []
+    assert mentor.false_memory("你说想做检测，目标三个月。", []) == []
+
+
+def test_rewrite_false_memory_keeps_the_sentence_reading_naturally():
+    assert mentor.rewrite_false_memory("你之前提到想做多模态检测，目标是 SCI。") == "你说想做多模态检测，目标是 SCI。"
+    assert mentor.rewrite_false_memory("我记得你说过第一次做科研。") == "你说第一次做科研。"
+
+
+def test_repair_resamples_then_rewrites_first_turn_false_memory(monkeypatch):
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return "你之前提到想做钓鱼检测，我这就去查几篇。"      # 重采样仍然不守规矩
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    text = mentor.repair("你之前提到想做钓鱼检测，我这就去查几篇。", user_text="我想做钓鱼检测",
+                         intent=_intent(), history=[], papers=[])
+    assert len(calls) == 1 and "第一句话" in calls[0]          # 纠正语点名了这条约束
+    assert "之前提到" not in text and text.startswith("你说")   # 改写兜底真的把话接回来了
+
+
+def test_system_prompt_states_the_first_turn_rule():
+    assert "第一句话" in mentor.SYSTEM and "最近对话原文" in mentor.SYSTEM
+
+
+# ── 线上实测到的两个残留缺陷：全角角标 + 断在半空的编号 ─────────────────
+def test_full_width_brackets_are_normalised_so_the_anchor_gate_can_see_them():
+    assert mentor.clean("给你三篇［1］［2］") == "给你三篇[1][2]"
+
+
+def test_repair_removes_dangling_anchor_and_the_empty_numbering_it_leaves():
+    out = mentor.repair("我这就去查几篇。1. 2. 3.[1]", user_text="想做钓鱼检测",
+                        intent=_intent(), history=[], papers=[])
+    assert "[1]" not in out and "1. 2. 3." not in out
+    assert out == "我这就去查几篇。"
+
+
+def test_strip_empty_numbering_keeps_real_lists_and_numbers():
+    assert mentor.strip_empty_numbering("我查一下。1. 2. 3.") == "我查一下。"
+    assert mentor.strip_empty_numbering("1. 第一篇\n2. 第二篇") == "1. 第一篇\n2. 第二篇"
+    assert mentor.strip_empty_numbering("收到 3.5 分") == "收到 3.5 分"
+
+
 # ── engine：英译回退、反馈排序、TLDR ─────────────────────────────────
 async def test_query_fallback_is_marked_when_translation_unavailable(monkeypatch):
     async def no_translation(q):
