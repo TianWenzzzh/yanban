@@ -71,7 +71,7 @@ def _normalize(raw: dict, source: str) -> dict:
         "venue": raw.get("venue") or "",
         "doi": doi,
         "url": raw.get("url") or (f"https://doi.org/{doi}" if doi else ""),
-        "abstract": (raw.get("abstract") or "")[:600],
+        "abstract": (raw.get("abstract") or "")[:1600],   # 600 → 1600：对比表抽取的落地校验只能依据入库文本，截太短会大面积「未知」
         "citation_count": raw.get("citations"),
         "open_access": bool(raw.get("open_access") or False),
         "source": [source],

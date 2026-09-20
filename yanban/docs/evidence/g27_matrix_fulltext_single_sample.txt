@@ -1,0 +1,11 @@
+1) 对话出论文：state=DELIVER papers=8
+2) 只用摘要：17/32 格有依据 = 53%，全文行=0
+3) 已下载并解析全文：1 篇
+4) 接上全文：8/32 格有依据 = 25%，全文行=1 cached=False
+   填充率变化：53% → 25%
+5) 独立复核：判编造 0 格；至少填了一格的行 7/8
+   · [全文] An effective detection approach for phis
+       方法：基于URL和HTML特征的方法
+       局限：无明确解决方案绕过所有威胁
+   · [摘要] Deep Learning for Phishing Detection: Ta
+   VERDICT=GREEN

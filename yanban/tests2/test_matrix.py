@@ -85,6 +85,33 @@ def test_llm_missing_paper_keeps_row_with_all_unknown(tmp_matrix, monkeypatch):
     assert all(v == matrix.UNKNOWN for v in rows[1]["cells"].values())
 
 
+def test_basis_and_fulltext_grounding(tmp_matrix, monkeypatch):
+    """PDF 正文要进落地校验依据；全文出现后旧缓存必须失效重抽（轮 22 的主目标：填充率）。"""
+    calls = []
+
+    async def fake(prompt, **kw):
+        calls.append(prompt)
+        return [{"id": "p1", "method": "CLIP 加残差网络", "dataset": "36800 张图像",
+                 "metric": "F1 0.94", "limitation": "未知"}]
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+
+    first = matrix.build_matrix("projF", [P1])
+    assert first["fulltext_rows"] == 0
+    assert first["rows"][0]["cells"]["metric"] == matrix.UNKNOWN   # 摘要里没有 0.94 → 判编造
+
+    monkeypatch.setattr(matrix, "full_text",
+                        lambda pid, p: "We train on 36800 images and report F1 0.94 with a ResNet backbone.")
+    second = matrix.build_matrix("projF", [P1])
+    assert second["cached"] is False and len(calls) == 2           # 全文出现 → 旧缓存键失效
+    assert second["fulltext_rows"] == 1
+    assert second["rows"][0]["cells"]["metric"] == "F1 0.94"       # 同一个数值现在站得住
+    assert second["rows"][0]["basis"] == "全文"
+    assert matrix.collect_sources("projF", [P1])["p1"][1] == "全文"
+
+
 def test_second_build_hits_cache(tmp_matrix, monkeypatch):
     calls = []
 
