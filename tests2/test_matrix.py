@@ -112,6 +112,21 @@ def test_basis_and_fulltext_grounding(tmp_matrix, monkeypatch):
     assert matrix.collect_sources("projF", [P1])["p1"][1] == "全文"
 
 
+def test_extraction_runs_at_zero_temperature(tmp_matrix, monkeypatch):
+    """抽取不是创作：同一批论文重复抽，线上实测填充率极差 25pp，所以温度锁 0。"""
+    seen = {}
+
+    async def fake(prompt, **kw):
+        seen.update(kw)
+        return []
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+    matrix.build_matrix("projT", [P1])
+    assert seen.get("temperature") == 0.0
+
+
 def test_second_build_hits_cache(tmp_matrix, monkeypatch):
     calls = []
 
