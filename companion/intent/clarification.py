@@ -54,6 +54,11 @@ def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[b
     （任务书 P0-3「反问像查户口」的量化根因）。
     """
     c = intent.recompute_confidence()
-    # 硬前提：主题与阶段必须已知
-    hard_ok = bool(intent.topic) and intent.research_stage != "unknown"
-    return (hard_ok and c >= threshold), c
+    # 主题必须已知；「阶段未知」只在置信度还不够时当硬闸门——
+    # 实测有用户把目标/年限/水平/算力/OA 全说了（conf 0.592）却因未提阶段被连着只问不查，
+    # 那是「查户口」而非导师行为；信息已经够多时先给一轮结果，阶段留给 chip 补。
+    if not intent.topic:
+        return False, c
+    if intent.research_stage == "unknown":
+        return c >= threshold + 0.05, c
+    return c >= threshold, c

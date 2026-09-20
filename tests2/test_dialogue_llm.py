@@ -315,3 +315,23 @@ def test_cite_export_uses_only_provider_metadata():
     assert "title = {PhishGNN: Graph Neural Networks}" in bib
     assert "doi = {10.1/abc}" in bib and bib.count("doi =") == 1
     assert cite.to_ris([]) == "" and cite.to_bibtex([]) == ""
+
+
+def test_ready_for_search_allows_rich_info_without_stage():
+    """把目标/年限/水平/算力/OA 都说清的学生，不该因未提阶段而一直只问不查。"""
+    from companion.intent import clarification as cl
+    sparse = ResearchIntent(project_id="t-s", topic="钓鱼网站检测")
+    sparse.apply_update({"research_stage": "exploration"})
+    assert cl.ready_for_search(sparse)[0] is False          # 只有主题+阶段，信息仍少 → 继续问
+
+    rich = ResearchIntent(project_id="t-r", topic="钓鱼网站检测")
+    rich.apply_update({"user_goal": "发 SCI", "publication_goal.type": "SCI",
+                       "paper_preferences.year_from": 2024, "user_background.dl_level": "intermediate",
+                       "user_background.llm_level": "basic",
+                       "paper_preferences.open_access_preferred": True,
+                       "research_constraints.compute": "有 GPU"})
+    ok, conf = cl.ready_for_search(rich)
+    assert rich.research_stage == "unknown" and ok is True and conf >= 0.57
+
+    no_topic = ResearchIntent(project_id="t-n")
+    assert cl.ready_for_search(no_topic)[0] is False        # 没主题绝不检索
