@@ -171,6 +171,35 @@ def paper_sections(project_id: str, filename: str) -> dict:
                          if (v or "").strip()]}
 
 
+@router.post("/memory/{project_id}/block")
+def block_memory(project_id: str, body: dict) -> dict:
+    """学生说「这条别再提」——把该记忆片段排除出后续上下文（非删除，可撤销）。"""
+    text = (body or {}).get("text", "").strip()[:160]
+    if not text:
+        raise HTTPException(400, "text 必填")
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    block = intent.extra.get("memory_blocklist") or []
+    if text not in block:
+        block.append(text)
+    intent.extra["memory_blocklist"] = block
+    dialogue_manager.save_intent(intent)
+    return {"ok": True, "blocked": len(block)}
+
+
+@router.post("/memory/{project_id}/unblock")
+def unblock_memory(project_id: str, body: dict) -> dict:
+    text = (body or {}).get("text", "").strip()[:160]
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    block = [b for b in (intent.extra.get("memory_blocklist") or []) if b != text]
+    intent.extra["memory_blocklist"] = block
+    dialogue_manager.save_intent(intent)
+    return {"ok": True, "blocked": len(block)}
+
+
 @router.get("/memory/{user_id}")
 def memory_snapshot(user_id: str) -> dict:
     return user_memory.snapshot(user_id)

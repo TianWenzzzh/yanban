@@ -1,0 +1,81 @@
+npm notice run yanban-workbench@0.1.0 build
+npm notice run tsc -b && vite build
+[36mvite v6.4.3 [32mbuilding for production...[36m[39m
+transforming...
+[32m✓[39m 2179 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                                       [39m[1m[2m    1.40 kB[22m[1m[22m[2m │ gzip:   0.79 kB[22m
+[2mdist/[22m[35massets/index-CmsC8x_l.css                        [39m[1m[2m   27.19 kB[22m[1m[22m[2m │ gzip:   5.70 kB[22m
+[2mdist/[22m[36massets/channel-DbhDDWf9.js                       [39m[1m[2m    0.12 kB[22m[1m[22m[2m │ gzip:   0.13 kB[22m
+[2mdist/[22m[36massets/init-Gi6I4Gst.js                          [39m[1m[2m    0.15 kB[22m[1m[22m[2m │ gzip:   0.13 kB[22m
+[2mdist/[22m[36massets/chunk-2Q5K7J3B-D7W3NOiL.js                [39m[1m[2m    0.19 kB[22m[1m[22m[2m │ gzip:   0.16 kB[22m
+[2mdist/[22m[36massets/chunk-XXDRQBXY-BCOaFp_L.js                [39m[1m[2m    0.23 kB[22m[1m[22m[2m │ gzip:   0.20 kB[22m
+[2mdist/[22m[36massets/chunk-JWPE2WC7-CK12hcOU.js                [39m[1m[2m    0.30 kB[22m[1m[22m[2m │ gzip:   0.20 kB[22m
+[2mdist/[22m[36massets/chunk-5VM5RSS4-8f_n1_x6.js                [39m[1m[2m    0.37 kB[22m[1m[22m[2m │ gzip:   0.27 kB[22m
+[2mdist/[22m[36massets/chunk-WEXAMYUT-BqL_giYY.js                [39m[1m[2m    0.53 kB[22m[1m[22m[2m │ gzip:   0.37 kB[22m
+[2mdist/[22m[36massets/swimlanesDiagram-TC7HE7FX-_yEQsXjO.js     [39m[1m[2m    0.62 kB[22m[1m[22m[2m │ gzip:   0.40 kB[22m
+[2mdist/[22m[36massets/infoDiagram-VRGFBTTK-Bo2vWbYI.js          [39m[1m[2m    0.65 kB[22m[1m[22m[2m │ gzip:   0.44 kB[22m
+[2mdist/[22m[36massets/sizeCapture-INFHLROL-Bukui1a9.js          [39m[1m[2m    1.07 kB[22m[1m[22m[2m │ gzip:   0.59 kB[22m
+[2mdist/[22m[36massets/ordinal-Cboi1Yqb.js                       [39m[1m[2m    1.19 kB[22m[1m[22m[2m │ gzip:   0.57 kB[22m
+[2mdist/[22m[36massets/railroadDiagram-XR7U4H2S-CqcfC22w.js      [39m[1m[2m    1.68 kB[22m[1m[22m[2m │ gzip:   0.79 kB[22m
+[2mdist/[22m[36massets/abnfDiagram-O67JEVCF-CLaBbYrg.js          [39m[1m[2m    1.88 kB[22m[1m[22m[2m │ gzip:   0.93 kB[22m
+[2mdist/[22m[36massets/chunk-GWA4HPMP-CtrtsPXE.js                [39m[1m[2m    1.88 kB[22m[1m[22m[2m │ gzip:   0.83 kB[22m
+[2mdist/[22m[36massets/pegDiagram-GJSIUBJH-B79miI6J.js           [39m[1m[2m    2.03 kB[22m[1m[22m[2m │ gzip:   0.96 kB[22m
+[2mdist/[22m[36massets/ebnfDiagram-ZINNZB2B-Dc1aDbFA.js          [39m[1m[2m    2.08 kB[22m[1m[22m[2m │ gzip:   0.91 kB[22m
+[2mdist/[22m[36massets/arc-BZd2rppb.js                           [39m[1m[2m    3.44 kB[22m[1m[22m[2m │ gzip:   1.48 kB[22m
+[2mdist/[22m[36massets/diagram-MLGK6HIB-Bd9rvfRD.js              [39m[1m[2m    4.32 kB[22m[1m[22m[2m │ gzip:   1.89 kB[22m
+[2mdist/[22m[36massets/defaultLocale-DX6XiGOO.js                 [39m[1m[2m    4.69 kB[22m[1m[22m[2m │ gzip:   2.18 kB[22m
+[2mdist/[22m[36massets/chunk-NETBCI7D-B0YlfXR1.js                [39m[1m[2m    5.62 kB[22m[1m[22m[2m │ gzip:   2.60 kB[22m
+[2mdist/[22m[36massets/linear-DYhTPdl0.js                        [39m[1m[2m    5.66 kB[22m[1m[22m[2m │ gzip:   2.31 kB[22m
+[2mdist/[22m[36massets/graph-tGV3vi3M.js                         [39m[1m[2m    5.88 kB[22m[1m[22m[2m │ gzip:   1.85 kB[22m
+[2mdist/[22m[36massets/diagram-MPIPVDR6-DO4N8vIg.js              [39m[1m[2m    6.30 kB[22m[1m[22m[2m │ gzip:   2.72 kB[22m
+[2mdist/[22m[36massets/pieDiagram-5QR66LMP-OzObh4hV.js           [39m[1m[2m    6.42 kB[22m[1m[22m[2m │ gzip:   2.68 kB[22m
+[2mdist/[22m[36massets/_basePickBy-CP3UBwOk.js                   [39m[1m[2m    7.54 kB[22m[1m[22m[2m │ gzip:   3.11 kB[22m
+[2mdist/[22m[36massets/diagram-CDSNMT55-DtUSrdsn.js              [39m[1m[2m    8.42 kB[22m[1m[22m[2m │ gzip:   3.76 kB[22m
+[2mdist/[22m[36massets/cynefinDiagram-VND7K2PF-BvVteX_r.js       [39m[1m[2m   10.17 kB[22m[1m[22m[2m │ gzip:   3.67 kB[22m
+[2mdist/[22m[36massets/diagram-ATOU4E4O-BgsFg5VQ.js              [39m[1m[2m   10.89 kB[22m[1m[22m[2m │ gzip:   4.20 kB[22m
+[2mdist/[22m[36massets/chunk-3FUC2YCW-D6InjWwa.js                [39m[1m[2m   11.19 kB[22m[1m[22m[2m │ gzip:   4.42 kB[22m
+[2mdist/[22m[36massets/chunk-GTNCS2PH-BES8JfyJ.js                [39m[1m[2m   15.75 kB[22m[1m[22m[2m │ gzip:   4.42 kB[22m
+[2mdist/[22m[36massets/diagram-3UASUU5V-BoAZ9fNu.js              [39m[1m[2m   16.14 kB[22m[1m[22m[2m │ gzip:   5.77 kB[22m
+[2mdist/[22m[36massets/ishikawaDiagram-OU5B5YK6-CO-847n6.js      [39m[1m[2m   17.64 kB[22m[1m[22m[2m │ gzip:   6.71 kB[22m
+[2mdist/[22m[36massets/_baseUniq-CZ8FG28m.js                     [39m[1m[2m   18.24 kB[22m[1m[22m[2m │ gzip:   6.72 kB[22m
+[2mdist/[22m[36massets/kanban-definition-PNTS6WVX-XiYXP-0I.js    [39m[1m[2m   20.77 kB[22m[1m[22m[2m │ gzip:   7.33 kB[22m
+[2mdist/[22m[36massets/mindmap-definition-NLK3R4M7-DA7iSP_I.js   [39m[1m[2m   23.43 kB[22m[1m[22m[2m │ gzip:   7.93 kB[22m
+[2mdist/[22m[36massets/sankeyDiagram-IPEJSGJF-CPs2tWwz.js        [39m[1m[2m   23.46 kB[22m[1m[22m[2m │ gzip:   8.62 kB[22m
+[2mdist/[22m[36massets/journeyDiagram-ZHPQQLJL-DHTxNX7f.js       [39m[1m[2m   23.64 kB[22m[1m[22m[2m │ gzip:   8.38 kB[22m
+[2mdist/[22m[36massets/wardleyDiagram-VNRHLVJA-D1t-7lqK.js       [39m[1m[2m   26.17 kB[22m[1m[22m[2m │ gzip:   6.97 kB[22m
+[2mdist/[22m[36massets/gitGraphDiagram-X574FWY7-Ce7PT5xj.js      [39m[1m[2m   30.01 kB[22m[1m[22m[2m │ gzip:   8.91 kB[22m
+[2mdist/[22m[36massets/erDiagram-OPXOYQCR-DE25vqae.js            [39m[1m[2m   30.91 kB[22m[1m[22m[2m │ gzip:  10.66 kB[22m
+[2mdist/[22m[36massets/requirementDiagram-PLB6GJNP-C8EFDRPF.js   [39m[1m[2m   31.30 kB[22m[1m[22m[2m │ gzip:   9.88 kB[22m
+[2mdist/[22m[36massets/timeline-definition-EJHVYXUP-BGwR5RXX.js  [39m[1m[2m   31.46 kB[22m[1m[22m[2m │ gzip:  10.50 kB[22m
+[2mdist/[22m[36massets/quadrantDiagram-O4NWA36T-DOyaS360.js      [39m[1m[2m   34.56 kB[22m[1m[22m[2m │ gzip:  10.17 kB[22m
+[2mdist/[22m[36massets/vendor-marked-DKjyhwJX.js                 [39m[1m[2m   39.67 kB[22m[1m[22m[2m │ gzip:  12.19 kB[22m
+[2mdist/[22m[36massets/dagre-6A5THRUB-CuiVK2_W.js                [39m[1m[2m   40.02 kB[22m[1m[22m[2m │ gzip:  14.28 kB[22m
+[2mdist/[22m[36massets/stateDiagram-v2-GCMORJYK-_j_zhMLS.js      [39m[1m[2m   42.41 kB[22m[1m[22m[2m │ gzip:  14.19 kB[22m
+[2mdist/[22m[36massets/vennDiagram-UO4OBE2U-BqGhip05.js          [39m[1m[2m   42.47 kB[22m[1m[22m[2m │ gzip:  15.84 kB[22m
+[2mdist/[22m[36massets/blockDiagram-BEXU5L5S-eoMRO_gR.js         [39m[1m[2m   44.26 kB[22m[1m[22m[2m │ gzip:  14.46 kB[22m
+[2mdist/[22m[36massets/xychartDiagram-PMCCYNJV-JZuGzNli.js       [39m[1m[2m   44.58 kB[22m[1m[22m[2m │ gzip:  12.64 kB[22m
+[2mdist/[22m[36massets/classDiagram-v2-NBCMYWYE-BvlpYspt.js      [39m[1m[2m   50.06 kB[22m[1m[22m[2m │ gzip:  16.11 kB[22m
+[2mdist/[22m[36massets/flowDiagram-KWPJA3E3-C5CPDc7v.js          [39m[1m[2m   64.14 kB[22m[1m[22m[2m │ gzip:  20.57 kB[22m
+[2mdist/[22m[36massets/c4Diagram-YGBWAQC7-AfAjkC21.js            [39m[1m[2m   66.04 kB[22m[1m[22m[2m │ gzip:  18.97 kB[22m
+[2mdist/[22m[36massets/index-WTRZxYpp.js                         [39m[1m[2m   67.37 kB[22m[1m[22m[2m │ gzip:  20.84 kB[22m
+[2mdist/[22m[36massets/ganttDiagram-FUAMR5RP-Cw5DDJwR.js         [39m[1m[2m   69.77 kB[22m[1m[22m[2m │ gzip:  23.59 kB[22m
+[2mdist/[22m[36massets/cose-bilkent-JH36ORCC-Cq_0LJJM.js         [39m[1m[2m   81.79 kB[22m[1m[22m[2m │ gzip:  22.52 kB[22m
+[2mdist/[22m[36massets/diagram-22UHCM2B-Dilw45AN.js              [39m[1m[2m   82.23 kB[22m[1m[22m[2m │ gzip:  25.44 kB[22m
+[2mdist/[22m[36massets/swimlanes-2SLR337P-DojpAom7.js            [39m[1m[2m  112.26 kB[22m[1m[22m[2m │ gzip:  40.85 kB[22m
+[2mdist/[22m[36massets/sequenceDiagram-PO4LG4MO-DZWvSogb.js      [39m[1m[2m  119.11 kB[22m[1m[22m[2m │ gzip:  32.09 kB[22m
+[2mdist/[22m[36massets/vendor-react-Dvwkxfce.js                  [39m[1m[2m  141.86 kB[22m[1m[22m[2m │ gzip:  45.52 kB[22m
+[2mdist/[22m[36massets/architectureDiagram-NJMV4G6O-CcHYqsWi.js  [39m[1m[2m  152.09 kB[22m[1m[22m[2m │ gzip:  43.26 kB[22m
+[2mdist/[22m[36massets/usecaseDiagram-POWQR4AR-C9_NYPhM.js       [39m[1m[2m  189.17 kB[22m[1m[22m[2m │ gzip:  51.62 kB[22m
+[2mdist/[22m[36massets/katex-C5jXJg4s.js                         [39m[1m[2m  261.33 kB[22m[1m[22m[2m │ gzip:  77.57 kB[22m
+[2mdist/[22m[36massets/cytoscape.esm-Ix0LnXOy.js                 [39m[1m[2m  443.83 kB[22m[1m[22m[2m │ gzip: 142.41 kB[22m
+[2mdist/[22m[36massets/mermaid.core-DbGFzdFa.js                  [39m[1m[33m  682.46 kB[39m[22m[2m │ gzip: 167.10 kB[22m
+[2mdist/[22m[36massets/cynefin-OW5HDTMX-Cd8Ttjpy.js              [39m[1m[33m  690.86 kB[39m[22m[2m │ gzip: 155.11 kB[22m
+[2mdist/[22m[36massets/elk-276RUBZZ-Be4zS9_j.js                  [39m[1m[33m1,471.33 kB[39m[22m[2m │ gzip: 451.17 kB[22m
+[33m
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+[32m✓ built in 14.72s[39m

@@ -227,7 +227,9 @@ def followups(*, user_text: str, intent: Any, reply: str, papers: list[dict] | N
     try:
         data = run_async(chat_json(prompt, temperature=0.5, max_tokens=220, retries=1, timeout=25.0))
         items = data.get("items") if isinstance(data, dict) else None
-        cleaned = [str(x).strip().strip("「」“”\'\"。 ")[:24] for x in (items or []) if str(x).strip()]
+        raw = [str(x).strip() for x in (items or []) if str(x).strip()]
+        cleaned = [re.sub(r"^(?:问题\s*[一二三四五六七八九十\d]+\s*[:：、]|\d+\s*[\.、\)])\s*", "", s)[:24]
+                   for s in raw]
         return [c for c in dict.fromkeys(cleaned) if len(c) >= 4][:3]
     except Exception:  # noqa: BLE001 — 建议生成失败就回落规则版
         return []

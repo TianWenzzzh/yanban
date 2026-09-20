@@ -195,7 +195,12 @@ def _template_fallback(turn: dict[str, Any]) -> str:
 def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     intent = turn["intent"]
     if "memory_items" not in turn:
-        turn["memory_items"] = retriever.retrieve(turn["project_id"], intent.topic or "", k=5)
+        items_all = retriever.retrieve(turn["project_id"], intent.topic or "", k=8)
+        blocked = [b for b in (intent.extra.get("memory_blocklist") or []) if b]
+        items_all = [m for m in items_all
+                     if not any(b in (m.get("summary") or m.get("content") or "")
+                                for b in blocked)][:5]
+        turn["memory_items"] = items_all
     items = turn["memory_items"]
     memory_ctx = "\n".join(
         f"- [{m.get('kind') or m.get('role') or '?'}] {(m.get('summary') or m.get('content') or '')[:160]}"
