@@ -35,9 +35,9 @@ export default function ReportView({ report, onRewrite }: {
   };
 
   return (
-    <div className="mt-2">
+    <div className="report-view mt-2">
       {splitSections(report.body).map((s, i) => (
-        <div key={i} className="mb-2.5">
+        <div key={i} className="mb-2.5" data-section={s.head}>
           {s.head && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[12.5px] font-semibold text-gray-700">{s.head}</span>
@@ -58,7 +58,8 @@ export default function ReportView({ report, onRewrite }: {
               )}
             </div>
           )}
-          <div className="report-prose"><Markdown text={s.head ? `## ${s.head}\n${s.text}` : s.text} /></div>
+          {/* Markdown 组件自带 report-prose，这里不再套一层 */}
+          <Markdown text={s.head ? `## ${s.head}\n${s.text}` : s.text} />
         </div>
       ))}
     </div>
