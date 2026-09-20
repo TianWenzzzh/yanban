@@ -1,0 +1,180 @@
+"""对话灵魂层：把上下文交给 LLM 生成「导师式」回复。
+
+规则提取器此后只负责更新 ResearchIntent（结构化状态），不再决定回复文本；
+LLM 失败时由调用方回落 interview_agent 的模板并加 [降级] 前缀，保证不崩且可被验证脚本识别。
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, AsyncIterator, Iterable
+
+from llm import LLMError, chat, chat_stream, run_async
+
+DEGRADE_PREFIX = "[降级] "
+MAX_HISTORY = 6
+MAX_PAPER_CANDIDATES = 6
+TITLE_RE = re.compile(r"《[^》]{4,200}》")
+
+# 提示词约束挡不住所有幻觉，所以论文标题另做一道硬校验：回复里出现的《标题》
+# 必须能在本轮真实检索结果里找到，否则整句剔除（竞赛诚信红线：元数据只能来自 Provider）。
+CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文标题。请重写，只写上面给过的论文；没给就一篇也别提。"
+
+SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导师，正在和一位学生一对一聊 ta 的研究想法。
+下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
+
+必须做到：
+1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词（比如 ta 说"第一次做科研""深度学习学过一点""老师让三个月出 SCI"），让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。
+2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
+3. 除了提问，还必须给出一个实质判断或可执行建议（例如"那第一轮我先不压 LLM 那条线的论文给你，容易被术语淹没"）。只提问不给东西＝失败。
+4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
+5. 全中文，口语但准确；80—220 字（内联论文时可到 330 字）。短而具体好过长而空。不用 emoji，不用 markdown 标题，不加免责声明。
+6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
+"""
+
+
+def _get(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+
+def _join(parts: Iterable[Any], sep: str = "、") -> str:
+    return sep.join(str(p) for p in parts if p not in (None, "", [], {}))
+
+
+def intent_snapshot(intent: Any) -> str:
+    """把结构化意图写成模型读得懂的中文快照（空字段不占篇幅）。"""
+    lines: list[str] = []
+
+    def add(label: str, value: Any) -> None:
+        text = value if isinstance(value, str) else _join(value if isinstance(value, list) else [value])
+        if text and text.strip():
+            lines.append(f"{label}：{text}")
+
+    add("研究主题", _get(intent, "topic"))
+    add("想解决的问题", _get(intent, "user_goal"))
+    add("科研阶段", _get(intent, "research_stage"))
+    bg = _get(intent, "user_background")
+    for key, label in (("education_level", "学历"), ("major", "专业"), ("programming_level", "编程"),
+                       ("ml_level", "机器学习"), ("dl_level", "深度学习"), ("llm_level", "大模型"),
+                       ("paper_reading_level", "论文阅读")):
+        add(f"水平·{label}", _get(bg, key))
+    pg = _get(intent, "publication_goal")
+    add("发表目标", _join([_get(pg, "type"), _get(pg, "level"), _get(pg, "timeline")], " "))
+    pp = _get(intent, "paper_preferences")
+    add("文献偏好", _join([
+        f"{_get(pp, 'year_from')}年起" if _get(pp, "year_from") else "",
+        f"语种 {'/'.join(_get(pp, 'language') or [])}" if _get(pp, "language") else "",
+        "偏好开放获取" if _get(pp, "open_access_preferred") else "",
+        "偏好可复现" if _get(pp, "reproducibility_preferred") else "",
+    ]))
+    rc = _get(intent, "research_constraints")
+    add("现实约束", _join([_get(rc, "compute"), _get(rc, "dataset"),
+                          _get(rc, "coding_difficulty"), _get(rc, "experiment_time")]))
+    add("当前关注的方向", _get(intent, "current_focus"))
+    add("已被否掉的方向", _get(intent, "rejected_directions"))
+    add("还没答上来的问题", _get(intent, "unresolved_questions"))
+    conf = _get(intent, "confidence")
+    if conf is not None:
+        lines.append(f"我对这次任务的理解度：{float(conf):.2f}（1.00 为充分）")
+    return "\n".join(lines)
+
+
+def history_block(messages: list[dict]) -> str:
+    """最近 N 轮原文（含本轮之前），让学生感到"它记得我上一句"。"""
+    role_cn = {"user": "学生", "assistant": "研伴"}
+    tail = [m for m in messages if m.get("content")][-MAX_HISTORY:]
+    return "\n".join(f"{role_cn.get(m.get('role'), m.get('role'))}：{(m.get('content') or '')[:300]}"
+                     for m in tail)
+
+
+def papers_block(papers: list[dict]) -> str:
+    lines = []
+    for i, p in enumerate(papers[:MAX_PAPER_CANDIDATES], 1):
+        title = (p.get("title") or "").strip()
+        if not title:
+            continue
+        meta = _join([p.get("year"), p.get("venue"),
+                      f"被引 {p.get('citation_count')}" if p.get("citation_count") else ""], "，")
+        why = _join((p.get("recommendation_reason") or p.get("reasons") or [])[:3], "；")
+        lines.append(f"{i}. {title}（{meta}）" + (f" 推荐理由：{why}" if why else ""))
+    return "\n".join(lines)
+
+
+def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
+                 memory_ctx: str = "", papers: list[dict] | None = None,
+                 gaps: list[str] | None = None) -> str:
+    parts = [f"【这个学生目前的研究状态】\n{intent_snapshot(intent)}"]
+    if memory_ctx:
+        parts.append(f"【关于 ta 的更早记忆，可用于承接】\n{memory_ctx}")
+    if history:
+        parts.append(f"【最近对话原文（从旧到新）】\n{history_block(history)}")
+    block = papers_block(papers or [])
+    if block:
+        parts.append(f"【本轮真实检索出的候选论文，只能引用这里的编号和标题】\n{block}")
+    if gaps:
+        parts.append("【还缺的关键信息（从中挑最重要的一项来问，最多一项）】\n" + "\n".join(f"- {g}" for g in gaps[:3]))
+    parts.append(f"【学生这轮说】\n{user_text}\n请按系统要求回复这位学生。")
+    return "\n\n".join(parts)
+
+
+def clean(text: str) -> str:
+    """去掉模型偶尔自己加的前缀与多余空行。"""
+    out = (text or "").strip()
+    for prefix in ("研伴：", "研伴:", "回复："):
+        if out.startswith(prefix):
+            out = out[len(prefix):].strip()
+    while "\n\n\n" in out:
+        out = out.replace("\n\n\n", "\n\n")
+    return out
+
+
+def _norm_title(t: str) -> str:
+    return re.sub(r"[\s《》\"'“”‘’.,;:!?()（）\[\]-]", "", (t or "").lower())
+
+
+def unverified_titles(reply: str, papers: list[dict]) -> list[str]:
+    """回复里提到、但在本轮真实检索结果中找不到的论文标题。"""
+    allowed = [_norm_title(p.get("title") or "") for p in (papers or []) if p.get("title")]
+    return [hit for hit in TITLE_RE.findall(reply or "")
+            if not any((t := _norm_title(hit.strip("《》"))) and (t in a or a in t) for a in allowed)]
+
+
+def strip_unverified(reply: str, papers: list[dict]) -> str:
+    """剔除提到未核实论文标题的句子——宁可少说，不可编造。"""
+    bad = unverified_titles(reply, papers)
+    if not bad:
+        return reply
+    kept = [s for s in re.split(r"(?<=[。！？!?])\s*", reply) if not any(b in s for b in bad)]
+    return clean("".join(kept))
+
+
+def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
+        papers: list[dict] | None = None, gaps: list[str] | None = None,
+        timeout: float = 30.0) -> tuple[str, bool]:
+    """生成一条回复。返回 (文本, 是否降级)；LLM 失败时文本为空串交由调用方兜底。"""
+    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps)
+    try:
+        text = run_async(chat(prompt, system=SYSTEM, temperature=0.7, max_tokens=600,
+                              retries=1, timeout=timeout))
+    except LLMError:
+        return "", True
+    text = clean(text)
+    if unverified_titles(text, papers or []):
+        try:
+            retry = run_async(chat(prompt + CORRECTIVE, system=SYSTEM, temperature=0.3,
+                                   max_tokens=600, retries=1, timeout=timeout))
+        except LLMError:
+            retry = ""
+        text = strip_unverified(clean(retry) if retry else text, papers or [])
+    return ("", True) if not text else (text, False)
+
+
+async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
+                     memory_ctx: str = "", papers: list[dict] | None = None,
+                     gaps: list[str] | None = None) -> AsyncIterator[str]:
+    """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。"""
+    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps)
+    async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
+                                   max_tokens=600, timeout=45.0):
+        yield delta

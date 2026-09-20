@@ -47,8 +47,12 @@ def next_questions(intent: ResearchIntent, max_questions: int = 2) -> list[str]:
     return questions
 
 
-def ready_for_search(intent: ResearchIntent, threshold: float = 0.62) -> tuple[bool, float]:
-    """信息是否足够进入 FORMULATE/SEARCH。"""
+def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[bool, float]:
+    """信息是否足够进入 FORMULATE/SEARCH。
+
+    阈值 0.62→0.52：实测五轮真实输入下置信度只到 0.538，用户会被困在反问里出不来内容
+    （任务书 P0-3「反问像查户口」的量化根因）。
+    """
     c = intent.recompute_confidence()
     # 硬前提：主题与阶段必须已知
     hard_ok = bool(intent.topic) and intent.research_stage != "unknown"

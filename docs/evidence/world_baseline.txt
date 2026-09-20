@@ -1,0 +1,16 @@
+captured_utc=2026-09-20T15:00:07Z
+branch=feature/companion-2.0
+head=6f3d8f43c7b56d687019cb252e2dd7f721260704
+--- git log -10 ---
+6f3d8f4 feat(aic): 文献 Partner 切换至 v1.3.0 平台分配 AIC（V1R7FH.U8O0NE.05BB，ACS 含 https://47.114.38.125.sslip.io/rpc 端点已 APPROVED）——验证：literature /health 回显新 AIC、pytest 34 passed
+315fc92 fix(2.0): engine 顶层补 asyncio 导入
+583ed47 feat(2.0): 中文主题自动英译检索(解决arXiv 406与英文库召回问题,LLM_MOCK安全降级) + 文献Partner contextlib导入修复(关停噪声) + engine异步入口整理
+c3338df feat(2.0): 迭代轮插件——自适应工作流路由(workflow_router: experiment/writing/survey/search/quick_answer/interview) + 关键词检索插件(跨论文/记忆/知识库) + 翻译插件 + Mermaid思维导图/流程图 + 自生长知识库(markdown vault+双链+反链+检索) + /companion 12个新端点 + 8 tests
+6bb73c0 docs(2.0): Phase H 收尾——ITERATION_LOG(9轮迭代留痕)+TODO_BLOCKED(5项受阻与绕行)+七份交付文档+YANBAN_2_FINAL_REPORT(14节如实汇报)；回归 59 passed
+892cefa feat(2.0): Phase E/F——研究地图端点 + E2E test_beginner_research_flow(小白反问→intent→检索→反馈→断言) + 前端 Companion 页(对话主入口/论文卡片/推荐理由/反馈按钮/PDF Drawer iframe/问研伴) + /companion 代理 + VITE_DEFAULT_UI 开关；typecheck+build 绿
+aac447e feat(2.0): Phase D PDF 管线——PyMuPDF 解析(页文本+章节启发式) + resolver/downloader(Unpaywall/arXiv OA 定位+50MB上限+PDF魔数校验) + /companion PDF 端点(fetch-pdf/serve/parse/qa) + QA 基于相关章节 + tests2 3 tests
+1397ea3 feat(2.0): Phase C 文献引擎——PaperProvider 体系(Crossref/arXiv/OpenAlex/SemanticScholar + Unpaywall) + safe_search 自动降级 + 年份加权重写评分(修复高引老论文碾压问题) + tests2 Phase C 5 tests
+191f4b1 feat(2.0): Phase A+B 认知层与记忆系统——companion 包（ResearchIntent/规则提取器/clarification_score/八态状态机/Interview Agent/dialogue_manager + 四类Memory/TF-IDF Retriever）+ /companion API(7端点挂载leader) + papers持久化 + tests2 16 tests 全绿(LLM_MOCK)；基线34不变
+f8212be docs+feat: 2.0 Phase 0——ARCHITECTURE_CURRENT 现状审计 + YANBAN2_PLAN 路径级实施计划 + llm.py 新增 LLM_MOCK 测试开关（MOCK 下 chat/chat_json 零真实调用，34 tests 全绿验证）；基线复现 34/192/62
+--- status ---
+?? docs/evidence/

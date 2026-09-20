@@ -1,10 +1,13 @@
 """研伴 2.0 Companion API：全部挂载在 /companion 前缀（追加式，不动既有端点）。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from companion import db, knowledge, plugins
 from companion.conversation import dialogue_manager
@@ -14,6 +17,10 @@ from companion.memory import paper_memory, project_memory, user_memory
 from companion.workflow_router import route_plan
 
 router = APIRouter(prefix="/companion", tags=["companion-2.0"])
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 class ChatBody(BaseModel):
@@ -59,6 +66,26 @@ def chat(body: ChatBody) -> dict:
         return dialogue_manager.handle_message(body.user_text.strip(), body.project_id)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/chat/stream")
+async def chat_stream(body: ChatBody) -> StreamingResponse:
+    """SSE 流式对话：meta → delta* → done（与 /chat 同一套回复语义，边生成边吐字）。"""
+    if not body.user_text.strip():
+        raise HTTPException(400, "user_text 不能为空")
+    text = body.user_text.strip()
+
+    async def events():
+        try:
+            turn = await run_in_threadpool(dialogue_manager.prepare_turn, text, body.project_id)
+        except ValueError as exc:
+            yield _sse("error", {"detail": str(exc)})
+            return
+        async for name, payload in dialogue_manager.stream_events(turn, text):
+            yield _sse(name, payload)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/search")
