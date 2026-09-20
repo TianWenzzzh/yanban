@@ -181,3 +181,29 @@ git commit 串在同一条命令里、没有以退出码为闸门就写了结论
   输入框/示例卡对比度可读（`docs/screenshots/cloud_companion_dark.png`）；
   `?page=companion` → 同页亮色、按钮显示「暗色模式」（`docs/screenshots/cloud_companion_light.png`）。
 - 度量：暗色**可达页面数 1/6 → 6/6**；深链能直达的页面数 0 → 6（演示与取证都不再需要先手点侧栏）。
+
+### 轮 19 · Elicit 式跨论文对比表（含自定义抽取列）+ 窄屏布局缺陷修复
+- 差距判断：改造前只能一篇一篇读摘要，没有并排比较——这是与 Elicit/SciSpace 最显眼的能力差。
+- 新增 `companion/literature/matrix.py`：一次 LLM 调用抽 8 篇 × 4 列（方法/数据与任务/指标与结果/局限），
+  另支持**用户自定义列**（最多 3 个，key 由后端分配 c1/c2…，label 就是用户那句提问）。
+  诚信口径沿用红线：只喂 Provider 的标题+摘要，**每个单元格过落地校验**——
+  出现摘要里没有的数字或英文专名即判编造、改写回「未知」；结果按 (项目, 论文集, 列集) 落盘缓存。
+  已知口径写进代码注释：中文措辞无法逐字核验，只拦最危险的两类幻觉（数值、专名）。
+- 前端论文 Tab 加「跨论文对比表」：表格 + 「未知」灰显 + 标题跳回对应论文卡（找不到锚点就不给链接，不硬编一个会跳错的）
+  + 加列输入框 + 「抽取中…」状态。
+- 顺带抓到并修掉一个**真实布局缺陷**：内置浏览器 724px 宽时点「发送」报
+  `Element is covered by another element`——固定 460px 的右栏在窄屏压住输入区。
+  修法：右栏 <1024px 默认收起、由 header「论文·知识库」按钮以抽屉形式唤出；侧栏 <768px 收成 64px 图标条；
+  两处滚动容器补 `min-h-0`、输入区补 `shrink-0`。
+- 验证（退出码判定）：G1 **102 passed**（本夜 +9 条矩阵测试：落地校验、缺失论文补「未知」、缓存命中、
+  MOCK 不发网络、自定义列封顶与命名、提示词禁先验知识、两个 API 用例）；G2_EXIT=0；G3_EXIT=0（12.74s）；
+  `sync_cloud.py` SYNC_EXIT=0（健康 OK，项目数 34 → 34）。
+- **线上真实 LLM 取证**（`docs/evidence/g24_matrix_live.txt`，探针 `输出/scripts/probe_matrix.py`）：
+  一句话 → 8 篇论文 → 对比表 8 行 × 4 列；探针**在服务端之外独立重跑落地校验**：
+  有依据 16 格 / 未知 16 格 / 复核判编造 0 格，8/8 行至少填了一格 → VERDICT=GREEN。
+  真实 UI 渲染同样读到表头与行（`docs/evidence/g24_layout_and_ui.txt` §D）。
+- **三档宽度量化**（`输出/scripts/probe_layout.mjs`，CDP `Emulation.setDeviceMetricsOverride`，
+  不再受系统 DPI 干扰）：390×844 / 768×1024 / 1440×900 全部 `overflowX=false`、`sendClickable=true`、
+  `offenders=[]`；修复前 724px 的命中测试是 `coveredBy=DIV.flex-1 overflow-y-auto`。
+- 度量：跨论文比较从 0 → **8 篇并排 × 4 列（可扩到 7 列）**；窄屏可点开的核心控件从坏 → 好；
+  移动端从"未测" → 有 390px 实测截图与数值。

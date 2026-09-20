@@ -1,0 +1,33 @@
+轮 19 布局与 UI 取证（全部为真实浏览器实测，非推断）
+=====================================================
+
+A. 窄屏覆盖缺陷（修复前）
+   内置浏览器 viewport 724x784，点「发送」报
+   "Element is covered by another element at its clickable point."
+   DOM 命中测试：sendRect=[449,728,54,44]  coveredBy=DIV.flex-1 overflow-y-auto px-4 pb-4 pt-3
+   → 固定 460px 的右栏在窄屏压住了输入区（右栏起点 x≈264，按钮中心 x=476 落在右栏内）。
+
+B. 修复后（同一 724 视口，内置浏览器 evaluate_script）
+   {"viewport":[724,784],"sendRect":[640,728],"sendCoveredBy":"BUTTON.h-11 rounded-xl bg-primary-600 px-",
+    "sendClickable":true,"panelVisible":false,"toggleExists":true,"toggleVisible":true,"sidebarWidth":64}
+   → 右栏默认收起、由 header 的「论文·知识库」按钮唤出；侧栏收成 64px 图标条。
+   随后真实点击「发送」成功（修复前该点击被挡住）。
+
+C. 三档宽度量化（headless Edge + CDP Emulation.setDeviceMetricsOverride，CSS 像素不受系统 DPI 影响）
+   命令：node 输出/scripts/probe_layout.mjs <port> 8041 <W> <H>   退出码 0 = 无横向溢出且发送可点
+   == 390x844  EXIT=0  {"vw":390,"scrollW":390,"overflowX":false,"sidebarW":64,"sendRect":[306,788,68,44],"sendClickable":true,"offenders":[]}
+   == 768x1024 EXIT=0  {"vw":768,"scrollW":768,"overflowX":false,"sidebarW":224,"sendRect":[684,968,68,44],"sendClickable":true,"offenders":[]}
+   == 1440x900 EXIT=0  {"vw":1440,"scrollW":1440,"overflowX":false,"sidebarW":224,"sendRect":[888,844,68,44],"sendClickable":true,"offenders":[]}
+   截图：docs/screenshots/cloud_companion_390.png（390 CSS px / 2x）
+
+D. 对比表在真实 UI 里的渲染（内置浏览器，发完一句话、点「跨论文对比表」后读 DOM）
+   {"table":true,"head":["论文","方法","数据与任务","指标与结果","局限"],"rowCount":8,
+    "r0":["An effective detection approach for ","使用URL和HTML特征进行检测","未知","未知","未知"],
+    "r1":["Deep Learning for Phishing Detection","深度学习","未知","未知","未知"]}
+   后端同项目独立复核见 g24_matrix_live.txt：8 行 × 4 列，有依据 16 / 未知 16 / 复核判编造 0，VERDICT=GREEN。
+
+E. 已知限制（不粉饰）
+   - 「未知」占一半：Provider 摘要在入库时被截到 600 字，指标/局限常不在其中；要更高填充率得喂全文（PDF 解析已具备，未接）。
+   - 落地校验只拦「摘要里没有的数字与英文专名」，中文改写无法逐字核验——所以表里仍可能出现措辞层面的偏差，
+     已在界面注明「只从摘要原文抽取」，且未新增任何 Provider 之外的字段。
+   - 移动端只做了「不溢出、核心输入可用」：右栏在 <1024px 改为抽屉，未做针对触屏的重排与手势。

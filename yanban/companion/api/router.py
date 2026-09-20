@@ -155,6 +155,18 @@ def paper_export(project_id: str, format: str = "ris", status: str | None = None
     return PlainTextResponse(body, media_type=mime,
                              headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 
+class MatrixBody(BaseModel):
+    columns: list[dict] = []          # 自定义抽取列 [{"label": "是否用了CLIP"}]，最多 3 列
+    status: str | None = None
+
+
+@router.post("/literature/{project_id}/matrix")
+def literature_matrix(project_id: str, body: MatrixBody) -> dict:
+    """跨论文结构化对比表：LLM 只从摘要原文抽取，过不了落地校验的单元格写「未知」。"""
+    from companion.literature import matrix
+    papers = paper_memory.list_papers(project_id, status=body.status)
+    return matrix.build_matrix(project_id, papers, extra_columns=body.columns)
+
 
 @router.get("/paper/{project_id}/{filename}/sections")
 def paper_sections(project_id: str, filename: str) -> dict:
