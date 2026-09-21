@@ -1,0 +1,26 @@
+--- 我第一次做科研，想做多模态钓鱼网站检测，深度… （117.1s，状态 SCREEN）
+    滤除 off_topic_dropped=12 low_relevance=None 推荐 4 篇
+      · Marine resource economy and strategy under the background of marine ecological civilization cons
+      · Review of the light-weighted and small UAV system for aerial photography and remote sensing
+      · A review of ecosystem services and research perspectives
+      · Honeypot Technology Research and Application
+    回复 557 字｜数字 10 处｜角标 1 个｜降级=False
+    回复前 200 字：你说你想在一年内发表一篇SCI论文，需要近两年的英文文献，优先选择开放获取的。这个目标很明确，我们可以从以下几个方面着手：
+
+1. **收集数据集**：首先，你需要收集钓鱼网站的数据集。可以尝试使用Kaggle上的钓鱼网站数据集，至少需要1000个样本。
+
+2. **阅读相关文献**：我会去查几篇关于钓鱼网站检测和深度学习的SCI论文，你可以先看看这些文献，了解最新的研究进展。以下几篇论文可能对你
+--- 我手上有一批高光谱遥感图像，想找发 IEEE… （68.7s，状态 SCREEN）
+    滤除 off_topic_dropped=6 low_relevance=None 推荐 8 篇
+      · Support vector machines for classification of hyperspectral remote-sensing images
+      · Object based image analysis for remote sensing
+      · Multi- and hyperspectral geologic remote sensing: A review
+      · Unmanned aerial systems for photogrammetry and remote sensing: A review
+      · Hyperspectral remote sensing of plant pigments
+      · Deep learning in remote sensing applications: A meta-analysis and review
+    回复 754 字｜数字 18 处｜角标 3 个｜降级=False
+    回复前 200 字：你说你希望一年内发表SCI论文，需要找近两年的英文文献，并且优先考虑开放获取的资源。既然有了GPU，我们可以考虑一些计算量较大的方法。以下是我建议的几个步骤：
+
+1. **数据预处理**：你可以用Python的OpenCV库对你的高光谱遥感图像进行预处理，包括去噪声和增强对比度。这个过程大概需要2-3个小时。
+
+2. **特征提取**：接着，我们可以使用深度学习模型，例如ResNet或VGG，从图
