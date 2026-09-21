@@ -1153,7 +1153,7 @@ def test_cite_evidence_finds_only_real_spans():
     assert evidence.best_spans("", paper) == []
     many = evidence.best_spans("LightGBM AUC datasets baseline", paper, limit=1)
     assert len(many) == 1
-    assert [s for s, _ in evidence.sources(paper)] == ["TLDR", "摘要"]
+    assert [s for s, _ in evidence.sources(paper)] == ["标题", "TLDR", "摘要"]
     assert evidence.pdf_sections_for("no-such-project", "") == []
 
 
