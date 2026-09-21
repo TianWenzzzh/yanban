@@ -313,7 +313,7 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT))
     except LLMError:
         return None
-    return normalize_plan(data, len(papers or []))
+    return apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
 
 
 def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
@@ -333,6 +333,8 @@ def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = Non
                  ' "dose": "多大量或多久", "check": "做完的判据，一眼能核对"}]，3 到 5 条，彼此独立；'
                  ' "milestones": ["第 1 段：几个月做到什么", "第 2 段：…", "第 3 段：…"]，'
                  '按 ta 自己给的总时长切段，覆盖到"投稿/开题/答辩"那个节点为止；'
+                 ' "options": [{"pick": "候选做法/方法/工具名", "when": "什么情况下来选它"}]'
+                 '，学生问"该用哪个/怎么选"时给 2—4 条，其他情况给空数组；'
                  ' "artifact": "这一段做完会留下什么可交付的东西（一张表/一份脚本/一节初稿），'
                  '并且说明怎么顺手把它写进论文或开题报告"；'
                  ' "pitfall": "这一轮最该避开的一个具体坑（点名到工具、指标或做法，不要写通用告诫）"；'
@@ -359,10 +361,35 @@ def normalize_plan(data: Any, n_papers: int) -> dict | None:
     plan = {"situation": str(data.get("situation", "")).strip()[:80], "actions": actions,
             "milestones": [str(m).strip()[:70] for m in (data.get("milestones") or [])[:4]
                            if str(m).strip()],
+            "options": [{"pick": str(o.get("pick", "")).strip()[:40],
+                         "when": str(o.get("when", "")).strip()[:60]}
+                        for o in (data.get("options") or [])[:4]
+                        if isinstance(o, dict) and str(o.get("pick", "")).strip()],
             "artifact": str(data.get("artifact", "")).strip()[:90],
             "pitfall": str(data.get("pitfall", "")).strip()[:90],
             "evidence": ev, "question": str(data.get("question", "")).strip()[:80]}
     return plan if len(actions) >= 2 else None
+
+
+NARROW_RE = re.compile(r"我只想|只要|别给我讲|不需要(讲)?理论|不用讲理论|直接告诉(我)?|"
+                       r"简单(点|说)|就说|跑通|先不管|不关心")
+
+
+def narrows_scope(user_text: str) -> bool:
+    """学生已经自己收窄了范围：这轮就该给答案，不该再把问题抛回去。"""
+    return bool(NARROW_RE.search(user_text or ""))
+
+
+def apply_ask_policy(plan: dict | None, user_text: str) -> dict | None:
+    """把"要不要提问"从模型的手里收回代码里判一次。
+
+    实测依据：0/5 全败的那个人设里，学生说"别给我讲太多理论"，我方仍结尾问"你现在处于哪个阶段"；
+    那句问句还会被评测的抽取步算成一条"可执行条目"（实测条目『告知当前研究阶段』），
+    等于自己把清单里的名额让给了一条不是动作的东西。
+    """
+    if plan and plan.get("question") and narrows_scope(user_text):
+        plan = dict(plan, question="")
+    return plan
 
 
 def plan_block(plan: dict | None) -> str:
@@ -379,6 +406,9 @@ def plan_block(plan: dict | None) -> str:
     if plan.get("milestones"):
         parts.append("时间线（按学生给的总时长切段，要写到投稿/开题那个节点）："
                      + "；".join(plan["milestones"]))
+    if plan.get("options"):
+        parts.append("候选与选择规则（学生问到怎么选时必须写全，说清每种情况选哪个）："
+                     + "；".join(f"{o['pick']}→{o['when']}" for o in plan["options"]))
     if plan.get("artifact"):
         parts.append("这一段做完留下的可交付物：" + plan["artifact"])
     if plan.get("pitfall"):
@@ -590,7 +620,7 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
                                                memory_ctx=memory_ctx, papers=papers),
                                    system=PLAN_SYSTEM, temperature=0.2,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT)
-            plan = normalize_plan(data, len(papers or []))
+            plan = apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
         except LLMError:
             plan = None
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
