@@ -1118,3 +1118,22 @@ def test_every_violation_key_has_a_repair_instruction():
     assert set(probe) == set(mentor._REPAIR_SUFFIX), (set(probe) ^ set(mentor._REPAIR_SUFFIX))
     for key, text in mentor._REPAIR_SUFFIX.items():
         assert text.strip(), key
+
+
+def test_memory_injection_caps_and_dedupes_user_notes():
+    """显式笔记不封顶会把真正相关的片段挤出窗口（调研 E：干扰条目的代价远大于多塞几条）。"""
+    import re as _re
+
+    from companion import db
+    from companion.memory import retriever
+    pid = "t-memory-cap"
+    conn = db.get_conn()      # events 直接按 project_id 取，不需要会话行
+    for i in range(6):   # 同一句话重复记 6 次 + 若干普通事件
+        db.write_event(conn, pid, "user_note", "我必须坚持用 BraTS 数据集", None)
+    db.write_event(conn, pid, "decision", "先做 URL 模态基线", None)
+    conn.commit()
+    got = retriever.retrieve(pid, "该用什么数据集", k=3)
+    notes = [m for m in got if m.get("kind") == "user_note"]
+    assert len(notes) <= retriever.MAX_NOTES, notes
+    assert len({ _re.sub(r"\s+", "", str(m["summary"]))[:40] for m in notes}) == len(notes)
+    assert len(got) <= 3
