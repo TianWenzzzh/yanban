@@ -400,7 +400,7 @@ def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = Non
                  f' "check": "做完的判据，一眼能核对 ≤{b["check"]}字"}}]，3 到 {c["actions"]} 条，彼此独立；'
                  f' "milestones": ["第 1 段：几个月做到什么 ≤{b["milestone"]}字"]，'
                  f'最多 {c["milestones"]} 段，按 ta 自己给的总时长切，一直排到投稿/开题/答辩那个节点；'
-                 f' "artifact": "这一段留下什么可交付物（一张表/一份脚本/一节初稿）≤{b["artifact"]}字；'
+                 f' "artifact": "这一段留下什么可交付物（一张表/一份脚本/一节初稿）≤{b["artifact"]}字"；'
                  f' "options": [{{"pick": "候选名 ≤{b["pick"]}字", "when": "什么情况选它 ≤{b["when"]}字"}}]，'
                  f'学生问该用哪个时给 2—{c["options"]} 条，否则空数组；'
                  f' "pitfall": "这一轮最该避开的具体的坑 ≤{b["pitfall"]}字"；'
