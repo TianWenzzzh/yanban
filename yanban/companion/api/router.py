@@ -548,3 +548,21 @@ def paper_qa(project_id: str, body: QABody) -> dict:
     if not path.exists():
         raise HTTPException(404, "PDF 未缓存")
     return answer_with_paper(body.question, str(path), project_id, body.section)
+
+
+@router.get("/report/{project_id}/grounding")
+def report_grounding(project_id: str, title: str = "") -> dict:
+    """综述报告的可核对性读数：带引用的句子有多少句能在被引论文原文里找到依据。"""
+    from companion import knowledge
+    from companion.literature import evidence
+    from companion.memory import paper_memory
+
+    notes = knowledge.list_notes(project_id)
+    pick = next((n for n in notes if title and title in str(n.get("note", ""))),
+                next((n for n in notes if "综述" in str(n.get("note", ""))), None))
+    if not pick:
+        raise HTTPException(404, "还没有生成过综述报告")
+    body = knowledge.get_note(project_id, str(pick["note"])) or ""
+    out = evidence.grounding_report(body, paper_memory.list_papers(project_id))
+    out["note_title"] = str(pick["note"])[:80]
+    return out

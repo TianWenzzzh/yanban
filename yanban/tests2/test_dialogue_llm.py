@@ -1191,3 +1191,23 @@ def test_claim_survey_counts_only_real_overlap_and_labels_negation():
     assert empty == {"checked": 0, "support": 0, "against": 0, "hits": []}
     none = evidence.survey("完全不搭的一句关于量子误差矫正", [c])
     assert none["support"] == 0 and none["against"] == 0
+
+
+def test_grounding_report_separates_cited_from_grounded():
+    """"看起来有引用"与"引用得住"必须分开计量——引用痕迹本身就能讨好模型评委。"""
+    from companion.literature import evidence
+
+    papers = [{"title": "Contrastive multimodal network",
+               "abstract": "We fuse URL text and visual features on 12k phishing pages and reach 0.94 F1."},
+              {"title": "Survey of graph anomaly detection",
+               "abstract": "This survey reviews graph methods for anomaly detection on 20 datasets."}]
+    text = ("《Contrastive multimodal network》在 12k 条数据上做到 0.94 F1 [1]。"
+            "这篇论文的作者曾在 200 家银行部署该系统 [1]。"
+            "这篇综述用 graph 方法覆盖 20 个数据集 [2]。"
+            "总之这个方向很有前景。")
+    rep = evidence.grounding_report(text, papers)
+    assert rep["cited_sentences"] == 3 and rep["grounded"] == 2
+    assert abs(rep["coverage"] - 2 / 3) < 0.02
+    assert rep["ungrounded_samples"] and "200 家银行" in rep["ungrounded_samples"][0]
+    empty = evidence.grounding_report("没有引用的一段话。", papers)
+    assert empty["cited_sentences"] == 0 and empty["coverage"] is None
