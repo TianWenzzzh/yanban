@@ -204,7 +204,9 @@ def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = No
     if block:
         parts.append(f"【本轮真实检索出的候选论文，只能引用这里的编号和标题】\n{block}")
     if gaps:
-        parts.append("【还缺的关键信息（从中挑最重要的一项来问，最多一项）】\n" + "\n".join(f"- {g}" for g in gaps[:3]))
+        parts.append("【这一轮的硬性顺序】先给 2 条此刻就能做、且带数量或时限的建议，"
+                     "最后才从下面这些缺口里挑最重要的一项提问（只能问一项）：\n"
+                     + "\n".join(f"- {g}" for g in gaps[:3]))
     parts.append(f"【学生这轮说】\n{user_text}\n请按系统要求回复这位学生。")
     return "\n\n".join(parts)
 
