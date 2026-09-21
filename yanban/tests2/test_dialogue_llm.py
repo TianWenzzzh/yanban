@@ -1211,3 +1211,25 @@ def test_grounding_report_separates_cited_from_grounded():
     assert rep["ungrounded_samples"] and "200 家银行" in rep["ungrounded_samples"][0]
     empty = evidence.grounding_report("没有引用的一段话。", papers)
     assert empty["cited_sentences"] == 0 and empty["coverage"] is None
+
+
+def test_subscription_check_only_reports_papers_not_seen_before():
+    """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
+    import uuid
+
+    from companion.memory import subscriptions as subs
+
+    pid = "t-sub-" + uuid.uuid4().hex[:8]
+    first = [{"title": "Multimodal phishing detection", "doi": "10.1/a", "year": 2024},
+             {"title": "Graph anomaly detection survey", "doi": "", "year": 2023}]
+    second = [{"title": "Multimodal phishing detection", "doi": "10.1/a", "year": 2024},
+              {"title": "  GRAPH-ANOMALY  detection  survey ", "doi": "", "year": 2023},
+              {"title": "Contrastive phishing network", "doi": "10.1/b", "year": 2025}]
+    made = subs.add(pid, "phishing detection")
+    assert made["seen"] == 0
+    a = subs.check(pid, made["id"], searcher=lambda q: first)
+    assert a["new"] and a["seen_total"] == 2
+    b = subs.check(pid, made["id"], searcher=lambda q: second)
+    assert [n["doi"] for n in b["new"]] == ["10.1/b"]        # 两条旧的（含标题写法不同的）都不该再报
+    assert b["seen_total"] == 3 and len(subs.list_for(pid)) == 1
+    assert subs._key({"title": "无 DOI 的 论文！", "doi": ""}) == subs._key({"title": "无DOI的论文", "doi": ""})
