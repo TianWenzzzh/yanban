@@ -100,16 +100,15 @@ def test_clarification_silent_when_ready():
 
 
 # ── 对话流程（临时库）────────────────────────────────────────────────
-def test_clarify_turn_asks_and_searches_in_background(isolated_db, monkeypatch):
-    """反问轮先给方向感，检索只当背景依据（轮 48）。
+def test_clarify_turn_asks_and_does_not_search(isolated_db, monkeypatch):
+    """反问轮不检索：先给方向感而不是论文列表。
 
-    轮 40 那版被 n=36 否掉（19% vs 不查的 33—39%），但轮 46/47 找到了真凶：
-    扣分的是"必须内联角标/必须编号"的格式强制，不是手里有论文。格式强制已从 SYSTEM 拿掉，
-    于是恢复背景式检索，并把三条边界钉住：limit=3、不进推荐库、不推进状态机。
-    （仍然要打桩：tests2/conftest.py 有离线总闸，这里是双保险。）
+    轮 40 一度让澄清轮也查 3 篇当"地基"，n=36 盲评否掉了（2.0 胜率 16%，不查时 33—39%）：
+    引文把可执行计划的篇幅挤掉，评委要的是"接下来做什么"。这条测试现在守反面契约。
+    （这里仍然要打桩：不打桩一旦哪天又有人让澄清轮检索，测试就会真连 Crossref。
+    tests2/conftest.py 已经加了离线总闸，这一层是双保险。）
     """
     from companion.literature import engine
-    from companion.memory import paper_memory
 
     calls: list[int] = []
 
@@ -121,9 +120,8 @@ def test_clarify_turn_asks_and_searches_in_background(isolated_db, monkeypatch):
 
     r1 = dialogue_manager.handle_message("我想研究钓鱼网站检测，第一次做科研", None)
     assert r1["state"] in (State.DISCOVER.value, State.CLARIFY.value)
-    assert r1["gaps"] and r1["reply"]                  # 仍然先反问，不是铺一屏论文卡
-    assert calls == [3] and len(r1["papers"]) == 1      # 只拿 3 篇当依据
-    assert paper_memory.list_papers(r1["project_id"], status="recommended") == []
+    assert r1["gaps"] and r1["reply"]
+    assert not r1.get("papers") and calls == []
 
     pid = r1["project_id"]
     r2 = dialogue_manager.handle_message("想一年左右发一篇 SCI，深度学习学过一点", pid)
