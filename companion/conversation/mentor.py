@@ -331,6 +331,11 @@ def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = Non
                  '不得加入 ta 没说过的信息",'
                  ' "actions": [{"do": "要做的事", "with": "用什么工具/数据集/指标",'
                  ' "dose": "多大量或多久", "check": "做完的判据，一眼能核对"}]，3 到 5 条，彼此独立；'
+                 ' "milestones": ["第 1 段：几个月做到什么", "第 2 段：…", "第 3 段：…"]，'
+                 '按 ta 自己给的总时长切段，覆盖到"投稿/开题/答辩"那个节点为止；'
+                 ' "artifact": "这一段做完会留下什么可交付的东西（一张表/一份脚本/一节初稿），'
+                 '并且说明怎么顺手把它写进论文或开题报告"；'
+                 ' "pitfall": "这一轮最该避开的一个具体坑（点名到工具、指标或做法，不要写通用告诫）"；'
                  ' "evidence": [可引用的论文编号，最多 3 个，没有合适的给空数组]；'
                  ' "question": "只有缺了就没法往下走才问的一句话，否则空字符串"}')
     return "\n\n".join(parts)
@@ -352,6 +357,10 @@ def normalize_plan(data: Any, n_papers: int) -> dict | None:
                         "check": str(a.get("check", "")).strip()[:60]})
     ev = [i for i in (data.get("evidence") or []) if isinstance(i, int) and 1 <= i <= n_papers][:3]
     plan = {"situation": str(data.get("situation", "")).strip()[:80], "actions": actions,
+            "milestones": [str(m).strip()[:70] for m in (data.get("milestones") or [])[:4]
+                           if str(m).strip()],
+            "artifact": str(data.get("artifact", "")).strip()[:90],
+            "pitfall": str(data.get("pitfall", "")).strip()[:90],
             "evidence": ev, "question": str(data.get("question", "")).strip()[:80]}
     return plan if len(actions) >= 2 else None
 
@@ -367,6 +376,13 @@ def plan_block(plan: dict | None) -> str:
     if plan.get("situation"):
         parts.append("处境复述（用学生自己的词）：" + plan["situation"])
     parts += lines
+    if plan.get("milestones"):
+        parts.append("时间线（按学生给的总时长切段，要写到投稿/开题那个节点）："
+                     + "；".join(plan["milestones"]))
+    if plan.get("artifact"):
+        parts.append("这一段做完留下的可交付物：" + plan["artifact"])
+    if plan.get("pitfall"):
+        parts.append("要避开的具体坑：" + plan["pitfall"])
     if plan.get("evidence"):
         parts.append("可引用编号：" + ", ".join(str(i) for i in plan["evidence"]))
     parts.append("结尾问题：" + (plan["question"] if plan.get("question") else "本轮不问问题"))
