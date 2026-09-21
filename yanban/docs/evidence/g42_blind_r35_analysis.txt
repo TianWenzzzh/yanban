@@ -1,0 +1,16 @@
+n=18 胜 4｜2.0 平均 318 字（最短 37 最长 893，≤150 字 10 条）
+--- 2.0 回复里出现的论文标题（离题体检）---
+[1] 2.0 胜 :: Deep Learning for Phishing Detection || Current Challenges and Future Directions || Study on Adversarial Sample Resistance and Defense Mechanism for Multi
+[4] 裸问胜 :: Collaborative Filtering Algorithm for Item Recommendation || Matrix Factorization Techniques for Recommender Systems || Deep Learning for Recommender Systems
+[5] 裸问胜 :: Introduction to Correlation and Regression Analysis || Nonparametric Correlation Methods
+[7] 2.0 胜 :: Deep Learning for Phishing Detection || Current Challenges and Future Directions || Systematic Literature Review on Phishing Email Detection Using Natural
+[13] 裸问胜 :: Deep Learning for Phishing Detection || Current Challenges and Future Directions || Study on Adversarial Sample Resistance and Defense Mechanism for Multi
+[14] 2.0 胜 :: Survey on Multi-Agent Reinforcement Learning || Review of Multi-Agent Systems in Social Networks
+[16] 裸问胜 :: Collaborative Filtering Approach to Recommender Systems || Deep Learning for Recommender Systems || Survey on Recommender System Evaluation
+--- 学生原话（判断上面是否离题）---
+[1] 我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点，老师要求三个月内出一篇 SCI
+[2] 我已经读了二十来篇多智能体协作的论文，想把它整理成一篇综述，但不知道该按什么线组织
+[3] 我在准备毕业论文，题目是医学图像分割，实验室只有两块 3080，怕算力不够
+[4] 我是跨专业过来的，本科学的是管理，现在要做推荐系统，怕自己基础太差跟不上
+[5] 我只想把实验数据的相关性分析跑通，不确定该用什么统计方法，别给我讲太多理论
+[6] 我手头有 60 篇论文，想找出还没被人做过的空白点，但完全没头绪

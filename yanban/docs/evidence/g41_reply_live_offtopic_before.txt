@@ -1,0 +1,26 @@
+--- 我第一次做科研，想做多模态钓鱼网站检测，深度… （70.4s，状态 SCREEN）
+    滤除 off_topic_dropped=12 low_relevance=None 推荐 4 篇
+      · Marine resource economy and strategy under the background of marine ecological civilization cons
+      · Review of the light-weighted and small UAV system for aerial photography and remote sensing
+      · A review of ecosystem services and research perspectives
+      · Honeypot Technology Research and Application
+    回复 641 字｜数字 8 处｜角标 3 个｜降级=False
+    回复前 200 字：你说你想在一年内发表一篇SCI论文，需要近两年的英文文献，优先考虑开放获取的资源。针对你的需求，我这里有几篇推荐：
+
+1. 《Honeypot Technology Research and Application》[4]，这篇论文发表于2014年，虽然不是近两年的文献，但它详细介绍了蜜罐技术在网络安全中的应用与发展，对你的研究可能会有帮助。这篇论文是开放获取的，你可以直接阅读全文。
+
+2. 我这
+--- 我手上有一批高光谱遥感图像，想找发 IEEE… （50.8s，状态 SCREEN）
+    滤除 off_topic_dropped=6 low_relevance=None 推荐 8 篇
+      · Support vector machines for classification of hyperspectral remote-sensing images
+      · Object based image analysis for remote sensing
+      · Multi- and hyperspectral geologic remote sensing: A review
+      · Unmanned aerial systems for photogrammetry and remote sensing: A review
+      · Hyperspectral remote sensing of plant pigments
+      · Deep learning in remote sensing applications: A meta-analysis and review
+    回复 724 字｜数字 9 处｜角标 0 个｜降级=False
+    回复前 200 字：你说你手上有一批高光谱遥感图像，想找发 IEEE 的方向，目标是明年发表 SCI，优先选择近两年的英文开放获取文献。既然你有 GPU，我们可以考虑一些对硬件要求不那么高的方法，以下是一些你可以立即着手做的事情：
+
+1. **数据预处理**：使用 OpenCV 对高光谱遥感图像进行预处理，比如辐射校正和几何校正，这可以帮助你提高后续分析的质量。这个步骤大概需要花费你一周的时间。
+
+2. **特征提取
