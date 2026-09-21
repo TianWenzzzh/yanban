@@ -1,11 +1,11 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: 轮 1-39 完成（续跑到 2026-09-21 15:07）；G1 67 → **177 passed**；剩余缺口见本文件底部与 ITERATION_LOG 各轮"已知限制"
+clock: 轮 1-40 完成（续跑到 2026-09-21 16:28）；G1 67 → **178 passed / 34s 离线**；剩余缺口见本文件底部与 ITERATION_LOG 各轮"已知限制"
 接手者第一件事：读 docs/ITERATION_LOG.md 的轮 18-36（含被数据推翻的假设与五次测量口径返工），再看 docs/YANBAN2_V2_UPGRADE_REPORT.md
 
 ## 门
-G1 pytest=173 passed ✅（46s，退出码判定；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
+G1 pytest=178 passed ✅（34s，退出码判定；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
 G2 typecheck=0 ✅   G3 build=0 ✅（13.68s）
 G4/G4′ 对话质量=PASS 本地 sim 0.319 / 线上 sim 0.398（探针修正后） — UNIQUE 5/5、模板腔 0/5、承接 4/4
 G5/G5′ 流式=PASS ✅ 真实 TTFB 0.55–1.08s（旧数字 3.5–7.8s 来自读完整流的错误探针，已修）
