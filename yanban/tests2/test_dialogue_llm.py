@@ -64,8 +64,7 @@ def test_repair_resamples_when_more_than_one_question(monkeypatch):
 
     async def fake_chat(prompt, **kw):
         calls.append(prompt)
-        return ("你学过深度学习吗？那你时间够吗？" if len(calls) == 1
-                else "你说过深度学习学过一点，那先把范围收到检测上，可以吗？")
+        return "你学过深度学习吗？那你时间够吗？" if len(calls) == 1 else """建议你先精读 5 篇近两年的综述，把方法谱系画成一张图。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，两周能看到 90% 左右的准确率。你导师更看重期刊还是会议？"""
 
     monkeypatch.setattr(mentor, "chat", fake_chat)
     text, degraded = mentor.ask(user_text="随便聊聊", intent=_intent())
@@ -97,7 +96,7 @@ def test_repair_resamples_then_rewrites_first_turn_false_memory(monkeypatch):
     monkeypatch.setattr(mentor, "chat", fake_chat)
     text = mentor.repair("你之前提到想做钓鱼检测，我这就去查几篇。", user_text="我想做钓鱼检测",
                          intent=_intent(), history=[], papers=[])
-    assert len(calls) == 1 and "第一句话" in calls[0]          # 纠正语点名了这条约束
+    assert len(calls) == mentor.REPAIR_ROUNDS and "第一句话" in calls[0]   # 两轮纠正语都点名了这条约束
     assert "之前提到" not in text and text.startswith("你说")   # 改写兜底真的把话接回来了
 
 
@@ -142,7 +141,7 @@ def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
 
     async def fake_chat(prompt, **kw):
         calls.append(prompt)
-        return "建议先只做 URL 文本模态，比如 XGBoost 基线；你的数据已经到手了吗？"
+        return """建议你先精读 5 篇近两年的综述，把方法谱系画成一张图。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，两周能看到 90% 左右的准确率。你导师更看重期刊还是会议？"""
 
     monkeypatch.setattr(mentor, "chat", fake_chat)
     out = mentor.repair("我这就去查几篇相关的论文。", user_text="我想做钓鱼检测",
@@ -150,6 +149,58 @@ def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
     assert len(calls) == 1
     assert "当下没给学生任何能用上的东西" in calls[0]      # 纠正语点名了这条约束
     assert "建议" in out
+
+
+def test_second_repair_round_names_whats_still_missing(monkeypatch):
+    """第二轮不是把同一句纠正再念一遍——线上实测到"补一轮后模型交回一条同样空的"，
+    所以纠正语按"现在还缺什么"重算：先缺实质，再缺数量。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。"
+        return ("建议你先精读 5 篇近两年的综述。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，"
+                "两周能看到 90% 的准确率。")
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("我这就去查几篇相关的论文。", user_text="我想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
+    assert len(calls) == 2 and mentor.REPAIR_ROUNDS >= 2
+    assert "当下没给学生任何能用上的东西" in calls[0]
+    assert "数量、时长或指标" in calls[1]                 # 第二轮点名的是数量
+    assert "当下没给学生任何能用上的东西" not in calls[1]  # 已经不缺实质内容了
+    assert "12k" in out
+
+
+def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
+    """第五道闸门要真的接进 repair：只"建议读综述"、一句数量都没有 → 点名重采样。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return ("建议你先精读 5 篇近两年的综述。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，"
+                "准确率到 90% 再谈多模态。你手上已经有数据了吗？")
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。",
+                        user_text="我想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
+    assert len(calls) == 1
+    assert "数量、时长或指标" in calls[0]                   # 纠正语点名了这条约束
+    assert "12k" in out and "90%" in out
+
+
+def test_thin_quant_needs_two_advice_clauses_with_quantities():
+    """裸问每条回复平均 8.2 处数字，2.0 只有 2.6 处——"用什么方法"说了，"多大量/多久"没说。"""
+    # 一句笼统建议 + 一句没量的补充：旧的两道闸门都放过，这一道要拦
+    assert mentor.thin_quant("建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。")
+    assert not mentor.thin_quant("建议你先精读 5 篇近两年的综述。可以先拿 12k 条 URL 跑一遍基线，"
+                                 "准确率到 90% 再谈换模型。")
+    # 只有一条小句算建议（SYSTEM 第 3 条要的是 2—4 条）→ 仍判虚
+    assert mentor.thin_quant("建议你先精读 5 篇近两年的综述，顺便把方法谱系画成一张图。")
+    # 整段没有建议句 → 不归这道管，由 no_substance 那套管
+    assert not mentor.thin_quant("我这就去查几篇相关的论文，然后一并整理给你看。")
 
 
 def test_system_prompt_demands_immediately_usable_substance():

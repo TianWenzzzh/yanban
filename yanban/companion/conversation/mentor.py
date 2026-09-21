@@ -21,6 +21,9 @@ CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文�
 CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，整条回复只保留最该问的那一个问题，全文只出现一个问号。"
 CORRECTIVE_S = ("\n\n注意：你上一版只提了问题、或只承诺「我这就去查」，当下没给学生任何能用上的东西。"
                 "请重写：先给 2—3 条此刻就能做的具体建议（点名方法、数据或下一步），最后才问那一个问题。")
+CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、时长或指标，学生照着做不了。"
+                "请重写：至少两条建议各带一个可核对的量（几篇/几周/多少条数据/什么指标的百分之几），"
+                "没有依据的数字不要编。")
 
 
 def question_count(text: str) -> int:
@@ -62,6 +65,25 @@ def has_substance(text: str, papers: list[dict] | None = None) -> bool:
     if SUBSTANCE_RE.search(t):
         return True
     return bool(re.search(r"\[\d{1,2}\]", t) or re.search(r"(^|\s)1[.、]\s*\S", t))
+
+
+QUANT_RE = re.compile(r"\d|[一二三四五六七八九十]+(?:个|篇|条|次|周|天|小时|个月|步|成)"
+                      r"|每(?:周|天|次|篇)|前(?:几|十|五)|百分之")
+
+
+def thin_quant(text: str) -> bool:
+    """凑不出"两条带数量的建议"就判虚。
+
+    长度盲评实测：2.0 每条回复平均只有 2.6 处数字，裸问有 8.2 处——我们说"用什么方法"，
+    不说"多大量、跑多久、读到什么程度"，学生照着做不了。而 `no_substance` 只认句式，
+    "建议你先把综述读一遍"这种一句到底的回复两道闸门都放过（18 条里 10 条 ≤150 字），
+    所以这一道按**小句**量：建议句 ≥2 条，且其中 ≥2 条带数量/时长/指标。
+    """
+    clauses = [c.strip() for c in re.split(r"[，。！？!?；;\n]", text or "") if len(c.strip()) >= 8]
+    advice = [c for c in clauses if SUBSTANCE_RE.search(c)]
+    if not advice:
+        return False          # 连建议句都没有 → 归 no_substance 那套管
+    return len(advice) < 2 or sum(1 for c in advice if QUANT_RE.search(c)) < 2
 
 
 def no_substance(text: str, papers: list[dict] | None = None) -> bool:
@@ -230,29 +252,48 @@ def strip_dangling_citations(text: str, papers: list[dict]) -> str:
     return re.sub(r"\[(\d{1,2})\]", keep, text or "")
 
 
+REPAIR_ROUNDS = 2
+
+
+def violations(text: str, *, papers: list[dict] | None = None,
+               history: list[dict] | None = None) -> dict[str, bool]:
+    """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
+    papers = papers or []
+    thin = no_substance(text, papers)
+    return {"fake_title": bool(unverified_titles(text, papers)),
+            "multi_question": question_count(text) > 1,
+            "false_memory": bool(false_memory(text, history)),
+            "no_substance": thin,
+            "no_quantity": not thin and thin_quant(text)}
+
+
+_REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
+                  "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
+                  "no_quantity": CORRECTIVE_N}
+
+
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
            gaps: list[str] | None = None) -> str:
-    """违反硬约束就重采样一次（编造论文标题 / 问了不止一个问题 / 首轮假称记得），仍违规则兜底修正。
+    """违反硬约束就重采样，最多两轮；仍违规则由后面的确定性兜底处理。
 
     提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
+    原来只补一轮：实测到"我这就去查几篇"被纠正后，模型第二次交的仍然是一句回声加一个问句
+    （46 字那条），闸门照放——第二轮针对"这一轮还缺什么"重新算纠正语，不是同一句话再问一遍。
     """
     papers = papers or []
-    bad = unverified_titles(text, papers)
-    many = question_count(text) > 1
-    lied = bool(false_memory(text, history))
-    thin = no_substance(text, papers)
-    if not bad and not many and not lied and not thin:
-        return strip_empty_numbering(strip_dangling_citations(text, papers))
-    suffix = ((CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
-              + (CORRECTIVE_M if lied else "") + (CORRECTIVE_S if thin else ""))
-    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                          memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
-    try:
-        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=REPLY_MAX_TOKENS,
-                                    retries=1, timeout=45.0)))
-    except LLMError:
-        pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
+    for _ in range(REPAIR_ROUNDS):
+        v = violations(text, papers=papers, history=history)
+        if not any(v.values()):
+            break
+        suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
+        prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                              memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
+        try:
+            text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3,
+                                        max_tokens=REPLY_MAX_TOKENS, retries=1, timeout=45.0)))
+        except LLMError:
+            break   # 通道挂了就用手上的原文，下面的确定性兜底照做
     text = strip_empty_numbering(strip_dangling_citations(strip_unverified(text, papers), papers))
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得
 
