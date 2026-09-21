@@ -1078,3 +1078,27 @@ mock 用例实际去打真实 API，在没 key 的机器上全报 LLMError。
 
 证据：G1 **192 passed**，RC=0（190 + 2 条新测试：收窄提问、决策式候选）。
 云端三臂基线进度 12/18 对；仍未部署。
+
+## 轮 54（R3）— 检索层查询分支：只从学生给过的字段拼，且强制与主查询同文字
+
+出处：《Characterizing Deep Research》arxiv.org/html/2508.04183v1 把"深度"操作化为 ≥10 次查询/
+~20 个原子信息单元，系统分层差异主要来自**分支数与回溯次数**（F1 ~0.55 vs <0.35）。
+我们此前一条查询送四个 Provider（实际只有 Crossref/OpenAlex 可用），命中不足就直接少推。
+
+实现：`variant_queries()`（主查询 + 「主题＋学生接受的方向 / 他的目标说法」，上限 3 条）、
+`_backfill_query()`（滤后仍不足 4 篇时退回更宽的**英文式**主题再试一次）、
+`intent.extra["query_variants"]` 与 `query_backfilled` 供探针读数。
+
+过程中被自己的测试抓到两处真问题，都已修：
+1. **变体初版用中文主题拼接**——正是历史上把"变电站接地网施工""加油站VOCs监测"捞进来的那条路，
+   既有守卫测试 `test_only_translated_query_is_sent_when_translation_works` 当场变红。
+   现在规定分支只能与主查询同文字（`_is_latin`），中文面要分支得先多花一次英译调用，本轮不偷偷加。
+2. **新测试用裸 `setattr` 换 Provider 且不还原**，污染了同会话后面的 e2e（单跑绿、整跑红）——
+   换成 `monkeypatch` 夹具后连跑两次 76 passed 确认不再有序依赖。
+3. 另记一处工程失误：补丁把 `_query_from_intent` 的 `def` 行当锚点吃掉了，`py_compile` 能过而运行才炸；
+   已复原，并在补丁脚本里改为"锚点必须包含完整函数头"的写法。
+
+证据：G1 **194 passed**，RC=0（192 + 2 条检索分支测试）；顺序依赖测试连跑两次均绿。
+未部署：三臂基线在跑（约 9/18 对）。为解耦"部署哪个 commit"与"主树在写什么"，
+`sync_cloud.py` 增加 `YANBAN_ROOT` 开关并在开头打印部署源与 commit，
+已建好快照工作树 `code/yanban-snap-r52` @ `1b8170f`（webui/dist 一并复制）。
