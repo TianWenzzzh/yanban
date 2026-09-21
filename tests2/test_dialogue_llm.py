@@ -210,10 +210,12 @@ def test_search_stats_block_only_uses_numbers_computed_from_metadata():
     assert "需订阅" not in block
 
 
-def test_clarify_turn_does_not_search(monkeypatch):
-    """轮 40 的"澄清轮也查一轮当地基"被 n=36 盲评否掉了（16% vs 不查的 33—39%）：
-    第一句话的学生要的是接下来做什么，不是一份书目；引文把可执行计划的篇幅挤掉了。
-    这条测试现在守的是**反面**契约，别再改回去。"""
+def test_clarify_turn_searches_as_background_only(monkeypatch):
+    """轮 48：反问轮的检索只当**背景知识**——limit=3、不进推荐库、不动状态机。
+
+    轮 40 那版净扣分（n=36 合并 19%）的真凶由轮 46/47 定位：扣分的是"必须内联角标"这类格式强制
+    （去掉约束的瘦提示词 75% 胜裸问，带约束的全链路只有 42%），不是手里有论文本身。
+    """
     import companion.literature.engine as engine
     from companion.conversation import dialogue_manager as dm
     from companion.intent.model import ResearchIntent
@@ -224,11 +226,20 @@ def test_clarify_turn_does_not_search(monkeypatch):
         calls.append(limit)
         return [{"title": "Multimodal phishing detection", "doi": "10.1/x"}]
 
+    async def fake_save(*a, **kw):        # 写进推荐库就算越界
+        raise AssertionError("澄清轮不该写推荐库：会扩大综述与导图的取材范围")
+
     monkeypatch.setattr(engine, "search_for_intent", fake_search)
+    monkeypatch.setattr("companion.memory.paper_memory.save_many", fake_save)
     turn = {"project_id": "p", "intent": ResearchIntent(project_id="p", topic="多模态钓鱼网站检测"),
             "still_clarifying": True, "papers": [], "gaps": ["期望投稿时间"], "changed": [],
             "state": "CLARIFY", "history": []}
-    assert dm.run_search(turn)["papers"] == [] and calls == []
+    out = dm.run_search(turn)
+    assert calls == [3] and len(out["papers"]) == 1
+    assert out["state"] == "CLARIFY"                              # 状态机一步没动
+
+    blank = dict(turn, intent=ResearchIntent(project_id="p"), papers=[])
+    assert dm.run_search(blank)["papers"] == [] and calls == [3]   # 没主题就一次都不查
 
 
 def test_clarification_turn_orders_substance_before_the_question():
