@@ -1,7 +1,11 @@
 """Crossref / arXiv Provider。
 
-arXiv 自带实现而不再复用 sources.arxiv_search_raw：默认 python-httpx User-Agent 会被
-arXiv 以 406 Not Acceptable 拒绝（实测），且中文查询必须走英文关键词。
+arXiv 自带实现而不再复用 sources.arxiv_search_raw，且中文查询必须走英文关键词。
+⚠ 406 的成因已改写：2026-09-22 用 probe_arxiv_406.py 在云端逐个试变量
+（https/http × 自定义 UA / 无 UA / 邮箱型 UA / 带 Accept: application/atom+xml），
+**五组全部 HTTP 406 且响应体为空** —— 之前注释写的「默认 python-httpx UA 会被拒」不是原因，
+真实原因是这台出口 IP 被 arXiv 侧（或中间 WAF）恒定拒绝。别再往 headers 上找解法，
+按 base.py 的熔断走永久失败处理。
 """
 from __future__ import annotations
 
