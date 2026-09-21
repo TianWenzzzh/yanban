@@ -816,3 +816,108 @@ def test_followups_use_llm_when_available_and_fall_back_otherwise(monkeypatch):
     monkeypatch.setattr(llm, "chat_json", boom)
     assert mentor.followups(user_text="x", intent=_intent(), reply="y") == []
     assert ia.suggestions_for(_intent(), searched=True)                  # 规则兜底仍在
+
+
+# ── 轮 52：先规划再写（合成阶段结构化）─────────────────────────────────
+_PLAN = {"situation": "只想把相关性分析跑通，不要理论",
+         "actions": [{"do": "先定相关指标", "with": "Spearman", "dose": "12 个变量",
+                      "check": "每个变量对都有 p 值"},
+                     {"do": "补齐缺失值", "with": "pandas", "dose": "缺失超过 15% 删列",
+                      "check": "表格无空单元格"},
+                     {"do": "画热图", "with": "seaborn", "dose": "1 张图",
+                      "check": "色阶固定在 -1 到 1"}],
+         "evidence": [2], "question": ""}
+
+
+def test_make_plan_returns_none_under_mock_so_path_is_unchanged():
+    assert mentor.make_plan(user_text="随便", intent=_intent()) is None
+    assert mentor.plan_block(None) == ""
+    assert mentor.plan_dropped("任意回复", None) is False
+
+
+def test_plan_block_carries_every_action_with_its_acceptance_criterion():
+    block = mentor.plan_block(_PLAN)
+    for a in _PLAN["actions"]:
+        assert a["do"] in block and a["with"] in block and a["dose"] in block and a["check"] in block
+    assert "本轮不问问题" in block and "可引用编号：2" in block
+    asked = dict(_PLAN, question="你的样本是从哪来的？")
+    assert "你的样本是从哪来的" in mentor.plan_block(asked)
+
+
+def test_plan_dropped_only_when_not_a_single_action_survives():
+    """执行率不足不判违规——模型把「12 个变量」写成「十二个」也会算成没执行，那是误伤。"""
+    followed = "先定指标：用 Spearman 算 12 个变量之间的相关，每个变量对都报 p 值。"
+    assert mentor.plan_dropped(followed, _PLAN) is False
+    ignored = "建议你先把这个方向读几篇综述，打好基础很重要。"
+    assert mentor.plan_dropped(ignored, _PLAN) is True
+    assert mentor.plan_dropped(ignored, dict(_PLAN, actions=_PLAN["actions"][:1])) is False
+
+
+def test_violations_wires_plan_gate_and_repair_keeps_the_plan(monkeypatch):
+    v = mentor.violations("建议你先把这个方向读几篇综述，打好基础很重要。", papers=[],
+                          history=[{"role": "user"}], plan=_PLAN)
+    assert v["plan_dropped"] and "plan_dropped" in mentor._REPAIR_SUFFIX
+    assert mentor.violations("建议你先把这个方向读几篇综述。", papers=[],
+                             history=[{"role": "user"}])["plan_dropped"] is False
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return ("建议第一步先定指标：用 Spearman 算这 12 个变量之间的相关，每个变量对都报 p 值，"
+                "这样表格里每一格都能核对。第二步再用 pandas 处理缺失，缺失超过 15% 的列直接删掉，"
+                "保证进热图的矩阵没有空单元格。最后用 seaborn 画 1 张相关热图，色阶固定在 -1 到 1。")
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("建议你先把这个方向读几篇综述，打好基础很重要。", user_text="跑通相关性",
+                        intent=_intent(), history=[{"role": "user"}], papers=[], plan=_PLAN)
+    assert calls and any("完全没按给定的动作清单" in c for c in calls)   # 计划被丢时点名这一条
+    assert all("动作清单" in c for c in calls)                    # 每次重采样都仍带着计划
+    assert "Spearman" in out
+
+
+def test_normalize_plan_rejects_thin_plans_and_bad_evidence_indices():
+    assert mentor.normalize_plan({"actions": [{"do": "只做一件事"}]}, 3) is None
+    ok = mentor.normalize_plan({"actions": [{"do": "a", "with": "XGBoost"}, {"do": "b"}],
+                                "evidence": [1, 9, "2", None]}, 3)
+    assert ok and [a["do"] for a in ok["actions"]] == ["a", "b"] and ok["evidence"] == [1]
+
+
+def test_plan_prompt_only_offers_retrieved_titles():
+    papers = [{"title": "Real Phishing Detection", "year": 2023}, {"title": "另一篇真论文"}]
+    p = mentor.plan_prompt(user_text="想做钓鱼检测", intent=_intent(), papers=papers)
+    assert "Real Phishing Detection" in p and "只能用这里的编号与标题" in p
+    assert "actions" in p and "check" in p
+
+
+def test_stream_path_also_gets_the_plan(monkeypatch):
+    """线上走的是流式；测量路径与产品路径必须是同一个 build，否则读数不代表产品。"""
+    import asyncio
+
+    import llm
+    seen = {}
+
+    async def fake_json(prompt, **kw):
+        seen["prompt"] = prompt
+        return {"situation": "想做钓鱼检测", "actions": [{"do": "先跑 URL 基线", "with": "XGBoost",
+                                                         "dose": "12k 条", "check": "出 AUC"},
+                                                        {"do": "补一张对比表", "with": "scikit-learn",
+                                                         "dose": "3 个数据集", "check": "同口径"}]}
+
+    async def fake_stream_gen(prompt, **kw):
+        seen["reply_prompt"] = prompt
+        yield "好"
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake_json)
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream_gen)
+    out = "".join(asyncio.run(_collect(mentor.ask_stream(user_text="想做钓鱼检测",
+                                                        intent=_intent()))))
+    assert out == "好"
+    assert "动作清单" in seen["reply_prompt"] and "先跑 URL 基线" in seen["reply_prompt"]
+
+
+async def _collect(agen):
+    chunks = []
+    async for c in agen:
+        chunks.append(c)
+    return chunks
+
