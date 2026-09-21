@@ -47,6 +47,21 @@ def next_questions(intent: ResearchIntent, max_questions: int = 2) -> list[str]:
     return questions
 
 
+def enough_facts(intent) -> bool:
+    """学生已经给出的事实够多了：继续追问就是查户口，不是导师。
+
+    两轮口径实测到的形状（probe_two_turn.py）：那位说"医学图像分割、毕业论文、年底前要结果、
+    公开 BraTS 数据集、不太会调参"的学生，第二轮仍然只收到一句"你深度学习水平如何？"——
+    既没给计划也没触发检索，把 2.0 真正区别于裸问的那段（拿文献、对比表说话）整个跳过了。
+    """
+    b, p, c, pref = (intent.user_background, intent.publication_goal,
+                     intent.research_constraints, intent.paper_preferences)
+    facts = [bool(intent.topic), bool(intent.user_goal), bool(b.dl_level), bool(b.paper_reading_level),
+             bool(c.compute), bool(c.dataset), p.type not in (None, "unknown"),
+             bool(p.timeline), bool(pref.year_from), bool(c.experiment_time)]
+    return sum(1 for f in facts if f) >= 6
+
+
 def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[bool, float]:
     """信息是否足够进入 FORMULATE/SEARCH。
 
@@ -59,6 +74,8 @@ def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[b
     # 那是「查户口」而非导师行为；信息已经够多时先给一轮结果，阶段留给 chip 补。
     if not intent.topic:
         return False, c
+    if enough_facts(intent):
+        return True, c
     if intent.research_stage == "unknown":
         return c >= threshold + 0.05, c
     return c >= threshold, c
