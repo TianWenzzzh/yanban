@@ -802,6 +802,9 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                                         timeout=REPLY_TIMEOUT)))
         except LLMError:
             break   # 通道挂了就用手上的原文，下面的确定性兜底照做
+    from companion.literature import evidence
+    # 先把"论文是真的、这句不是它说的"的角标改指到撑得住的那篇，再删越界角标
+    text = evidence.renumber_citations(text, papers)[0]
     text = strip_empty_numbering(strip_dangling_citations(
         strip_ungrounded_numbers(strip_unverified(text, papers), papers), papers))
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得

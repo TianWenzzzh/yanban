@@ -1245,6 +1245,55 @@ def test_grounding_rejects_boilerplate_only_overlap():
     assert "attention" in evidence.rare_tokens(mixed)
 
 
+def test_renumber_citations_only_moves_markers_that_the_paper_cannot_support():
+    """"论文是真的、这句话不是它说的"是更常见的引用错（ALCE 的 citation precision）。
+
+    只允许在"被引那篇对本句零支撑"时改指；整池都撑不住时必须原样留着，
+    否则等于用改编号把没依据的句子伪装成有依据。
+    """
+    from companion.literature import evidence
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+    pool = [a, b]
+
+    wrong, n = evidence.renumber_citations("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。", pool)
+    assert n == 1 and "[1]" in wrong and "[2]" not in wrong
+    assert evidence.grounding_report(wrong, pool)["grounded"] == 1
+
+    same, n2 = evidence.renumber_citations("该综述覆盖 40 个 datasets 并使用 graph 方法 [2]。", pool)
+    assert n2 == 0 and same.endswith("[2]。")
+
+    orphan, n3 = evidence.renumber_citations("这套方法已在 200 家银行上线 [2]。", pool)
+    assert n3 == 0 and "[2]" in orphan
+    assert evidence.grounding_report(orphan, pool)["grounded"] == 0
+
+    one, n4 = evidence.renumber_citations("这篇在 12k 条上做到 0.94 F1 [2]。", [a])
+    assert n4 == 0 and one.endswith("[2]。")     # 只有一篇时没有"改指"这回事
+
+
+def test_repair_repoints_wrong_paper_marker_without_resampling(monkeypatch):
+    """确认改指真的接在 repair 的确定性兜底里，而不是只活在单元测试里。"""
+    from companion.conversation import mentor
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+
+    def boom(*a2, **k2):
+        raise AssertionError("这条用例不该触发重采样")
+
+    monkeypatch.setattr(mentor, "chat", boom)
+    out = mentor.repair("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。",
+                        user_text="我手上有 12k 条钓鱼页面数据", intent=None,
+                        history=[{"role": "user", "content": "我手上有 12k 条钓鱼页面数据"}],
+                        papers=[a, b])
+    assert "[1]" in out and "[2]" not in out
+
+
 def test_subscription_check_only_reports_papers_not_seen_before():
     """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
     import uuid
