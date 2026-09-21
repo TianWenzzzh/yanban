@@ -1318,3 +1318,34 @@ def test_grounding_by_section_points_at_the_weak_section():
     assert by["方法谱系"]["coverage"] == 1.0
     assert by["研究缺口"]["coverage"] == 0.0 and by["研究缺口"]["cited_sentences"] == 1
     assert evidence.grounding_by_section("没有二级标题也没有引用的一段话", papers) == []
+
+
+def test_plan_failure_records_a_reason_for_postmortem():
+    """计划没产出时不能只留一个 None——44% 的产出率要能归因。"""
+    import llm
+    from companion.intent.model import ResearchIntent
+
+    intent = ResearchIntent(project_id="p", topic="phishing")
+
+    async def boom(prompt, **kw):
+        raise llm.LLMError("timeout after 45s")
+    orig_json, orig_mock = llm.chat_json, llm.LLM_MOCK
+    llm.LLM_MOCK = False            # make_plan 内部是 `from llm import chat_json`，得改源模块
+    llm.chat_json = boom
+    try:
+        assert mentor.make_plan(user_text="想做钓鱼检测", intent=intent, papers=[]) is None
+    finally:
+        llm.chat_json = orig_json
+    assert intent.extra["plan_fail"].startswith("通道:LLMError"), intent.extra
+
+    intent2 = ResearchIntent(project_id="p", topic="phishing")
+
+    async def thin(prompt, **kw):
+        return {"actions": [{"do": "只有一条"}], "situation": "x"}
+    llm.chat_json = thin
+    try:
+        assert mentor.make_plan(user_text="想做钓鱼检测", intent=intent2, papers=[]) is None
+    finally:
+        llm.chat_json = orig_json
+        llm.LLM_MOCK = orig_mock
+    assert "动作数 1" in intent2.extra["plan_fail"], intent2.extra
