@@ -1233,3 +1233,25 @@ def test_subscription_check_only_reports_papers_not_seen_before():
     assert [n["doi"] for n in b["new"]] == ["10.1/b"]        # 两条旧的（含标题写法不同的）都不该再报
     assert b["seen_total"] == 3 and len(subs.list_for(pid)) == 1
     assert subs._key({"title": "无 DOI 的 论文！", "doi": ""}) == subs._key({"title": "无DOI的论文", "doi": ""})
+
+
+def test_share_snapshot_is_readonly_scoped_and_revocable():
+    """分享链接三条底线：撤销后立刻读不到、不能拿别人的 token 撤销、只存论文与对话不存隐私字段。"""
+    import uuid
+
+    from companion.memory import shares
+
+    pid = "t-share-" + uuid.uuid4().hex[:8]
+    made = shares.create(pid, papers=[{"title": "A paper", "doi": "10.1/a", "year": 2024,
+                                       "abstract": "不该被带进快照的长文本" * 40}],
+                         messages=[{"role": "user", "content": "我想做钓鱼检测"},
+                                   {"role": "assistant", "text": "先看这三篇"}],
+                         intent={"topic": "phishing", "research_stage": "proposal", "user_goal": "发 SCI"},
+                         title="我的开题")
+    snap = shares.get(made["token"])
+    assert snap and snap["intent"]["topic"] == "phishing" and len(snap["messages"]) == 2
+    assert "abstract" not in snap["papers"][0], "快照只带题录，不该把整段摘要复制出去"
+    assert shares.get(made["token"][:8]) is None and shares.get("") is None
+    assert shares.revoke(made["token"], "别的项目") is False
+    assert shares.revoke(made["token"], pid) is True
+    assert shares.get(made["token"]) is None
