@@ -94,3 +94,19 @@ n=20/2000   最近一次=15:14Z（本地 8731，5 轮流式）
   ④ 顺带复测 G5 首字延迟——轮 52 每次回复多一次规划调用，这是已知代价，必须量化而不是忽略。
 - 调研队列（下一轮候选，都带一手出处，见轮 52 日志）：多查询变体+去重回炉（检索层）、
   内容型评审回炉替换"问号计数"式重采样（LiRA/TICK）、二值检查单自检、跨家族评委（需要第二个模型 API，交用户决定）。
+
+## 仪器体检（轮 53，2026-09-22 02:05）
+
+- 新增三件工具（都在 `输出/scripts/`）：
+  `build_anchor_pairs.py`（从既有转储造锚点：好回复 × {空话, 半截, 编造, 跑题} ＋ 24 对真实对局）、
+  `probe_judge_anchors.py`（在容器里跑，复用 blind_eval 的同一条 items_of+judge 链路，
+  输出锚点判对率与**换位一致率**，硬锚点 <90% 就 `exit 1`）、
+  `probe_reason_diversity.py`（评委 reason 的多样性与"同一词根在胜局/负局出现率差"，已用它撤回了
+  "评委败因词频"这条论据，见轮 53 日志）。
+- **已在本地用替身评委自检通过**（`selfcheck_probe_judge_anchors.py`）：链路跑通，
+  并且换位检查如实抓到"同分时恒判 X 赢"的确定性位置偏置（一致率 67%）。
+  自检本身还抓出两个真 bug（路径替换没命中、SyntaxError 因不带 "Traceback" 头而被误判为通过），
+  都已修——先在本地跑通再上云这个习惯，省掉了一次一小时的云端测量窗口。
+- 待容器空闲后执行：`uv run --no-project --with paramiko python 输出/scripts/run_cloud_probe.py
+  输出/scripts/probe_judge_anchors.py 输出/scripts/anchor_pairs.json 输出/scripts/blind_eval.py`
+  判对率不过线 → 本仓库所有胜率读数（含 30%/39%/17%）一律标为"仪器未验"，不得用于归因。
