@@ -100,13 +100,35 @@ def test_clarification_silent_when_ready():
 
 
 # ── 对话流程（临时库）────────────────────────────────────────────────
-def test_conversation_does_not_search_on_vague_goal(isolated_db):
+def test_clarify_turn_grounds_only_when_the_topic_is_known(isolated_db, monkeypatch):
+    """轮 40 改的契约：澄清轮也会查一轮文献当地基，但主题没抽出来时不查、也不写进推荐库。
+
+    原来这条叫"模糊目标不检索"，断言的是 `papers` 为空——那只是"别拿论文列表代替反问"的
+    代理指标；现在反问与地基可以同时成立，就把真正的边界写清楚：
+    有主题→limit=3 的一次检索、不入库、状态机不动；没主题→一次都不查。
+    （另外这里必须打桩：不打桩就会真连 Crossref，测试不再是离线的。）
+    """
+    from companion.literature import engine
+    from companion.memory import paper_memory
+
+    calls: list[int] = []
+
+    def fake_search(intent, limit=8):
+        calls.append(limit)
+        return [{"id": "g1", "title": "Multimodal phishing detection", "doi": "10.1/x", "year": 2024}]
+
+    monkeypatch.setattr(engine, "search_for_intent", fake_search)
+
     r1 = dialogue_manager.handle_message("我想研究钓鱼网站检测，第一次做科研", None)
     assert r1["state"] in (State.DISCOVER.value, State.CLARIFY.value)
-    assert "papers" not in r1 or not r1["papers"]  # 反问而不是搜出论文
-    assert r1["reply"]  # 有具体反问
-    pid = r1["project_id"]
+    assert r1["gaps"] and r1["reply"]                  # 仍然先反问，不是搜出一屏论文
+    assert calls == [3] and len(r1["papers"]) == 1     # 只拿 3 篇当地基
+    assert paper_memory.list_papers(r1["project_id"], status="recommended") == []
 
+    r0 = dialogue_manager.handle_message("我第一次做科研，不知道做什么方向", None)
+    assert calls == [3] and not r0["papers"]           # 主题没抽出来，一次都不查
+
+    pid = r1["project_id"]
     r2 = dialogue_manager.handle_message("想一年左右发一篇 SCI，深度学习学过一点", pid)
     assert r2["project_id"] == pid
     intent = r2["intent"]

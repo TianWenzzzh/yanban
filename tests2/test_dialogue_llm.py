@@ -191,6 +191,29 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
+def test_clarify_turn_still_searches_for_grounding(monkeypatch):
+    """轮 40：澄清轮不再放弃真实文献——n=36 按人设拆开显示，有文献可引的场景 5/6 胜，没查的场景 1/6。"""
+    import companion.literature.engine as engine
+    from companion.conversation import dialogue_manager as dm
+    from companion.intent.model import ResearchIntent
+
+    calls = []
+
+    def fake_search(intent, limit=8):
+        calls.append(limit)
+        return [{"title": "Multimodal phishing detection", "doi": "10.1/x"}]
+
+    monkeypatch.setattr(engine, "search_for_intent", fake_search)
+    turn = {"project_id": "p", "intent": ResearchIntent(project_id="p", topic="多模态钓鱼网站检测"),
+            "still_clarifying": True, "papers": [], "gaps": ["期望投稿时间"], "changed": [],
+            "state": "CLARIFY", "history": []}
+    out = dm.run_search(turn)
+    assert calls == [3] and len(out["papers"]) == 1        # 只当地基：limit=3，不写推荐库
+
+    blank = dict(turn, intent=ResearchIntent(project_id="p"), papers=[])
+    assert dm.run_search(blank)["papers"] == [] and calls == [3]   # 主题没抽出来就不查
+
+
 def test_clarification_turn_orders_substance_before_the_question():
     """有缺口时模型倾向于"只问不给"（实测那条 67 字的回声加问句就是这么来的）。"""
     prompt = mentor.build_prompt(user_text="我第一次做科研", intent=_intent(),
