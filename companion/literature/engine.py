@@ -187,6 +187,41 @@ async def _attach_tldr(papers: list[dict]) -> None:
         pass
 
 
+# 离题滤除用的通用词：这些词命中了不算相关（生态学的 review 不该被推给做钓鱼检测的学生）。
+GENERIC_TOKENS = {"review", "reviews", "study", "studies", "analysis", "approach", "based", "using",
+                  "novel", "research", "system", "systems", "method", "methods", "application",
+                  "effect", "effects", "result", "results", "case", "new", "a", "an", "of", "and",
+                  "for", "with", "on", "in", "to", "the", "检测", "研究", "分析", "系统", "方法",
+                  "综述", "基于", "应用", "问题"}
+
+
+def topic_tokens(queries: list[str], topic: str = "") -> set[str]:
+    toks: set[str] = set()
+    for text in [*queries, topic]:
+        for w in re.findall(r"[a-zA-Z]{3,}|[一-鿿]{2,6}", (text or "").lower()):
+            if w not in GENERIC_TOKENS:
+                toks.add(w)
+    return toks
+
+
+def relevance(paper: dict, tokens: set[str]) -> int:
+    text = f"{paper.get('title', '')} {paper.get('abstract') or ''} {paper.get('tldr') or ''}".lower()
+    return sum(1 for t in tokens if t in text)
+
+
+def filter_relevant(papers: list[dict], tokens: set[str]) -> list[dict]:
+    """命中主题词太少的直接不推荐；全滤光就返回空，让上层如实说"这轮没找到直接相关的"。
+
+    只用拉丁词判定：英译没生效时（MOCK/超时）中文主题会直送英文库，拿中文词去判英文标题
+    必然是零命中，那跨语言不是"离题"证据，硬滤会把可用文献全滤光。
+    """
+    latin = {t for t in tokens if re.search(r"[a-zA-Z]", t)}
+    if not latin:
+        return papers
+    floor = 1 if len(latin) <= 3 else 2
+    return [p for p in papers if relevance(p, latin) >= floor]
+
+
 async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     """入口（异步）：ResearchIntent → 多 Provider 并行检索 → 去重 → 排序 → 理由。
 
@@ -226,6 +261,13 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
         papers += [_normalize(r, name) for r in (items or [])]
 
     papers = _dedup(papers)
+    # 离题滤除：线上盲评实测到 2/18 轮把生态学期刊推给做钓鱼检测的学生，宁可少推也不硬凑
+    tokens = topic_tokens(queries, getattr(intent, "topic", "") or "")
+    kept = filter_relevant(papers, tokens)
+    if dropped := len(papers) - len(kept):
+        intent.extra["off_topic_dropped"] = dropped
+    intent.extra["low_relevance"] = bool(papers) and not kept
+    papers = kept
     if year_from := intent.paper_preferences.year_from:
         strict = [p for p in papers if p.get("year") and p["year"] >= year_from - 1]
         papers = strict or papers

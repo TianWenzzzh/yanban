@@ -170,6 +170,18 @@ def test_no_content_answers_still_count_as_unknown(tmp_matrix):
     assert matrix._cell({"a": "准确率 96.2%", "e": "reaching 96.2% accuracy"}, src)[0] == "准确率 96.2%"
 
 
+def test_sourced_ratio_is_reported_as_a_first_class_metric(tmp_matrix, monkeypatch):
+    async def fake(prompt, **kw):
+        return [{"id": "p1", "method": {"a": "用 CLIP 嵌入 URL", "e": "We use CLIP to embed URLs"},
+                 "dataset": "用 CLIP 做分类"}]
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake)
+    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+    out = matrix.build_matrix("projR", [P1])
+    assert (out["filled"], out["sourced"], out["sourced_ratio"]) == (2, 1, 0.5)
+
+
 def test_second_build_hits_cache(tmp_matrix, monkeypatch):
     calls = []
 

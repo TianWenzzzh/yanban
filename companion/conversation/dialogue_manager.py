@@ -274,6 +274,11 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
         effects = _feedback_effects(turn)
         if effects:
             out["feedback_effects"] = effects
+        extra = turn["intent"].extra or {}
+        if extra.get("low_relevance"):
+            out["low_relevance"] = True
+        if extra.get("off_topic_dropped"):
+            out["off_topic_dropped"] = extra["off_topic_dropped"]
         if turn["intent"].extra.get("query_fallback"):
             out["query_fallback"] = True
     return out
