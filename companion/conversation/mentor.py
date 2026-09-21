@@ -121,6 +121,10 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 # 提示词字数预算（450—700，内联论文 850）需要 max_tokens 兜得住：中文约 1 字 ≈ 1 token，
 # 原来 600 会在写到第 3 条建议时截断，看起来就像"只给了两条"。
 REPLY_MAX_TOKENS = 1300
+# 一轮 450—700 字的回复，线上实测整段 27—34s（`probe_stream_latency.py`，2026-09-21 21:21）。
+# 原来的 45s/30s 超时是 150—350 字那档留下的，预算抬上去之后已经贴着上限，慢一点就被掐成半条回复；
+# 宁等不截断——流式首字不受影响。
+REPLY_TIMEOUT = 90.0
 
 
 def _get(obj: Any, key: str) -> Any:
@@ -331,7 +335,8 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                               memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
         try:
             text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3,
-                                        max_tokens=REPLY_MAX_TOKENS, retries=1, timeout=45.0)))
+                                        max_tokens=REPLY_MAX_TOKENS, retries=1,
+                                        timeout=REPLY_TIMEOUT)))
         except LLMError:
             break   # 通道挂了就用手上的原文，下面的确定性兜底照做
     text = strip_empty_numbering(strip_dangling_citations(strip_unverified(text, papers), papers))
@@ -340,7 +345,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
-        timeout: float = 30.0) -> tuple[str, bool]:
+        timeout: float = REPLY_TIMEOUT) -> tuple[str, bool]:
     """生成一条回复。返回 (文本, 是否降级)；LLM 失败时文本为空串交由调用方兜底。"""
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps)
@@ -391,5 +396,5 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps)
     async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
-                                   max_tokens=REPLY_MAX_TOKENS, timeout=45.0):
+                                   max_tokens=REPLY_MAX_TOKENS, timeout=REPLY_TIMEOUT):
         yield delta
