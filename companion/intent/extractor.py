@@ -95,6 +95,18 @@ _TOPIC_PATTERNS = (
 )
 
 
+_TOPIC_SHELL = re.compile(r"(?:的)?(?:方向|领域|课题|题目|方向)$")
+# 只在"壳词表"里的拉丁词不能当主题：实测过 topic="IEEE 的方向" → 检索回一堆 MIMO 雷达与 WLAN
+_BOILER_LATIN = {"ieee", "acm", "sci", "scie", "ccf", "gpu", "cpu", "cssci", "top", "pami", "if"}
+
+
+def _topic_is_shell(topic: str) -> bool:
+    core = _TOPIC_SHELL.sub("", topic).strip(" ，,的")
+    cjk = re.findall(r"[一-鿿]", core)
+    latin = re.findall(r"[a-zA-Z]+", core)
+    return len(cjk) < 2 or (not cjk and latin and all(w.lower() in _BOILER_LATIN for w in latin))
+
+
 def capture_topic(text: str) -> str:
     """按小句逐句抽研究主题，并剥掉"想做/从事/关于"这类动作前缀。
 
@@ -111,9 +123,43 @@ def capture_topic(text: str) -> str:
             if not m:
                 continue
             topic = _TOPIC_FILLER.sub("", m.group(1).strip()).strip(" ，,的")
-            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么|科研", topic):
+            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么|科研", topic) \
+                    and not _topic_is_shell(topic):
                 return topic
     return ""
+
+
+_TOPIC_PROMPT = (
+    "从下面这位研究生的原话里抽出一个**研究主题**（名词短语，不超过 16 字，"
+    "不要动词、不要标点、不要只剩「方向/方法/课题」这类壳词）。"
+    "只能用原话里出现过的词，不要补写原话里没有的术语；抽不出来就返回空字符串。"
+    '只输出 JSON：{{"topic": "…"}}\n原话：{}'
+)
+
+
+def llm_topic(message: str) -> str:
+    """规则通道抽不出主题时的兜底（extractor 的 docstring 早就写了这条通道，此前并没有实现）。
+
+    返工过的点：模型给的词必须逐字能在原话里找到——主题一被补写，检索式就跟着跑偏，
+    而这条链路的下游（英译 → Provider → 相关性判定）全都建立在主题之上。
+    """
+    from llm import LLM_MOCK, chat_json, run_async
+
+    text = (message or "").strip()
+    if not text or LLM_MOCK:
+        return ""
+    try:
+        data = run_async(chat_json(_TOPIC_PROMPT.format(text[:400]),
+                                   temperature=0.0, max_tokens=120, timeout=25.0, retries=1))
+    except Exception:  # noqa: BLE001 — 兜底通道失败就留空，交由上层问学生
+        return ""
+    topic = str((data or {}).get("topic") or "").strip() if isinstance(data, dict) else ""
+    if not 2 <= len(topic) <= 20 or re.search(r"[，。,、！!？?；;：:/\\]", topic):
+        return ""
+    if _topic_is_shell(topic) or _TOPIC_FILLER.sub("", topic) != topic:
+        return ""
+    invented = [ch for ch in re.findall(r"[一-鿿]", topic) if ch not in text]
+    return "" if invented else topic
 
 
 def extract_update(message: str, intent) -> dict:
@@ -162,7 +208,7 @@ def extract_update(message: str, intent) -> dict:
 
     # 主题捕获：仅当 topic 为空时从"研究X / X方向 / 做X"捕获（避免覆盖明确主题）
     if not getattr(intent, "topic", ""):
-        topic = capture_topic(text)
+        topic = capture_topic(text) or llm_topic(text)
         if topic:
             update["topic"] = topic
 

@@ -276,9 +276,29 @@ def test_topic_capture_stays_inside_one_clause():
     assert capture_topic("我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点") == "多模态钓鱼网站检测"
     assert capture_topic("我想研究联邦学习中的隐私保护方法，投 CCF") == "联邦学习中的隐私保护方法"
     assert capture_topic("你好") == "" and capture_topic("") == ""
-    # 仍不完美（"IEEE 的方向"），但主题里再也不会出现逗号与"我想做"这类残句
-    topic = capture_topic("我手上有一批高光谱遥感图像，想找发 IEEE 的方向，但没有 GPU")
-    assert topic and "，" not in topic and not re.search(r"我|想|做科研", topic)
+    # 只剩"IEEE 的方向"这种壳词时判空——实测它会捞回 MIMO 雷达与 WLAN 文献，宁缺毋滥
+    assert capture_topic("我手上有一批高光谱遥感图像，想找发 IEEE 的方向，但没有 GPU") == ""
+
+
+def test_llm_topic_channel_rejects_invented_terms_and_shell_words(monkeypatch):
+    import llm as llm_module
+    from companion.intent import extractor
+
+    async def fake(prompt, **kw):
+        return fake.reply
+    fake.reply = {"topic": "多模态钓鱼网站检测"}
+    monkeypatch.setattr(llm_module, "LLM_MOCK", False)
+    monkeypatch.setattr(llm_module, "chat_json", fake)
+    assert extractor.llm_topic("我想做多模态钓鱼网站检测，第一次做科研") == "多模态钓鱼网站检测"
+    fake.reply = {"topic": "联邦学习隐私保护"}          # 原话里一个字都没有 = 编造
+    assert extractor.llm_topic("我想做多模态钓鱼网站检测") == ""
+    fake.reply = {"topic": "研究方法方向"}              # 壳词 + 原话里没有的字
+    assert extractor.llm_topic("我想做多模态钓鱼网站检测") == ""
+    fake.reply = {"topic": "方向"}                      # 纯壳词
+    assert extractor.llm_topic("我想做多模态钓鱼网站检测") == ""
+    fake.reply = {"mock": True}
+    monkeypatch.setattr(llm_module, "LLM_MOCK", True)
+    assert extractor.llm_topic("我想做多模态钓鱼网站检测") == ""   # MOCK 下零调用
 
 
 def test_search_query_uses_the_topic_not_the_preferences():
