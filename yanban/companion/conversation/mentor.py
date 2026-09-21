@@ -71,16 +71,28 @@ QUANT_RE = re.compile(r"\d|[一二三四五六七八九十]+(?:个|篇|条|次|�
                       r"|每(?:周|天|次|篇)|前(?:几|十|五)|百分之")
 
 
+ADVISORY_RE = re.compile(r"(建议|不妨|可以先|可以试着|应该|优先|第一步|第[一二三四五六]步|首先|其次|再次|然后|接着"
+                         r"|比如|例如|换成|适合|因为|先看|考虑|试着|我的判断|你可以|我建议你)")
+_ITEM_SPLIT = re.compile(r"[。！？!?；;\n]|(?=首先|其次|再次|然后|接着|最后|第[一二三四五六]步|\d[.、)])")
+
+
+def items_of(text: str) -> list[str]:
+    """按"一条能做的事"切：句子结尾、编号、以及"首先/其次"这类序数连接词都算分界。
+
+    只按逗号切会把"建议先只做 URL 模态，比如用 12k 条数据"劈成两截——
+    数量落在后一截，前一截就被判成空话（实测把 474 字的好回复误判违规）。
+    """
+    return [s.strip(" *-\t") for s in _ITEM_SPLIT.split(text or "") if len(s.strip(" *-\t")) >= 8]
+
+
 def thin_quant(text: str) -> bool:
     """凑不出"两条带数量的建议"就判虚。
 
     长度盲评实测：2.0 每条回复平均只有 2.6 处数字，裸问有 8.2 处——我们说"用什么方法"，
     不说"多大量、跑多久、读到什么程度"，学生照着做不了。而 `no_substance` 只认句式，
-    "建议你先把综述读一遍"这种一句到底的回复两道闸门都放过（18 条里 10 条 ≤150 字），
-    所以这一道按**小句**量：建议句 ≥2 条，且其中 ≥2 条带数量/时长/指标。
+    "建议你先把综述读一遍"这种一句到底的回复两道闸门都放过（18 条里 10 条 ≤150 字）。
     """
-    clauses = [c.strip() for c in re.split(r"[，。！？!?；;\n]", text or "") if len(c.strip()) >= 8]
-    advice = [c for c in clauses if SUBSTANCE_RE.search(c)]
+    advice = [c for c in items_of(text) if ADVISORY_RE.search(c)]
     if not advice:
         return False          # 连建议句都没有 → 归 no_substance 那套管
     return len(advice) < 2 or sum(1 for c in advice if QUANT_RE.search(c)) < 2
@@ -192,7 +204,9 @@ def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = No
     if block:
         parts.append(f"【本轮真实检索出的候选论文，只能引用这里的编号和标题】\n{block}")
     if gaps:
-        parts.append("【还缺的关键信息（从中挑最重要的一项来问，最多一项）】\n" + "\n".join(f"- {g}" for g in gaps[:3]))
+        parts.append("【这一轮的硬性顺序】先给 2 条此刻就能做、且带数量或时限的建议，"
+                     "最后才从下面这些缺口里挑最重要的一项提问（只能问一项）：\n"
+                     + "\n".join(f"- {g}" for g in gaps[:3]))
     parts.append(f"【学生这轮说】\n{user_text}\n请按系统要求回复这位学生。")
     return "\n\n".join(parts)
 

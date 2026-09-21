@@ -191,6 +191,14 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
+def test_clarification_turn_orders_substance_before_the_question():
+    """有缺口时模型倾向于"只问不给"（实测那条 67 字的回声加问句就是这么来的）。"""
+    prompt = mentor.build_prompt(user_text="我第一次做科研", intent=_intent(),
+                                 gaps=["期望投稿时间", "用户背景细节"])
+    assert "先给 2 条此刻就能做、且带数量或时限的建议" in prompt
+    assert "只能问一项" in prompt and "硬性顺序" in prompt
+
+
 def test_thin_quant_needs_two_advice_clauses_with_quantities():
     """裸问每条回复平均 8.2 处数字，2.0 只有 2.6 处——"用什么方法"说了，"多大量/多久"没说。"""
     # 一句笼统建议 + 一句没量的补充：旧的两道闸门都放过，这一道要拦
@@ -199,8 +207,10 @@ def test_thin_quant_needs_two_advice_clauses_with_quantities():
                                  "准确率到 90% 再谈换模型。")
     # 只有一条小句算建议（SYSTEM 第 3 条要的是 2—4 条）→ 仍判虚
     assert mentor.thin_quant("建议你先精读 5 篇近两年的综述，顺便把方法谱系画成一张图。")
-    # 整段没有建议句 → 不归这道管，由 no_substance 那套管
-    assert not mentor.thin_quant("我这就去查几篇相关的论文，然后一并整理给你看。")
+    # 整段没有建议句 → 不归这道管（`violations()` 里 no_substance 先判，两者不会同时开火）
+    assert not mentor.thin_quant("这篇论文很有名，大家都读过，你觉得呢？")
+    v = mentor.violations("我这就去查几篇相关的论文，然后一并整理给你看。", papers=[], history=[])
+    assert v["no_substance"] and not v["no_quantity"]
 
 
 def test_system_prompt_demands_immediately_usable_substance():
