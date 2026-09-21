@@ -1,0 +1,27 @@
+上传 probe_gate_yield_v2.py（4750 字节）
+样本：32 次回复，68 次模型调用（平均 2.12 次/回复）
+规划阶段产出计划的比例：32/32 = 100%
+触发过重采样的回复：23/32 = 72%｜回复长度中位 458 字
+逐道闸门：违规率 闸门前 → 闸门后（闸门必须让违规变少，不能变多）
+  fake_title     3/32 =   9%  →  0/32 =   0%
+  multi_question 5/32 =  16%  →  3/32 =   9%
+  false_memory   1/32 =   3%  →  0/32 =   0%
+  no_substance   1/32 =   3%  →  0/32 =   0%
+  no_quantity    9/32 =  28%  →  4/32 =  12%
+  plan_dropped   0/32 =   0%  →  0/32 =   0%
+  no_echo        11/32 =  34%  →  5/32 =  16%
+  bad_axes       0/32 =   0%  →  0/32 =   0%
+结论：全部闸门都在减少违规
+[stderr] /v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar failed: 
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
