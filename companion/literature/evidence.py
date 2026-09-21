@@ -55,8 +55,15 @@ def _sentences(text: str) -> list[str]:
 
 
 def sources(paper: dict, pdf_sections: Iterable[tuple[str, str]] = ()) -> list[tuple[str, str]]:
-    """这篇论文手里有哪些文字可以用：(来源标签, 原文)。"""
+    """这篇论文手里有哪些文字可以用：(来源标签, 原文)。
+
+    标题必须算一路来源：中文回复里最常见的"引用"就是把英文标题原样搬进《》，
+    不给它就没法核对（线上实测：综述场景三条带角标句全被判 no_evidence，依据只在标题里）。
+    """
     out: list[tuple[str, str]] = []
+    title = str(paper.get("title") or "").strip()
+    if title:
+        out.append(("标题", title))
     for key, label in (("tldr", "TLDR"), ("abstract", "摘要")):
         v = str(paper.get(key) or "").strip()
         if v:
@@ -81,7 +88,8 @@ def best_spans(claim: str, paper: dict, *, pdf_sections: Iterable[tuple[str, str
         return []
     scored: list[dict[str, Any]] = []
     for label, body in sources(paper, pdf_sections):
-        for sent in _sentences(body):
+        # 短来源（标题整条往往不足 25 字）过不了分句下限，整条当一句用
+        for sent in _sentences(body) or ([body.strip()] if body.strip() else []):
             have = _tokens(sent)
             overlap = want & have
             if len(overlap) < MIN_TOKENS:
