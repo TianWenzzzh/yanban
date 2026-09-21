@@ -492,6 +492,58 @@ def strip_unverified(reply: str, papers: list[dict]) -> str:
     return clean("".join(kept))
 
 
+def _paper_record(p: dict) -> str:
+    """一篇论文可以拿来当依据的全部文字面。"""
+    # citation_count / 推荐理由也必须算进依据面：样例实测到"（2005年，被引10次）"被当成
+    # 编造统计量删句——那些数正是 Provider 给的真数据，删掉它们比留着更糟。
+    return " ".join(str(p.get(k) or "") for k in
+                    ("title", "venue", "year", "tldr", "abstract", "doi", "citation_count",
+                     "recommendation_reason", "reasons")).lower()
+
+
+SENT_SPLIT = re.compile(r"(?<=[。！？!?])|\n")
+
+# 只在"这句话正在陈述实验结果"时核对数字。不加这层限制时，"选取 1-2 篇"这种我们自己给的量
+# 会被当成论文统计量删句（真实转储上实测到 1% 这类误伤）。
+RESULT_RE = re.compile(r"准确率|精确率|召回|F1|AUC|ROUGE|BLEU|SOTA|最优|性能|效果|达到|做到|高达|低至|优于|超过|"
+                       r"提升|降低|误差|收敛|泛化|样本|数据集|规模|耗时|加速比|误报率|参数量")
+
+
+def ungrounded_number_sentences(text: str, papers: list[dict]) -> list[str]:
+    """带角标的那句里，出现"这篇的记录里查无此数"的数字 → 整句列出待删。
+
+    不算数的三类：角标本身 [3]、四位年份（1900—2099）、以及记录里已经出现的数字。
+    """
+    bad: list[str] = []
+    for sent in SENT_SPLIT.split(text or ""):
+        s = sent.strip()
+        if not s or not re.search(r"\[\d{1,2}\]", s) or not RESULT_RE.search(s):
+            continue
+        idxs = [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]
+        rec = " ".join(_paper_record(papers[i]) for i in idxs if 0 <= i < len(papers))
+        if not rec:
+            continue
+        # 去掉句首的列表编号与 markdown 项目符号：它们是排版，不是"这篇的统计量"
+        body = re.sub(r"^\s*(?:[-*]\s*)?\d+[.、)]?", "", s)
+        body = re.sub(r"\[(\d{1,2})\]", " ", body).replace("[", " ").replace("]", " ")
+        for num in re.findall(r"\d+(?:\.\d+)?", body):
+            if 1900 <= int(float(num)) <= 2099 and len(num) == 4:
+                continue          # 年份本来就在记录与引用里
+            if num in rec or num.rstrip(".0") in rec or f"{num} " in rec:
+                continue
+            bad.append(sent)
+            break
+    return list(dict.fromkeys(bad))
+
+
+def strip_ungrounded_numbers(text: str, papers: list[dict]) -> str:
+    """删掉这些句子——宁可少一句，也不能把编造的统计量留在带引用的话里。"""
+    out = text or ""
+    for sent in ungrounded_number_sentences(out, papers):
+        out = out.replace(sent, "")
+    return out.strip() if out != text else out
+
+
 def strip_dangling_citations(text: str, papers: list[dict]) -> str:
     """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。"""
     n = len(papers or [])
@@ -551,7 +603,8 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                                         timeout=REPLY_TIMEOUT)))
         except LLMError:
             break   # 通道挂了就用手上的原文，下面的确定性兜底照做
-    text = strip_empty_numbering(strip_dangling_citations(strip_unverified(text, papers), papers))
+    text = strip_empty_numbering(strip_dangling_citations(
+        strip_ungrounded_numbers(strip_unverified(text, papers), papers), papers))
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得
 
 
