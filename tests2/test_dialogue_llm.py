@@ -352,6 +352,24 @@ def test_suite_runs_in_mock_regardless_of_import_order():
     assert llm.LLM_MOCK is True
 
 
+def test_topic_is_taken_from_the_students_own_words_even_without_the_word_research():
+    """实测最疼的一条：学生明说"题目是医学图像分割"，我们却抽不出主题 → 永远在反问，从不检索。"""
+    from companion.intent import clarification, extractor
+    from companion.intent.model import ResearchIntent
+
+    it = ResearchIntent(project_id="t")
+    for msg in ("我在准备毕业论文，题目是医学图像分割，实验室只有两块 3080，怕算力不够",
+                "数据是公开的 BraTS 脑肿瘤 MRI，导师要求今年底前给出实验结果；我不太会调参。"):
+        it.apply_update(extractor.extract_update(msg, it))
+    assert it.topic == "医学图像分割"
+    assert it.user_background.dl_level and it.research_constraints.dataset
+    assert clarification.enough_facts(it) and clarification.ready_for_search(it)[0]
+
+    vague = ResearchIntent(project_id="t2")
+    vague.apply_update(extractor.extract_update("我刚入门，不知道做什么方向", vague))
+    assert vague.topic == "" and not clarification.ready_for_search(vague)[0]   # 没主题就别硬查
+
+
 def test_topic_capture_stays_inside_one_clause():
     """线上根因：整句窗口抓取把"科研，想做"吞进主题，英译失败后中文碎片直接进 Crossref。"""
     from companion.intent.extractor import capture_topic
