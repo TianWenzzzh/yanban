@@ -984,6 +984,37 @@ def test_search_sends_every_variant_it_kept(monkeypatch):
     assert intent.extra["query_variants"] == 2
 
 
+def test_cited_sentence_numbers_must_exist_in_the_cited_record():
+    """真标题配假数字是引用幻觉最常见的形态，早被 strip_unverified 之外的空档漏掉。"""
+    papers = [{"title": "Multimodal phishing detection", "year": 2023, "venue": "PLOS ONE",
+               "abstract": "we crawl 12k urls and reach 0.93 auc on 3 datasets"}]
+    keep_grounded = "这篇用 12k 条 URL 在 3 个数据集上做到 0.93 的 AUC [1]。"
+    fab = "这篇在 30 个站点上做到 99% 准确率 [1]。"
+    year_only = "这是 2023 年发在 PLOS ONE 上的工作 [1]。"
+    no_anchor = "整个流程大概要 3 周。"
+    oob = "这篇提到 77 个特征 [7]。"
+    assert mentor.strip_ungrounded_numbers(keep_grounded, papers) == keep_grounded
+    assert mentor.strip_ungrounded_numbers(year_only, papers) == year_only
+    assert mentor.strip_ungrounded_numbers(no_anchor, papers) == no_anchor
+    assert mentor.strip_ungrounded_numbers(oob, papers) == oob        # 角标越界自有另一道闸门管
+    assert mentor.strip_ungrounded_numbers("开头一句。" + fab, papers) == "开头一句。"
+    assert mentor.ungrounded_number_sentences(keep_grounded + fab, papers) == [fab]
+
+
+def test_repair_tail_strips_fabricated_statistic_from_cited_sentence(monkeypatch):
+    """确定性兜底要接在重采样之后：模型不肯改时，至少把查无此数的句子删掉。"""
+    async def fake_chat(prompt, **kw):
+        return "这篇在 30 个站点上做到 99% 准确率 [1]。建议先复现它的基线，用 3 个公开数据集对照。"
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("这篇在 30 个站点上做到 99% 准确率 [1]。建议先复现它的基线，用 3 个公开数据集对照。",
+                        user_text="想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "想做钓鱼检测"}],
+                        papers=[{"title": "Multimodal phishing detection", "year": 2023,
+                                 "abstract": "we crawl 12k urls and reach 0.93 auc on 3 datasets"}])
+    assert "99%" not in out and "30 个站点" not in out
+    assert "3 个公开数据集" in out                                  # 不带角标的一般性建议不该被牵连
+
+
 def test_narrowing_student_never_gets_the_question_back():
     """学生已经自己收窄范围时，计划里那句提问被代码收回——问"你在哪个阶段"等于没听见。"""
     narrow = "我只想把实验数据的相关性分析跑通，不确定该用什么统计方法，别给我讲太多理论"
@@ -1009,3 +1040,13 @@ def test_plan_carries_decision_shaped_options():
     assert "options" in mentor.plan_prompt(user_text="该用哪个统计方法", intent=_intent())
     assert mentor.normalize_plan(dict(data, options=[{"nope": 1}, "x"]), 0)["options"] == []
 
+
+
+def test_citation_gate_does_not_eat_list_numbers_or_provider_metadata():
+    """两类实测样例暴露的误伤：句首列表编号、以及 Provider 自己给的"被引 10 次"。"""
+    papers = [{"title": "A new formal model of collaboration", "year": 2005, "citation_count": 10}]
+    listing = "1. 阅读两篇相关论文[1]。"
+    meta = "1. 《A new formal model of collaboration》（2005年，被引 10 次）[1]。"
+    assert mentor.ungrounded_number_sentences(listing, papers) == []
+    assert mentor.ungrounded_number_sentences(meta, papers) == []
+    assert mentor.ungrounded_number_sentences("这篇在 30 个站点做到 99%[1]。", papers)  # 真编造照删
