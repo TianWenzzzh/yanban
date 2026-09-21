@@ -22,8 +22,13 @@ CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，
 CORRECTIVE_S = ("\n\n注意：你上一版只提了问题、或只承诺「我这就去查」，当下没给学生任何能用上的东西。"
                 "请重写：先给 3—5 条此刻就能做、彼此独立的建议（点名方法、数据或下一步），要问就最后只问一句。")
 CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、时长或指标，学生照着做不了。"
+
                 "请重写：至少两条建议各带一个可核对的量（几篇/几周/多少条数据/什么指标的百分之几），"
                 "没有依据的数字不要编。")
+CORRECTIVE_L = ("\n\n注意：你上一版太短，学生拿不到一整套能照着做的事。请重写成一版 450—700 字的回复："
+                "把每条建议都展开成「做什么 + 用什么（工具/数据集/指标/文献名）+ 做到什么程度或多久」，"
+                "并结合学生自己说过的约束（时间、算力、数据、水平）写清楚。"
+                "不许靠加客套话、免责声明或第二个问题来凑长度，也不许引入没给过的论文标题。")
 
 
 def question_count(text: str) -> int:
@@ -106,6 +111,17 @@ def no_substance(text: str, papers: list[dict] | None = None) -> bool:
     return bool(PROMISE_ONLY_RE.search(t)) or question_count(t) >= 1 or len(t) < 90
 
 
+# 硬下限取 300 而不是提示词里的 450：g51+g52 合并 n=71 实测，<300 字的 13 条回复里 12 条判负，
+# 而胜局长度分布是 [296…405] 与 [613…925] 两簇——把阈值抬到 450 会误伤 9 条已经赢下来的回复。
+MIN_REPLY_CHARS = 300
+
+
+def too_short(text: str) -> bool:
+    """短到学生拿不到一整套能照着做的东西。与 thin_quant 不同维度：那条数"带数量的建议句"，
+    一条 250 字、每句都带数字的回复能过 quantity 却仍然太薄。"""
+    return len((text or "").strip()) < MIN_REPLY_CHARS
+
+
 SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导师，正在和一位学生一对一聊 ta 的研究想法。
 下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
 
@@ -114,13 +130,13 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。**只在缺了它就真没法往下走时才问**——这一轮已经给出可执行计划的，结尾不必再挂一个问题。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
 3. 除了提问，必须先给 **3—5 条**此刻就能做、彼此独立的具体东西（裸问赢我们的主要就是这里：它一次给 4—8 个互不重复的办法，我们常停在 2 条就收笔）。每条都要落到"能立刻动手"的粒度：说清做什么 + 用什么（工具/数据集/指标/文献名）+ 大概多少量或多久。只说"多读读文献""打好基础""注意积累"这种没有对象、没有量的句子，不算一条。只提问、或只说"我这就去查"而不给任何当下能用的东西＝失败。给了【本轮检索统计】时，至少一条建议要引用其中的真实数字（命中几篇、年跨度、最高被引、开放获取几篇）——但**只能引用那个块里给到的数**，自己不得推算或编造统计值。
 4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"：这句必须用上该篇「摘要要点」里给出的具体信息（它用的方法、数据规模、指标或场景），并结合 ta 的水平、目标、约束说清它凭什么排得上——只说"这篇很相关""这篇很经典"不算。每篇末尾紧跟一个方括号角标，里面只写该篇在上面候选列表里的阿拉伯数字编号（列表第 2 篇就写 [2]；不要写字母 n，不要把标题抄进方括号，界面靠它跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；「摘要要点」里没有的数字和结论一律不许出现。没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
-5. 全中文，口语但准确；450—700 字（内联论文时可到 850 字）。空话 700 字不如实在的 450 字，但**不要为了显得干脆而砍掉能用的细节**：宁可一条建议多写一句"用什么、做到什么程度"，也不要少写。不用 emoji，不用 markdown 标题，不加免责声明。
+5. 全中文，口语但准确；**最少 400 字，通常 500—700 字**（内联论文时可到 850 字）。低于 400 字意味着有建议没展开：每条都写成"做什么 + 用什么 + 做到什么程度"两到三句。空话 700 字不如实在的 450 字，但**不要为了显得干脆而砍掉能用的细节**：宁可一条建议多写一句"用什么、做到什么程度"，也不要少写。不用 emoji，不用 markdown 标题，不加免责声明。
 6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
 """
 
 # 提示词字数预算（450—700，内联论文 850）需要 max_tokens 兜得住：中文约 1 字 ≈ 1 token，
 # 原来 600 会在写到第 3 条建议时截断，看起来就像"只给了两条"。
-REPLY_MAX_TOKENS = 1300
+REPLY_MAX_TOKENS = 1600
 # 一轮 450—700 字的回复，线上实测整段 27—34s（`probe_stream_latency.py`，2026-09-21 21:21）。
 # 原来的 45s/30s 超时是 150—350 字那档留下的，预算抬上去之后已经贴着上限，慢一点就被掐成半条回复；
 # 宁等不截断——流式首字不受影响。
@@ -204,6 +220,43 @@ def search_stats_block(papers: list[dict]) -> str:
     return "【本轮检索统计，引用数字只能从这里取，不得自造】\n" + "；".join(lines) + "。"
 
 
+def grounded_facts_block(matrix: dict | None) -> str:
+    """把**已过逐字依据校验**的对比表事实压成几行，交给回复当可引用的硬材料。
+
+    对标顶级工具的差别不在文采而在"给的是算过的东西"：对比表每格都过了
+    `_cell()` 的逐字比对（证据不是原文子串、或冒出原文没有的数字，整格直接判未知），
+    所以这里只可能引用真事实。而且走 `peek_cached`，一次 LLM 调用都不多花。
+    """
+    rows = (matrix or {}).get("rows") or []
+    cols = (matrix or {}).get("columns") or []
+    lines: list[str] = []
+    for r in rows[:3]:
+        bits = [f"{label}＝{r['cells'][key]}" for key, label in cols
+                if (r.get("cells") or {}).get(key, "") not in ("", "未知")]
+        if not bits:
+            continue
+        ev = next((r["evidence"][k] for k, _ in cols
+                   if (r.get("evidence") or {}).get(k)), "")
+        title = (r.get("title") or "").strip()[:60]
+        lines.append(f"- 《{title}》（{r.get('year') or '年份未知'}，依据：{r.get('basis') or '摘要'}）"
+                     + "；".join(bits) + (f"。原文片段：「{ev[:80]}」" if ev else ""))
+    if not lines:
+        return ""
+    return ("【已逐字核对过的本方向事实——只能引用这里的说法与数字，不得外推】\n" + "\n".join(lines))
+
+
+def _cached_facts(intent: Any, papers: list[dict]) -> str:
+    """只读对比表缓存；没缓存就返回空——绝不为一条回复去多花一次 LLM 调用。"""
+    try:
+        from companion.literature import matrix
+        project_id = getattr(intent, "project_id", "") or ""
+        if not project_id:
+            return ""
+        return grounded_facts_block(matrix.peek_cached(project_id, papers))
+    except Exception:  # noqa: BLE001 — 硬材料是加分项，读不到就照常回复
+        return ""
+
+
 def papers_block(papers: list[dict]) -> str:
     lines = []
     for i, p in enumerate(papers[:MAX_PAPER_CANDIDATES], 1):
@@ -230,6 +283,9 @@ def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = No
     block = papers_block(papers or [])
     if block:
         parts.append(f"【本轮真实检索出的候选论文，只能引用这里的编号和标题】\n{block}")
+        facts = _cached_facts(intent, papers or [])
+        if facts:
+            parts.append(facts)
         stats = search_stats_block(papers or [])
         if stats:
             parts.append(stats)
@@ -304,16 +360,20 @@ def violations(text: str, *, papers: list[dict] | None = None,
     """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
     papers = papers or []
     thin = no_substance(text, papers)
-    return {"fake_title": bool(unverified_titles(text, papers)),
-            "multi_question": question_count(text) > 1,
-            "false_memory": bool(false_memory(text, history)),
-            "no_substance": thin,
-            "no_quantity": not thin and thin_quant(text)}
+    v = {"fake_title": bool(unverified_titles(text, papers)),
+         "multi_question": question_count(text) > 1,
+         "false_memory": bool(false_memory(text, history)),
+         "no_substance": thin,
+         "no_quantity": not thin and thin_quant(text)}
+    # 长度闸门只补另外几道的空档：那一型回复内容、数量都过关，但整体太薄。
+    # 不同时叠加长指令——一次重采样要改四件事时，加长会挤掉真正要改的那件事（本轮未实测，取保守的一侧）。
+    v["too_short"] = too_short(text) and not any(v.values())
+    return v
 
 
 _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
-                  "no_quantity": CORRECTIVE_N}
+                  "no_quantity": CORRECTIVE_N, "too_short": CORRECTIVE_L}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
