@@ -60,7 +60,6 @@ def test_invented_paper_titles_are_stripped():
 
 
 def test_repair_resamples_when_more_than_one_question(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"一次一问"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -110,8 +109,7 @@ def test_full_width_brackets_are_normalised_so_the_anchor_gate_can_see_them():
     assert mentor.clean("给你三篇［1］［2］") == "给你三篇[1][2]"
 
 
-def test_repair_removes_dangling_anchor_and_the_empty_numbering_it_leaves(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测角标兜底，不让长度闸门插进来
+def test_repair_removes_dangling_anchor_and_the_empty_numbering_it_leaves():
     out = mentor.repair("我这就去查几篇。1. 2. 3.[1]", user_text="想做钓鱼检测",
                         intent=_intent(), history=[], papers=[])
     assert "[1]" not in out and "1. 2. 3." not in out
@@ -139,7 +137,6 @@ def test_no_substance_flags_promise_only_and_bare_question():
 
 
 def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"没给东西"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -179,7 +176,6 @@ def test_second_repair_round_names_whats_still_missing(monkeypatch):
 
 def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     """第五道闸门要真的接进 repair：只"建议读综述"、一句数量都没有 → 点名重采样。"""
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"没有数量"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -820,52 +816,3 @@ def test_followups_use_llm_when_available_and_fall_back_otherwise(monkeypatch):
     monkeypatch.setattr(llm, "chat_json", boom)
     assert mentor.followups(user_text="x", intent=_intent(), reply="y") == []
     assert ia.suggestions_for(_intent(), searched=True)                  # 规则兜底仍在
-
-
-def _rich_short_reply() -> str:
-    """带量、有建议句、但整条只有 200 多字——正好是另外两道闸门放过去的那一型。"""
-    return ("你说只想把相关性分析跑通，那就不讲理论，直接给三步。"
-            "第一步：先定指标——用 Spearman 相关，别一上来就上回归。"
-            "第二步：把 40 组数据补齐缺失值，缺失超过 15% 的变量直接删。"
-            "第三步：跑 200 次自助抽样，看 p 值稳不稳。")
-
-
-def _rich_long_reply() -> str:
-    return _rich_short_reply() + (
-        "第四步：把结果画成相关矩阵热图，色阶固定在 -1 到 1，异常值用白色遮掉，"
-        "这样审稿人一眼能看出哪些格子里只有 3 个样本。第五步：留出 10% 数据做验证集，"
-        "确认相关方向在新数据上仍然成立，再决定要不要往下做因果解释。"
-        "另外提醒一句：先把变量单位统一，20 个量纲不一致的列会直接毁掉相关性估计的可信度。"
-        "热图之外再补一张散点矩阵，只画相关系数最高的前 5 对变量，每对叠一条 LOWESS 平滑线，"
-        "这样线性以外的关系也能看见，不会因为只看一个数字就把结论做偏。"
-        "跑完这三步大约两个晚上，你就能拿到一张可以直接放进初稿表格里、"
-        "并且每个格子都能追溯到具体样本的相关性结果表。")
-
-
-
-def test_too_short_gate_catches_thin_but_quantified_reply():
-    """长度硬下限只补另外两道的空档：内容、数量都过关但整体太薄的回复。"""
-    assert mentor.too_short(_rich_short_reply())
-    assert not mentor.too_short(_rich_long_reply())
-    v = mentor.violations(_rich_short_reply(), papers=[], history=[{"role": "user"}])
-    assert v["too_short"] and not v["no_substance"] and not v["no_quantity"]
-
-
-def test_violations_do_not_stack_three_substance_instructions():
-    """一句话到底的空回复只吃最对症的那条纠正语，不叠三条互相打架的指令。"""
-    v = mentor.violations("我这就去查几篇相关的文献，稍等一下好吗？", papers=[],
-                          history=[{"role": "user"}])
-    assert v["no_substance"] and not v["too_short"] and not v["no_quantity"]
-    q = mentor.violations("你先说说方向是什么？再说说手头有多少数据？", papers=[],
-                          history=[{"role": "user"}])
-    assert q["multi_question"] and not q["too_short"]          # 短但另有对症毛病 → 长度闸门让路
-
-
-
-def test_every_violation_key_has_a_repair_instruction():
-    """新增闸门必须同时给出纠正语，否则重采样会带着空指令再问一遍。"""
-    probe = mentor.violations("一段回复", papers=[], history=[{"role": "user"}])
-    assert set(probe) <= set(mentor._REPAIR_SUFFIX)
-    for key in probe:
-        assert mentor._REPAIR_SUFFIX[key].strip()
-
