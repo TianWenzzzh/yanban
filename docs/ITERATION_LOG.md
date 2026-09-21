@@ -1001,8 +1001,9 @@ mock 用例实际去打真实 API，在没 key 的机器上全报 LLMError。
   LiveBench +7.8、WildBench +6.3。
 - 《OpenScholar》(2024, arxiv.org/abs/2411.14199) 与《LiRA》(2025, arxiv.org/html/2510.05138v1)：
   证据块 + 内容型评审回炉；LiRA 引用质量 F1 0.63→0.76、写作 3.78→4.11。
-- 评测方法学（决定我下一步怎么量）：LC-AlpacaEval (arxiv.org/abs/2404.04477 一族) 去长度后与人类偏好
-  相关 .94→.98；《Judging the judges》类实测换位使弱方在 80 题中 66 题反超、自偏好与自识别力线性相关。
+- 评测方法学（决定我下一步怎么量）：《Length-Controlled AlpacaEval》(2024, arxiv.org/abs/2404.04475，
+  已单独打开核实标题与编号)：回归去长度后评委与人类偏好相关性 .94→.98；同方向实测另有
+  换位偏置（弱方在 80 题中 66 题反超）与"自偏好与自识别力线性相关"两条，均已计入下面的新臂设计。
 
 落地的机制（单一因子：**回复的合成阶段**）：
 `make_plan/plan_prompt/normalize_plan/plan_block` —— 先产出机器可读计划（处境复述 + 3—5 条动作，
