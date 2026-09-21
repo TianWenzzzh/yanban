@@ -123,6 +123,40 @@ def test_strip_empty_numbering_keeps_real_lists_and_numbers():
     assert mentor.strip_empty_numbering("收到 3.5 分") == "收到 3.5 分"
 
 
+# ── 实质内容闸门（配对盲评实测：只承诺不给东西的回复 5 战 4 负）──────────
+def test_has_substance_recognises_advice_citation_and_nothing():
+    assert mentor.has_substance("建议先把范围收到 URL 文本模态，用 XGBoost 做基线。") is True
+    assert mentor.has_substance("1. An effective detection approach for phishing") is True
+    assert mentor.has_substance("你之前做过类似的活儿吗？") is False
+    assert mentor.has_substance("") is False
+
+
+def test_no_substance_flags_promise_only_and_bare_question():
+    assert mentor.no_substance("我这就去查几篇相关的论文，给你一些建议。") is True
+    assert mentor.no_substance("你的目标读者是谁？") is True
+    assert mentor.no_substance("我建议你先只看 URL 模态；那你的数据到手了吗？") is False
+
+
+def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return "建议先只做 URL 文本模态，比如 XGBoost 基线；你的数据已经到手了吗？"
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("我这就去查几篇相关的论文。", user_text="我想做钓鱼检测",
+                        intent=_intent(), history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
+    assert len(calls) == 1
+    assert "当下没给学生任何能用上的东西" in calls[0]      # 纠正语点名了这条约束
+    assert "建议" in out
+
+
+def test_system_prompt_demands_immediately_usable_substance():
+    assert "只提问不给东西＝失败" in mentor.SYSTEM or "＝失败" in mentor.SYSTEM
+    assert "此刻就能做" in mentor.SYSTEM and "我这就去查" in mentor.SYSTEM
+
+
 # ── Provider 摘要：OpenAlex 倒排索引与 Crossref JATS（对比表填充率的真根因）──
 def test_openalex_inverted_index_is_reconstructed():
     from companion.literature.providers.openalex import from_inverted
