@@ -191,13 +191,15 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
-def test_clarify_turn_still_searches_for_grounding(monkeypatch):
-    """轮 40：澄清轮不再放弃真实文献——n=36 按人设拆开显示，有文献可引的场景 5/6 胜，没查的场景 1/6。"""
+def test_clarify_turn_does_not_search(monkeypatch):
+    """轮 40 的"澄清轮也查一轮当地基"被 n=36 盲评否掉了（16% vs 不查的 33—39%）：
+    第一句话的学生要的是接下来做什么，不是一份书目；引文把可执行计划的篇幅挤掉了。
+    这条测试现在守的是**反面**契约，别再改回去。"""
     import companion.literature.engine as engine
     from companion.conversation import dialogue_manager as dm
     from companion.intent.model import ResearchIntent
 
-    calls = []
+    calls: list[int] = []
 
     def fake_search(intent, limit=8):
         calls.append(limit)
@@ -207,11 +209,7 @@ def test_clarify_turn_still_searches_for_grounding(monkeypatch):
     turn = {"project_id": "p", "intent": ResearchIntent(project_id="p", topic="多模态钓鱼网站检测"),
             "still_clarifying": True, "papers": [], "gaps": ["期望投稿时间"], "changed": [],
             "state": "CLARIFY", "history": []}
-    out = dm.run_search(turn)
-    assert calls == [3] and len(out["papers"]) == 1        # 只拿 3 篇当地基（limit 与正式检索不同）
-
-    blank = dict(turn, intent=ResearchIntent(project_id="p"), papers=[])
-    assert dm.run_search(blank)["papers"] == [] and calls == [3]   # 主题没抽出来就不查
+    assert dm.run_search(turn)["papers"] == [] and calls == []
 
 
 def test_clarification_turn_orders_substance_before_the_question():

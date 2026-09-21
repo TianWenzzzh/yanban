@@ -175,21 +175,13 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
 def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     """信息够了才推进状态机；失败写一条带原因的 [系统] 消息，不再留空气泡。
 
-    澄清轮也查一轮（轮 40）：原来 `still_clarifying` 直接 return，等于在"第一句话"的场景里
-    主动放弃唯一比裸问强的东西——真实文献。n=36 盲评按人设拆开正是这个形状：
-    有经典文献可引的推荐系统场景 5/6 胜，只给一句话、我们不去查的医学影像与找空白点场景 1/6。
-    只当地基、**不写推荐库**：一轮反问不该把用户还没确认方向的论文塞进综述与导图的取材范围
-    （这一点是被测试当场抓到的：写库之后 `used_matrix` 就变了，综述覆盖面跟着被这三篇带跑）。
-    代价是刷新页面后这轮的 [n] 角标点不到卡——比污染取材范围轻，记在已知限制里。
-    主题都还没抽出来时一次都不查，免得拿 user_goal 的残句去检索再引一堆离题论文。
+    轮 40 试过"澄清轮也查一轮文献当地基"，n=36 盲评把它否掉了（19/36 对时 2.0 胜 16%，
+    比不查的 33—39% 明显更差）：机制指标全往"更好看"走（每条具名术语 6.3 → 11.4、
+    ≤150 字回复 0 条），评委却按"更像导师给的路子"判负——第一句话的学生要的是接下来做什么，
+    不是一份书目，回复的篇幅被"这三篇为什么适合你"吃掉之后，可执行计划就变薄了。
+    所以这里恢复"反问轮不检索"，并把结论留在原地别再踩。
     """
     if turn["still_clarifying"]:
-        if (turn["intent"].topic or "").strip():
-            try:
-                from companion.literature.engine import search_for_intent
-                turn["papers"] = search_for_intent(turn["intent"], limit=3)
-            except Exception:  # noqa: BLE001 — 澄清轮的检索是加分项，拿不到就照常只问不给
-                pass
         return turn
     project_id, intent = turn["project_id"], turn["intent"]
     transition(project_id, State.FORMULATE, "把研究需求写成检索式")
