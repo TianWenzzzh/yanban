@@ -208,7 +208,7 @@ def test_clarify_turn_still_searches_for_grounding(monkeypatch):
             "still_clarifying": True, "papers": [], "gaps": ["期望投稿时间"], "changed": [],
             "state": "CLARIFY", "history": []}
     out = dm.run_search(turn)
-    assert calls == [3] and len(out["papers"]) == 1        # 只当地基：limit=3，不写推荐库
+    assert calls == [3] and len(out["papers"]) == 1        # 只拿 3 篇当地基（limit 与正式检索不同）
 
     blank = dict(turn, intent=ResearchIntent(project_id="p"), papers=[])
     assert dm.run_search(blank)["papers"] == [] and calls == [3]   # 主题没抽出来就不查
