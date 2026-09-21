@@ -936,3 +936,29 @@ async def _collect(agen):
         chunks.append(c)
     return chunks
 
+
+def test_narrowing_student_never_gets_the_question_back():
+    """学生已经自己收窄范围时，计划里那句提问被代码收回——问"你在哪个阶段"等于没听见。"""
+    narrow = "我只想把实验数据的相关性分析跑通，不确定该用什么统计方法，别给我讲太多理论"
+    open_ended = "我第一次做科研，想做多模态钓鱼网站检测，老师要求三个月内出一篇 SCI"
+    assert mentor.narrows_scope(narrow) and not mentor.narrows_scope(open_ended)
+    asked = dict(_PLAN, question="你现在处于哪个研究阶段？")
+    assert mentor.apply_ask_policy(asked, narrow)["question"] == ""
+    assert mentor.apply_ask_policy(asked, open_ended)["question"] == asked["question"]
+    assert "本轮不问问题" in mentor.plan_block(mentor.apply_ask_policy(asked, narrow))
+
+
+def test_plan_carries_decision_shaped_options():
+    """学生问"该用哪个"时要的是决策式答案：候选 + 各自什么时候用。"""
+    data = {"actions": [{"do": "定主指标", "with": "Spearman", "dose": "12 个变量", "check": "出 r 与 p"},
+                        {"do": "稳健性复核", "with": "bootstrap", "dose": "200 次", "check": "区间不含 0"}],
+            "options": [{"pick": "Pearson", "when": "两个连续变量且近似正态"},
+                        {"pick": "Spearman", "when": "非线性或明显偏态"},
+                        {"pick": "Kendall tau-b", "when": "样本小、有大量并列等级"}]}
+    plan = mentor.normalize_plan(data, 0)
+    assert [o["pick"] for o in plan["options"]] == ["Pearson", "Spearman", "Kendall tau-b"]
+    block = mentor.plan_block(plan)
+    assert "近似正态" in block and "偏态" in block and "并列等级" in block
+    assert "options" in mentor.plan_prompt(user_text="该用哪个统计方法", intent=_intent())
+    assert mentor.normalize_plan(dict(data, options=[{"nope": 1}, "x"]), 0)["options"] == []
+
