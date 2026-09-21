@@ -152,45 +152,45 @@ def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
 
 
 def test_second_repair_round_names_whats_still_missing(monkeypatch):
-    """第二轮不是把同一句纠正再念一遍——线上实测到"补一轮后模型交回一条同样空的"，
-    所以纠正语按"现在还缺什么"重算：先缺实质，再缺数量。"""
+    """两轮重采样：第二轮点名的是**这一轮新暴露出的**那类违规，不是把上句纠正再念一遍。
+
+    第一版交回"只承诺不给东西"，补出来的第二版给了建议却编了一本《图神经网络综述》；
+    第二轮的纠正语必须换成"只写给过的论文"，并且最后由确定性兜底把编造标题整句剔掉。
+    """
     calls = []
 
     async def fake_chat(prompt, **kw):
         calls.append(prompt)
         if len(calls) == 1:
-            return "建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。"
-        return ("建议你先精读 5 篇近两年的综述。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，"
-                "两周能看到 90% 的准确率。"
-                "第三步用 3 张公开数据集各跑 1 次对照，1 周内出同一口径的对比表。")
+            return "建议你先读《图神经网络综述》这篇，它很适合你现在的阶段。"
+        return "建议你先按任务线把综述分成三块，每块列 5 篇代表作逐一对读。"
 
     monkeypatch.setattr(mentor, "chat", fake_chat)
     out = mentor.repair("我这就去查几篇相关的论文。", user_text="我想做钓鱼检测", intent=_intent(),
                         history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
     assert len(calls) == 2 and mentor.REPAIR_ROUNDS >= 2
     assert "当下没给学生任何能用上的东西" in calls[0]
-    assert "数量、时长或指标" in calls[1]                 # 第二轮点名的是数量
-    assert "当下没给学生任何能用上的东西" not in calls[1]  # 已经不缺实质内容了
-    assert "12k" in out
+    assert "论文标题" in calls[1] and "当下没给学生任何能用上的东西" not in calls[1]
+    assert "图神经网络综述" not in out        # 编造标题被确定性兜底剔掉
 
 
-def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
-    """第五道闸门要真的接进 repair：只"建议读综述"、一句数量都没有 → 点名重采样。"""
+def test_missing_quantities_is_a_metric_not_a_gate(monkeypatch):
+    """轮 46 的 A/B 把数量强制降级：强制"每条带个数"只会让模型去凑数，反而更薄。
+
+    `thin_quant()` 保留为体检指标（probe_gate_yield 用它量具体度），但不再为它多打一次模型。
+    """
     calls = []
 
     async def fake_chat(prompt, **kw):
         calls.append(prompt)
-        return ("建议你先精读 5 篇近两年的综述。可以先拿 12k 条 URL 跑一遍 XGBoost 基线，"
-                "准确率到 90% 再谈多模态。"
-                "第三步用 3 张公开数据集各跑 1 次对照，1 周内出同一口径的对比表。你手上已经有数据了吗？")
+        return "建议你把综述按任务线组织，再按算法线做一张对照表。"
 
     monkeypatch.setattr(mentor, "chat", fake_chat)
-    out = mentor.repair("建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。",
-                        user_text="我想做钓鱼检测", intent=_intent(),
+    thin = "建议你先把这个方向的综述读一遍，也可以顺手看看常用的数据集。"
+    assert mentor.thin_quant(thin)                      # 指标仍然报"缺数量"
+    out = mentor.repair(thin, user_text="我想做钓鱼检测", intent=_intent(),
                         history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
-    assert len(calls) == 1
-    assert "数量、时长或指标" in calls[0]                   # 纠正语点名了这条约束
-    assert "12k" in out and "90%" in out
+    assert calls == [] and "综述" in out                 # 但闸门不为它放行重采样
 
 
 def test_search_stats_block_only_uses_numbers_computed_from_metadata():
@@ -257,7 +257,7 @@ def test_thin_quant_needs_three_advice_items_with_quantities():
 
 def test_system_prompt_demands_immediately_usable_substance():
     assert "只提问不给东西＝失败" in mentor.SYSTEM or "＝失败" in mentor.SYSTEM
-    assert "此刻就能做" in mentor.SYSTEM and "我这就去查" in mentor.SYSTEM
+    assert "此刻就能用" in mentor.SYSTEM and "我这就去查" in mentor.SYSTEM
 
 
 def test_system_demands_per_item_granularity():
@@ -266,11 +266,14 @@ def test_system_demands_per_item_granularity():
     assert "没有对象、没有量" in mentor.SYSTEM          # 点名"多读文献"这类空句不算一条
 
 
-def test_reply_token_budget_covers_the_prompt_word_ceiling():
-    """提示词里的字数上限必须被 max_tokens 兜住，否则第 3 条建议会被截断成"只给了两条"。"""
-    ceilings = [int(x) for x in re.findall(r"(\d+)\s*字）", mentor.SYSTEM)]
-    assert ceilings, "SYSTEM 第 5 条的字数预算写法变了，这条测试要跟着改"
-    assert mentor.REPLY_MAX_TOKENS > max(ceilings)
+def test_system_has_no_word_quota_but_room_to_be_thorough():
+    """轮 46：定字数（150—350、300—500、450—700 都试过）是"看着合规但更薄"的源头，现在不设配额。
+
+    留这条是防止以后有人顺手把"XXX—YYY 字"加回 SYSTEM；max_tokens 则要明显宽于裸问的
+    typical 长度，否则自由发挥会被硬截断。
+    """
+    assert not re.search(r"\d+\s*[—-]\s*\d+\s*字", mentor.SYSTEM)
+    assert mentor.REPLY_MAX_TOKENS >= 1300
 
 
 # ── chat_json 的解析口径（线上实测：漏收尾围栏会让整轮结构化通道静默作废）──────
@@ -603,7 +606,7 @@ def test_system_prompt_has_no_borrowable_example_sentences():
     """SYSTEM 里举的示例句会被模型当成学生真说过的话复述（实测泄漏过「深度学习学过一点」）。"""
     for leak in ("深度学习学过一点", "第一次做科研", "三个月出 SCI", "老板让我三个月"):
         assert leak not in mentor.SYSTEM, f"SYSTEM 含可被复述成假记忆的示例句: {leak}"
-    assert "不要写字母 n" in mentor.SYSTEM          # 角标措辞不能被照抄成 [n]
+    assert "[n]" not in mentor.SYSTEM     # 防照抄：示例一律用真实编号 [2]，不出现 [n] 占位符
 
 
 def test_dangling_citation_markers_are_stripped():
