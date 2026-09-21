@@ -1349,3 +1349,21 @@ def test_plan_failure_records_a_reason_for_postmortem():
         llm.chat_json = orig_json
         llm.LLM_MOCK = orig_mock
     assert "动作数 1" in intent2.extra["plan_fail"], intent2.extra
+
+
+def test_plan_quota_fits_the_token_budget_it_asks_for():
+    """计划的字段配额与输出预算必须同源：44% 产出率的真因就是配额≈2.6k token 而 max_tokens 只有 700。"""
+    q, tokens = mentor.plan_quota_chars(), mentor.plan_quota_tokens()
+    assert q < 3000, q
+    assert tokens <= mentor.PLAN_MAX_TOKENS * 0.85, (tokens, mentor.PLAN_MAX_TOKENS)   # 至少留 15% 余量
+    p = mentor.plan_prompt(user_text="该按什么线组织", intent=_intent(), papers=[])
+    assert f"≤{mentor.PLAN_BUDGET['do']}字" in p and f"≤{mentor.PLAN_BUDGET['name']}字" in p
+    assert "不超过 40 字" not in p          # 提示词里的数字必须来自同一份常量，不允许两处各写一遍
+    long_bucket = {"actions": [{"do": "做" * 200, "with": "用" * 200, "dose": "量" * 200,
+                                "check": "判" * 200},
+                               {"do": "第二条" * 60, "with": "用" * 200, "dose": "量" * 200,
+                                "check": "判" * 200}],
+                   "situation": "环" * 300}
+    plan = mentor.normalize_plan(long_bucket, 0)
+    assert len(plan["situation"]) <= mentor.PLAN_BUDGET["situation"]
+    assert len(plan["actions"][0]["check"]) <= mentor.PLAN_BUDGET["check"]
