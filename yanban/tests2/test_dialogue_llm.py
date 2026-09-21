@@ -1137,3 +1137,40 @@ def test_memory_injection_caps_and_dedupes_user_notes():
     assert len(notes) <= retriever.MAX_NOTES, notes
     assert len({ _re.sub(r"\s+", "", str(m["summary"]))[:40] for m in notes}) == len(notes)
     assert len(got) <= 3
+
+
+def test_cite_evidence_finds_only_real_spans():
+    """引用抽屉的证据只能来自我们真持有的文字；找不到就返回空，不许补一段"像依据"的话。"""
+    from companion.literature import evidence
+
+    paper = {"title": "Multimodal phishing detection", "year": 2023,
+             "abstract": "We crawl 12k URLs and train a LightGBM baseline. "
+                         "The model reaches 0.93 AUC on three public datasets.",
+             "tldr": "URL 文本模态在钓鱼检测里已经够用"}
+    hit = evidence.best_spans("这篇用 12k 条 URL 拿到 0.93 的 AUC [1]。", paper)
+    assert hit and "0.93" in hit[0]["text"] and hit[0]["source"] == "摘要"
+    assert evidence.best_spans("作者毕业于斯坦福大学 [1]。", paper) == []
+    assert evidence.best_spans("", paper) == []
+    many = evidence.best_spans("LightGBM AUC datasets baseline", paper, limit=1)
+    assert len(many) == 1
+    assert [s for s, _ in evidence.sources(paper)] == ["TLDR", "摘要"]
+    assert evidence.pdf_sections_for("no-such-project", "") == []
+
+
+def test_cite_context_endpoint_reports_found_and_says_no_when_ungrounded():
+    import uuid
+
+    from companion.api import router as r
+    from companion.memory import paper_memory
+
+    pid = "t-cite-" + uuid.uuid4().hex[:8]
+    paper = {"title": "Contrastive multimodal network for phishing", "year": 2024, "doi": "10.1/x",
+             "abstract": "We propose a contrastive multimodal network that fuses URL text and "
+                         "visual features on 12k phishing pages, achieving 0.94 F1."}
+    paper_memory.save_many(pid, [paper])
+    ok = r.cite_context({"project_id": pid, "paper_index": 1,
+                         "claim": "它在 12k 条钓鱼页面上做到 0.94 的 F1 [1]。"})
+    assert ok["found"] and ok["spans"][0]["source"] == "摘要" and ok["note"] == ""
+    no = r.cite_context({"project_id": pid, "title": "contrastive multimodal",
+                         "claim": "这套方法已经在 200 家银行上线 [1]。"})
+    assert no["found"] is False and no["spans"] == [] and "核对原文" in no["note"]

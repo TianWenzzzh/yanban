@@ -254,6 +254,40 @@ def paper_sections(project_id: str, filename: str) -> dict:
                          if (v or "").strip()]}
 
 
+@router.post("/cite/context")
+def cite_context(body: dict) -> dict:
+    """回复里的一句话 ↔ 论文原文片段（对标 Scite / Elicit 的"引用上下文抽屉"）。
+
+    卡片只能证明这篇存在，片段才能证明这句有依据。找不到依据就明确 found=False 并给提示，
+    绝不用模型再编一段"看起来像依据"的话——那正是本项目防幻觉红线要挡的东西。
+    """
+    from companion.literature import evidence
+    from companion.memory import paper_memory
+
+    pid = str(body.get("project_id", "")).strip()
+    claim = str(body.get("claim", "")).strip()
+    if not pid or not claim:
+        raise HTTPException(400, "project_id 与 claim 必填")
+    papers = paper_memory.list_papers(pid)
+    idx = body.get("paper_index")
+    paper = None
+    if isinstance(idx, int) and 1 <= idx <= len(papers):
+        paper = papers[idx - 1]
+    else:
+        title = str(body.get("title", "")).strip().lower()
+        paper = next((p for p in papers if title and title[:24] in str(p.get("title", "")).lower()), None)
+    if not paper:
+        raise HTTPException(404, "这篇论文不在该项目的库里")
+    filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
+    spans = evidence.best_spans(claim, paper,
+                                pdf_sections=evidence.pdf_sections_for(pid, filename))
+    return {"found": bool(spans), "spans": spans,
+            "paper": {"title": paper.get("title"), "year": paper.get("year"),
+                      "doi": paper.get("doi")},
+            "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"
+                                     "不代表说错了，但请你自己核对原文再引用"}
+
+
 @router.post("/memory/{project_id}/block")
 def block_memory(project_id: str, body: dict) -> dict:
     """学生说「这条别再提」——把该记忆片段排除出后续上下文（非删除，可撤销）。"""
