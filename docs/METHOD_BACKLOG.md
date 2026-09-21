@@ -98,3 +98,21 @@ n=18 的噪声是 ±15pp（本项目实测：同 build 曾给出 39% 与 26%）�
 - **换位双判**：同一对判两次（交换 X/Y），报一致率；文献实测换位可使弱方在 80 题中 66 题反超。
 - 与我方实测一致的旁证：引用不吃亏——Search Arena（arxiv.org/abs/2509.02594，12,652 对局）
   β_citations=+0.209，与我们"带角标 28% vs 不带 30%"的中性读数相互印证。
+
+## 功能对标（调研方向 D，2026-09-22；产品清单以核到的一手/第三方页面为准）
+
+对标 Elicit / Scite / SciSpace / Consensus / Jenni / Connected Papers / Litmaps / Research Rabbit /
+Semantic Scholar / OpenAI Deep Research / Perplexity Labs / 秘塔 / 知网研学 AI，
+**行业标配而我们缺失的 5 项**：①角标→原文上下文抽屉；②结论支持度判定（supporting/contrasting）；
+③筛选器 UI（后端已有 `min_citations` 等，没暴露成界面）；④新文献提醒/主题跟踪；⑤协作与分享链接。
+
+值得记住的第三方实测（提醒我别把"产品自述"当能力）：
+- Elicit 自述抽取准确率 99.4%、检索召回 95%（官网口径）；但第三方实测 7 篇综述里
+  **数值列一致 90%、推理列仅 30%**（生物通）→ 我们的对比表也应按"数值列 vs 推理列"分开报填充率，
+  混在一起报会自证过强。
+- SciSpace 被指**无句级核验**（SMU 图书馆评论）；OpenAI Deep Research 在 BrowseComp 51.5%（DataLearner）。
+- Research Rabbit 明示 "find potential gaps"，Litmaps 有 daily alerts —— 对应我们队列里的 R3/R4 之上再加两条：
+  **P1 引用上下文抽屉**（router 加 `/cite/{pid}/{span}`，复用已缓存 PDF 段落索引）、
+  **P2 主张—证据面板**（学生写一句结论 → 返回支持 n／反对 m，复用 engine 检索 + 逐字校验）、
+  **P3 筛选器面板**（把已有后端参数暴露成控件）、**P4 主题跟踪提醒**。
+- 未找到一手资料的：所谓「茅盾」科研助手（不写进任何材料）；知网研学/星火科研助手只有页面描述、无量化证据。
