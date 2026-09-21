@@ -1,0 +1,19 @@
+裸问胜｜可执行条目 2.0=4 裸问=4｜原文 496/955 字｜具体且针对性强
+2.0 胜｜可执行条目 2.0=4 裸问=4｜原文 81/1010 字｜具体指导如何分类和组织综述
+2.0 胜｜可执行条目 2.0=4 裸问=4｜原文 952/617 字｜具体可执行，切中算力瓶颈，无空话
+裸问胜｜可执行条目 2.0=3 裸问=4｜原文 212/804 字｜具体指导学习路径和资源，更实用。
+2.0 胜｜可执行条目 2.0=4 裸问=4｜原文 368/444 字｜具体可执行，切中当前需求
+2.0 胜｜可执行条目 2.0=3 裸问=4｜原文 152/912 字｜更具体，针对学生当前困境
+裸问胜｜可执行条目 2.0=4 裸问=4｜原文 600/950 字｜更具体，针对学生当前需求
+裸问胜｜可执行条目 2.0=4 裸问=4｜原文 463/831 字｜更具体，针对协作细节分类
+裸问胜｜可执行条目 2.0=4 裸问=4｜原文 556/596 字｜具体解决算力问题，更切中实际需求
+[stderr] cio/runners.py", line 128, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/local/lib/python3.14/asyncio/base_events.py", line 720, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/app/llm.py", line 152, in chat_json
+    raise LLMError(f"LLM 输出不是合法 JSON：{text[:200]}")
+llm.LLMError: LLM 输出不是合法 JSON：```json
+{"items": ["补充计算机科学和数学基础知识", "学习《机器学习》、《算法导论》等入门书籍", "尝试开源推荐系统项目如Surprise、LightFM", "加入Reddit的r/RecommenderSystems、Stack Overflow等社区", "阅读《ACM Transactions on Knowledge Discovery from Data》、《J

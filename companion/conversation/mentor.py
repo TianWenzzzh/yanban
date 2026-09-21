@@ -78,11 +78,15 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 必须做到：
 1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词复述 ta 的处境，让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。谈「你之前说过什么」时，只允许引用下面「最近对话原文」与「相关记忆」里逐字出现过的内容；那里没有的，一律当作学生没说过——绝不猜测、绝不编造。「最近对话原文」为空时，这就是 ta 的第一句话，只能写"你说"，写"之前/上次/记得"都是编造记忆。若下面给了「关于 ta 的更早记忆」，优先从里面挑一条自然地用起来：那是 ta 真说过、而你也确实记得的事。
 2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
-3. 除了提问，必须先给 2—3 条**此刻就能做**的具体东西：点名方法/数据集/指标/下一步动作，或指出一个 ta 自己看不到的取舍。只提问、或只说"我这就去查"而不给任何当下能用的东西＝失败。
-4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标，里面只写该篇在上面候选列表里的阿拉伯数字编号（列表第 2 篇就写 [2]；不要写字母 n，不要把标题抄进方括号，界面靠它跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
-5. 全中文，口语但准确；150—350 字（内联论文时可到 450 字）。短而具体好过长而空，但"短"不是不给东西的借口。不用 emoji，不用 markdown 标题，不加免责声明。
+3. 除了提问，必须先给 2—4 条**此刻就能做**的具体东西，每条都要落到"能立刻动手"的粒度：说清做什么 + 用什么（工具/数据集/指标/文献名）+ 大概多少量或多久。只说"多读读文献""打好基础""注意积累"这种没有对象、没有量的句子，不算一条。只提问、或只说"我这就去查"而不给任何当下能用的东西＝失败。
+4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"：这句必须用上该篇「摘要要点」里给出的具体信息（它用的方法、数据规模、指标或场景），并结合 ta 的水平、目标、约束说清它凭什么排得上——只说"这篇很相关""这篇很经典"不算。每篇末尾紧跟一个方括号角标，里面只写该篇在上面候选列表里的阿拉伯数字编号（列表第 2 篇就写 [2]；不要写字母 n，不要把标题抄进方括号，界面靠它跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；「摘要要点」里没有的数字和结论一律不许出现。没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
+5. 全中文，口语但准确；300—500 字（内联论文时可到 600 字）。空话 300 字不如实在的 300 字，但**不要为了显得干脆而砍掉能用的细节**：宁可一条建议多写一句"用什么、做到什么程度"，也不要少写。不用 emoji，不用 markdown 标题，不加免责声明。
 6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
 """
+
+# 提示词字数预算（300—500，内联论文 600）需要 max_tokens 兜得住：中文约 1 字 ≈ 1 token，
+# 原来 600 会在写到第 3 条建议时截断，看起来就像"只给了两条"。
+REPLY_MAX_TOKENS = 1000
 
 
 def _get(obj: Any, key: str) -> Any:
@@ -148,7 +152,9 @@ def papers_block(papers: list[dict]) -> str:
         meta = _join([p.get("year"), p.get("venue"),
                       f"被引 {p.get('citation_count')}" if p.get("citation_count") else ""], "，")
         why = _join((p.get("recommendation_reason") or p.get("reasons") or [])[:3], "；")
-        lines.append(f"{i}. {title}（{meta}）" + (f" 推荐理由：{why}" if why else ""))
+        gist = (p.get("tldr") or "").strip() or re.sub(r"\s+", " ", (p.get("abstract") or "").strip())
+        lines.append(f"{i}. {title}（{meta}）" + (f" 推荐理由：{why}" if why else "")
+                     + (f"\n   摘要要点：{gist[:120]}" if gist else ""))
     return "\n".join(lines)
 
 
@@ -243,7 +249,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                           memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
     try:
-        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=600,
+        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=REPLY_MAX_TOKENS,
                                     retries=1, timeout=45.0)))
     except LLMError:
         pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
@@ -258,7 +264,7 @@ def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memor
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps)
     try:
-        text = run_async(chat(prompt, system=SYSTEM, temperature=0.7, max_tokens=600,
+        text = run_async(chat(prompt, system=SYSTEM, temperature=0.7, max_tokens=REPLY_MAX_TOKENS,
                               retries=1, timeout=timeout))
     except LLMError:
         return "", True
@@ -304,5 +310,5 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps)
     async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
-                                   max_tokens=600, timeout=45.0):
+                                   max_tokens=REPLY_MAX_TOKENS, timeout=45.0):
         yield delta

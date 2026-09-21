@@ -157,6 +157,54 @@ def test_system_prompt_demands_immediately_usable_substance():
     assert "此刻就能做" in mentor.SYSTEM and "我这就去查" in mentor.SYSTEM
 
 
+def test_system_demands_per_item_granularity():
+    """长度盲评实测：条目数与裸问打平（4 对 4）仍判负——问题在每条太虚，不在条数。"""
+    assert "能立刻动手" in mentor.SYSTEM
+    assert "没有对象、没有量" in mentor.SYSTEM          # 点名"多读文献"这类空句不算一条
+
+
+def test_reply_token_budget_covers_the_prompt_word_ceiling():
+    """提示词里的字数上限必须被 max_tokens 兜住，否则第 3 条建议会被截断成"只给了两条"。"""
+    ceilings = [int(x) for x in re.findall(r"(\d+)\s*字）", mentor.SYSTEM)]
+    assert ceilings, "SYSTEM 第 5 条的字数预算写法变了，这条测试要跟着改"
+    assert mentor.REPLY_MAX_TOKENS > max(ceilings)
+
+
+# ── chat_json 的解析口径（线上实测：漏收尾围栏会让整轮结构化通道静默作废）──────
+def test_parse_json_survives_missing_closing_fence_and_prose():
+    from llm import parse_json
+    assert parse_json('```json\n{"items": ["a", "b"]}\n```') == {"items": ["a", "b"]}
+    assert parse_json('```json\n{"items": ["a"]}') == {"items": ["a"]}      # 实测崩掉的那一种
+    assert parse_json('好的，结果如下：\n{"a": 1}\n希望对你有帮助') == {"a": 1}
+    assert parse_json('["x", "y"]') == ["x", "y"]
+    assert parse_json("") is None and parse_json("一句人话，没有 JSON") is None
+
+
+def test_chat_json_still_raises_when_nothing_is_parseable(monkeypatch):
+    import asyncio
+
+    import llm as llm_module
+    monkeypatch.setattr(llm_module, "LLM_MOCK", False)
+    async def fake(prompt, **kw):
+        return "抱歉，我做不到"
+    monkeypatch.setattr(llm_module, "chat", fake)
+    with pytest.raises(llm_module.LLMError):
+        asyncio.run(llm_module.chat_json("x"))
+
+
+# ── 候选论文块：把摘要要点喂给模型（裸问基线 structurally 拿不到的东西）──────
+def test_papers_block_gives_the_model_an_abstract_gist():
+    block = mentor.papers_block([
+        {"title": "Multimodal phishing detection", "year": 2024,
+         "tldr": "用 URL 词法与页面截图，12k 页面准确率 97.1%"},
+        {"title": "No gist here", "abstract": "  domains   linked by shared hosting  "},
+    ])
+    assert "摘要要点：用 URL 词法" in block
+    assert "摘要要点：domains linked by shared hosting" in block
+    assert "摘要要点" not in mentor.papers_block([{"title": "只有一行标题"}])
+    assert "摘要要点" in mentor.SYSTEM          # 提示词点名要用它
+
+
 # ── 离题滤除（盲评实测：生态学期刊被推给做钓鱼检测的学生）───────────────
 def test_off_topic_papers_are_filtered_out():
     from companion.literature import engine
@@ -181,6 +229,26 @@ def test_generic_words_do_not_count_as_relevance():
     toks = engine.topic_tokens(["phishing detection"], "")
     only_generic = {"title": "A review and analysis of detection systems", "abstract": "novel method"}
     assert engine.relevance(only_generic, toks) == 1        # 只有 detection 命中，review/analysis 不算
+
+
+def test_uav_paper_leak_is_anchored_by_the_title():
+    """轮 33 实测泄漏：UAV 航空摄影的论文靠摘要里复用的 detection / learning 混进钓鱼检测的推荐列表。"""
+    from companion.literature import engine
+    toks = engine.topic_tokens(["multimodal phishing website detection deep learning"], "多模态钓鱼网站检测")
+    uav = {"title": "Review of the light-weighted and small UAV system for aerial photography and remote sensing navigation",
+           "abstract": "Deep learning based object detection with multimodal data fusion in UAV remote sensing."}
+    phish = {"title": "Multimodal phishing detection using URL and HTML features",
+             "abstract": "phishing website datasets"}
+    assert engine.relevance(uav, toks) >= 2                  # 旧口径正是这样放它进来的
+    assert [p["title"] for p in engine.filter_relevant([uav, phish], toks)] == [phish["title"]]
+
+
+def test_chinese_title_is_exempt_from_the_latin_anchor():
+    """中文标题没法和拉丁主题词对账——判不了就不判，只保留字数下限那道。"""
+    from companion.literature import engine
+    toks = engine.topic_tokens(["phishing website detection"], "")
+    zh = {"title": "钓鱼网站检测研究综述", "abstract": "a survey of phishing website detection"}
+    assert engine.filter_relevant([zh], toks) == [zh]
 
 
 def test_suite_runs_in_mock_regardless_of_import_order():

@@ -212,14 +212,25 @@ def relevance(paper: dict, tokens: set[str]) -> int:
 def filter_relevant(papers: list[dict], tokens: set[str]) -> list[dict]:
     """命中主题词太少的直接不推荐；全滤光就返回空，让上层如实说"这轮没找到直接相关的"。
 
-    只用拉丁词判定：英译没生效时（MOCK/超时）中文主题会直送英文库，拿中文词去判英文标题
-    必然是零命中，那跨语言不是"离题"证据，硬滤会把可用文献全滤光。
+    两条口径都是线上实测逼出来的：
+    ① 只用拉丁词判定——英译没生效时（MOCK/超时）中文主题配英文标题必然零命中，
+       那跨语言不是"离题"证据，硬滤会把可用文献全滤光；
+    ② 英文标题必须自己含一个主题词——只看"标题+摘要"的词数时，做 UAV 航空摄影的论文
+       靠摘要里复用的 detection / learning 两个词就能混进钓鱼检测的推荐列表（轮 33 实测 2/18）。
+       中文标题判不了跨语言，所以只免掉②，不免①的字数下限。
     """
     latin = {t for t in tokens if re.search(r"[a-zA-Z]", t)}
     if not latin:
         return papers
     floor = 1 if len(latin) <= 3 else 2
-    return [p for p in papers if relevance(p, latin) >= floor]
+    kept: list[dict] = []
+    for p in papers:
+        title = p.get("title") or ""
+        if relevance(p, latin) < floor:
+            continue
+        if _needs_en_translation(title) or any(t in title.lower() for t in latin):
+            kept.append(p)
+    return kept
 
 
 async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
