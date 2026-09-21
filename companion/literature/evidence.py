@@ -83,3 +83,43 @@ def pdf_sections_for(project_id: str, filename: str) -> list[tuple[str, str]]:
         return []
     sections = parse_pdf(str(path)).get("sections", {}) or {}
     return [(str(k), str(v or "")) for k, v in sections.items()]
+
+
+NEGATION_RE = re.compile(r"然而|但与|并不|未能|不支持|反驳|质疑|无法复现|局限性|"
+                         r"however|not\s+able|fail(?:s|ed|ure)?|contradict|inconclusive|"
+                         r"no\s+significant|underperform", re.I)
+
+
+def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
+    """在项目论文库里数一遍：有几篇的原文真的支持这句、有几篇出现相反说法。
+
+    "反对"只算**同时满足**"与这句话词面重合"且"重合处附近有否定/局限标记"的句子，
+    否则宁可不显示这个数字——把关键词匹配说成结论判定，是产品最容易骗人的地方。
+    """
+    want = _tokens(claim)
+    if not want:
+        return {"checked": 0, "support": 0, "against": 0, "hits": []}
+    support = against = checked = 0
+    hits: list[dict] = []
+    for p in papers[:limit]:
+        recs = sources(p)
+        if not recs:
+            continue
+        checked += 1
+        best = None
+        neg = False
+        for label, body in recs:
+            for sent in _sentences(body):
+                if len(_tokens(sent) & want) < MIN_TOKENS:
+                    continue
+                if best is None:
+                    best = {"source": label, "text": sent[:400]}
+                if NEGATION_RE.search(sent):
+                    neg = True
+        if best:
+            support += 1
+            hits.append({"title": str(p.get("title") or "")[:120], "stance": "against" if neg else "support",
+                         **best})
+        if neg:
+            against += 1
+    return {"checked": checked, "support": support, "against": against, "hits": hits[:4]}

@@ -282,6 +282,7 @@ def cite_context(body: dict) -> dict:
     spans = evidence.best_spans(claim, paper,
                                 pdf_sections=evidence.pdf_sections_for(pid, filename))
     return {"found": bool(spans), "spans": spans,
+            "survey": evidence.survey(claim, papers),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
                       "doi": paper.get("doi")},
             "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"

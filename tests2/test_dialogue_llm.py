@@ -1174,3 +1174,20 @@ def test_cite_context_endpoint_reports_found_and_says_no_when_ungrounded():
     no = r.cite_context({"project_id": pid, "title": "contrastive multimodal",
                          "claim": "这套方法已经在 200 家银行上线 [1]。"})
     assert no["found"] is False and no["spans"] == [] and "核对原文" in no["note"]
+
+
+def test_claim_survey_counts_only_real_overlap_and_labels_negation():
+    """支持/相反计数必须来自真词面重合；没有否定标记就不许报"相反证据"。"""
+    from companion.literature import evidence
+
+    a = {"title": "A", "abstract": "We reach 0.94 F1 on 12k phishing pages using URL text."}
+    b = {"title": "B", "abstract": "However, URL-only features fail to generalise: the same 0.94 F1 "
+                                  "drops sharply on unseen brands."}
+    c = {"title": "C", "abstract": "This survey reviews 40 methods for speech enhancement."}
+    out = evidence.survey("URL 文本模态在 12k 条数据上做到 0.94 F1", [a, b, c])
+    assert out["checked"] == 3 and out["support"] == 2 and out["against"] == 1
+    assert {h["stance"] for h in out["hits"]} == {"support", "against"}
+    empty = evidence.survey("", [a])
+    assert empty == {"checked": 0, "support": 0, "against": 0, "hits": []}
+    none = evidence.survey("完全不搭的一句关于量子误差矫正", [c])
+    assert none["support"] == 0 and none["against"] == 0

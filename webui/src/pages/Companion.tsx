@@ -68,7 +68,8 @@ export default function Companion() {
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   // 点角标时顺手回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）
   const [citeEvidence, setCiteEvidence] = useState<
-    { i: number; claim: string; spans: { text: string; source: string }[]; note: string } | null>(null);
+    { i: number; claim: string; spans: { text: string; source: string }[]; note: string;
+      survey?: { checked: number; support: number; against: number } } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
   const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
@@ -378,8 +379,9 @@ export default function Companion() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, paper_index: n, claim }),
     }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: { spans?: { text: string; source: string }[]; note?: string }) =>
-        setCiteEvidence({ i: n, claim, spans: d.spans || [], note: d.note || "" }))
+      .then((d: { spans?: { text: string; source: string }[]; note?: string;
+                  survey?: { checked: number; support: number; against: number } }) =>
+        setCiteEvidence({ i: n, claim, spans: d.spans || [], note: d.note || "", survey: d.survey }))
       .catch(() => setCiteEvidence({ i: n, claim, spans: [], note: "依据查询失败，不影响跳转" }));
   };
 
@@ -733,6 +735,14 @@ export default function Companion() {
                           <div key={k} className="mt-1">「{s.text}」
                             <span className="text-gray-400"> — {s.source}</span></div>))
                         : <div className="mt-1 text-gray-500">{citeEvidence.note}</div>}
+                      {citeEvidence.survey && citeEvidence.survey.checked > 0 && (
+                        <div className="mt-1 text-[11px] text-gray-500">
+                          库里 {citeEvidence.survey.checked} 篇里有 {citeEvidence.survey.support} 篇写到同一处
+                          {citeEvidence.survey.against > 0
+                            ? `，其中 ${citeEvidence.survey.against} 篇在同一处写了相反或局限的说法`
+                            : ""}（关键词启发式，用来提示该核对哪几篇，不等于结论判定）
+                        </div>
+                      )}
                     </div>
                   )}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
