@@ -247,6 +247,20 @@ def _cached_facts(intent: Any, papers: list[dict]) -> str:
         return ""
 
 
+def quotable_numbers(paper: dict, *, limit: int = 2) -> str:
+    """把摘要里**带数字的原句**单独递到模型眼前。
+
+    为什么：主指标改成"引用接地率"之后，卡点变得很具体——摘要被截到 120 字时，
+    里面的 12k / 0.94 F1 / 3 datasets 常常正好落在截断之后，模型看不见就只能自己编一个数，
+    而编出来的数会被供应商的核验闸门删句。给它可核对的原句，同时解决了"说不出来"和"说错被删"。
+    """
+    body = str(paper.get("abstract") or paper.get("tldr") or "")
+    # 句界必须"拉丁句点后跟空白"或中文句点，否则 0.94 / 12k 会被从小数点劈开（实测切出过 "0.；94 F1"）
+    hits = [s.strip()[:140] for s in re.split(r"(?<=[.!?])\s+|(?<=[。！？])|\n", body)
+            if re.search(r"\d", s) and len(s.strip()) >= 20][:limit]
+    return "；".join(hits)
+
+
 def papers_block(papers: list[dict]) -> str:
     lines = []
     for i, p in enumerate(papers[:MAX_PAPER_CANDIDATES], 1):
@@ -258,7 +272,8 @@ def papers_block(papers: list[dict]) -> str:
         why = _join((p.get("recommendation_reason") or p.get("reasons") or [])[:3], "；")
         gist = (p.get("tldr") or "").strip() or re.sub(r"\s+", " ", (p.get("abstract") or "").strip())
         lines.append(f"{i}. {title}（{meta}）" + (f" 推荐理由：{why}" if why else "")
-                     + (f"\n   摘要要点：{gist[:120]}" if gist else ""))
+                     + (f"\n   摘要要点：{gist[:120]}" if gist else "")
+                     + (f"\n   可核对的原文数字：{q}" if (q := quotable_numbers(p)) else ""))
     return "\n".join(lines)
 
 
