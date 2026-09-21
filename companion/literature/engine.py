@@ -14,6 +14,50 @@ from uuid import uuid4
 log = logging.getLogger("yanban.companion.literature")
 
 
+# 一条查询只覆盖主题一个面；下面这些变体都只从学生自己给过的字段里取词。
+MAX_QUERY_VARIANTS = 3
+
+
+def variant_queries(intent, main_query: str) -> list[str]:
+    """主查询之外，再用「主题 + 学生接受的方向」「主题 + 他自己的说法」各拼一条。
+
+    只收拉丁文面的 facet：线上实测过把中文原词一起送英文库，会捞回
+    「变电站接地网施工」「加油站VOCs监测」这种只沾了「检测」二字的无关文献
+    （既有测试 test_only_translated_query_is_sent_when_translation_works 就是这条的守卫）。
+    中文面要分支，得先把facet也英译，那是另一次调用，不在这轮里偷偷加。
+
+    返回去重后的查询列表（含主查询），最多 MAX_QUERY_VARIANTS 条。
+    """
+    topic = (getattr(intent, "topic", "") or "").strip()
+    out = [main_query]
+    if not _is_latin(main_query):
+        return out
+    facets = [d.strip() for d in (getattr(intent, "accepted_directions", None) or []) if d.strip()]
+    goal = (getattr(intent, "user_goal", "") or "").strip()
+    seeds = [f for f in facets[:1] if _is_latin(f)]
+    if not seeds and goal and _is_latin(goal):
+        seeds = [goal]
+    for extra in seeds[:1]:
+        piece = " ".join(extra.split()[:6])
+        if piece and piece.lower() not in main_query.lower():
+            out.append(f"{topic} {piece}".strip() if _is_latin(topic) else piece)
+    return list(dict.fromkeys(q for q in out if q))[:MAX_QUERY_VARIANTS]
+
+
+def _is_latin(text: str) -> bool:
+    """中英混排时按空格取词，纯中文只能整段截断——送英文库时这条差异会直接影响命中。"""
+    return bool(text) and sum(ch.isascii() for ch in text) > len(text) * 0.6
+
+
+def _backfill_query(intent, queries: list[str]) -> str:
+    """结果不够时的回炉式：退回到更宽的主题式（去掉修饰词），仍只用学生给过的词，
+    且必须是英文式——中文式送英文库只会带回落后的偏题文献。"""
+    topic = (getattr(intent, "topic", "") or "").strip()
+    if topic and _is_latin(topic) and topic not in queries:
+        return topic
+    return ""
+
+
 def _query_from_intent(intent) -> str:
     """检索式只用研究主题。
 
@@ -295,27 +339,40 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     # 线上实测：翻译成功时再把中文原词一起送库，会混进「变电站接地网施工」「加油站VOCs监测」
     # 这类只沾了「检测」二字的无关文献，所以译成就只用英文式查询。
     queries = [en_query] if translated else [base_query]
+    queries += [q for q in variant_queries(intent, queries[0]) if q not in queries]
     providers = [CrossrefProvider(), ArxivProvider(), OpenAlexProvider(), SemanticScholarProvider()]
     per = max(limit, 6)
 
-    async def _gather():
+    async def _gather(qs: list[str]):
         tasks = []
-        for q in queries:
+        for q in qs:
             tasks += [p.safe_search(q, per) for p in providers]
         return await asyncio.gather(*tasks)
 
-    results = await _gather()
-    source_names = [p.name for p in providers] * len(queries)
-    papers: list[dict] = []
-    for name, items in zip(source_names, results):
-        papers += [_normalize(r, name) for r in (items or [])]
+    async def _collect(qs: list[str]):
+        results = await _gather(qs)
+        source_names = [p.name for p in providers] * len(qs)
+        found: list[dict] = []
+        for name, items in zip(source_names, results):
+            found += [_normalize(r, name) for r in (items or [])]
+        return found
 
-    papers = _dedup(papers)
+    papers = _dedup(await _collect(queries))
     # 离题滤除：线上盲评实测到 2/18 轮把生态学期刊推给做钓鱼检测的学生，宁可少推也不硬凑
     tokens = topic_tokens(queries, getattr(intent, "topic", "") or "")
     kept = filter_relevant(papers, tokens)
     if dropped := len(papers) - len(kept):
         intent.extra["off_topic_dropped"] = dropped
+    # 分支后仍然不足 4 篇：退回更宽的主题式再试一次（只多花一轮，不降低相关性门槛）
+    wider = _backfill_query(intent, queries) if len(kept) < 4 else ""
+    if wider:
+        queries.append(wider)
+        papers = _dedup(papers + await _collect([wider]))
+        tokens = topic_tokens(queries, getattr(intent, "topic", "") or "")
+        kept = filter_relevant(papers, tokens)
+        intent.extra["off_topic_dropped"] = max(0, len(papers) - len(kept))
+        intent.extra["query_backfilled"] = True
+    intent.extra["query_variants"] = len(queries)
     intent.extra["low_relevance"] = bool(papers) and not kept
     papers = kept
     if year_from := intent.paper_preferences.year_from:

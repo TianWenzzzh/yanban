@@ -937,6 +937,53 @@ async def _collect(agen):
     return chunks
 
 
+def test_query_variants_stay_in_the_main_query_script():
+    """分支查询只能跟主查询同文字：中文原词送英文库实测会捞回变电站/加油站那类偏题文献。"""
+    def I(**kw):
+        return ResearchIntent(project_id="p", **kw)
+    en = I(topic="phishing website detection", accepted_directions=["URL text modality features"])
+    qs = engine.variant_queries(en, "phishing website detection")
+    assert len(qs) == 2 and "URL text modality" in qs[1]
+    zh = I(topic="phishing website detection", accepted_directions=["只看 URL 文本模态"])
+    assert engine.variant_queries(zh, "phishing website detection") == ["phishing website detection"]
+    assert engine.variant_queries(I(topic="钓鱼网站检测"), "钓鱼网站 检测") == ["钓鱼网站 检测"]
+    assert engine._backfill_query(I(topic="graph neural network"), ["x"]) == "graph neural network"
+    assert engine._backfill_query(I(topic="图神经网络"), ["x"]) == ""
+    assert engine._backfill_query(I(topic="graph neural network"), ["graph neural network"]) == ""
+
+
+def test_search_sends_every_variant_it_kept(monkeypatch):
+    """变体数要真的变成送库的查询数（只算分支不算实现等于没做）。
+
+    必须走 monkeypatch 而不是裸 setattr：上一版直接替换 Provider 类且不还原，
+    同一会话里后面的 e2e 就拿到了哑元空结果——单跑过、整跑红，是套件说谎的一种。
+    """
+    import asyncio
+
+    from companion.literature.providers import crossref_arxiv as cx
+    from companion.literature.providers import openalex as oa
+    from companion.literature.providers import semantic_scholar as ss
+    sent: list[str] = []
+
+    class FakeProvider:
+        name = "fake"
+
+        async def safe_search(self, query, per):
+            sent.append(query)
+            return []
+
+    for mod in (cx, oa, ss):
+        for cls in ("CrossrefProvider", "ArxivProvider", "OpenAlexProvider", "SemanticScholarProvider"):
+            if hasattr(mod, cls):
+                monkeypatch.setattr(mod, cls, FakeProvider)
+    intent = ResearchIntent(project_id="p", topic="phishing detection",
+                            accepted_directions=["URL text features"])
+    asyncio.run(engine.search_for_intent_async(intent, limit=5))
+    assert "phishing detection" in sent
+    assert any("URL text features" in q for q in sent)
+    assert intent.extra["query_variants"] == 2
+
+
 def test_narrowing_student_never_gets_the_question_back():
     """学生已经自己收窄范围时，计划里那句提问被代码收回——问"你在哪个阶段"等于没听见。"""
     narrow = "我只想把实验数据的相关性分析跑通，不确定该用什么统计方法，别给我讲太多理论"
