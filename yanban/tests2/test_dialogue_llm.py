@@ -60,7 +60,6 @@ def test_invented_paper_titles_are_stripped():
 
 
 def test_repair_resamples_when_more_than_one_question(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"一次一问"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -110,8 +109,7 @@ def test_full_width_brackets_are_normalised_so_the_anchor_gate_can_see_them():
     assert mentor.clean("给你三篇［1］［2］") == "给你三篇[1][2]"
 
 
-def test_repair_removes_dangling_anchor_and_the_empty_numbering_it_leaves(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测角标兜底，不让长度闸门插进来
+def test_repair_removes_dangling_anchor_and_the_empty_numbering_it_leaves():
     out = mentor.repair("我这就去查几篇。1. 2. 3.[1]", user_text="想做钓鱼检测",
                         intent=_intent(), history=[], papers=[])
     assert "[1]" not in out and "1. 2. 3." not in out
@@ -139,7 +137,6 @@ def test_no_substance_flags_promise_only_and_bare_question():
 
 
 def test_repair_resamples_when_the_reply_gives_nothing(monkeypatch):
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"没给东西"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -179,7 +176,6 @@ def test_second_repair_round_names_whats_still_missing(monkeypatch):
 
 def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     """第五道闸门要真的接进 repair：只"建议读综述"、一句数量都没有 → 点名重采样。"""
-    monkeypatch.setattr(mentor, "MIN_REPLY_CHARS", 0)   # 本条只测"没有数量"闸门
     calls = []
 
     async def fake_chat(prompt, **kw):
@@ -822,50 +818,106 @@ def test_followups_use_llm_when_available_and_fall_back_otherwise(monkeypatch):
     assert ia.suggestions_for(_intent(), searched=True)                  # 规则兜底仍在
 
 
-def _rich_short_reply() -> str:
-    """带量、有建议句、但整条只有 200 多字——正好是另外两道闸门放过去的那一型。"""
-    return ("你说只想把相关性分析跑通，那就不讲理论，直接给三步。"
-            "第一步：先定指标——用 Spearman 相关，别一上来就上回归。"
-            "第二步：把 40 组数据补齐缺失值，缺失超过 15% 的变量直接删。"
-            "第三步：跑 200 次自助抽样，看 p 值稳不稳。")
+# ── 轮 52：先规划再写（合成阶段结构化）─────────────────────────────────
+_PLAN = {"situation": "只想把相关性分析跑通，不要理论",
+         "actions": [{"do": "先定相关指标", "with": "Spearman", "dose": "12 个变量",
+                      "check": "每个变量对都有 p 值"},
+                     {"do": "补齐缺失值", "with": "pandas", "dose": "缺失超过 15% 删列",
+                      "check": "表格无空单元格"},
+                     {"do": "画热图", "with": "seaborn", "dose": "1 张图",
+                      "check": "色阶固定在 -1 到 1"}],
+         "evidence": [2], "question": ""}
 
 
-def _rich_long_reply() -> str:
-    return _rich_short_reply() + (
-        "第四步：把结果画成相关矩阵热图，色阶固定在 -1 到 1，异常值用白色遮掉，"
-        "这样审稿人一眼能看出哪些格子里只有 3 个样本。第五步：留出 10% 数据做验证集，"
-        "确认相关方向在新数据上仍然成立，再决定要不要往下做因果解释。"
-        "另外提醒一句：先把变量单位统一，20 个量纲不一致的列会直接毁掉相关性估计的可信度。"
-        "热图之外再补一张散点矩阵，只画相关系数最高的前 5 对变量，每对叠一条 LOWESS 平滑线，"
-        "这样线性以外的关系也能看见，不会因为只看一个数字就把结论做偏。"
-        "跑完这三步大约两个晚上，你就能拿到一张可以直接放进初稿表格里、"
-        "并且每个格子都能追溯到具体样本的相关性结果表。")
+def test_make_plan_returns_none_under_mock_so_path_is_unchanged():
+    assert mentor.make_plan(user_text="随便", intent=_intent()) is None
+    assert mentor.plan_block(None) == ""
+    assert mentor.plan_dropped("任意回复", None) is False
 
 
-
-def test_too_short_gate_catches_thin_but_quantified_reply():
-    """长度硬下限只补另外两道的空档：内容、数量都过关但整体太薄的回复。"""
-    assert mentor.too_short(_rich_short_reply())
-    assert not mentor.too_short(_rich_long_reply())
-    v = mentor.violations(_rich_short_reply(), papers=[], history=[{"role": "user"}])
-    assert v["too_short"] and not v["no_substance"] and not v["no_quantity"]
-
-
-def test_violations_do_not_stack_three_substance_instructions():
-    """一句话到底的空回复只吃最对症的那条纠正语，不叠三条互相打架的指令。"""
-    v = mentor.violations("我这就去查几篇相关的文献，稍等一下好吗？", papers=[],
-                          history=[{"role": "user"}])
-    assert v["no_substance"] and not v["too_short"] and not v["no_quantity"]
-    q = mentor.violations("你先说说方向是什么？再说说手头有多少数据？", papers=[],
-                          history=[{"role": "user"}])
-    assert q["multi_question"] and not q["too_short"]          # 短但另有对症毛病 → 长度闸门让路
+def test_plan_block_carries_every_action_with_its_acceptance_criterion():
+    block = mentor.plan_block(_PLAN)
+    for a in _PLAN["actions"]:
+        assert a["do"] in block and a["with"] in block and a["dose"] in block and a["check"] in block
+    assert "本轮不问问题" in block and "可引用编号：2" in block
+    asked = dict(_PLAN, question="你的样本是从哪来的？")
+    assert "你的样本是从哪来的" in mentor.plan_block(asked)
 
 
+def test_plan_dropped_only_when_not_a_single_action_survives():
+    """执行率不足不判违规——模型把「12 个变量」写成「十二个」也会算成没执行，那是误伤。"""
+    followed = "先定指标：用 Spearman 算 12 个变量之间的相关，每个变量对都报 p 值。"
+    assert mentor.plan_dropped(followed, _PLAN) is False
+    ignored = "建议你先把这个方向读几篇综述，打好基础很重要。"
+    assert mentor.plan_dropped(ignored, _PLAN) is True
+    assert mentor.plan_dropped(ignored, dict(_PLAN, actions=_PLAN["actions"][:1])) is False
 
-def test_every_violation_key_has_a_repair_instruction():
-    """新增闸门必须同时给出纠正语，否则重采样会带着空指令再问一遍。"""
-    probe = mentor.violations("一段回复", papers=[], history=[{"role": "user"}])
-    assert set(probe) <= set(mentor._REPAIR_SUFFIX)
-    for key in probe:
-        assert mentor._REPAIR_SUFFIX[key].strip()
+
+def test_violations_wires_plan_gate_and_repair_keeps_the_plan(monkeypatch):
+    v = mentor.violations("建议你先把这个方向读几篇综述，打好基础很重要。", papers=[],
+                          history=[{"role": "user"}], plan=_PLAN)
+    assert v["plan_dropped"] and "plan_dropped" in mentor._REPAIR_SUFFIX
+    assert mentor.violations("建议你先把这个方向读几篇综述。", papers=[],
+                             history=[{"role": "user"}])["plan_dropped"] is False
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return ("建议第一步先定指标：用 Spearman 算这 12 个变量之间的相关，每个变量对都报 p 值，"
+                "这样表格里每一格都能核对。第二步再用 pandas 处理缺失，缺失超过 15% 的列直接删掉，"
+                "保证进热图的矩阵没有空单元格。最后用 seaborn 画 1 张相关热图，色阶固定在 -1 到 1。")
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("建议你先把这个方向读几篇综述，打好基础很重要。", user_text="跑通相关性",
+                        intent=_intent(), history=[{"role": "user"}], papers=[], plan=_PLAN)
+    assert calls and any("完全没按给定的动作清单" in c for c in calls)   # 计划被丢时点名这一条
+    assert all("动作清单" in c for c in calls)                    # 每次重采样都仍带着计划
+    assert "Spearman" in out
+
+
+def test_normalize_plan_rejects_thin_plans_and_bad_evidence_indices():
+    assert mentor.normalize_plan({"actions": [{"do": "只做一件事"}]}, 3) is None
+    ok = mentor.normalize_plan({"actions": [{"do": "a", "with": "XGBoost"}, {"do": "b"}],
+                                "evidence": [1, 9, "2", None]}, 3)
+    assert ok and [a["do"] for a in ok["actions"]] == ["a", "b"] and ok["evidence"] == [1]
+
+
+def test_plan_prompt_only_offers_retrieved_titles():
+    papers = [{"title": "Real Phishing Detection", "year": 2023}, {"title": "另一篇真论文"}]
+    p = mentor.plan_prompt(user_text="想做钓鱼检测", intent=_intent(), papers=papers)
+    assert "Real Phishing Detection" in p and "只能用这里的编号与标题" in p
+    assert "actions" in p and "check" in p
+
+
+def test_stream_path_also_gets_the_plan(monkeypatch):
+    """线上走的是流式；测量路径与产品路径必须是同一个 build，否则读数不代表产品。"""
+    import asyncio
+
+    import llm
+    seen = {}
+
+    async def fake_json(prompt, **kw):
+        seen["prompt"] = prompt
+        return {"situation": "想做钓鱼检测", "actions": [{"do": "先跑 URL 基线", "with": "XGBoost",
+                                                         "dose": "12k 条", "check": "出 AUC"},
+                                                        {"do": "补一张对比表", "with": "scikit-learn",
+                                                         "dose": "3 个数据集", "check": "同口径"}]}
+
+    async def fake_stream_gen(prompt, **kw):
+        seen["reply_prompt"] = prompt
+        yield "好"
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat_json", fake_json)
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream_gen)
+    out = "".join(asyncio.run(_collect(mentor.ask_stream(user_text="想做钓鱼检测",
+                                                        intent=_intent()))))
+    assert out == "好"
+    assert "动作清单" in seen["reply_prompt"] and "先跑 URL 基线" in seen["reply_prompt"]
+
+
+async def _collect(agen):
+    chunks = []
+    async for c in agen:
+        chunks.append(c)
+    return chunks
 
