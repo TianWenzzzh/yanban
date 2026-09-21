@@ -12,6 +12,8 @@ import re
 from typing import Any, Iterable
 
 MIN_TOKENS = 2          # 至少两个可核对的词面重合，避免"研究/方法"这种单字巧合
+RARE_DF_RATIO = 0.34    # 一个词出现在超过 1/3 的候选里，它就是套话而不是依据
+BOILER_MIN_DOCS = 3     # 但至少要三篇都用过：三篇里两篇共有的是"共同主题"，不是套话
 
 
 def _tokens(text: str) -> set[str]:
@@ -21,6 +23,30 @@ def _tokens(text: str) -> set[str]:
     for seg in cjk.split():
         out |= {seg[i:i + 3] for i in range(len(seg) - 2)}
     return out
+
+
+def rare_tokens(papers: list[dict]) -> set[str] | None:
+    """池子里"只属于少数几篇"的词——纯词面重合会在方法学套话上假阳性（文献已知失效模式）。
+
+    "提出深度学习框架/实验结果表明/性能提升"这类词每篇摘要都有，两句共享它们不等于
+    那句有依据。池子小于 3 篇时返回 None：样本太少，算出来的 IDF 本身就是噪声。
+    """
+    if len(papers or []) < 3:
+        return None
+    df: dict[str, int] = {}
+    for p in papers:
+        recs = sources(p)
+        if not recs:
+            continue
+        seen: set[str] = set()
+        for _, body in recs:
+            seen |= _tokens(body)
+        for t in seen:
+            df[t] = df.get(t, 0) + 1
+    n = sum(1 for p in papers if sources(p))
+    if n < 3:
+        return None
+    return {t for t, c in df.items() if not (c >= BOILER_MIN_DOCS and c / n > RARE_DF_RATIO)}
 
 
 def _sentences(text: str) -> list[str]:
@@ -42,9 +68,15 @@ def sources(paper: dict, pdf_sections: Iterable[tuple[str, str]] = ()) -> list[t
 
 
 def best_spans(claim: str, paper: dict, *, pdf_sections: Iterable[tuple[str, str]] = (),
-               limit: int = 2) -> list[dict[str, Any]]:
-    """返回最能支撑 claim 的原文片段（带来源与重合度），没有就返回空列表。"""
+               limit: int = 2, rare: set[str] | None = None) -> list[dict[str, Any]]:
+    """返回最能支撑 claim 的原文片段（带来源与重合度），没有就返回空列表。
+
+    rare 给了就只认"少数几篇才有"的词：不给依据的句子会被套话判成有依据，
+    那比判成没依据更糟——UI 会拿它当"这句查过了"。
+    """
     want = _tokens(claim)
+    if rare is not None:
+        want &= rare
     if not want:
         return []
     scored: list[dict[str, Any]] = []
@@ -120,6 +152,9 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
     否则宁可不显示这个数字——把关键词匹配说成结论判定，是产品最容易骗人的地方。
     """
     want = _tokens(claim)
+    rare = rare_tokens(papers)
+    if rare is not None:
+        want &= rare
     if not want:
         return {"checked": 0, "support": 0, "against": 0, "hits": []}
     support = against = checked = 0
@@ -157,6 +192,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     """
     cited = grounded = 0
     missing: list[str] = []
+    rare = rare_tokens(papers)
     for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
         s = raw.strip()
         if len(s) < 8 or not (re.search(r"\[\d{1,2}\]", s) or "《" in s):
@@ -164,7 +200,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
         cited += 1
         idxs = [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]
         pool = [papers[i] for i in idxs if 0 <= i < len(papers)] or list(papers)
-        if any(best_spans(s, p) for p in pool):
+        if any(best_spans(s, p, rare=rare) for p in pool):
             grounded += 1
         elif len(missing) < 3:
             missing.append(s[:120])
