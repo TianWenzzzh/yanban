@@ -310,7 +310,17 @@ def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = No
 
 PLAN_SYSTEM = "你在为一段导师回复做规划，不写给学生看的话。只输出 JSON，字段名一字不差。"
 PLAN_MAX_TOKENS = 700
-PLAN_TIMEOUT = 30.0
+# 30s 下线上实测只有一半不到的回复真的拿到计划；超时是最可疑的一条（700 token 的 JSON，
+# 而且实例同时还在服务别的请求）。调到 45s，同时 plan_fail 会记下真实原因——原因分布出来前这仍是假设。
+PLAN_TIMEOUT = 45.0
+
+
+def _plan_fail(intent: Any, why: str) -> None:
+    """把"这次为什么没走到先规划再写"记进 intent.extra——44% 的计划产出率必须能归因，否则下一轮只能猜。"""
+    try:
+        intent.extra["plan_fail"] = why[:120]
+    except Exception:  # noqa: BLE001 — 诊断字段写不进去不该影响回复
+        pass
 
 
 def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
@@ -332,9 +342,15 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
                                                memory_ctx=memory_ctx, papers=papers),
                                    system=PLAN_SYSTEM, temperature=0.2,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT))
-    except LLMError:
+    except LLMError as exc:
+        _plan_fail(intent, f"通道:{type(exc).__name__} {exc}")
         return None
-    return apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
+    plan = apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
+    if plan is None:
+        acts = data.get("actions") if isinstance(data, dict) else None
+        shape = f"动作数 {len(acts)}" if isinstance(acts, list) else "actions 不是列表"
+        _plan_fail(intent, f"结构不合规：{shape}；返回 {str(data)[:60]}")
+    return plan
 
 
 def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
@@ -825,7 +841,8 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
                                    system=PLAN_SYSTEM, temperature=0.2,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT)
             plan = apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
-        except LLMError:
+        except LLMError as exc:
+            _plan_fail(intent, f"通道:{type(exc).__name__} {exc}")
             plan = None
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
