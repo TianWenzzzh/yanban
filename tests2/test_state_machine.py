@@ -65,6 +65,13 @@ def test_all_eight_states_are_reachable_in_one_walk(client):
     assert len(visited) == 8                      # 八态全部真到过，不是文档里的摆设
 
 
+def test_delivery_is_allowed_while_still_clarifying(client):
+    """学生一句话就能要一份综述，不能因为还在追问态就拒绝交付（线上回归实测到这条）。"""
+    pid = _new_project(client)
+    assert dm.transition(pid, State.CLARIFY) is State.CLARIFY
+    assert dm.transition(pid, State.DELIVER, "学生直接要一份文档") is State.DELIVER
+
+
 def test_search_with_papers_lands_on_screen_not_deliver(client, monkeypatch):
     from companion.literature import engine
     pid = _new_project(client)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import pathlib
 import sys
@@ -182,6 +183,32 @@ def test_locked_missing_and_unknown_targets_refuse(tmp_path, monkeypatch):
     assert missing["ok"] is False and "不存在的小节" in missing["note"]
     nofile = report.rewrite_section("projR3", _intent(), PAPERS, "综述：没这篇", "方法对比")
     assert nofile["ok"] is False and "没有找到笔记" in nofile["note"]
+
+
+def test_report_stream_endpoint_deltas_then_done(client):
+    pid = client.post("/companion/project", json={"name": "流式综述"}).json()["project_id"]
+    client.post("/companion/chat", json={"user_text": "我想做多模态钓鱼网站检测", "project_id": pid})
+    paper_memory.save_many(pid, PAPERS)
+    events, payloads = [], []
+    with client.stream("POST", f"/companion/report/{pid}/stream") as r:
+        assert r.status_code == 200
+        cur = ""
+        for line in r.iter_lines():
+            if line.startswith("event:"):
+                cur = line.split(":", 1)[1].strip()
+                events.append(cur)
+            elif line.startswith("data:"):
+                payloads.append((cur, json.loads(line.split(":", 1)[1].strip())))
+    assert events[0] == "step" and "delta" in events and events[-1] == "done"
+    done = dict(payloads[-1][1])
+    assert done["ok"] is True and done["state"] == "DELIVER" and done["degraded"] is True
+    assert "".join(p["text"] for e, p in payloads if e == "delta")     # 真的逐段吐过字
+    assert knowledge.get_note(pid, done["title"]) is not None
+
+
+def test_report_stream_endpoint_404(client):
+    with client.stream("POST", "/companion/report/ghost/stream") as r:
+        assert r.status_code == 404
 
 
 def test_section_endpoint(client, tmp_path, monkeypatch):

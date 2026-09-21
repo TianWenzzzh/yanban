@@ -197,6 +197,35 @@ def rewrite_report_section(project_id: str, body: SectionBody) -> dict:
     return out
 
 
+@router.post("/report/{project_id}/stream")
+async def report_stream(project_id: str) -> StreamingResponse:
+    """流式生成综述：step → delta* → done。
+
+    整篇一次性返回时，前端会在几十秒里毫无反馈——线上真的出现过这种"看起来卡死"的超时。
+    """
+    from companion.conversation import report
+    from companion.literature.matrix import peek_cached
+
+    intent = await run_in_threadpool(dialogue_manager.load_intent, project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    papers = await run_in_threadpool(paper_memory.list_papers, project_id)
+    matrix = await run_in_threadpool(peek_cached, project_id, papers)
+
+    async def events():
+        label = "写综述（只依据已检索到的摘要，逐段吐字）"
+        yield _sse("step", {"id": "write", "label": label, "status": "doing"})
+        async for name, payload in report.stream_report(project_id, intent, papers, matrix):
+            if name == "done":
+                payload["state"] = (await run_in_threadpool(
+                    dialogue_manager.transition, project_id, State.DELIVER, "综述报告已交付")).value
+                yield _sse("step", {"id": "write", "label": label, "status": "done"})
+            yield _sse(name, payload)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.post("/literature/{project_id}/matrix")
 def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, deep: bool = True,
                       strict: bool = True) -> dict:

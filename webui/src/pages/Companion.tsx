@@ -125,18 +125,36 @@ export default function Companion() {
   const [reportBusy, setReportBusy] = useState(false);
   const [reportErr, setReportErr] = useState("");
   const [secMsg, setSecMsg] = useState("");
+  const [reportDraft, setReportDraft] = useState("");
+  const [reportStep, setReportStep] = useState("");
 
   const makeReport = async () => {
     if (!projectId) return;
-    setReportBusy(true); setReportErr("");
+    setReportBusy(true); setReportErr(""); setReportDraft(""); setReportStep("");
     try {
-      const r = await fetch(`${API}/report/${projectId}`, { method: "POST" });
-      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
-      const j = await r.json();
-      setReport(j);
-      if (j.state) setFlow(j.state);
+      const r = await fetch(`${API}/report/${projectId}/stream`, { method: "POST" });
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      const rd = r.body.getReader(), dec = new TextDecoder();
+      let buf = "", evt = "", acc = "";
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n"); buf = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.startsWith("data:")) {
+            if (line.startsWith("event:")) evt = line.slice(6).trim();
+            continue;
+          }
+          const d = JSON.parse(line.slice(5).trim());
+          if (evt === "delta") { acc += d.text || ""; setReportDraft(acc); }
+          else if (evt === "step") setReportStep(d.status === "doing" ? d.label : "");
+          else if (evt === "done") { setReport(d); if (d.state) setFlow(d.state); }
+          else if (evt === "error") throw new Error(d.note || "生成失败");
+        }
+      }
     } catch (e) { setReportErr(`综述没写成：${(e as Error).message}`); }
-    finally { setReportBusy(false); }
+    finally { setReportBusy(false); setReportDraft(""); setReportStep(""); }
   };
 
   const rewriteSection = async (section: string, instruction: string) => {
@@ -635,10 +653,10 @@ export default function Companion() {
                   )}
                 </div>
               )}
-              {(report || reportErr) && (
+              {(report || reportErr || reportBusy) && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-                    <span className="font-medium text-gray-700">{report?.title || "综述报告"}</span>
+                    <span className="font-medium text-gray-700">{report?.title || (reportBusy ? "综述报告（生成中）" : "综述报告")}</span>
                     {report ? (
                       <span className="text-gray-400">
                         {report.words} 字 · 依据 {report.papers} 篇 · {report.used_matrix ? "用上了对比表" : "没用对比表"}
@@ -654,6 +672,13 @@ export default function Companion() {
                     <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">
                       已剔除 {report!.removed_titles.length} 处检索结果之外的论文标题：
                       {report!.removed_titles.join("、")}
+                    </div>
+                  )}
+                  {reportBusy && !report && (
+                    <div className="mt-2">
+                      <div className="text-[11.5px] text-gray-500">{reportStep || "正在写…"}</div>
+                      <div className="text-[10.5px] text-gray-300">草稿实时吐出；写完会按原文出处校验后再定稿</div>
+                      <div className="report-prose mt-1"><Markdown text={reportDraft || "…"} /></div>
                     </div>
                   )}
                   {report && <ReportView report={report} onRewrite={rewriteSection} />}
