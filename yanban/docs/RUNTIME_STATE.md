@@ -62,3 +62,22 @@ n=20/2000   最近一次=15:14Z（本地 8731，5 轮流式）
 ## 环境注意
 - data/yanban.db 被 git 跟踪，跑对话会弄脏 → 只 add 明确文件；收尾再还原（已备份 docs/evidence/yanban.db.bak_20260920_2300）
 - Grep 工具在中文路径静默返回空 → 用 Bash grep/Python 搜
+- 落盘时进度：轮 50 复测已产出 9 条判定行（最后写入 2026-09-22 00:11:43，进程在云端继续）
+- 证据文件落在 `C:/Users/Public/g58_blind_round50.txt`（中文路径的 bash 重定向会失败，所以先写 ASCII 路径，跑完再搬进 `docs/evidence/g58_blind_round50_*.txt`）。
+
+## 交接：轮 51 已提交未部署（2026-09-22 04:11 落盘）
+
+- 状态：yanban `6b47947`（G1 **185 passed** / RC=0）、team-repo 已推送；**云端仍是轮 50 build**。
+- 为什么不立刻部署：轮 50 的 n=18×2 复测正在同一容器里跑，`sync_cloud.py` 会 docker cp 覆盖
+  运行中的代码，那样得到的两份读数是混合 build，按本轮定下的规矩（任何胜率结论必须来自
+  ≥2 次同 build 重复）这两份都作废。
+- 下一次接手的顺序（照做即可，不用重新判断）：
+  1. 等 `g58_blind_round50.txt` 里出现两行 `配对盲评 n=`，把文件搬进 `docs/evidence/`，
+     用 `输出/scripts/pair_length_corr.py` 与 `analyze_blind_pairs.py` 读数；
+  2. 轮 50 结论按"空操作"记录，不写提升；
+  3. `uv run --no-project --with paramiko python 输出/scripts/sync_cloud.py` 部署轮 51，
+     再跑 `run_blind_eval.py 3 2` ×2（n=18×2），并跑 `probe_gate_yield.py` 记 `too_short` 触发率；
+  4. 判据：`too_short` 触发率应落在 10%–25%（n=71 实测 <300 字占 18%）；超出这个区间说明
+     闸门在误伤或没接上，先查触发率再看胜率。
+- 仍欠的取证（不要当作已完成）：G5 空闲实例 TTFB 复测；两轮 UI 验证
+  （澄清轮不出论文卡 / 交付轮 `[n]` 角标能跳卡）；G13 真人盲测需要用户提供受试者。
