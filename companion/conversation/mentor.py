@@ -27,6 +27,9 @@ CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、�
 CORRECTIVE_P = ("\n\n注意：你上一版完全没按给定的动作清单来写，学生拿不到规划好的那几件事。"
                 "请重写：把清单里每一条动作都写成一句完整的话，保留它带的工具/数据集/指标、量，"
                 "以及「做完的判据」；一条都不许丢，也不许另外加没在清单里的动作。")
+CORRECTIVE_A = ("\n\n注意：你上一版给的组织线里有类别互相包含或父子并列，这种分类会直接误导综述骨架。"
+                "请只改分类结构：同一条线里的类别必须两两互斥（一个父集不能与它的子集并列），"
+                "每个类别配一句能在题录或摘要里核对的归入判据，并写清这条线在什么情况下不适用。")
 CORRECTIVE_E = ("\n\n注意：你上一版把学生自己给出的数字与专名一个都没用进去。"
                 "它们就是方案的边界，重写时逐条接住（照 ta 的说法写，不要改成约数、不要四舍五入），"
                 "但也不要靠复述这些词凑长度，不得新增没出现过的数字。漏掉的是：")
@@ -356,6 +359,12 @@ def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = Non
                  ' "artifact": "这一段做完会留下什么可交付的东西（一张表/一份脚本/一节初稿），'
                  '并且说明怎么顺手把它写进论文或开题报告"；'
                  ' "pitfall": "这一轮最该避开的一个具体坑（点名到工具、指标或做法，不要写通用告诫）"；'
+                 ' "axes": [{"axis": "组织线名称（如按任务 / 按算法 / 按数据类型）",'
+                 ' "buckets": [{"name": "类别名", "test": "一篇要归进这类，能在题录或摘要里核对到的一句话判据"}],'
+                 ' "relation": "这些类别之间是并列还是包含（写清楚，不要把子集与它的父集并列）",'
+                 ' "when_bad": "这条线在什么情况下不适用"}]，'
+                 '学生问"该按什么线组织 / 怎么分类 / 综述骨架怎么搭"时给 2—3 条候选线、每条 3—6 个类别；'
+                 '其他情况给空数组；'
                  ' "evidence": [可引用的论文编号，最多 3 个，没有合适的给空数组]；'
                  ' "question": "只有缺了就没法往下走才问的一句话，否则空字符串"}')
     return "\n\n".join(parts)
@@ -376,7 +385,19 @@ def normalize_plan(data: Any, n_papers: int) -> dict | None:
                         "dose": str(a.get("dose", "")).strip()[:40],
                         "check": str(a.get("check", "")).strip()[:60]})
     ev = [i for i in (data.get("evidence") or []) if isinstance(i, int) and 1 <= i <= n_papers][:3]
+    axes = []
+    for ax in (data.get("axes") or [])[:3]:
+        if not isinstance(ax, dict):
+            continue
+        buckets = [{"name": str(b.get("name", "")).strip()[:40],
+                    "test": str(b.get("test", "")).strip()[:90]}
+                   for b in (ax.get("buckets") or [])[:6]
+                   if isinstance(b, dict) and str(b.get("name", "")).strip()]
+        axes.append({"axis": str(ax.get("axis", "")).strip()[:40], "buckets": buckets,
+                     "relation": str(ax.get("relation", "")).strip()[:40],
+                     "when_bad": str(ax.get("when_bad", "")).strip()[:60]})
     plan = {"situation": str(data.get("situation", "")).strip()[:80], "actions": actions,
+            "axes": axes,
             "milestones": [str(m).strip()[:70] for m in (data.get("milestones") or [])[:4]
                            if str(m).strip()],
             "options": [{"pick": str(o.get("pick", "")).strip()[:40],
@@ -410,6 +431,41 @@ def apply_ask_policy(plan: dict | None, user_text: str) -> dict | None:
     return plan
 
 
+AXIS_PROBLEMS_MAX = 4
+
+
+def _norm_bucket(name: str) -> str:
+    return re.sub(r"[\s（）()、，,./·\-]+", "", str(name or "")).lower()
+
+
+def axes_problems(plan: dict | None) -> list[str]:
+    """候选组织的结构体检：类别必须两两互斥、数量合规、线不重复、关系要声明。
+
+    线上实测的翻车形态是"强化学习"与"多智能体强化学习"并列——父子当兄弟。
+    归一化后互为子串即判不合格：这条不依赖模型自觉，所以它下次不会再犯。
+    """
+    problems: list[str] = []
+    seen_axis: set[str] = set()
+    for ax in ((plan or {}).get("axes") or []):
+        name = str(ax.get("axis", "")).strip()
+        buckets = [b for b in (ax.get("buckets") or []) if str(b.get("name", "")).strip()]
+        if not name or len(buckets) < 2 or len(buckets) > 6:
+            problems.append(f"「{name or '(无名线)'}」的类别数不合规")
+            continue
+        if name in seen_axis:
+            problems.append(f"组织线重复：{name}")
+            continue
+        seen_axis.add(name)
+        norm = [_norm_bucket(b.get("name")) for b in buckets]
+        for i in range(len(norm)):
+            for j in range(i + 1, len(norm)):
+                if norm[i] and norm[j] and (norm[i] in norm[j] or norm[j] in norm[i]):
+                    problems.append(f"「{name}」把父子当兄弟：{buckets[i]['name']} × {buckets[j]['name']}")
+        if not str(ax.get("relation", "")).strip():
+            problems.append(f"「{name}」没声明类别之间是并列还是包含")
+    return problems[:AXIS_PROBLEMS_MAX]
+
+
 def plan_block(plan: dict | None) -> str:
     if not plan or not plan.get("actions"):
         return ""
@@ -431,6 +487,16 @@ def plan_block(plan: dict | None) -> str:
         parts.append("这一段做完留下的可交付物：" + plan["artifact"])
     if plan.get("pitfall"):
         parts.append("要避开的具体坑：" + plan["pitfall"])
+    for ax in (plan.get("axes") or []):
+        buckets = [b for b in (ax.get("buckets") or []) if str(b.get("name", "")).strip()]
+        if not buckets:
+            continue
+        parts.append(f"候选组织线：{ax.get('axis', '')}（{ax.get('relation') or '未声明关系'}）｜"
+                     + "；".join(f"{b['name']}＝{b.get('test', '')}" for b in buckets)[:900]
+                     + (f"｜不适用：{ax['when_bad']}" if ax.get("when_bad") else ""))
+    bad = axes_problems(plan)
+    if bad:
+        parts.append("上面这些线有结构问题，写正文前必须改对：" + "；".join(bad))
     if plan.get("evidence"):
         parts.append("可引用编号：" + ", ".join(str(i) for i in plan["evidence"]))
     parts.append("结尾问题：" + (plan["question"] if plan.get("question") else "本轮不问问题"))
@@ -652,13 +718,15 @@ def violations(text: str, *, papers: list[dict] | None = None,
     said = student_quantables(user_text, history)
     v["no_echo"] = bool(said) and len(missed_quantables(text, user_text, history)) == len(said) \
         and not thin and not v["false_memory"]
+    # 组织线不互斥时正文写得再顺也是错的分类；真人最容易被这种骨架带偏
+    v["bad_axes"] = bool(axes_problems(plan)) and not any(v.values())
     return v
 
 
 _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
-                  "no_echo": CORRECTIVE_E}
+                  "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,

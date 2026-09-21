@@ -1275,3 +1275,30 @@ def test_paper_block_shows_the_abstract_sentences_that_carry_numbers():
     assert mentor.quotable_numbers({"title": "无摘要的一篇", "abstract": ""}) == ""
     # 递出去的数字必须能在同一篇的记录里核到，否则等于喂给模型一条会被删的引用
     assert evidence.best_spans("这篇在 12k 条 URL 上做到 0.94 F1 [1]。", p)
+
+
+def test_candidate_axes_are_checked_for_parent_sibling_confusion():
+    """组织线的互斥性由结构检查保证，不靠提示词祈愿——线上真翻车在「MARL 与 RL 并列」。"""
+    parent_sibling = {"actions": [{"do": "先定线", "with": "Zotero", "dose": "20 篇",
+                                  "check": "每篇都能归类"}],
+                    "axes": [{"axis": "按算法", "relation": "并列", "when_bad": "算法交叉时",
+                               "buckets": [{"name": "强化学习", "test": "出现 RL 或强化学习"},
+                                           {"name": "多智能体强化学习", "test": "出现 MARL"}]}]}
+    fine = {"actions": [{"do": "先定线", "with": "Zotero", "dose": "20 篇", "check": "每篇都能归类"}],
+            "axes": [{"axis": "按任务", "relation": "并列", "when_bad": "任务重叠时",
+                      "buckets": [{"name": "协作导航", "test": "有导航指标"},
+                                  {"name": "资源调度", "test": "有调度指标"},
+                                  {"name": "通信协议", "test": "有通信建模"}]},
+                     {"axis": "按数据类型", "relation": "并列", "when_bad": "混合仿真",
+                      "buckets": [{"name": "仿真", "test": "纯仿真实验"},
+                                  {"name": "真实机器人", "test": "有实体机数据"}]}]}
+    problems = mentor.axes_problems(parent_sibling)
+    assert any("父子当兄弟" in x for x in problems), problems
+    assert mentor.axes_problems(fine) == []
+    assert "候选组织线：按任务" in mentor.plan_block(fine)
+    assert "结构问题" in mentor.plan_block(parent_sibling)
+    ok = mentor.normalize_plan({"actions": [{"do": "a"}, {"do": "b"}], "axes": fine["axes"]}, 0)
+    assert ok["axes"][0]["buckets"][0]["name"] == "协作导航"
+    reply = ("建议你按任务分三类：协作导航、资源调度、通信协议，各读 5 篇核对指标；"
+             "再按算法分两类各挑 3 篇；两周内做一轮对照。")
+    assert not mentor.violations(reply, papers=[], history=[{"role": "user"}], plan=fine)["bad_axes"]
