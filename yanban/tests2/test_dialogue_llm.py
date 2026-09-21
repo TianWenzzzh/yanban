@@ -881,6 +881,21 @@ def test_normalize_plan_rejects_thin_plans_and_bad_evidence_indices():
     assert ok and [a["do"] for a in ok["actions"]] == ["a", "b"] and ok["evidence"] == [1]
 
 
+def test_plan_carries_the_axes_real_losings_were_missing():
+    """逐条读败局读出三条缺失的轴：时间线、可交付物、要避开的坑。"""
+    data = {"actions": [{"do": "先跑 URL 基线", "with": "XGBoost", "dose": "12k 条", "check": "出 PR-AUC"},
+                        {"do": "边做边写方法节", "with": "Overleaf", "dose": "每周 1 段", "check": "初稿 800 词"}],
+            "milestones": ["第 1—2 月：数据与基线", "第 3—6 月：消融与写作", "第 7—12 月：投稿与返修"],
+            "artifact": "一张同口径对比表 + 方法节初稿", "pitfall": "别用准确率当主指标，正负样本 1:9"}
+    plan = mentor.normalize_plan(data, 0)
+    block = mentor.plan_block(plan)
+    assert "第 3—6 月：消融与写作" in block and "方法节初稿" in block and "1:9" in block
+    assert "milestones" in mentor.plan_prompt(user_text="想做钓鱼检测", intent=_intent())
+    assert "pitfall" in mentor.plan_prompt(user_text="想做钓鱼检测", intent=_intent())
+    lean = mentor.normalize_plan(dict(data, milestones=None, artifact="", pitfall=None), 0)
+    assert lean and "时间线" not in mentor.plan_block(lean)     # 缺字段不得渲染出空标题
+
+
 def test_plan_prompt_only_offers_retrieved_titles():
     papers = [{"title": "Real Phishing Detection", "year": 2023}, {"title": "另一篇真论文"}]
     p = mentor.plan_prompt(user_text="想做钓鱼检测", intent=_intent(), papers=papers)
