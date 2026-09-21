@@ -147,9 +147,38 @@ async def chat_json(prompt: str, *, system: str = "", **kw) -> dict | list:
         return {"mock": True, "prompt_head": " ".join(prompt.split())[:60], "items": []}
 
     text = await chat(prompt, system=system, **kw)
-    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    payload = m.group(1) if m else text
-    try:
-        return json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise LLMError(f"LLM 输出不是合法 JSON：{text[:200]}") from exc
+    data = parse_json(text)
+    if data is None:
+        raise LLMError(f"LLM 输出不是合法 JSON：{text[:200]}")
+    return data
+
+
+def parse_json(text: str) -> dict | list | None:
+    """从模型输出里取 JSON，按三种口径依次试。
+
+    线上实测：模型会漏掉收尾围栏（"```json\\n{...}" 就结束），或在 JSON 前后补一句中文说明。
+    原来只认"完整围栏"，漏收尾时整段文本被当成 JSON 去 loads → 抛 LLMError →
+    该轮结构化通道（意图抽取 / 对比表 / TLDR）整轮作废，且用户完全看不出来。
+    """
+    import json
+    import re
+
+    if not text:
+        return None
+    raw = text.strip()
+    candidates = [raw]
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S)
+    if fenced:
+        candidates.insert(0, fenced.group(1).strip())
+    head = min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=-1)
+    tail = max(raw.rfind("}"), raw.rfind("]"))
+    if 0 <= head < tail:
+        candidates.append(raw[head:tail + 1])
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, (dict, list)):
+            return data
+    return None

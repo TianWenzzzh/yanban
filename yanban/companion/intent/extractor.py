@@ -86,6 +86,82 @@ _OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)"
              (r"(付费也行|不用管|无所谓|不需要|不在乎).{0,8}(开放获取|OA|全文|下载)", False)]
 
 
+_TOPIC_FILLER = re.compile(r"^(?:我|自己)?(?:想|打算|准备|要|正在|需要)?(?:先|再)?(?:找|发|投|做|从事|研究|关于|开展)+")
+_TOPIC_PATTERNS = (
+    # "的"只允许出现在结尾：懒惰匹配 + 通用「的」会提前收口，把"联邦学习中的隐私保护方法"截成"联邦学习中"
+    re.compile(r"(?:想|打算|准备|要)?研究((?:.{2,20}?)(?:方法|模型|算法|技术|系统|框架|的$|$))"),
+    re.compile(r"((?:.{2,18}?)方向)"),
+    re.compile(r"做((?:.{2,18}?)(?:检测|推荐|分类|生成|问答|识别|预测|分割|优化))"),
+)
+
+
+_TOPIC_SHELL = re.compile(r"(?:的)?(?:方向|领域|课题|题目|方向)$")
+# 只在"壳词表"里的拉丁词不能当主题：实测过 topic="IEEE 的方向" → 检索回一堆 MIMO 雷达与 WLAN
+_BOILER_LATIN = {"ieee", "acm", "sci", "scie", "ccf", "gpu", "cpu", "cssci", "top", "pami", "if"}
+
+
+def _topic_is_shell(topic: str) -> bool:
+    core = _TOPIC_SHELL.sub("", topic).strip(" ，,的")
+    cjk = re.findall(r"[一-鿿]", core)
+    latin = re.findall(r"[a-zA-Z]+", core)
+    return len(cjk) < 2 or (not cjk and latin and all(w.lower() in _BOILER_LATIN for w in latin))
+
+
+def capture_topic(text: str) -> str:
+    """按小句逐句抽研究主题，并剥掉"想做/从事/关于"这类动作前缀。
+
+    线上实测的根因：原来对**整句话**做窗口抓取，
+    "我第一次做科研，想做多模态钓鱼网站检测" 被抽成 "科研，想做多模态钓鱼网站"——
+    带着逗号和"想做"的碎片送去英译直接翻不出来（extra.query_fallback=True），
+    中文碎片原词进 Crossref 就捞回海洋经济与航空摄影的期刊，一路污染到推荐列表与综述。
+    """
+    for clause in re.split(r"[，。,、！!？?；;：:]", text or ""):
+        if not clause:
+            continue
+        for pat in _TOPIC_PATTERNS:
+            m = pat.search(clause)
+            if not m:
+                continue
+            topic = _TOPIC_FILLER.sub("", m.group(1).strip()).strip(" ，,的")
+            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么|科研", topic) \
+                    and not _topic_is_shell(topic):
+                return topic
+    return ""
+
+
+_TOPIC_PROMPT = (
+    "从下面这位研究生的原话里抽出一个**研究主题**（名词短语，不超过 16 字，"
+    "不要动词、不要标点、不要只剩「方向/方法/课题」这类壳词）。"
+    "只能用原话里出现过的词，不要补写原话里没有的术语；抽不出来就返回空字符串。"
+    '只输出 JSON：{{"topic": "…"}}\n原话：{}'
+)
+
+
+def llm_topic(message: str) -> str:
+    """规则通道抽不出主题时的兜底（extractor 的 docstring 早就写了这条通道，此前并没有实现）。
+
+    返工过的点：模型给的词必须逐字能在原话里找到——主题一被补写，检索式就跟着跑偏，
+    而这条链路的下游（英译 → Provider → 相关性判定）全都建立在主题之上。
+    """
+    from llm import LLM_MOCK, chat_json, run_async
+
+    text = (message or "").strip()
+    if not text or LLM_MOCK:
+        return ""
+    try:
+        data = run_async(chat_json(_TOPIC_PROMPT.format(text[:400]),
+                                   temperature=0.0, max_tokens=120, timeout=25.0, retries=1))
+    except Exception:  # noqa: BLE001 — 兜底通道失败就留空，交由上层问学生
+        return ""
+    topic = str((data or {}).get("topic") or "").strip() if isinstance(data, dict) else ""
+    if not 2 <= len(topic) <= 20 or re.search(r"[，。,、！!？?；;：:/\\]", topic):
+        return ""
+    if _topic_is_shell(topic) or _TOPIC_FILLER.sub("", topic) != topic:
+        return ""
+    invented = [ch for ch in re.findall(r"[一-鿿]", topic) if ch not in text]
+    return "" if invented else topic
+
+
 def extract_update(message: str, intent) -> dict:
     """规则通道：从用户消息提取 ResearchIntent 增量 dict（未命中键不出现）。"""
     text = (message or "").strip()
@@ -132,13 +208,9 @@ def extract_update(message: str, intent) -> dict:
 
     # 主题捕获：仅当 topic 为空时从"研究X / X方向 / 做X"捕获（避免覆盖明确主题）
     if not getattr(intent, "topic", ""):
-        m = (re.search(r"(?:想|打算|准备|要)?研究(.{2,20}?)(?:，|。|,|的|$)", text)
-             or re.search(r"(.{2,18}?)方向", text)
-             or re.search(r"做(.{2,18}?)(?:检测|推荐|分类|生成|问答|识别)", text))
-        if m:
-            topic = m.group(1).strip()
-            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么", topic):
-                update["topic"] = topic
+        topic = capture_topic(text) or llm_topic(text)
+        if topic:
+            update["topic"] = topic
 
     # 研究阶段中文映射校验
     if update.get("research_stage") and update["research_stage"] not in RESEARCH_STAGES:

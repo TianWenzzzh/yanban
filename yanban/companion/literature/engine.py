@@ -15,10 +15,18 @@ log = logging.getLogger("yanban.companion.literature")
 
 
 def _query_from_intent(intent) -> str:
-    parts = [intent.topic or ""]
-    parts += [f for f in (intent.current_focus or []) if f]
-    query = " ".join(p for p in parts if p).strip()
-    return query or intent.user_goal[:60] or "research"
+    """检索式只用研究主题。
+
+    线上实测：current_focus 里装的多半是"近两年""开放获取优先""深度学习只学过一点"这类
+    **偏好与约束**，一旦拼进检索式，英译就产出 recent / open / access / deep / learning
+    这种跨领域通用词——相关性判定从此分不出钓鱼检测和生态学综述，标题锚也形同虚设。
+    偏好本来就有专门的通道（paper_preferences 影响过滤、_attach_reasons 影响排序），不该当检索词。
+    """
+    topic = (intent.topic or "").strip()
+    if topic:
+        return topic
+    focus = [f for f in (intent.current_focus or []) if f]
+    return " ".join(focus) or (intent.user_goal or "")[:60] or "research"
 
 
 def _needs_en_translation(text: str) -> bool:
@@ -188,19 +196,42 @@ async def _attach_tldr(papers: list[dict]) -> None:
 
 
 # 离题滤除用的通用词：这些词命中了不算相关（生态学的 review 不该被推给做钓鱼检测的学生）。
+# 下半区是线上逐篇体检实测出来的"跨领域高频但零信息量"的词——
+# 只按上半区时，机器学习农业综述能靠 deep + learning 两个词过字数下限、并拿到标题锚。
 GENERIC_TOKENS = {"review", "reviews", "study", "studies", "analysis", "approach", "based", "using",
                   "novel", "research", "system", "systems", "method", "methods", "application",
                   "effect", "effects", "result", "results", "case", "new", "a", "an", "of", "and",
                   "for", "with", "on", "in", "to", "the", "检测", "研究", "分析", "系统", "方法",
-                  "综述", "基于", "应用", "问题"}
+                  "综述", "基于", "应用", "问题",
+                  "deep", "learning", "machine", "data", "image", "images", "model", "models",
+                  "network", "networks", "framework", "approaches", "technique", "techniques",
+                  "survey", "computer", "information", "technology", "science", "engineering",
+                  "open", "access", "recent", "self", "high", "highly", "effective", "improved",
+                  "proposal", "proposals", "perspective", "perspectives", "view", "case", "cases",
+                  "article", "papers", "literature", "future", "challenges", "taxonomy"}
+
+
+_LATIN = re.compile(r"[a-zA-Z]")
+_CJK = re.compile(r"[一-鿿]")
 
 
 def topic_tokens(queries: list[str], topic: str = "") -> set[str]:
+    """主题词：拉丁文按词切，中文按窗口切。
+
+    中文原来是 `[一-鿿]{2,6}` 的贪婪匹配——"多模态钓鱼网站检测"只能切出
+    {"多模态钓鱼网", "站检测"} 这种谁也匹配不上的碎片，等于中文主题在滤除环节根本没有词。
+    改成：短串（≤4 字）整串作词，长串取 4 字滑窗。这样既有"钓鱼网站""网站检测"，
+    又不会因为留下"多模态"这种两字碎片而把《高中信息科技微课多模态分析框架》当成相关文献。
+    """
     toks: set[str] = set()
     for text in [*queries, topic]:
-        for w in re.findall(r"[a-zA-Z]{3,}|[一-鿿]{2,6}", (text or "").lower()):
+        low = (text or "").lower()
+        for w in re.findall(r"[a-zA-Z]{3,}", low):
             if w not in GENERIC_TOKENS:
                 toks.add(w)
+        for run in re.findall(r"[一-鿿]+", low):
+            pieces = [run] if len(run) <= 4 else [run[i:i + 4] for i in range(len(run) - 3)]
+            toks |= {p for p in pieces if len(p) >= 2 and p not in GENERIC_TOKENS}
     return toks
 
 
@@ -209,17 +240,36 @@ def relevance(paper: dict, tokens: set[str]) -> int:
     return sum(1 for t in tokens if t in text)
 
 
-def filter_relevant(papers: list[dict], tokens: set[str]) -> list[dict]:
-    """命中主题词太少的直接不推荐；全滤光就返回空，让上层如实说"这轮没找到直接相关的"。
+def _tokens_for(title: str, tokens: set[str]) -> set[str]:
+    """只用与该篇标题同种文字的主题词判定：中文标题配拉丁词、英文标题配中文词都必然零命中，
+    那种零命中是"判不了"，不是"离题"（英译没生效时尤其常见）。"""
+    pat = _CJK if _CJK.search(title) else _LATIN
+    return {t for t in tokens if pat.search(t)}
 
-    只用拉丁词判定：英译没生效时（MOCK/超时）中文主题会直送英文库，拿中文词去判英文标题
-    必然是零命中，那跨语言不是"离题"证据，硬滤会把可用文献全滤光。
+
+def filter_relevant(papers: list[dict], tokens: set[str]) -> list[dict]:
+    """命中主题词太少、或标题里一个主题词都没有的，直接不推荐。
+
+    两条口径都是线上实测逼出来的：
+    ① 字数下限：轮 32 的生态学 review 只靠"检测/detection"这种泛词混进来；
+    ② 标题锚：轮 33 实测 2/18 把 UAV 航空摄影论文推给做钓鱼检测的学生——它摘要里复用了
+       detection / learning 两个词就过了字数下限；同一轮还实测到《高中信息科技微课多模态
+       分析框架》靠"多模态"混进列表，所以中文标题也要有同种文字的锚，不能再豁免。
+    全滤光就返回空，让上层如实说"这轮没找到直接相关的"，宁可少推也不硬凑。
     """
-    latin = {t for t in tokens if re.search(r"[a-zA-Z]", t)}
-    if not latin:
-        return papers
-    floor = 1 if len(latin) <= 3 else 2
-    return [p for p in papers if relevance(p, latin) >= floor]
+    kept: list[dict] = []
+    for p in papers:
+        title = p.get("title") or ""
+        pool = _tokens_for(title, tokens)
+        if not pool:
+            kept.append(p)
+            continue
+        if relevance(p, pool) < (1 if len(pool) <= 3 else 2):
+            continue
+        if not any(t in title.lower() for t in pool):
+            continue
+        kept.append(p)
+    return kept
 
 
 async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
