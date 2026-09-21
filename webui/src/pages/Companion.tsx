@@ -49,6 +49,12 @@ const EXAMPLES = [
 // 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡
 const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[$1](#paper-$1)");
 
+/** 八态对话状态机——后端按转移表推进，这里把它显出来，不只在文档里宣称。 */
+const FLOW: [string, string][] = [
+  ["DISCOVER", "了解"], ["CLARIFY", "追问"], ["FORMULATE", "组织检索"], ["SEARCH", "检索"],
+  ["SCREEN", "筛选"], ["READ", "精读"], ["REFINE", "收敛"], ["DELIVER", "交付"],
+];
+
 export default function Companion() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -75,6 +81,7 @@ export default function Companion() {
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
+  const [flow, setFlow] = useState("DISCOVER");
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const [showMatrix, setShowMatrix] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);   // 窄屏时右栏默认收起，否则会压住输入框
@@ -125,7 +132,9 @@ export default function Companion() {
     try {
       const r = await fetch(`${API}/report/${projectId}`, { method: "POST" });
       if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
-      setReport(await r.json());
+      const j = await r.json();
+      setReport(j);
+      if (j.state) setFlow(j.state);
     } catch (e) { setReportErr(`综述没写成：${(e as Error).message}`); }
     finally { setReportBusy(false); }
   };
@@ -147,11 +156,12 @@ export default function Companion() {
   };
   const abortRef = useRef<AbortController | null>(null);
 
-  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean }) => {
+  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean; state?: string }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
     if (d.papers?.length) setFallback(Boolean(d.query_fallback));
+    if (d.state) setFlow(d.state);
   }, []);
 
   const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
@@ -273,6 +283,7 @@ export default function Companion() {
       if (!r.ok) { setPdfUrl("__none__"); return; }
       const d = await r.json();
       setPdfUrl(d.pdf_url);
+      if (d.state) setFlow(d.state);
       const fn = String(d.pdf_url || "").split("/").pop();
       if (fn) {
         try {
@@ -286,10 +297,11 @@ export default function Companion() {
   const feedback = useCallback(async (p: Paper, status: string) => {
     if (!projectId) return;
     const reason = status === "rejected" ? window.prompt("为什么不感兴趣？（可留空）") || "" : "";
-    await fetch(`${API}/paper/feedback`, {
+    const r = await fetch(`${API}/paper/feedback`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, paper: p, status, reason }),
     });
+    if (r.ok) { const d = await r.json(); if (d.state) setFlow(d.state); }
     setPapers(ps => ps.map(x => (x.id === p.id ? { ...x, status } : x)));
   }, [projectId]);
 
@@ -342,6 +354,17 @@ export default function Companion() {
           ) : (
             <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
           )}
+          <div className="mt-1 flex flex-wrap items-center gap-1 text-[10.5px]" title={`八态对话状态机，当前：${flow}`}>
+            {FLOW.map(([k, label], i) => {
+              const cur = FLOW.findIndex(f => f[0] === flow);
+              const on = k === flow, done = cur > i;
+              return <span key={k} className={`rounded px-1.5 py-0.5 ${
+                on ? "bg-primary-600 text-white" : done ? "bg-primary-50 text-primary-700" : "bg-gray-100 text-gray-400"}`}>
+                {label}
+              </span>;
+            })}
+            <span className="ml-1 text-gray-300">第 {Math.max(1, FLOW.findIndex(f => f[0] === flow) + 1)}/8 步</span>
+          </div>
           </div>
           <button onClick={() => setPanelOpen(v => !v)}
             className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50 lg:hidden">

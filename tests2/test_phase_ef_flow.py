@@ -83,7 +83,7 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
         "user_text": "目标一年左右发 SCI，深度学习学过一点，要近两年的论文，开放获取优先，没有 GPU",
         "project_id": r["project_id"]}).json()
     pid = r["project_id"]
-    assert r["state"] in ("DELIVER", "SEARCH", "CLARIFY")
+    assert r["state"] in ("SCREEN", "DELIVER", "SEARCH", "CLARIFY")
 
     # ③ 检索结果入库
     papers = client.post("/companion/search", json={"project_id": pid}).json()["papers"]

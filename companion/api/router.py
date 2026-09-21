@@ -129,7 +129,8 @@ def paper_feedback(body: FeedbackBody) -> dict:
                 body.project_id, f"排除《{body.paper.get('title') or '未命名'}》", body.reason or "（未填原因）")
     except OSError:
         pass
-    return {"ok": True, "paper_memory": rec, "grown_note": grown}
+    state = dialogue_manager.transition(body.project_id, State.REFINE, "学生对论文给了反馈，进入收敛")
+    return {"ok": True, "paper_memory": rec, "grown_note": grown, "state": state.value}
 
 
 @router.get("/paper/{project_id}")
@@ -172,6 +173,7 @@ def make_report(project_id: str) -> dict:
     out = report.build_report(project_id, intent, papers, peek_cached(project_id, papers))
     if not out.get("ok"):
         raise HTTPException(400, out.get("note", "综述生成失败"))
+    out["state"] = dialogue_manager.transition(project_id, State.DELIVER, "综述报告已交付").value
     return out
 
 
@@ -317,7 +319,9 @@ async def fetch_pdf(body: FetchPdfBody) -> dict:
     if not path:
         raise HTTPException(404, "未找到可下载的合法 OA PDF（该论文可能仅摘要可见）")
     paper_id = body.paper.get("id") or path.stem
-    return {"paper_id": paper_id, "path": str(path), "pdf_url": f"/companion/paper/{body.project_id}/{path.name}"}
+    state = dialogue_manager.transition(body.project_id, State.READ, "开始精读这篇 PDF")
+    return {"paper_id": paper_id, "path": str(path), "state": state.value,
+            "pdf_url": f"/companion/paper/{body.project_id}/{path.name}"}
 
 
 @router.get("/paper/{project_id}/{filename}")

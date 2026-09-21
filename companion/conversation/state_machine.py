@@ -15,16 +15,18 @@ class State(str, Enum):
     DELIVER = "DELIVER"
 
 
-# 合法转移表（防御性设计；dialogue_manager 按业务推进）
+# 合法转移表（dialogue_manager 用 transition() 走这张表，非法转移不改状态）
+# 补齐了真实会发生的回退：筛选/精读之后可能要继续追问或换词再查；
+# 再查一次要重新组织检索式，所以 DELIVER/REFINE 也能回到 FORMULATE。
 TRANSITIONS: dict[State, list[State]] = {
-    State.DISCOVER: [State.CLARIFY],
+    State.DISCOVER: [State.CLARIFY, State.FORMULATE],
     State.CLARIFY: [State.CLARIFY, State.FORMULATE],
     State.FORMULATE: [State.FORMULATE, State.SEARCH],
     State.SEARCH: [State.SCREEN, State.DELIVER, State.SEARCH],
-    State.SCREEN: [State.READ, State.REFINE, State.DELIVER],
-    State.READ: [State.REFINE, State.DELIVER],
-    State.REFINE: [State.SEARCH, State.CLARIFY, State.DELIVER],
-    State.DELIVER: [State.CLARIFY, State.SEARCH, State.REFINE],
+    State.SCREEN: [State.READ, State.REFINE, State.DELIVER, State.CLARIFY, State.SEARCH],
+    State.READ: [State.REFINE, State.DELIVER, State.CLARIFY, State.SEARCH],
+    State.REFINE: [State.SEARCH, State.CLARIFY, State.DELIVER, State.FORMULATE],
+    State.DELIVER: [State.CLARIFY, State.SEARCH, State.REFINE, State.FORMULATE, State.SCREEN],
 }
 
 
