@@ -598,3 +598,34 @@ def subscription_check(project_id: str, sub_id: int) -> dict:
         return subs.check(project_id, sub_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/share")
+def share_create(body: dict) -> dict:
+    """生成一个只读分享快照（P6）。快照而非实时视图：之后学生改了什么不该被链接另一边看到。"""
+    from companion.memory import shares
+
+    pid = str(body.get("project_id", "")).strip()
+    if not pid:
+        raise HTTPException(400, "project_id 必填")
+    proj = project_memory.get_project(pid) or {}
+    return shares.create(pid, papers=paper_memory.list_papers(pid),
+                         messages=dialogue_manager.recent_messages(pid, limit=60),
+                         intent=proj.get("intent") or {}, title=str(proj.get("name") or ""))
+
+
+@router.get("/share/{token}")
+def share_read(token: str) -> dict:
+    from companion.memory import shares
+
+    snap = shares.get(token)
+    if not snap:
+        raise HTTPException(404, "链接无效或已撤销")
+    return snap
+
+
+@router.post("/share/{token}/revoke")
+def share_revoke(token: str, project_id: str = "") -> dict:
+    from companion.memory import shares
+
+    return {"revoked": shares.revoke(token, project_id)}

@@ -1319,3 +1319,13 @@ v1 失败后我先怀疑自己：判定层把回复压成"≤4 条 × 40 字"清
 新建订阅时把项目里已有的论文先记为已见（否则第一次 check 会把旧库全当"新文献"）。
 证据：G1 **207 passed**，RC=0；端点 `POST /companion/subscribe`、`GET /subscriptions/{pid}`、
 `POST /subscriptions/{pid}/{id}/check`。
+
+## 轮 66（P6）— 只读分享快照：三条底线写进测试
+
+对标清单最后一项（Elicit / Litmaps / Research Rabbit 都有 share link）。取向是"能撤回、不外泄"：
+随机 16 字节 hex token（不是自增 id，顺着猜不到）；分享的是**快照**而不是实时视图
+（学生后来改了什么，链接另一边不该看到）；快照只带题录与对话，**不复制整段摘要**；可撤销，撤销后 404。
+测试把三条容易做错的事钉住：撤销后读不到、不能拿别人的 token 撤销别人的项目、快照里不许混进 abstract 全文。
+过程中自己写了一处 `hasattr(dialogue_manager, "transcript")` 兜底——那种"函数不存在就静默返回空"的写法
+会让分享出去的东西悄悄是空的却仍然 200，已改成真实存在的 `recent_messages(pid, limit=60)`。
+证据：G1 **208 passed**，RC=0。
