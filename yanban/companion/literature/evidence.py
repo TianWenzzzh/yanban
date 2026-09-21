@@ -71,6 +71,29 @@ def best_spans(claim: str, paper: dict, *, pdf_sections: Iterable[tuple[str, str
     return picked
 
 
+def grounding_by_section(text: str, papers: list[dict]) -> list[dict]:
+    """按 markdown 二级标题切节，逐节给引用接地率——只报一个总数字会藏住"哪一节是空的"。
+
+    线上真实形态：综述报告的「批判性分析/缺口」节最容易写成没依据的套话，
+    而总分 70% 时看不出问题出在哪一节。
+    """
+    chunks: list[tuple[str, list[str]]] = [("(开头)", [])]
+    for line in (text or "").splitlines():
+        head = re.match(r"^##\s+(.+)$", line)
+        if head:
+            chunks.append((head.group(1).strip()[:60], []))
+        else:
+            chunks[-1][1].append(line)
+    out = []
+    for head, lines in chunks:
+        body = "\\n".join(lines).strip()
+        if not body:
+            continue
+        g = grounding_report(body, papers)
+        out.append({"section": head, **g})
+    return [c for c in out if c["cited_sentences"]]
+
+
 def pdf_sections_for(project_id: str, filename: str) -> list[tuple[str, str]]:
     """已缓存 PDF 的章节文本；没缓存就空——不为了凑证据去下载。"""
     if not filename:

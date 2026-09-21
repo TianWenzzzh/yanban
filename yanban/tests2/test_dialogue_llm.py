@@ -1302,3 +1302,19 @@ def test_candidate_axes_are_checked_for_parent_sibling_confusion():
     reply = ("建议你按任务分三类：协作导航、资源调度、通信协议，各读 5 篇核对指标；"
              "再按算法分两类各挑 3 篇；两周内做一轮对照。")
     assert not mentor.violations(reply, papers=[], history=[{"role": "user"}], plan=fine)["bad_axes"]
+
+
+def test_grounding_by_section_points_at_the_weak_section():
+    """只报总接地率会藏问题：套话往往集中在"缺口/批判"那一节，必须逐节暴露。"""
+    from companion.literature import evidence
+
+    papers = [{"title": "Contrastive phishing", "abstract": "Fuses URL text and visual features on 12k pages, 0.94 F1."}]
+    body = ("## 方法谱系\n《Contrastive phishing》融合 URL 文本与视觉特征，在 12k 页面上做到 0.94 F1 [1]。\n"
+            "## 研究缺口\n未来的研究应当更加关注该领域内在的复杂性与多样性，\n"
+            "并在更广泛的场景中持续探索其潜在价值与可能性 [1]。\n")
+    parts = evidence.grounding_by_section(body, papers)
+    assert {d["section"] for d in parts} == {"方法谱系", "研究缺口"}
+    by = {d["section"]: d for d in parts}
+    assert by["方法谱系"]["coverage"] == 1.0
+    assert by["研究缺口"]["coverage"] == 0.0 and by["研究缺口"]["cited_sentences"] == 1
+    assert evidence.grounding_by_section("没有二级标题也没有引用的一段话", papers) == []
