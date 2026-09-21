@@ -193,6 +193,41 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
+def test_grounded_facts_block_passes_only_verified_cells():
+    """对比表每格都过了逐字依据校验，块里只能出现真事实；「未知」一格都不许带进去。"""
+    cols = [("method", "方法"), ("dataset", "数据")]
+    rows = [{"title": "Multimodal phishing detection", "year": 2024, "basis": "摘要",
+             "cells": {"method": "CLIP 图像-文本融合", "dataset": "未知"},
+             "evidence": {"method": "a CLIP-style encoder is trained on 12k pages"}}]
+    block = mentor.grounded_facts_block({"columns": cols, "rows": rows})
+    assert "CLIP 图像-文本融合" in block and "《Multimodal phishing detection》" in block
+    assert "原文片段" in block and "依据：摘要" in block
+    assert "未知" not in block                          # 空格的占位语不能喂给模型
+    assert mentor.grounded_facts_block(None) == ""
+    assert mentor.grounded_facts_block({"columns": cols, "rows": []}) == ""
+    all_unknown = [{"title": "T", "cells": {"method": "未知", "dataset": "未知"}, "evidence": {}}]
+    assert mentor.grounded_facts_block({"columns": cols, "rows": all_unknown}) == ""
+
+
+def test_build_prompt_appends_verified_facts_without_extra_llm_call(monkeypatch):
+    """build_prompt 只读缓存：peek_cached 之外不调 matrix.build_matrix，绝不因此多花一次调用。"""
+    from companion.literature import matrix
+    from companion.intent.model import ResearchIntent
+
+    calls: list[str] = []
+    monkeypatch.setattr(matrix, "peek_cached",
+                        lambda pid, papers: calls.append("peek") or {"columns": [("method", "方法")],
+                                                                     "rows": [{"title": "T", "year": 2024,
+                                                                               "basis": "全文",
+                                                                               "cells": {"method": "GNN+1.8M 节点"},
+                                                                               "evidence": {}}]})
+    monkeypatch.setattr(matrix, "build_matrix",
+                        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不许现算对比表")))
+    p = mentor.build_prompt(user_text="x", intent=ResearchIntent(project_id="p", topic="钓鱼网站检测"),
+                           papers=[{"title": "T", "year": 2024}])
+    assert calls == ["peek"] and "GNN+1.8M 节点" in p and "只能引用这里的说法与数字" in p
+
+
 def test_search_stats_block_only_uses_numbers_computed_from_metadata():
     """补上唯一没追平裸问的机制指标（数字密度），但数字只能由 Provider 元数据现算。"""
     papers = [{"title": "A", "year": 2019, "citation_count": 312, "open_access": True},

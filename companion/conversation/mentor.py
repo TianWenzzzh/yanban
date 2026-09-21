@@ -204,6 +204,43 @@ def search_stats_block(papers: list[dict]) -> str:
     return "【本轮检索统计，引用数字只能从这里取，不得自造】\n" + "；".join(lines) + "。"
 
 
+def grounded_facts_block(matrix: dict | None) -> str:
+    """把**已过逐字依据校验**的对比表事实压成几行，交给回复当可引用的硬材料。
+
+    对标顶级工具的差别不在文采而在"给的是算过的东西"：对比表每格都过了
+    `_cell()` 的逐字比对（证据不是原文子串、或冒出原文没有的数字，整格直接判未知），
+    所以这里只可能引用真事实。而且走 `peek_cached`，一次 LLM 调用都不多花。
+    """
+    rows = (matrix or {}).get("rows") or []
+    cols = (matrix or {}).get("columns") or []
+    lines: list[str] = []
+    for r in rows[:3]:
+        bits = [f"{label}＝{r['cells'][key]}" for key, label in cols
+                if (r.get("cells") or {}).get(key, "") not in ("", "未知")]
+        if not bits:
+            continue
+        ev = next((r["evidence"][k] for k, _ in cols
+                   if (r.get("evidence") or {}).get(k)), "")
+        title = (r.get("title") or "").strip()[:60]
+        lines.append(f"- 《{title}》（{r.get('year') or '年份未知'}，依据：{r.get('basis') or '摘要'}）"
+                     + "；".join(bits) + (f"。原文片段：「{ev[:80]}」" if ev else ""))
+    if not lines:
+        return ""
+    return ("【已逐字核对过的本方向事实——只能引用这里的说法与数字，不得外推】\n" + "\n".join(lines))
+
+
+def _cached_facts(intent: Any, papers: list[dict]) -> str:
+    """只读对比表缓存；没缓存就返回空——绝不为一条回复去多花一次 LLM 调用。"""
+    try:
+        from companion.literature import matrix
+        project_id = getattr(intent, "project_id", "") or ""
+        if not project_id:
+            return ""
+        return grounded_facts_block(matrix.peek_cached(project_id, papers))
+    except Exception:  # noqa: BLE001 — 硬材料是加分项，读不到就照常回复
+        return ""
+
+
 def papers_block(papers: list[dict]) -> str:
     lines = []
     for i, p in enumerate(papers[:MAX_PAPER_CANDIDATES], 1):
@@ -230,6 +267,9 @@ def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = No
     block = papers_block(papers or [])
     if block:
         parts.append(f"【本轮真实检索出的候选论文，只能引用这里的编号和标题】\n{block}")
+        facts = _cached_facts(intent, papers or [])
+        if facts:
+            parts.append(facts)
         stats = search_stats_block(papers or [])
         if stats:
             parts.append(stats)
