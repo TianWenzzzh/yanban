@@ -1213,6 +1213,38 @@ def test_grounding_report_separates_cited_from_grounded():
     assert empty["cited_sentences"] == 0 and empty["coverage"] is None
 
 
+def test_grounding_rejects_boilerplate_only_overlap():
+    """每篇摘要都写的套话不能作为依据——纯词面重合的已知假阳性（ALCE/CiteCheck 一路的教训）。
+
+    旧口径下"这篇提出了一个深度学习框架，实验结果表明方法有效"能对上任意一篇摘要，
+    于是每句带角标的废话都算"查过了"，接地率会虚高到看不出真问题。
+    """
+    from companion.literature import evidence
+
+    boiler = "我们提出了一个深度学习框架，实验结果表明方法有效"
+    pool = [{"title": "A", "abstract": boiler + "，并融合文本与视觉特征做钓鱼检测"},
+            {"title": "B", "abstract": boiler + "，用图神经网络做异常检测"},
+            {"title": "C", "abstract": boiler + "，在时序负荷预测上验证"},
+            {"title": "D", "abstract": boiler + "，用于医学图像分割"}]
+    rare = evidence.rare_tokens(pool)
+    assert rare is not None
+    assert "深度学" not in rare and "实验结" not in rare   # 四篇都有 = 套话
+    assert "视觉特" in rare                               # 只有一篇有 = 有区分度
+    sent = "我们提出了一个深度学习框架，实验结果表明方法有效 [1]。"
+    assert evidence.best_spans(sent, pool[0])             # 不看池子时的旧行为仍在（单篇核对用）
+    assert evidence.best_spans(sent, pool[0], rare=rare) == []
+    text = sent + "这篇把文本与视觉特征融合起来做检测 [1]。"
+    rep = evidence.grounding_report(text, pool)
+    assert rep["cited_sentences"] == 2 and rep["grounded"] == 1
+    assert evidence.rare_tokens(pool[:2]) is None         # 池子太小，IDF 本身就是噪声
+
+    # 三篇里两篇共有的词是"共同主题"，不是套话——滤错了会把真依据一起删掉
+    mixed = [{"title": "X", "abstract": "attention mechanism for vision transformer models"},
+             {"title": "Y", "abstract": "attention mechanism beats cnn on small data"},
+             {"title": "Z", "abstract": "pure convolutional network baseline results"}]
+    assert "attention" in evidence.rare_tokens(mixed)
+
+
 def test_subscription_check_only_reports_papers_not_seen_before():
     """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
     import uuid

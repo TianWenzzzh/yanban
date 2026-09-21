@@ -280,7 +280,8 @@ def cite_context(body: dict) -> dict:
         raise HTTPException(404, "这篇论文不在该项目的库里")
     filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
     spans = evidence.best_spans(claim, paper,
-                                pdf_sections=evidence.pdf_sections_for(pid, filename))
+                                pdf_sections=evidence.pdf_sections_for(pid, filename),
+                                rare=evidence.rare_tokens(papers))
     return {"found": bool(spans), "spans": spans,
             "survey": evidence.survey(claim, papers),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
