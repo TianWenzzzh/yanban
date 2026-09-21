@@ -66,6 +66,9 @@ export default function Companion() {
   const [yearFrom, setYearFrom] = useState(0);
   const [oaOnly, setOaOnly] = useState(false);
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
+  // 点角标时顺手回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）
+  const [citeEvidence, setCiteEvidence] = useState<
+    { i: number; claim: string; spans: { text: string; source: string }[]; note: string } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
   const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
@@ -360,6 +363,26 @@ export default function Companion() {
     window.setTimeout(() => document.getElementById(`paper-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   }, []);
 
+  // 角标点击：既跳到论文卡，也把"这句话"送去回连原文依据（找不到就如实显示找不到）
+  const onCiteClick = (e: React.MouseEvent, text: string) => {
+    const a = (e.target as Element).closest?.("a");
+    const href = a?.getAttribute("href") || "";
+    const m = /^#paper-(\d{1,2})$/.exec(href);
+    if (!m) return;
+    e.preventDefault();
+    const n = Number(m[1]);
+    const claim = (text.split(/[。！？]/).find(s => s.includes(`[${n}]`)) || text).slice(0, 300);
+    locatePaper(n);
+    if (!projectId) { setCiteEvidence({ i: n, claim, spans: [], note: "还没有项目，无法查依据" }); return; }
+    fetch(`${API}/cite/context`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId, paper_index: n, claim }),
+    }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: { spans?: { text: string; source: string }[]; note?: string }) =>
+        setCiteEvidence({ i: n, claim, spans: d.spans || [], note: d.note || "" }))
+      .catch(() => setCiteEvidence({ i: n, claim, spans: [], note: "依据查询失败，不影响跳转" }));
+  };
+
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
       {/* 主对话区 */}
@@ -419,7 +442,7 @@ export default function Companion() {
                   {m.text}
                 </div>
               ) : (
-                <div className="min-w-0 max-w-[88%]">
+                <div className="min-w-0 max-w-[88%]" onClickCapture={e => onCiteClick(e, m.text)}>
                   <div className={`rounded-2xl px-4 py-2.5 text-[14px] leading-6 shadow-sm ${
                     m.error ? "bg-red-50 text-red-700" : "bg-white text-gray-800"}`}>
                     {m.text ? (
@@ -702,6 +725,16 @@ export default function Companion() {
                 <div key={p.id || p.title} id={`paper-${i + 1}`}
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
                   <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
+                  {citeEvidence && citeEvidence.i === i + 1 && (
+                    <div className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
+                      <div className="text-[11px] text-primary-700">上面那句话的原文依据</div>
+                      {citeEvidence.spans.length
+                        ? citeEvidence.spans.map((s, k) => (
+                          <div key={k} className="mt-1">「{s.text}」
+                            <span className="text-gray-400"> — {s.source}</span></div>))
+                        : <div className="mt-1 text-gray-500">{citeEvidence.note}</div>}
+                    </div>
+                  )}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700">{p.venue || "未知来源"}</span>
                     {p.year ? <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{p.year}</span> : null}
