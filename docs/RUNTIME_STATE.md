@@ -122,3 +122,14 @@ n=20/2000   最近一次=15:14Z（本地 8731，5 轮流式）
 - 已做本地自检：编译通过、`LLM_MOCK=1` 下如实退出（rc=3）而不是假装出数。
 - 跑法：`uv run --no-project --with paramiko python 输出/scripts/run_cloud_probe.py
   输出/scripts/probe_scored_rubric.py 输出/scripts/blind_eval.py 3`（第二个参数是重复轮数）。
+
+## 测量工具补齐（轮 58c）
+
+- `probe_gate_yield_v2.py`：按 `violations()` 的**完整七道闸门**统计"闸门前违规率 → 闸门后违规率"，
+  并单独报每次回复平均花几次模型调用、规划阶段产出计划的比例、长度中位；
+  任何一道闸门让违规**变多**就 `exit 1`（旧版只看两道，且不传 plan/user_text，
+  新加的 plan_dropped/no_echo 永远不触发，读数会假绿）。本地 `LLM_MOCK` 自检如实退出 rc=3。
+- 六维梯度表已进 `ITERATION_LOG.md` 轮 58b：**constraint 的均值梯度是 0，但最糟那一小撮（24 条）
+  胜率 12.5% vs 对照 29.7%** → 高检出率的维度必须切少数组看，这条方法学记下来了。
+- 同时纠正上一提交里的算术错误（12.5% 写成 9%；9% 是"3/33"，33 是"给过量且胜出的总数"，
+  我把分母用错了）。已推送的提交信息不能改，按既定做法：**新开一次提交公开说明前一条为何不成立**。
