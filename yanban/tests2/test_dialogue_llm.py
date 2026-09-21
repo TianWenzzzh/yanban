@@ -157,6 +157,48 @@ def test_system_prompt_demands_immediately_usable_substance():
     assert "此刻就能做" in mentor.SYSTEM and "我这就去查" in mentor.SYSTEM
 
 
+# ── 离题滤除（盲评实测：生态学期刊被推给做钓鱼检测的学生）───────────────
+def test_off_topic_papers_are_filtered_out():
+    from companion.literature import engine
+    toks = engine.topic_tokens(["multimodal phishing website detection"], "多模态钓鱼网站检测")
+    eco = {"title": "A review of ecosystem services and research perspectives",
+           "abstract": "We review 120 case studies of ecosystem services in China."}
+    phish = {"title": "Multimodal phishing detection using URL and HTML features",
+             "abstract": "phishing website datasets"}
+    assert engine.relevance(eco, toks) == 0
+    assert [p["title"] for p in engine.filter_relevant([eco, phish], toks)] == [phish["title"]]
+
+
+def test_all_off_topic_leaves_nothing_to_recommend():
+    from companion.literature import engine
+    toks = engine.topic_tokens(["phishing detection"], "")
+    junk = [{"title": "Ecosystem services review", "abstract": "wetlands and rivers"}]
+    assert engine.filter_relevant(junk, toks) == []
+
+
+def test_generic_words_do_not_count_as_relevance():
+    from companion.literature import engine
+    toks = engine.topic_tokens(["phishing detection"], "")
+    only_generic = {"title": "A review and analysis of detection systems", "abstract": "novel method"}
+    assert engine.relevance(only_generic, toks) == 1        # 只有 detection 命中，review/analysis 不算
+
+
+def test_suite_runs_in_mock_regardless_of_import_order():
+    """全套件跑时 tests/ 会先 import llm；LLM_MOCK 定值早于 tests2 顶部的 env → 16 个 mock 用例偷偷打真实 API。
+    这条守住那个不变量，红的时候直接指向 conftest.py，而不是留一地 LLMError。"""
+    import llm
+    assert llm.LLM_MOCK is True
+
+
+def test_pure_cjk_query_does_not_filter_english_titles():
+    """英译没生效（MOCK/超时）时中文主题配英文标题必然零命中——那不是离题证据。"""
+    from companion.literature import engine
+    toks = engine.topic_tokens(["钓鱼网站检测"], "钓鱼网站检测")
+    assert toks and not any("a" <= c <= "z" for t in toks for c in t)
+    papers = [{"title": "Survey of Phishing Detection Approaches"}, {"title": "Visual Phishing Detection with CLIP"}]
+    assert engine.filter_relevant(papers, toks) == papers
+
+
 # ── Provider 摘要：OpenAlex 倒排索引与 Crossref JATS（对比表填充率的真根因）──
 def test_openalex_inverted_index_is_reconstructed():
     from companion.literature.providers.openalex import from_inverted

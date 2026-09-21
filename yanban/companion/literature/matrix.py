@@ -118,7 +118,7 @@ def _prompt(papers: list[dict], columns: list[tuple[str, str]],
             f"请**只依据每篇给出的文本**填写这些字段：{fields}。\n"
             f"每个字段都写成对象：{{\"a\": \"中文短语（≤{MAX_CELL} 字）\", \"e\": \"支撑它的原文逐字片段\"}}；\n"
             f"「e」必须是从上面原文里**一字不差抄下来**的一段（英文照抄即可，别翻译、别改写、别拼凑），"
-            f"抄不出来就整个字段写字符串「{UNKNOWN}」；\n"
+            f"抄不出来就整个字段写字符串「{UNKNOWN}」；只给字符串而没有 e 的字段会被判无效，等于白填。\n"
             f"禁止用先验知识补全，禁止编造数值、模型名、数据集名；也别把别的论文的内容混进来。\n"
             f'只输出 JSON 数组，每项形如 {{\"id\": \"…\", \"{columns[0][0]}\": {{\"a\": \"…\", \"e\": \"…\"}}}}，不要解释。\n\n'
             + "\n\n".join(blocks))
@@ -240,5 +240,10 @@ def build_matrix(project_id: str, papers: list[dict], *, extra_columns: list[dic
 
 
 def _basis(rows: list[dict]) -> dict:
-    """这张表里有多少行是靠 PDF 全文抽出来的——填充率变化要能被量化到。"""
-    return {"fulltext_rows": sum(1 for r in rows if r.get("basis") == "全文"), "rows_total": len(rows)}
+    """这张表的"依据"指标：多少行用了 PDF 全文、多少格有逐字出处——填充率与出处率都要能被量化。"""
+    filled = sum(1 for r in rows for v in r["cells"].values() if v != UNKNOWN)
+    sourced = sum(1 for r in rows for k, v in r["cells"].items()
+                  if v != UNKNOWN and (r.get("evidence") or {}).get(k))
+    return {"fulltext_rows": sum(1 for r in rows if r.get("basis") == "全文"),
+            "rows_total": len(rows), "filled": filled, "sourced": sourced,
+            "sourced_ratio": round(sourced / filled, 3) if filled else None}

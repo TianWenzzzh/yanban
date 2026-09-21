@@ -1,22 +1,25 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: H+3.2   phase: 迭代中（轮 1-13 完成；G1 67→89；剩余缺口见报告 §4/§7/§8）（本轮自主运行到 23:46 交付；剩余项见 docs/YANBAN2_V2_UPGRADE_REPORT.md §4/§6）
-接手者第一件事：读 docs/YANBAN2_V2_UPGRADE_REPORT.md 的「门状态表」+「已知限制」，再看本文件
+clock: 轮 1-32 完成（续跑到 2026-09-21 11:35）；G1 67 → **161 passed**；剩余缺口见本文件底部与 ITERATION_LOG 各轮"已知限制"
+接手者第一件事：读 docs/ITERATION_LOG.md 的轮 18-32（含被数据推翻的假设与四次测量口径返工），再看 docs/YANBAN2_V2_UPGRADE_REPORT.md
 
 ## 门
-G1 pytest=67 passed @H0.28 (33.42s) ✅
-G2 typecheck=0 ✅（改动前基线，前端未动，动完必复跑）
-G3 build=0 ✅（同上）
-G4/G4′ 对话质量=PASS 本地 sim 0.319 / 线上 sim 0.398（探针修正后） — UNIQUE 5/5、MAX_PAIRWISE_SIM 0.319→0.443、模板腔 0/5、降级 0/5、承接 4/4、问号 [2,1,1,2,1]（2 轮超 1 个问号，已加硬约束待复测）
+G1 pytest=161 passed ✅（50s，退出码判定；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
+G2 typecheck=0 ✅   G3 build=0 ✅（13.68s）
+G4/G4′ 对话质量=PASS 本地 sim 0.319 / 线上 sim 0.398（探针修正后） — UNIQUE 5/5、模板腔 0/5、承接 4/4
 G5/G5′ 流式=PASS ✅ 真实 TTFB 0.55–1.08s（旧数字 3.5–7.8s 来自读完整流的错误探针，已修）
-G6 检索=PASS @H1.5 — 根因修复后中文主题 2.0/2（修复前 0.67/2）；云端逐源=crossref OK/openalex OK/arxiv 406/S2 429，可用源 2/4
-G7 知识库 UI=已实现+本地实拍/线上DOM断言（交互态未逐项取证）🟡   G8 首屏=实拍确认 ✅   G9 渲染=线上 mdNodes=40 ✅
-G10 云端=未同步（按相位里程碑做）
-G11 冻结面基线=docs/evidence/frozen_baseline.txt（注意：sslip https 与 8031 本机不可达 err=35，基线即"不可达"，复验按同口径比对）
-G12 凭据卫生=进行中（提交前必查 git status 清单）
-G13 北极星盲测=未通过（模型评委 5/9=56%，报告 §8 已写清该口径不可靠；真人盲测待做）
-防幻觉硬闸门=@H0.30 新增 mentor.unverified_titles/strip_unverified（提示词挡不住，已实测到一次编造《标题》）
+G6 检索=PASS — 根因修复后中文主题 2.0/2；云端逐源=crossref OK/openalex OK/arxiv 406/S2 429，可用源 2/4
+G7 知识库 UI=PASS ✅（线上 DOM 断言 + 双链/backlinks）   G8 首屏=实拍确认 ✅   G9 渲染=线上 mdNodes=40 ✅
+G10 云端=已同步 20+ 次，每次项目数对账一致（83 → 83）✅
+G11 冻结面基线=docs/evidence/frozen_baseline.txt（sslip https 与 8031 本机不可达 err=35，按同口径比对）
+G12 凭据卫生=每次提交前查 git status；口令只走 DEPLOY_PW 或就地读取，从不打印
+G13 北极星盲测=**未通过，且已换成更严的口径**：
+  - 旧口径（模型评委整体偏好，n=9）56%，已判定不可靠；
+  - 新口径（轮 31-32 配对盲评，2.0 vs 同模型裸问，随机换位 + 长度盲条目清单判优，n=18）：
+    2.0 明显落后（详见 docs/evidence/g37_blind_lengthblind_*.txt 与 ITERATION_LOG 轮 32）→ 这是当前最高优先级的产品缺口
+UI 回归门=一条命令 9 项（输出/scripts/probe_ui_smoke.mjs），线上全绿 ✅
+防幻觉硬闸门=四道：假标题整句剔除、一次一问重采样、越界角标删除、实质内容缺失重采样（+ 首轮假记忆改写）
 
 ## 12 条问题清单状态
 P0-1 回复固定模板 [DONE-PENDING-COMMIT] llm.chat 接入对话路径，证据 docs/evidence/g4_local_real_nonstream.txt

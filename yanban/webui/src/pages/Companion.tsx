@@ -76,6 +76,7 @@ export default function Companion() {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
+  const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
@@ -174,11 +175,12 @@ export default function Companion() {
   };
   const abortRef = useRef<AbortController | null>(null);
 
-  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean; state?: string }) => {
+  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean; low_relevance?: boolean; off_topic_dropped?: number; state?: string }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
-    if (d.papers?.length) setFallback(Boolean(d.query_fallback));
+    if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
+    if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
     if (d.state) setFlow(d.state);
   }, []);
 
@@ -683,6 +685,12 @@ export default function Companion() {
                   )}
                   {report && <ReportView report={report} onRewrite={rewriteSection} />}
                   {secMsg && <div className="mt-1 text-[11.5px] text-gray-500">{secMsg}</div>}
+                </div>
+              )}
+              {lowRel.on && (
+                <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
+                  这轮{lowRel.dropped ? `滤掉了 ${lowRel.dropped} 篇与主题不相关的结果` : "没有与主题足够相关的结果"}，
+                  所以宁可不推。换个更具体的说法，或告诉我想限定的方向，我再查一次。
                 </div>
               )}
               {fallback && (
