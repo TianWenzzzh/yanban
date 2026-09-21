@@ -123,3 +123,28 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
         if neg:
             against += 1
     return {"checked": checked, "support": support, "against": against, "hits": hits[:4]}
+
+
+def grounding_report(text: str, papers: list[dict]) -> dict:
+    """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
+
+    为什么需要它：调研实测到"引用痕迹"本身就能讨好模型评委（Search Arena β_citations=+0.209，
+    而"来源真的支持"与"来源无关"几乎等效），所以**不能让"看起来有引用"充当质量证据**。
+    这个读数把"有引用"与"引用得住"分开计量——它是产品自己的可核对性指标，不需要评委。
+    """
+    cited = grounded = 0
+    missing: list[str] = []
+    for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
+        s = raw.strip()
+        if len(s) < 8 or not (re.search(r"\[\d{1,2}\]", s) or "《" in s):
+            continue
+        cited += 1
+        idxs = [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]
+        pool = [papers[i] for i in idxs if 0 <= i < len(papers)] or list(papers)
+        if any(best_spans(s, p) for p in pool):
+            grounded += 1
+        elif len(missing) < 3:
+            missing.append(s[:120])
+    return {"cited_sentences": cited, "grounded": grounded,
+            "coverage": round(grounded / cited, 3) if cited else None,
+            "ungrounded_samples": missing}
