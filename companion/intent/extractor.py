@@ -86,6 +86,36 @@ _OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)"
              (r"(付费也行|不用管|无所谓|不需要|不在乎).{0,8}(开放获取|OA|全文|下载)", False)]
 
 
+_TOPIC_FILLER = re.compile(r"^(?:我|自己)?(?:想|打算|准备|要|正在|需要)?(?:先|再)?(?:找|发|投|做|从事|研究|关于|开展)+")
+_TOPIC_PATTERNS = (
+    # "的"只允许出现在结尾：懒惰匹配 + 通用「的」会提前收口，把"联邦学习中的隐私保护方法"截成"联邦学习中"
+    re.compile(r"(?:想|打算|准备|要)?研究((?:.{2,20}?)(?:方法|模型|算法|技术|系统|框架|的$|$))"),
+    re.compile(r"((?:.{2,18}?)方向)"),
+    re.compile(r"做((?:.{2,18}?)(?:检测|推荐|分类|生成|问答|识别|预测|分割|优化))"),
+)
+
+
+def capture_topic(text: str) -> str:
+    """按小句逐句抽研究主题，并剥掉"想做/从事/关于"这类动作前缀。
+
+    线上实测的根因：原来对**整句话**做窗口抓取，
+    "我第一次做科研，想做多模态钓鱼网站检测" 被抽成 "科研，想做多模态钓鱼网站"——
+    带着逗号和"想做"的碎片送去英译直接翻不出来（extra.query_fallback=True），
+    中文碎片原词进 Crossref 就捞回海洋经济与航空摄影的期刊，一路污染到推荐列表与综述。
+    """
+    for clause in re.split(r"[，。,、！!？?；;：:]", text or ""):
+        if not clause:
+            continue
+        for pat in _TOPIC_PATTERNS:
+            m = pat.search(clause)
+            if not m:
+                continue
+            topic = _TOPIC_FILLER.sub("", m.group(1).strip()).strip(" ，,的")
+            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么|科研", topic):
+                return topic
+    return ""
+
+
 def extract_update(message: str, intent) -> dict:
     """规则通道：从用户消息提取 ResearchIntent 增量 dict（未命中键不出现）。"""
     text = (message or "").strip()
@@ -132,13 +162,9 @@ def extract_update(message: str, intent) -> dict:
 
     # 主题捕获：仅当 topic 为空时从"研究X / X方向 / 做X"捕获（避免覆盖明确主题）
     if not getattr(intent, "topic", ""):
-        m = (re.search(r"(?:想|打算|准备|要)?研究(.{2,20}?)(?:，|。|,|的|$)", text)
-             or re.search(r"(.{2,18}?)方向", text)
-             or re.search(r"做(.{2,18}?)(?:检测|推荐|分类|生成|问答|识别)", text))
-        if m:
-            topic = m.group(1).strip()
-            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么", topic):
-                update["topic"] = topic
+        topic = capture_topic(text)
+        if topic:
+            update["topic"] = topic
 
     # 研究阶段中文映射校验
     if update.get("research_stage") and update["research_stage"] not in RESEARCH_STAGES:

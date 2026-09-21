@@ -251,11 +251,56 @@ def test_chinese_title_is_exempt_from_the_latin_anchor():
     assert engine.filter_relevant([zh], toks) == [zh]
 
 
+def test_cjk_topic_words_are_cut_by_window_not_greedy_chunk():
+    """中文主题原来的切法只产出"多模态钓鱼网"这种没人匹配的碎片，等于滤除环节没有中文词。"""
+    from companion.literature import engine
+    toks = engine.topic_tokens(["多模态钓鱼网站检测"], "")
+    assert {"钓鱼网站", "网站检测"} <= toks
+    assert "多模态钓鱼网" not in toks and "站检测" not in toks
+    junk = {"title": "高中信息科技微课多模态分析框架构建研究", "abstract": "multimodal teaching analysis"}
+    good = {"title": "钓鱼网站检测研究综述", "abstract": "phishing website detection survey"}
+    assert engine.filter_relevant([junk, good], toks) == [good]
+    assert engine.topic_tokens(["钓鱼"], "") == {"钓鱼"}          # 短串整串作词
+
+
 def test_suite_runs_in_mock_regardless_of_import_order():
     """全套件跑时 tests/ 会先 import llm；LLM_MOCK 定值早于 tests2 顶部的 env → 16 个 mock 用例偷偷打真实 API。
     这条守住那个不变量，红的时候直接指向 conftest.py，而不是留一地 LLMError。"""
     import llm
     assert llm.LLM_MOCK is True
+
+
+def test_topic_capture_stays_inside_one_clause():
+    """线上根因：整句窗口抓取把"科研，想做"吞进主题，英译失败后中文碎片直接进 Crossref。"""
+    from companion.intent.extractor import capture_topic
+    assert capture_topic("我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点") == "多模态钓鱼网站检测"
+    assert capture_topic("我想研究联邦学习中的隐私保护方法，投 CCF") == "联邦学习中的隐私保护方法"
+    assert capture_topic("你好") == "" and capture_topic("") == ""
+    # 仍不完美（"IEEE 的方向"），但主题里再也不会出现逗号与"我想做"这类残句
+    topic = capture_topic("我手上有一批高光谱遥感图像，想找发 IEEE 的方向，但没有 GPU")
+    assert topic and "，" not in topic and not re.search(r"我|想|做科研", topic)
+
+
+def test_search_query_uses_the_topic_not_the_preferences():
+    """偏好混进检索式 = 主题词里出现 recent/open/access/deep/learning，相关性判定当场失效。"""
+    from companion.intent.model import ResearchIntent
+    from companion.literature import engine
+    it = ResearchIntent(project_id="t", topic="多模态钓鱼网站检测")
+    it.current_focus = ["要近两年的英文文献", "开放获取优先", "深度学习只学过一点"]
+    assert engine._query_from_intent(it) == "多模态钓鱼网站检测"
+    no_topic = ResearchIntent(project_id="t")
+    no_topic.current_focus = ["卫星遥感影像"]
+    assert engine._query_from_intent(no_topic) == "卫星遥感影像"
+
+
+def test_cross_domain_paper_cannot_anchor_on_deep_learning_alone():
+    """逐篇体检实测：农业机器学习综述靠 deep + learning 就能过字数下限并拿到标题锚。"""
+    from companion.literature import engine
+    toks = engine.topic_tokens(["multimodal phishing website detection deep learning"], "")
+    assert {"deep", "learning", "machine", "data"} & toks == set()
+    agri = {"title": "Machine Learning in Agriculture: A Comprehensive Updated Review",
+            "abstract": "deep learning applications in precision agriculture"}
+    assert engine.filter_relevant([agri], toks) == []
 
 
 def test_pure_cjk_query_does_not_filter_english_titles():
