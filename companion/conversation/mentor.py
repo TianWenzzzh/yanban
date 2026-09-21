@@ -451,6 +451,31 @@ def plan_dropped(text: str, plan: dict | None) -> bool:
 
 
 
+RUBRIC_KEYS = ("acceptance", "constraint", "timeline", "decision", "evidence", "one_question")
+
+
+def reply_rubric(text: str, *, user_text: str = "", intent: Any = None,
+                 papers: list[dict] | None = None) -> dict[str, bool]:
+    """六个可以代码判真伪的维度。写进提示词的约束只有落到这里才算被遵守。"""
+    t = text or ""
+    digits = re.findall(r"\d+(?:[.,]\d+)?%?|\d+[kK]\b", t)
+    rec = " ".join(_paper_record(p) for p in (papers or []))
+    asked = [a for a in re.split(r"[。！？!?\n]", t) if a.strip().endswith("？") or a.strip().endswith("?")]
+    return {
+        "acceptance": bool(re.search(r"直到|以内|之内|以上|开外|不少于|至少|能看到|算得出|跑得出|"
+                                     r"可复现|通过|达到|做到|降到|稳定在", t))
+                    and len(digits) >= 2,
+        "constraint": bool(_tokens(t) & (_tokens(user_text) | _tokens(intent_snapshot(intent)))),
+        "timeline": bool(re.search(r"(?:第\s*)?[\d一二两三四五六七八九十]+\s*[—\-~至]\s*"
+                                   r"[\d一二两三四五六七八九十]+\s*(?:个月|周|天)|"
+                                   r"[\d一二两三四五六七八九十]+\s*(?:个月|周|天)[之]?[内后]", t)),
+        "decision": bool(len(asked) <= 1 and re.search(r"如果|若|当.{0,12}时|优先|而不是|除非|选.{0,10}因为", t)),
+        "evidence": bool(re.search(r"\[\d{1,2}\]|《[^》]{10,}》", t))
+                    and any(d.rstrip("%") in rec for d in digits if len(d) > 2),
+        "one_question": question_count(t) <= 1,
+    }
+
+
 def clean(text: str) -> str:
     """去掉模型偶尔自己加的前缀与多余空行。"""
     out = (text or "").strip()

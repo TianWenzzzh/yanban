@@ -1050,3 +1050,17 @@ def test_citation_gate_does_not_eat_list_numbers_or_provider_metadata():
     assert mentor.ungrounded_number_sentences(listing, papers) == []
     assert mentor.ungrounded_number_sentences(meta, papers) == []
     assert mentor.ungrounded_number_sentences("这篇在 30 个站点做到 99%[1]。", papers)  # 真编造照删
+
+
+def test_reply_rubric_separates_the_dimensions_the_prompt_asks_for():
+    """评分卡是"提示词有没有被遵守"的实测读数，六个维度都得能各自独立翻转。"""
+    papers = [{"title": "Multimodal phishing detection", "abstract": "we crawl 12k urls, auc 0.93",
+               "year": 2023, "citation_count": 41}]
+    rich = ("你说你只有一台轻薄本，那先把模态收到 URL 文本。第一步用 XGBoost 跑 12k 条数据，"
+            "两周内做到召回 90% 以上再谈多模态；如果是偏态分布就用 Spearman 而不是 Pearson。"
+            "《Multimodal phishing detection》做到 auc 0.93 [1]。第 3—6 个月做消融。")
+    r = mentor.reply_rubric(rich, user_text="我只有一台轻薄本", papers=papers)
+    assert all(r[k] for k in mentor.RUBRIC_KEYS), r
+    poor = mentor.reply_rubric("建议你多读几篇文献，打好基础，有数据了吗？", user_text="想做钓鱼检测", papers=[])
+    assert not poor["acceptance"] and not poor["timeline"] and not poor["evidence"]
+    assert poor["one_question"]
