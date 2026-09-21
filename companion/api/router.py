@@ -563,7 +563,11 @@ def report_grounding(project_id: str, title: str = "") -> dict:
     if not pick:
         raise HTTPException(404, "还没有生成过综述报告")
     body = knowledge.get_note(project_id, str(pick["note"])) or ""
-    out = evidence.grounding_report(body, paper_memory.list_papers(project_id))
+    ps = paper_memory.list_papers(project_id)
+    out = evidence.grounding_report(body, ps)
+    out["by_section"] = evidence.grounding_by_section(body, ps)
+    out["weakest"] = sorted(out["by_section"],
+                            key=lambda d: d["coverage"] if d["coverage"] is not None else 1.0)[:1]
     out["note_title"] = str(pick["note"])[:80]
     return out
 
