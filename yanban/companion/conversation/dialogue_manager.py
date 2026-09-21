@@ -173,8 +173,21 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
 
 
 def run_search(turn: dict[str, Any]) -> dict[str, Any]:
-    """信息够了才真检索；失败写一条带原因的 [系统] 消息，不再留空气泡。"""
+    """信息够了才推进状态机；失败写一条带原因的 [系统] 消息，不再留空气泡。
+
+    澄清轮也查一轮（轮 40）：原来 `still_clarifying` 直接 return，等于在"第一句话"的场景里
+    主动放弃唯一比裸问强的东西——真实文献。n=36 盲评按人设拆开正是这个形状：
+    有经典文献可引的推荐系统场景 5/6 胜，只给一句话、我们不去查的医学影像与找空白点场景 1/6。
+    这里查到的只当回复的地基：limit=3、不写进推荐库（方向还没确认）、不推状态机；
+    主题都还没抽出来时不查，免得拿 user_goal 的残句去检索再引一堆离题论文。
+    """
     if turn["still_clarifying"]:
+        if (turn["intent"].topic or "").strip():
+            try:
+                from companion.literature.engine import search_for_intent
+                turn["papers"] = search_for_intent(turn["intent"], limit=3)
+            except Exception:  # noqa: BLE001 — 澄清轮的检索是加分项，拿不到就照常只问不给
+                pass
         return turn
     project_id, intent = turn["project_id"], turn["intent"]
     transition(project_id, State.FORMULATE, "把研究需求写成检索式")
@@ -267,10 +280,10 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
                            "suggestions": _suggestions(turn, reply, user_text)}
+    out["papers"] = turn["papers"]      # 澄清轮也带：回复里引了哪几篇，界面就要能点开哪几篇
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
     else:
-        out["papers"] = turn["papers"]
         effects = _feedback_effects(turn)
         if effects:
             out["feedback_effects"] = effects
