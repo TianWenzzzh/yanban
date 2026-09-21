@@ -12,7 +12,7 @@ from companion import db
 from companion.conversation import mentor
 from companion.conversation.interview_agent import (compose_interview_reply, next_chips,
                                                    suggestions_for, wants_results)
-from companion.conversation.state_machine import State
+from companion.conversation.state_machine import State, can_transition
 from companion.intent.clarification import clarification_gaps
 from companion.intent.extractor import extract_update
 from companion.intent.model import ResearchIntent
@@ -70,6 +70,24 @@ def set_state(project_id: str, state: State) -> None:
 def get_state(project_id: str) -> State:
     row = _conn().execute("SELECT state FROM projects WHERE id=?", (project_id,)).fetchone()
     return State(row["state"]) if row else State.DISCOVER
+
+
+def transition(project_id: str, target: State, reason: str = "") -> State:
+    """按转移表推进：非法转移不改状态（返回当前态），真的挪了一步才留一条 state_change 事件。
+
+    这张表不是装饰——八态里 SCREEN/READ/REFINE 之前从没被设置过，
+    现在由筛选、读 PDF、给反馈这三类真实动作驱动，界面上也看得见。
+    """
+    cur = get_state(project_id)
+    if cur is target or not can_transition(cur, target):
+        return cur
+    set_state(project_id, target)
+    conn = _conn()
+    db.write_event(conn, project_id, "state_change",
+                   f"{cur.value} → {target.value}" + (f"（{reason}）" if reason else ""),
+                   {"from": cur.value, "to": target.value, "reason": reason})
+    conn.commit()
+    return target
 
 
 def add_message(project_id: str, role: str, content: str, meta: dict | None = None) -> None:
@@ -147,7 +165,7 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
 
     still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
     if still_clarifying:
-        set_state(project_id, State.CLARIFY)
+        transition(project_id, State.CLARIFY, "信息不足，继续追问")
     return {"project_id": project_id, "intent": intent, "history": history, "papers": [],
             "gaps": list(clarification_gaps(intent))[:3] if still_clarifying else [],
             "changed": changed, "state": get_state(project_id).value,
@@ -159,7 +177,8 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     if turn["still_clarifying"]:
         return turn
     project_id, intent = turn["project_id"], turn["intent"]
-    set_state(project_id, State.SEARCH)
+    transition(project_id, State.FORMULATE, "把研究需求写成检索式")
+    transition(project_id, State.SEARCH, "多源检索")
     papers: list[dict] = []
     try:
         from companion.literature.engine import search_for_intent
@@ -173,7 +192,9 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
                     {"kind": "search_error", "error": str(exc)[:200]})
     turn["papers"] = papers
     turn["gaps"] = []
-    turn["state"] = State.DELIVER.value
+    transition(project_id, State.SCREEN if papers else State.DELIVER,
+               "候选论文待筛选" if papers else "这轮没有可交付的论文")
+    turn["state"] = get_state(project_id).value
     return turn
 
 

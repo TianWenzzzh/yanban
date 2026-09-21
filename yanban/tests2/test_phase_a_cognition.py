@@ -128,5 +128,5 @@ def test_conversation_reaches_search_when_ready(isolated_db, monkeypatch):
     pid = r1["project_id"]
     # 补齐置信度后第二轮应进入 SEARCH（engine 真实调用可能失败——失败也应给出说明而非崩溃）
     r2 = dialogue_manager.handle_message("开放获取优先，没有 GPU 做大实验", pid)
-    assert r2["state"] in (State.DELIVER.value, State.SEARCH.value, State.CLARIFY.value)
+    assert r2["state"] in (State.SCREEN.value, State.DELIVER.value, State.SEARCH.value, State.CLARIFY.value)
     assert r2["reply"]
