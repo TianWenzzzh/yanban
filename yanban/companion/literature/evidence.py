@@ -198,7 +198,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     而"来源真的支持"与"来源无关"几乎等效），所以**不能让"看起来有引用"充当质量证据**。
     这个读数把"有引用"与"引用得住"分开计量——它是产品自己的可核对性指标，不需要评委。
     """
-    cited = grounded = 0
+    cited = grounded = misnumbered = true_gap = 0
     missing: list[str] = []
     rare = rare_tokens(papers)
     for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
@@ -210,9 +210,17 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
         pool = [papers[i] for i in idxs if 0 <= i < len(papers)] or list(papers)
         if any(best_spans(s, p, rare=rare) for p in pool):
             grounded += 1
-        elif len(missing) < 3:
+            continue
+        # 没接住的分两类：依据在池里别处（挂错篇，可机械改指）vs 整池都没有（真缺证据，要补检索）
+        # 混成一个数字就会去做错机制——线上实测 3 句"查无依据"里有 2 句其实只是挂错篇。
+        if any(best_spans(s, p, rare=rare) for p in papers):
+            misnumbered += 1
+        else:
+            true_gap += 1
+        if len(missing) < 3:
             missing.append(s[:120])
     return {"cited_sentences": cited, "grounded": grounded,
+            "misnumbered": misnumbered, "true_gap": true_gap,
             "coverage": round(grounded / cited, 3) if cited else None,
             "ungrounded_samples": missing}
 

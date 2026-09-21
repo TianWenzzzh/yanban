@@ -1294,6 +1294,26 @@ def test_repair_repoints_wrong_paper_marker_without_resampling(monkeypatch):
     assert "[1]" in out and "[2]" not in out
 
 
+def test_grounding_report_splits_wrong_paper_from_real_gap():
+    """没接住的引用必须分两类报：挂错篇（可机械改指）与真缺证据（要补检索）。
+
+    合成用例对着的是线上实测：3 句"查无依据"里有 2 句在补上标题来源后变成"依据在池里别处"，
+    只看一个接地率会把人推去做二次检索，而那其实是个标注错位问题。
+    """
+    from companion.literature import evidence
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+    text = ("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。"
+            "这套方法已在 200 家银行上线 [2]。")
+    rep = evidence.grounding_report(text, [a, b])
+    assert rep["cited_sentences"] == 2 and rep["grounded"] == 0
+    assert rep["misnumbered"] == 1 and rep["true_gap"] == 1
+    assert rep["coverage"] == 0.0
+
+
 def test_subscription_check_only_reports_papers_not_seen_before():
     """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
     import uuid
