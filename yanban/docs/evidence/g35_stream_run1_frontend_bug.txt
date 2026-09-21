@@ -1,0 +1,13 @@
+✓ 发送: ok sent=true
+✓ 气泡数=1: {"papers":8,"asstBubbles":1,"判定":true}
+✓ 对比表: {"rows":8,"filled":27,"sourced":20,"出处比例":"74%","判定":true}
+✗ 综述生成: 超时：节=0 重写按钮=0 请求仍在飞行中=false
+✗ 逐节重写: 没有方法对比节
+✓ 导图渲染: {"svgNodes":43,"stats":"图上 8/8 篇，最高被引 215","cited":"被引215 被引141 被引33","判定":true}
+✓ 记忆抽屉: {"listed":true,"deletable":true,"goneAfterDelete":true,"判定":true}
+✓ 暗色开关: {"before":false,"after":true,"toggled":true,"判定":true}
+✗ 状态机可见: {"step":"5","active":["筛选"],"判定":false}
+截图已存 E:/AIC智能体迁移包/code/yanban/docs/screenshots/cloud_ui_regression.png
+
+共 9 项，失败 3 项：综述生成、逐节重写、状态机可见
+VERDICT=RED

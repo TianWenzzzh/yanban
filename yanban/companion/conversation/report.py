@@ -139,34 +139,61 @@ def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str
                                                 if h and i != idx]}
 
 
-def build_report(project_id: str, intent: Any, papers: list[dict],
-                 matrix: dict | None = None) -> dict:
-    from llm import LLM_MOCK, chat, run_async
-
-    papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
-    if not papers:
-        return {"ok": False, "note": "还没有论文，先聊到出结果再写综述"}
-
-    topic = (getattr(intent, "topic", "") or papers[0]["title"])[:40]
-    title = f"综述：{topic}"
-    degraded = bool(LLM_MOCK)
-    raw = ""
-    missing_sections: list[str] = []
+def _finalize(project_id: str, title: str, papers: list[dict], raw: str, degraded: bool,
+              used_matrix: bool) -> dict:
+    """过闸门 → 补小节 → 拼双链 → 落知识库。生成路径只有一条，流式与非流式共用。"""
+    missing: list[str] = []
     if degraded:
-        body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
+        body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(
+            f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
     else:
-        try:
-            raw = run_async(chat(build_prompt(intent, papers, matrix), system=SYSTEM,
-                                  max_tokens=2600, temperature=0.4, timeout=180.0))
-        except Exception as exc:  # noqa: BLE001 — 生成失败要如实返回，不落半篇进知识库
-            return {"ok": False, "note": f"综述生成暂时不可用（{str(exc)[:120]}）"}
-        body, missing_sections = normalize_sections(clean_report(raw, papers))
-
-    removed = mentor.unverified_titles(raw, papers) if raw else []
+        body, missing = normalize_sections(clean_report(raw, papers))
+    removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
     links = "\n".join(f"- [[论文：{p['title']}]]" for p in papers)
     body = f"{body}\n\n## 引用论文\n{links}\n"
     note_name = knowledge.upsert_note(project_id, title, body, tags=["report"])
     return {"ok": True, "title": title, "body": body, "note_name": note_name,
             "words": len(body), "sections": re.findall(r"^## (.+)$", body, re.M),
-            "papers": len(papers), "removed_titles": removed, "sections_missing": missing_sections,
-            "degraded": degraded, "used_matrix": bool(matrix and matrix.get("rows"))}
+            "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
+            "degraded": degraded, "used_matrix": used_matrix}
+
+
+async def stream_report(project_id: str, intent: Any, papers: list[dict],
+                        matrix: dict | None = None):
+    """逐段吐字写综述：产出 (event, payload)，event ∈ delta / done / error。
+
+    整篇一次性生成时，前端会在几十秒里毫无反馈——线上真的出现过"看起来卡死"的超时。
+    """
+    from llm import LLM_MOCK, chat_stream
+
+    papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
+    if not papers:
+        yield ("error", {"ok": False, "note": "还没有论文，先聊到出结果再写综述"})
+        return
+    title = f"综述：{(getattr(intent, 'topic', '') or papers[0]['title'])[:40]}"
+    raw = ""
+    try:
+        async for piece in chat_stream(build_prompt(intent, papers, matrix), system=SYSTEM,
+                                       max_tokens=2600, temperature=0.4, timeout=180.0):
+            raw += piece
+            yield ("delta", {"text": piece})
+    except Exception as exc:  # noqa: BLE001 — 生成失败要如实报，不落半篇进知识库
+        yield ("error", {"ok": False, "note": f"综述生成暂时不可用（{str(exc)[:120]}）"})
+        return
+    yield ("done", _finalize(project_id, title, papers, raw, bool(LLM_MOCK),
+                             bool(matrix and matrix.get("rows"))))
+
+
+def build_report(project_id: str, intent: Any, papers: list[dict],
+                 matrix: dict | None = None) -> dict:
+    """非流式入口：内部走同一条生成路径，只是把增量攒起来。"""
+    from llm import run_async
+
+    async def _collect() -> dict:
+        last: dict = {"ok": False, "note": "没有产出"}
+        async for event, payload in stream_report(project_id, intent, papers, matrix):
+            if event in ("done", "error"):
+                last = payload
+        return last
+
+    return run_async(_collect())
