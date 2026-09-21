@@ -27,6 +27,9 @@ CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、�
 CORRECTIVE_P = ("\n\n注意：你上一版完全没按给定的动作清单来写，学生拿不到规划好的那几件事。"
                 "请重写：把清单里每一条动作都写成一句完整的话，保留它带的工具/数据集/指标、量，"
                 "以及「做完的判据」；一条都不许丢，也不许另外加没在清单里的动作。")
+CORRECTIVE_E = ("\n\n注意：你上一版把学生自己给出的数字与专名一个都没用进去。"
+                "它们就是方案的边界，重写时逐条接住（照 ta 的说法写，不要改成约数、不要四舍五入），"
+                "但也不要靠复述这些词凑长度，不得新增没出现过的数字。漏掉的是：")
 
 
 
@@ -467,6 +470,20 @@ def _student_quantables(text: str) -> set[str]:
     return {s.strip().lower() for s in out if s.strip()}
 
 
+def student_quantables(user_text: str, history: list[dict] | None = None) -> list[str]:
+    """学生（本轮 + 历史里 ta 说过的话）给过的量与专名。"""
+    said = " ".join([user_text or ""] + [str(m.get("content", "")) for m in (history or [])
+                                        if m.get("role") == "user"])
+    return sorted(_student_quantables(said))
+
+
+def missed_quantables(reply: str, user_text: str,
+                      history: list[dict] | None = None) -> list[str]:
+    """上面这些里，这条回复一个都没接住的那些。"""
+    low = (reply or "").lower()
+    return [q for q in student_quantables(user_text, history) if q not in low]
+
+
 def reply_rubric(text: str, *, user_text: str = "", intent: Any = None,
                  papers: list[dict] | None = None) -> dict[str, bool]:
     """六个可以代码判真伪的维度。写进提示词的约束只有落到这里才算被遵守。"""
@@ -600,22 +617,33 @@ REPAIR_ROUNDS = 2
 
 
 def violations(text: str, *, papers: list[dict] | None = None,
-               history: list[dict] | None = None, plan: dict | None = None) -> dict[str, bool]:
+               history: list[dict] | None = None, plan: dict | None = None,
+               user_text: str = "") -> dict[str, bool]:
     """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
     papers = papers or []
     thin = no_substance(text, papers)
-    return {"fake_title": bool(unverified_titles(text, papers)),
-            "multi_question": question_count(text) > 1,
-            "false_memory": bool(false_memory(text, history)),
-            "no_substance": thin,
-            "no_quantity": not thin and thin_quant(text),
-            # 只在"一条动作都没被执行"时判违规；已有别的违规时不叠这条，见 plan_dropped 的注释
-            "plan_dropped": plan_dropped(text, plan) and not thin}
+    v = {"fake_title": bool(unverified_titles(text, papers)),
+         "multi_question": question_count(text) > 1,
+         "false_memory": bool(false_memory(text, history)),
+         "no_substance": thin,
+         "no_quantity": not thin and thin_quant(text),
+         # 只在"一条动作都没被执行"时判违规；已有别的违规时不叠这条，见 plan_dropped 的注释
+         "plan_dropped": plan_dropped(text, plan) and not thin,
+         "no_echo": False}
+    # 学生给过的量与专名**一个都没接住**才开火：n=161 重放里这类回复 3 胜 21 负（9%），同期全体 30%。
+    # 口径换成"漏掉任意一个"时触发率飙到 42%、其中 35% 落在胜局上——那是误伤，实测过就不再采用。
+    # 允许与 no_quantity / plan_dropped 同轮开火：它只往纠正语后面追加"漏掉的是哪几个"，
+    # 不与那两条指令打架；但结构性问题（只提问、假称记得）发生时不该再叠第三件事。
+    said = student_quantables(user_text, history)
+    v["no_echo"] = bool(said) and len(missed_quantables(text, user_text, history)) == len(said) \
+        and not thin and not v["false_memory"]
+    return v
 
 
 _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
-                  "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P}
+                  "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
+                  "no_echo": CORRECTIVE_E}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
@@ -629,10 +657,12 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     """
     papers = papers or []
     for _ in range(REPAIR_ROUNDS):
-        v = violations(text, papers=papers, history=history, plan=plan)
+        v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text)
         if not any(v.values()):
             break
         suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
+        if v["no_echo"]:      # 纠正语末尾点名漏了哪几个数——泛泛说"要接住学生"实测没用
+            suffix += "、".join(missed_quantables(text, user_text, history)) + "。"
         prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                               memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan) + suffix
         try:

@@ -1075,3 +1075,46 @@ def test_constraint_dimension_needs_an_echoed_quantity_not_any_shared_word():
     assert echoed["constraint"] is True
     assert "3080" in mentor._student_quantables("实验室只有两块 3080")
     assert "两块" in mentor._student_quantables("实验室只有两块 3080")
+
+
+def test_no_echo_gate_names_the_missing_quantables_and_does_not_stack():
+    """闸门只在别的实质问题都干净时触发，且纠正语要点名漏掉的数（实测有胜率梯度的维度）。"""
+    said = "实验室只有两块 3080，还有一年半毕业，Python 只会一点"
+    deaf = "建议你先从公开数据集开始，把基线跑起来，再考虑多模态融合。"
+    echoing = ("只有两块 3080 就别碰大模型全量训练；Python 只会一点也没关系，"
+               "一年半的时间线够你把基线在 BraTS 上跑出来。")
+    missed = mentor.missed_quantables(deaf, said)
+    assert "3080" in missed and "一年" in missed and "两块" in missed
+    assert mentor.missed_quantables(echoing, said) == []
+    v = mentor.violations(echoing, papers=[], history=[{"role": "user"}], user_text=said)
+    assert not v["no_echo"]
+    w = mentor.violations(deaf, papers=[], history=[{"role": "user", "content": said}], user_text="")
+    assert w["no_quantity"] and w["no_echo"]        # 历史里说过的量同样算；追加名单不与"缺数量"打架
+    assert "3080" in "、".join(mentor.missed_quantables(deaf, said))
+    only_echo = mentor.violations(
+        "建议你先用公开数据集跑 5000 条样本，两周内出基线；建议你再用 3 张图看分布；"
+        "建议你控制在 20 页以内写完方法节。",
+        papers=[], history=[{"role": "user", "content": said}], user_text="")
+    assert only_echo["no_echo"] and not only_echo["no_quantity"]   # 独自开火的那种形态
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return echoing
+    import companion.conversation.mentor as m
+    orig = m.chat
+    m.chat = fake_chat
+    try:
+        m.repair(deaf, user_text=said, intent=_intent(),
+                 history=[{"role": "user", "content": said}], papers=[])
+    finally:
+        m.chat = orig
+    assert calls and "3080" in calls[0]            # 纠正语里点名了那个数
+
+
+def test_every_violation_key_has_a_repair_instruction():
+    """每条违规都得在纠正语表里有一项——这次加 no_echo 时漏了它，5 条测试当场 KeyError。"""
+    probe = mentor.violations("一段回复", papers=[], history=[{"role": "user"}])
+    assert set(probe) == set(mentor._REPAIR_SUFFIX), (set(probe) ^ set(mentor._REPAIR_SUFFIX))
+    for key, text in mentor._REPAIR_SUFFIX.items():
+        assert text.strip(), key
