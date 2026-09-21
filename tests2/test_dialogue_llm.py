@@ -191,6 +191,23 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
+def test_search_stats_block_only_uses_numbers_computed_from_metadata():
+    """补上唯一没追平裸问的机制指标（数字密度），但数字只能由 Provider 元数据现算。"""
+    papers = [{"title": "A", "year": 2019, "citation_count": 312, "open_access": True},
+              {"title": "B", "year": 2024, "citation_count": 8},
+              {"title": "C", "year": 2025, "citation_count": 60}]
+    block = mentor.search_stats_block(papers)
+    assert "命中 3 篇" in block and "最高被引 312（《A》）" in block
+    assert "2019—2025" in block and "中位出版年 2024" in block
+    assert "被引 ≥50 的 2 篇" in block and "标注为开放获取的 1 篇" in block
+    assert "不得自造" in block
+    assert mentor.search_stats_block([]) == ""
+    assert "【本轮检索统计" in mentor.build_prompt(user_text="x", intent=_intent(), papers=papers)
+    assert "【本轮检索统计" not in mentor.build_prompt(user_text="x", intent=_intent(), papers=[])
+    # 不说"另外几篇要付费"：open_access 缺省只是未知，不是订阅证据
+    assert "需订阅" not in block
+
+
 def test_clarify_turn_does_not_search(monkeypatch):
     """轮 40 的"澄清轮也查一轮当地基"被 n=36 盲评否掉了（16% vs 不查的 33—39%）：
     第一句话的学生要的是接下来做什么，不是一份书目；引文把可执行计划的篇幅挤掉了。
