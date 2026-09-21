@@ -19,6 +19,8 @@ TITLE_RE = re.compile(r"《[^》]{4,200}》")
 # 必须能在本轮真实检索结果里找到，否则整句剔除（竞赛诚信红线：元数据只能来自 Provider）。
 CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文标题。请重写，只写上面给过的论文；没给就一篇也别提。"
 CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，整条回复只保留最该问的那一个问题，全文只出现一个问号。"
+CORRECTIVE_S = ("\n\n注意：你上一版只提了问题、或只承诺「我这就去查」，当下没给学生任何能用上的东西。"
+                "请重写：先给 2—3 条此刻就能做的具体建议（点名方法、数据或下一步），最后才问那一个问题。")
 
 
 def question_count(text: str) -> int:
@@ -44,15 +46,41 @@ def rewrite_false_memory(text: str) -> str:
     return FALSE_MEMORY_RE.sub("你说", text or "")
 
 
+# 配对盲评（n=6，2.0 胜 1 负 5）实测：输的三例都是"只提问/只承诺去查，当下什么也没给"。
+# SYSTEM 里明写「只提问不给东西＝失败」，但这条从来没有闸门兜着——提示词挡不住，就得写代码。
+# 只认"能落地"的建议句式；"给你一些建议"这种承诺不算实质内容（评测里的原句就是这种）。
+SUBSTANCE_RE = re.compile(r"(建议你先|建议先|建议你|我的建议|可以先|不妨|通常|比如|例如|第一步|优先"
+                          r"|不适合|适合|因为|换成|先看)")
+PROMISE_ONLY_RE = re.compile(r"(我这就去|我现在就去|我去查|稍等|马上给|接下来我会|我会先)")
+
+
+def has_substance(text: str, papers: list[dict] | None = None) -> bool:
+    """当下能用上的东西：一条具体判断/建议，或至少内联引用了一篇真论文。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if SUBSTANCE_RE.search(t):
+        return True
+    return bool(re.search(r"\[\d{1,2}\]", t) or re.search(r"(^|\s)1[.、]\s*\S", t))
+
+
+def no_substance(text: str, papers: list[dict] | None = None) -> bool:
+    """只承诺去查、或整段只剩一个问题 → 判"没给东西"。"""
+    t = (text or "").strip()
+    if has_substance(t, papers):
+        return False
+    return bool(PROMISE_ONLY_RE.search(t)) or question_count(t) >= 1 or len(t) < 90
+
+
 SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导师，正在和一位学生一对一聊 ta 的研究想法。
 下面会给你学生的研究状态快照、相关记忆、最近对话原文，以及（有时）一轮真实检索得到的候选论文。
 
 必须做到：
 1. 第一句先接住学生这轮话里的具体信息，用 ta 自己的词复述 ta 的处境，让 ta 觉得被听懂了。禁止万能开场白、禁止自我介绍、禁止把每轮都当成对话开头。谈「你之前说过什么」时，只允许引用下面「最近对话原文」与「相关记忆」里逐字出现过的内容；那里没有的，一律当作学生没说过——绝不猜测、绝不编造。「最近对话原文」为空时，这就是 ta 的第一句话，只能写"你说"，写"之前/上次/记得"都是编造记忆。若下面给了「关于 ta 的更早记忆」，优先从里面挑一条自然地用起来：那是 ta 真说过、而你也确实记得的事。
 2. 整条回复最多问一个问题，全文最多出现一个问号，并且把问题自然嵌在句子里。不要用"先跟你对齐两件事""请问……；……？"这种问卷腔，不要用分号并列两问，不要列问题清单。
-3. 除了提问，还必须给出一个实质判断或可执行建议——针对这个学生此刻的处境，说一件 ta 自己想不到、但确实有用的事。只提问不给东西＝失败。
+3. 除了提问，必须先给 2—3 条**此刻就能做**的具体东西：点名方法/数据集/指标/下一步动作，或指出一个 ta 自己看不到的取舍。只提问、或只说"我这就去查"而不给任何当下能用的东西＝失败。
 4. 给了候选论文时，把最相关的至多 3 篇用 "1. 2. 3." 编号写进正文，各配一句"为什么适合你"（结合 ta 的水平、目标、约束），并在每篇末尾紧跟一个方括号角标，里面只写该篇在上面候选列表里的阿拉伯数字编号（列表第 2 篇就写 [2]；不要写字母 n，不要把标题抄进方括号，界面靠它跳转到对应论文卡）。**只能引用给你的条目里的标题，一个字都不要改写**；没给你候选论文时，绝对不要提任何论文标题或篇数，可以说"我这就去查几篇"。绝不编造论文、作者、DOI、年份、引用数。
-5. 全中文，口语但准确；80—220 字（内联论文时可到 330 字）。短而具体好过长而空。不用 emoji，不用 markdown 标题，不加免责声明。
+5. 全中文，口语但准确；150—350 字（内联论文时可到 450 字）。短而具体好过长而空，但"短"不是不给东西的借口。不用 emoji，不用 markdown 标题，不加免责声明。
 6. 你在扮演一位真实存在的导师，不要提到自己是 AI 或模型。
 """
 
@@ -207,9 +235,11 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     bad = unverified_titles(text, papers)
     many = question_count(text) > 1
     lied = bool(false_memory(text, history))
-    if not bad and not many and not lied:
+    thin = no_substance(text, papers)
+    if not bad and not many and not lied and not thin:
         return strip_empty_numbering(strip_dangling_citations(text, papers))
-    suffix = (CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "") + (CORRECTIVE_M if lied else "")
+    suffix = ((CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
+              + (CORRECTIVE_M if lied else "") + (CORRECTIVE_S if thin else ""))
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                           memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
     try:
