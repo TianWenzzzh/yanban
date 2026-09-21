@@ -65,6 +65,8 @@ export default function Companion() {
   const [tab, setTab] = useState<"papers" | "knowledge" | "map" | "memory">("papers");
   const [yearFrom, setYearFrom] = useState(0);
   const [oaOnly, setOaOnly] = useState(false);
+  const [citMin, setCitMin] = useState(0);
+  const [sortBy, setSortBy] = useState<"relevance" | "citations" | "year">("relevance");
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   // 点角标时顺手回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）
   const [citeEvidence, setCiteEvidence] = useState<
@@ -354,7 +356,13 @@ export default function Companion() {
 
   const visiblePapers = papers
     .map((p, i) => ({ p, i }))
-    .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom) && (!oaOnly || p.open_access));
+    .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom)
+                && (!oaOnly || p.open_access)
+                && (p.citation_count ?? 0) >= citMin)
+    .sort((a, b) => (sortBy === "citations"
+                  ? (b.p.citation_count ?? 0) - (a.p.citation_count ?? 0)
+                  : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0)
+                  : a.i - b.i));
 
   // 对比表里的标题跳回论文卡：只有当前列表里能找到的才给锚点，找不到的不硬编一个会跳错的链接
   const paperNo = new Map(visiblePapers.map(({ p, i }) => [p.id || p.title, i + 1]));
@@ -598,6 +606,19 @@ export default function Companion() {
                   </select>
                   <label className="flex items-center gap-1 text-gray-600">
                     <input type="checkbox" checked={oaOnly} onChange={e => setOaOnly(e.target.checked)} />只要 OA
+                  <select value={citMin} onChange={e => setCitMin(Number(e.target.value))}
+                    className="h-7 rounded-lg border border-gray-200 px-1.5 text-[12px] text-gray-600">
+                    <option value={0}>被引不限</option>
+                    <option value={10}>被引 ≥10</option>
+                    <option value={50}>被引 ≥50</option>
+                    <option value={200}>被引 ≥200</option>
+                  </select>
+                  <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                    className="h-7 rounded-lg border border-gray-200 px-1.5 text-[12px] text-gray-600">
+                    <option value="relevance">按相关度</option>
+                    <option value="citations">按被引</option>
+                    <option value="year">按年份</option>
+                  </select>
                   </label>
                   <span className="text-gray-400">{visiblePapers.length}/{papers.length} 篇</span>
                   <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
