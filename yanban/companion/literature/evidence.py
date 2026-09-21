@@ -86,7 +86,7 @@ def grounding_by_section(text: str, papers: list[dict]) -> list[dict]:
             chunks[-1][1].append(line)
     out = []
     for head, lines in chunks:
-        body = "\\n".join(lines).strip()
+        body = "\n".join(lines).strip()
         if not body:
             continue
         g = grounding_report(body, papers)
