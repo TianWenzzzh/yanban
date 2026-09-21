@@ -1,0 +1,22 @@
+上传 probe_scored_rubric.py（9435 字节）
+上传 blind_eval.py（14338 字节）
+第 1 轮｜判断题 8 道｜2.0 通过 8/8｜等长强基线 5/8｜长度 816/646
+第 1 轮｜判断题 8 道｜2.0 通过 8/8｜等长强基线 7/8｜长度 528/636
+第 1 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 4/8｜长度 604/635
+第 1 轮｜判断题 8 道｜2.0 通过 7/8｜等长强基线 4/8｜长度 924/684
+第 1 轮｜判断题 8 道｜2.0 通过 3/8｜等长强基线 3/8｜长度 374/692
+第 1 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 8/8｜长度 292/596
+
+判断题通过率：2.0 = 77%　等长强基线 = 65%　（6 份回复）
+逐份配对差值（2.0 − 基线）95% CI [-10pp, +35pp]；每份回复一个数，这个 CI 比配对盲评窄得多
+=== RUBRIC_JSON ===
+[{"ours": 1.0, "base": 0.625}, {"ours": 1.0, "base": 0.875}, {"ours": 0.75, "base": 0.5}, {"ours": 0.875, "base": 0.5}, {"ours": 0.375, "base": 0.375}, {"ours": 0.625, "base": 1.0}]
+[stderr] provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar failed:
