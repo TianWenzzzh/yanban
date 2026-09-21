@@ -566,3 +566,35 @@ def report_grounding(project_id: str, title: str = "") -> dict:
     out = evidence.grounding_report(body, paper_memory.list_papers(project_id))
     out["note_title"] = str(pick["note"])[:80]
     return out
+
+
+@router.post("/subscribe")
+def subscribe(body: dict) -> dict:
+    """订阅一个主题（P4）：把这条检索式记下来，之后每次 check 只报没见过的新文献。"""
+    from companion.memory import subscriptions as subs
+
+    pid = str(body.get("project_id", "")).strip()
+    query = str(body.get("query", "")).strip()
+    if not pid or not query:
+        raise HTTPException(400, "project_id 与 query 必填")
+    seen = [{"doi": p.get("doi", ""), "title": p.get("title", "")}
+            for p in paper_memory.list_papers(pid)]
+    return subs.add(pid, query, seen=seen)
+
+
+@router.get("/subscriptions/{project_id}")
+def subscriptions_list(project_id: str) -> dict:
+    from companion.memory import subscriptions as subs
+
+    return {"items": subs.list_for(project_id)}
+
+
+@router.post("/subscriptions/{project_id}/{sub_id}/check")
+def subscription_check(project_id: str, sub_id: int) -> dict:
+    """手动检查一次。定时任务接入后由它调同一个函数，不另写一套逻辑。"""
+    from companion.memory import subscriptions as subs
+
+    try:
+        return subs.check(project_id, sub_id)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc

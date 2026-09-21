@@ -65,6 +65,15 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_papers_project ON papers(project_id);
 CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id);
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  query TEXT NOT NULL,
+  seen_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  checked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_subs_project ON subscriptions(project_id);
 """
 
 
