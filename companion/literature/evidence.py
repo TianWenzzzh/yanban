@@ -207,3 +207,48 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     return {"cited_sentences": cited, "grounded": grounded,
             "coverage": round(grounded / cited, 3) if cited else None,
             "ungrounded_samples": missing}
+
+
+def _score(claim: str, paper: dict, rare: set[str] | None) -> float:
+    spans = best_spans(claim, paper, rare=rare)
+    return max((float(s.get("coverage") or 0) for s in spans), default=0.0)
+
+
+def renumber_citations(text: str, papers: list[dict]) -> tuple[str, int]:
+    """把挂错篇的角标改指到"这句真的能在它原文里找到依据"的那一篇，返回 (文本, 改动数)。
+
+    模型最常见的引用错误不是编造论文（那条已有硬闸门），而是**论文是真的、这句话不是它说的**
+    ——ALCE 管这叫 citation precision。这里只在"被引那篇对本句零支撑"时才动角标，
+    并且改到确实撑得住的篇；一篇都撑不住就原样留着——那种句子该由接地率读数暴露出来，
+    不该靠改编号把它伪装成有依据。
+    """
+    ps = [p for p in (papers or []) if p]
+    if len(ps) < 2:
+        return text or "", 0
+    rare = rare_tokens(ps)
+    changed = 0
+
+    def fix(raw: str) -> str:
+        nonlocal changed
+        if not re.search(r"\[\d{1,2}\]", raw):
+            return raw
+        scores = [_score(raw, p, rare) for p in ps]
+        used = {int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", raw)}
+
+        def repl(m: re.Match) -> str:
+            nonlocal changed
+            k = int(m.group(1)) - 1
+            if not (0 <= k < len(ps)) or scores[k] > 0:
+                return m.group(0)          # 超范围的交给 strip_dangling_citations 处理
+            alt = max(((i, s) for i, s in enumerate(scores) if s > 0 and i not in used),
+                      key=lambda t: t[1], default=None)
+            if alt is None:
+                return m.group(0)          # 整池都撑不住：不改，让它留在"没接地"读数里
+            used.add(alt[0])
+            changed += 1
+            return f"[{alt[0] + 1}]"
+
+        return re.sub(r"\[(\d{1,2})\]", repl, raw)
+
+    out = "".join(fix(part) for part in re.split(r"(?<=[。！？!?\n])", text or ""))
+    return (out, changed) if changed else (text, 0)
