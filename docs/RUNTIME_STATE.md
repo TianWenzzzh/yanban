@@ -110,3 +110,15 @@ n=20/2000   最近一次=15:14Z（本地 8731，5 轮流式）
 - 待容器空闲后执行：`uv run --no-project --with paramiko python 输出/scripts/run_cloud_probe.py
   输出/scripts/probe_judge_anchors.py 输出/scripts/anchor_pairs.json 输出/scripts/blind_eval.py`
   判对率不过线 → 本仓库所有胜率读数（含 30%/39%/17%）一律标为"仪器未验"，不得用于归因。
+
+## 新仪器：判断题打分制（轮 57，2026-09-22 02:32 备好，待容器空闲）
+
+`输出/scripts/probe_scored_rubric.py`：为每个学生处境出 8—10 道**只依据原话**的复核判断题，
+再用同一份题分别给「2.0 的回复」与「等长强基线的回复」打分，报每份回复一个通过率的配对差值 95% CI。
+- 为什么换这个口径：配对盲评 n=18 噪声 ±15pp，看不见 10pp 级改动；判断题是**每样本一个数**，
+  同样本量下 CI 窄得多，而且能跨 build 直接比大小（判断题按处境缓存到 `/tmp/rubric_cache.json`，
+  跨 build 用同一份题，避免题目抖动混进差值）。
+- 出处：HealthBench（2025，arxiv.org/abs/2505.08775）——5,000 段对话 × 48,562 条医生写的会话专属 rubric。
+- 已做本地自检：编译通过、`LLM_MOCK=1` 下如实退出（rc=3）而不是假装出数。
+- 跑法：`uv run --no-project --with paramiko python 输出/scripts/run_cloud_probe.py
+  输出/scripts/probe_scored_rubric.py 输出/scripts/blind_eval.py 3`（第二个参数是重复轮数）。
