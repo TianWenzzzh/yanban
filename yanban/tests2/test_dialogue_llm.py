@@ -1255,3 +1255,23 @@ def test_share_snapshot_is_readonly_scoped_and_revocable():
     assert shares.revoke(made["token"], "别的项目") is False
     assert shares.revoke(made["token"], pid) is True
     assert shares.get(made["token"]) is None
+
+
+def test_paper_block_shows_the_abstract_sentences_that_carry_numbers():
+    """截断到 120 字常常正好把 12k / 0.94 F1 截在后面——模型看不见就只能编，编了就被核验闸门删句。"""
+    from companion.literature import evidence
+
+    p = {"title": "Contrastive multimodal phishing detection", "year": 2024,
+         "abstract": "We introduce a contrastive multimodal network. "
+                     "On 12k phishing URLs the model reaches 0.94 F1, beating text-only baselines. "
+                     "A second study over 3 datasets confirms the trend at 0.88 accuracy."}
+    q = mentor.quotable_numbers(p)
+    assert "12k" in q and "0.94" in q
+    assert "0.；" not in q                                      # 小数点曾被当句界劈开，切出过「0.；94 F1」
+    three = {"abstract": p["abstract"] + " We also measured 27 ablations over 6 weeks."}
+    assert len(mentor.quotable_numbers(three).split("；")) == 2  # 上限 2 条，控制提示词体积
+    assert "27 ablations" not in mentor.quotable_numbers(three)
+    assert "12k" in mentor.papers_block([p]) and "0.94" in mentor.papers_block([p])
+    assert mentor.quotable_numbers({"title": "无摘要的一篇", "abstract": ""}) == ""
+    # 递出去的数字必须能在同一篇的记录里核到，否则等于喂给模型一条会被删的引用
+    assert evidence.best_spans("这篇在 12k 条 URL 上做到 0.94 F1 [1]。", p)
