@@ -454,6 +454,19 @@ def plan_dropped(text: str, plan: dict | None) -> bool:
 RUBRIC_KEYS = ("acceptance", "constraint", "timeline", "decision", "evidence", "one_question")
 
 
+def _student_quantables(text: str) -> set[str]:
+    """学生亲手给出的量与专名：一年 / 三个月 / 两块 3080 / 12k / BraTS / Zotero。
+
+    constraint 这一维最初的写法是"回复与学生原话有共同词"，实测 161 条历史回复 100% 命中——
+    那不是"接住了处境"，那是中文里随便两个句子都会撞词。只有复述了对方给过的**具体量或专名**
+    才算数。
+    """
+    out = set(re.findall(r"[一二两三四五六七八九十\d]+\s*(?:个月|台|块|篇|周|天|年|次|个|组|份|k|K)", text or ""))
+    out |= {t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", text or "")}
+    out |= {t for t in re.findall(r"\d{3,}", text or "")}
+    return {s.strip().lower() for s in out if s.strip()}
+
+
 def reply_rubric(text: str, *, user_text: str = "", intent: Any = None,
                  papers: list[dict] | None = None) -> dict[str, bool]:
     """六个可以代码判真伪的维度。写进提示词的约束只有落到这里才算被遵守。"""
@@ -465,7 +478,7 @@ def reply_rubric(text: str, *, user_text: str = "", intent: Any = None,
         "acceptance": bool(re.search(r"直到|以内|之内|以上|开外|不少于|至少|能看到|算得出|跑得出|"
                                      r"可复现|通过|达到|做到|降到|稳定在", t))
                     and len(digits) >= 2,
-        "constraint": bool(_tokens(t) & (_tokens(user_text) | _tokens(intent_snapshot(intent)))),
+        "constraint": any(q in t.lower() for q in _student_quantables(user_text)),
         "timeline": bool(re.search(r"(?:第\s*)?[\d一二两三四五六七八九十]+\s*[—\-~至]\s*"
                                    r"[\d一二两三四五六七八九十]+\s*(?:个月|周|天)|"
                                    r"[\d一二两三四五六七八九十]+\s*(?:个月|周|天)[之]?[内后]", t)),

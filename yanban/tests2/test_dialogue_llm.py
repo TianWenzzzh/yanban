@@ -1064,3 +1064,14 @@ def test_reply_rubric_separates_the_dimensions_the_prompt_asks_for():
     poor = mentor.reply_rubric("建议你多读几篇文献，打好基础，有数据了吗？", user_text="想做钓鱼检测", papers=[])
     assert not poor["acceptance"] and not poor["timeline"] and not poor["evidence"]
     assert poor["one_question"]
+
+
+def test_constraint_dimension_needs_an_echoed_quantity_not_any_shared_word():
+    """中文里随便两个句子都会撞词——共同词判据实测 100% 命中，等于没有指标。"""
+    generic = mentor.reply_rubric("你做研究要多读论文，方法也很重要。", user_text="我的研究方向是论文", papers=[])
+    echoed = mentor.reply_rubric("你只有两块 3080，那先把 batch 压到 8 跑一天看看。",
+                                 user_text="实验室只有两块 3080，怕算力不够", papers=[])
+    assert generic["constraint"] is False
+    assert echoed["constraint"] is True
+    assert "3080" in mentor._student_quantables("实验室只有两块 3080")
+    assert "两块" in mentor._student_quantables("实验室只有两块 3080")
