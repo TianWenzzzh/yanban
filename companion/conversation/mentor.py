@@ -21,6 +21,9 @@ CORRECTIVE = "\n\n注意：你上一版提到了并未提供给我们的论文�
 CORRECTIVE_Q = "\n\n注意：你上一版问了不止一个问题。请重写，整条回复只保留最该问的那一个问题，全文只出现一个问号。"
 CORRECTIVE_S = ("\n\n注意：你上一版只提了问题、或只承诺「我这就去查」，当下没给学生任何能用上的东西。"
                 "请重写：先给 2—3 条此刻就能做的具体建议（点名方法、数据或下一步），最后才问那一个问题。")
+CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、时长或指标，学生照着做不了。"
+                "请重写：至少两条建议各带一个可核对的量（几篇/几周/多少条数据/什么指标的百分之几），"
+                "没有依据的数字不要编。")
 
 
 def question_count(text: str) -> int:
@@ -62,6 +65,25 @@ def has_substance(text: str, papers: list[dict] | None = None) -> bool:
     if SUBSTANCE_RE.search(t):
         return True
     return bool(re.search(r"\[\d{1,2}\]", t) or re.search(r"(^|\s)1[.、]\s*\S", t))
+
+
+QUANT_RE = re.compile(r"\d|[一二三四五六七八九十]+(?:个|篇|条|次|周|天|小时|个月|步|成)"
+                      r"|每(?:周|天|次|篇)|前(?:几|十|五)|百分之")
+
+
+def thin_quant(text: str) -> bool:
+    """凑不出"两条带数量的建议"就判虚。
+
+    长度盲评实测：2.0 每条回复平均只有 2.6 处数字，裸问有 8.2 处——我们说"用什么方法"，
+    不说"多大量、跑多久、读到什么程度"，学生照着做不了。而 `no_substance` 只认句式，
+    "建议你先把综述读一遍"这种一句到底的回复两道闸门都放过（18 条里 10 条 ≤150 字），
+    所以这一道按**小句**量：建议句 ≥2 条，且其中 ≥2 条带数量/时长/指标。
+    """
+    clauses = [c.strip() for c in re.split(r"[，。！？!?；;\n]", text or "") if len(c.strip()) >= 8]
+    advice = [c for c in clauses if SUBSTANCE_RE.search(c)]
+    if not advice:
+        return False          # 连建议句都没有 → 归 no_substance 那套管
+    return len(advice) < 2 or sum(1 for c in advice if QUANT_RE.search(c)) < 2
 
 
 def no_substance(text: str, papers: list[dict] | None = None) -> bool:
@@ -242,10 +264,12 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     many = question_count(text) > 1
     lied = bool(false_memory(text, history))
     thin = no_substance(text, papers)
-    if not bad and not many and not lied and not thin:
+    quant = not thin and thin_quant(text)
+    if not bad and not many and not lied and not thin and not quant:
         return strip_empty_numbering(strip_dangling_citations(text, papers))
     suffix = ((CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
-              + (CORRECTIVE_M if lied else "") + (CORRECTIVE_S if thin else ""))
+              + (CORRECTIVE_M if lied else "") + (CORRECTIVE_S if thin else "")
+              + (CORRECTIVE_N if quant else ""))
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                           memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
     try:
