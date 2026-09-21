@@ -252,31 +252,48 @@ def strip_dangling_citations(text: str, papers: list[dict]) -> str:
     return re.sub(r"\[(\d{1,2})\]", keep, text or "")
 
 
+REPAIR_ROUNDS = 2
+
+
+def violations(text: str, *, papers: list[dict] | None = None,
+               history: list[dict] | None = None) -> dict[str, bool]:
+    """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
+    papers = papers or []
+    thin = no_substance(text, papers)
+    return {"fake_title": bool(unverified_titles(text, papers)),
+            "multi_question": question_count(text) > 1,
+            "false_memory": bool(false_memory(text, history)),
+            "no_substance": thin,
+            "no_quantity": not thin and thin_quant(text)}
+
+
+_REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
+                  "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
+                  "no_quantity": CORRECTIVE_N}
+
+
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
            gaps: list[str] | None = None) -> str:
-    """违反硬约束就重采样一次（编造论文标题 / 问了不止一个问题 / 首轮假称记得），仍违规则兜底修正。
+    """违反硬约束就重采样，最多两轮；仍违规则由后面的确定性兜底处理。
 
     提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
+    原来只补一轮：实测到"我这就去查几篇"被纠正后，模型第二次交的仍然是一句回声加一个问句
+    （46 字那条），闸门照放——第二轮针对"这一轮还缺什么"重新算纠正语，不是同一句话再问一遍。
     """
     papers = papers or []
-    bad = unverified_titles(text, papers)
-    many = question_count(text) > 1
-    lied = bool(false_memory(text, history))
-    thin = no_substance(text, papers)
-    quant = not thin and thin_quant(text)
-    if not bad and not many and not lied and not thin and not quant:
-        return strip_empty_numbering(strip_dangling_citations(text, papers))
-    suffix = ((CORRECTIVE if bad else "") + (CORRECTIVE_Q if many else "")
-              + (CORRECTIVE_M if lied else "") + (CORRECTIVE_S if thin else "")
-              + (CORRECTIVE_N if quant else ""))
-    prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                          memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
-    try:
-        text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3, max_tokens=REPLY_MAX_TOKENS,
-                                    retries=1, timeout=45.0)))
-    except LLMError:
-        pass  # 重采样失败就沿用原文，但至少下面会剔掉编造的标题
+    for _ in range(REPAIR_ROUNDS):
+        v = violations(text, papers=papers, history=history)
+        if not any(v.values()):
+            break
+        suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
+        prompt = build_prompt(user_text=user_text, intent=intent, history=history,
+                              memory_ctx=memory_ctx, papers=papers, gaps=gaps) + suffix
+        try:
+            text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3,
+                                        max_tokens=REPLY_MAX_TOKENS, retries=1, timeout=45.0)))
+        except LLMError:
+            break   # 通道挂了就用手上的原文，下面的确定性兜底照做
     text = strip_empty_numbering(strip_dangling_citations(strip_unverified(text, papers), papers))
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得
 
