@@ -92,6 +92,23 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
     assert "nonstationarity" in first and "[1]" in first
 
 
+def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
+    """闸门递的那段事实必须出自 `_counterev_facts`——探针靠它复用同一段文本。
+
+    为什么钉这条：位置实验（`probe_counterev_position.py`）要回答"是不是首句这个要求卡住了落地"，
+    前提是她递给模型的 facts 与线上逐字相同。措辞一旦在两处各存一份，测的就不是发的。
+    """
+    material = report._limitation_hits(PAPERS, {1})
+    assert material, "夹具里那篇必须带局限句，否则这条测试什么都没测"
+    facts = report._counterev_facts(material)
+    assert "However, nonstationarity and protracted cloud transients" in facts
+    assert "4—6 个英文词" in facts
+    _out, calls = _run(isolated, monkeypatch,
+                       "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
+                       "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
+    assert facts in calls[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
+
+
 def test_gate_rejects_a_rewrite_without_the_citation(isolated, monkeypatch):
     """🔴 模型只换了说法、没挂上那篇的编号 → 必须整节退回，不能算「补了反证」。"""
     out, calls = _run(isolated, monkeypatch,

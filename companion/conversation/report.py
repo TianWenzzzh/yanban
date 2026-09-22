@@ -191,6 +191,27 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
     return out
 
 
+def _counterev_facts(material: list[dict]) -> str:
+    """把 `_limitation_hits` 找到的原文拼成递给模型的那段事实与写法要求。
+
+    单独成函数是为了让**测量能复用同一段文本**：`probe_counterev_position.py` 要在不改写
+    提示词的前提下量"反证必须落在首句"这个要求损失了多少落地率。措辞留在函数里而不在
+    调用点复制一份，量的和发的才是同一句话。
+    """
+    from companion.literature import evidence
+
+    hits = "；".join(f"[{m['idx']}]《{m['title']}》（{m['source']}）：{m['text']}" for m in material)
+    terms = sorted({t for m in material for t in evidence._tokens(m["text"])
+                    if t.isascii() and not t.isdigit() and len(t) > 4})[:6]
+    return (f"库里核对：这几篇原文里作者自己写了否定或局限（下面引号内的英文是原文，一个字都不许改写）："
+            f"{hits}\n"
+            f"写法要求：第一句就点出这套做法的争议或受限之处，句末挂那条对应的 [编号]，"
+            f"并在同一句里用括号**逐字照抄那条原句里连续的 4—6 个英文词**"
+            f"（照抄两个词以内，程序就核不回原文；单句可用的词有：{', '.join(terms)}）。"
+            f"纯中文转述读者也核对不回原文，所以必须带这段原文；"
+            f"不得新增任何数字、百分比或年份；其余句子能挂上 [n] 的保留、挂不上的删掉。\n\n")
+
+
 def _counter_evidence(intent: Any, papers: list[dict],
                       body: str) -> tuple[str, list[str], list[str]]:
     """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节）。
@@ -230,16 +251,7 @@ def _counter_evidence(intent: Any, papers: list[dict],
     if picked is None:
         return body, [], [f"找料落空：{len(cands)} 个小节所引的论文里都没有否定/局限句"]
     i, head, old_text, material = picked
-    hits = "；".join(f"[{m['idx']}]《{m['title']}》（{m['source']}）：{m['text']}" for m in material)
-    terms = sorted({t for m in material for t in evidence._tokens(m["text"])
-                    if t.isascii() and not t.isdigit() and len(t) > 4})[:6]
-    facts = (f"库里核对：这几篇原文里作者自己写了否定或局限（下面引号内的英文是原文，一个字都不许改写）："
-             f"{hits}\n"
-             f"写法要求：第一句就点出这套做法的争议或受限之处，句末挂那条对应的 [编号]，"
-             f"并在同一句里用括号**逐字照抄那条原句里连续的 4—6 个英文词**"
-             f"（照抄两个词以内，程序就核不回原文；单句可用的词有：{', '.join(terms)}）。"
-             f"纯中文转述读者也核对不回原文，所以必须带这段原文；"
-             f"不得新增任何数字、百分比或年份；其余句子能挂上 [n] 的保留、挂不上的删掉。\n\n")
+    facts = _counterev_facts(material)
     cov_old = evidence.grounding_report(old_text, papers)["coverage"]
     try:
         raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts),
