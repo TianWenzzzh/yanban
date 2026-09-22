@@ -86,15 +86,25 @@ def join_sections(sections: list[list[str]]) -> str:
 
 
 def _section_prompt(intent: Any, papers: list[dict], section: str, current: str,
-                    instruction: str) -> str:
+                    instruction: str, facts: str = "") -> str:
     ask = f"\n学生的额外要求：{instruction}\n" if instruction.strip() else ""
     return (f"下面这份综述只重写「{section}」这一节，其余章节一个字都不动。\n"
             f"研究主题：{getattr(intent, 'topic', '') or '（未明确）'}{ask}\n"
             f"这一节现在的样子：\n{current.strip()[:1200] or '（空的）'}\n\n"
             f"可引用的论文（编号就是角标）：\n{mentor.papers_block(papers)}\n\n"
+            f"{facts}"
             f"重写要求：中文，{SECTION_WORDS[0]}—{SECTION_WORDS[1]} 字，"
             f"只依据上面这些摘要，引用时在句末加 [n]，不得提到列表之外的论文，不要写 ## 标题、不要解释，"
             f"只输出这一节的正文。")
+
+
+def _pool_has_text(papers: list[dict]) -> bool:
+    """论文池里至少两篇带 ≥80 字原文，才允许对「这一节没依据」动手。
+
+    实测线上论文库摘要长度中位为 0（`g66b`/`g66c`）：拿空池去逼模型补引用、补反证，
+    只会补出对不上原文的角标。两道闸门（补引用 / 注反证）共用这一条前置。
+    """
+    return len([p for p in papers if len((p.get("abstract") or "").strip()) >= 80]) >= 2
 
 
 def _cite_missing_sections(intent: Any, papers: list[dict], body: str) -> tuple[str, list[str]]:
@@ -108,9 +118,7 @@ def _cite_missing_sections(intent: Any, papers: list[dict], body: str) -> tuple[
     from llm import LLM_MOCK, chat, run_async
 
     from companion.literature import evidence
-    # 池子里没有原文时对「这一节一条引用都没挂」动手，只会逼模型补出对不上原文的角标。
-    # 实测线上论文库摘要长度中位为 0（`g66b`/`g66c`），所以闸门先要求至少 2 篇带摘要才开工。
-    if LLM_MOCK or len([p for p in papers if len((p.get("abstract") or "").strip()) >= 80]) < 2:
+    if LLM_MOCK or not _pool_has_text(papers):
         return body, []
     sections = split_sections(body)
     todo = [i for i, (h, t) in enumerate(sections)
@@ -131,6 +139,102 @@ def _cite_missing_sections(intent: Any, papers: list[dict], body: str) -> tuple[
             sections[i][1] = new_text
             fixed.append(head)
     return join_sections(sections), fixed
+
+
+def _first_sentence(text: str) -> str:
+    for s in re.split(r"(?<=[。！？!?\n])", text or ""):
+        if len(s.strip()) >= 12:
+            return s.strip()
+    return (text or "").strip()[:120]
+
+
+def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list[dict]:
+    """从**这一节已经引到的那几篇**原文里，挑作者自己写了否定/局限的句子。
+
+    为什么不用 `evidence.survey(节首句)` 的 against 来找：`g72` 三个情景 19 节 against 恒为 0，
+    而逐篇扫池能扫出每池 1—4/8 篇带 "However, …" 的原文句（`g72_counter_supply.txt`）。
+    机制在 `_tokens`：中文按三元组切、英文按词切，**中文论断与英文原文词面永远不相交**，
+    重合词元凑不满门槛，于是既数不出反证也证明不了分歧。所以找料按「本节已引到的篇」定位，
+    **验收仍用 survey 那把尺**——并要求新首句照抄原文术语，否则读者也核对不回原文。
+    """
+    from companion.literature import evidence
+
+    out: list[dict] = []
+    for n in sorted(only):
+        if not 1 <= n <= len(papers):
+            continue
+        hit = None
+        for label, body in evidence.sources(papers[n - 1]):
+            for sent in evidence._sentences(body) or ([body.strip()] if body.strip() else []):
+                if evidence.NEGATION_RE.search(sent):
+                    hit = {"idx": n, "title": str(papers[n - 1].get("title") or "")[:120],
+                           "source": label, "text": sent[:400]}
+                    break
+            if hit:
+                break
+        if hit:
+            out.append(hit)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, list[str]]:
+    """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节）。
+
+    为什么不靠提示词：`g72` 相反证据率 0/13=0%，`g68` 那个 11% 里的 1 还落在自动生成的
+    「引用论文」节——正文等于零。提示词只能让模型更想说「但也有争议」，不给它原文就只能编，
+    那比没有分歧更糟。所以程序把带局限的那句原文连编号递给模型，要求写进第一句
+    （这一节的论断就是按首句核对的）。改完用同一把尺复算：survey 数不出反证、
+    编号没挂上、接地率下降，一律退回原节。
+    """
+    from llm import LLM_MOCK, chat, run_async
+
+    from companion.literature import evidence
+    if LLM_MOCK or not _pool_has_text(papers):
+        return body, []
+    cands = []
+    for i, (head, text) in enumerate(split_sections(body)):
+        if not head or head in LOCKED_SECTIONS or not text.strip():
+            continue
+        cov = evidence.grounding_report(text, papers)["coverage"]
+        cited = {int(x) for x in re.findall(r"\[(\d{1,2})\]", text)}
+        cands.append((cov if cov is not None else 2.0, i, head, text, cited))
+    cands.sort(key=lambda c: c[0])               # 最弱先试；一条引用都没有的节归补引用闸门管
+    picked = None
+    for _cov, i, head, text, cited in cands:
+        material = _limitation_hits(papers, cited)
+        if material:
+            picked = (i, head, text, material)
+            break
+    if picked is None:
+        return body, []
+    i, head, old_text, material = picked
+    hits = "；".join(f"[{m['idx']}]《{m['title']}》（{m['source']}）：{m['text']}" for m in material)
+    terms = sorted({t for m in material for t in evidence._tokens(m["text"])
+                    if t.isascii() and not t.isdigit() and len(t) > 4})[:6]
+    facts = (f"库里核对：这几篇原文里作者自己写了否定或局限（下面引号内的英文是原文，一个字都不许改写）："
+             f"{hits}\n"
+             f"写法要求：把其中一条局限写进本节并放在第一句——先点出这套做法的争议或受限之处，"
+             f"句末挂那条对应的 [编号]，并且**第一句里要照抄那条原文用到的术语**"
+             f"（可选用：{', '.join(terms)}），中文转述读者核对不回原文；"
+             f"不得新增任何数字、百分比或年份；其余句子能挂上 [n] 的保留、挂不上的删掉。\n\n")
+    try:
+        raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts),
+                             system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
+    except Exception:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
+        return body, []
+    new_text = chr(10) + clean_report(raw, papers) + chr(10)
+    sv_new = evidence.survey(_first_sentence(new_text), papers)
+    cov_old = evidence.grounding_report(old_text, papers)["coverage"]
+    cov_new = evidence.grounding_report(new_text, papers)["coverage"]
+    cited_ok = any(f"[{m['idx']}]" in new_text for m in material)
+    if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
+            and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
+        return body, []
+    sections = split_sections(body)
+    sections[i][1] = new_text
+    return join_sections(sections), [head]
 
 
 def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
@@ -182,12 +286,14 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
     """过闸门 → 补小节 → 拼双链 → 落知识库。生成路径只有一条，流式与非流式共用。"""
     missing: list[str] = []
     cited_fixed: list[str] = []
+    counter_fixed: list[str] = []
     if degraded:
         body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(
             f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
     else:
         body, missing = normalize_sections(clean_report(raw, papers))
         body, cited_fixed = _cite_missing_sections(intent, papers, body)
+        body, counter_fixed = _counter_evidence(intent, papers, body)
     removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
     links = "\n".join(f"- [[论文：{p['title']}]]" for p in papers)
     body = f"{body}\n\n## 引用论文\n{links}\n"
@@ -196,7 +302,7 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
             "words": len(body), "sections": re.findall(r"^## (.+)$", body, re.M),
             "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
             "degraded": degraded, "used_matrix": used_matrix,
-            "sections_cited": cited_fixed}
+            "sections_cited": cited_fixed, "sections_counterev": counter_fixed}
 
 
 async def stream_report(project_id: str, intent: Any, papers: list[dict],
