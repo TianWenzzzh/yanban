@@ -194,6 +194,34 @@ def test_repair_resamples_when_advice_carries_no_quantities(monkeypatch):
     assert "12k" in out and "90%" in out
 
 
+def test_too_long_valve_only_fires_past_the_measured_ceiling():
+    """长度阀是**保险阀**不是风格旋钮：阈值必须取在实测胜局上界之外。
+
+    轮 51 的 n=161 重放里胜局长度分两簇 [296…405] 与 [613…925]——
+    把阀定在提示词自陈的 700 会切掉上那一簇的胜局，所以它必须高于 925。
+    """
+    assert mentor.violations("好" * 925)["too_long"] is False
+    assert mentor.violations("好" * mentor.MAX_REPLY_CHARS)["too_long"] is False
+    assert mentor.violations("好" * (mentor.MAX_REPLY_CHARS + 1))["too_long"] is True
+
+
+def test_repair_resamples_a_runaway_reply_and_asks_for_compression(monkeypatch):
+    """失控长文（实测到过 1151/1171 字）要触发一次点名"压到 N 字"的重采样。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return ("先固定 1 个公开集，只跑现成权重的推理，量出 CPU 上一轮评估要 6 小时；"
+                "再把 500 条样本按两条通道分开标，1 周内出同一口径的对照表。")
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("第一段建议先做数据清洗。" * 200,        # 2000 字，远超阀值
+                        user_text="我想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
+    assert calls and "压到" in calls[0]
+    assert len(out) < mentor.MAX_REPLY_CHARS
+
+
 def test_grounded_facts_block_passes_only_verified_cells():
     """对比表每格都过了逐字依据校验，块里只能出现真事实；「未知」一格都不许带进去。"""
     cols = [("method", "方法"), ("dataset", "数据")]

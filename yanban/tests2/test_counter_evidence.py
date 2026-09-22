@@ -109,6 +109,23 @@ def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
     assert facts in calls[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
 
 
+def test_only_the_new_sentence_is_inserted_and_the_rest_is_untouched(isolated, monkeypatch):
+    """轮 111 的全部要点：模型多写的东西不许进正文，原节其余文字必须逐字还在。
+
+    对着 `g87` 的实测退回原因写这条：整节重写把接地率 0.833 拖到 0.417（分割那节 1.0→0.5），
+    因为无关句子被重排过就一定对不上原文。"只插一句、别的不动" 是可机检的，就机检它。
+    """
+    out, calls = _run(isolated, monkeypatch,
+                      "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
+                      "我把整节都重写了一遍，再加两条自己想的建议 [2]。更多废话。")
+    assert out["ok"] and out["sections_counterev"], "首句过关的改写这次必须落地"
+    head = out["sections_counterev"][0]
+    body = dict(report.split_sections(out["body"]))[head]
+    assert "我把整节都重写了一遍" not in body and "更多废话" not in body
+    assert "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。" in body, \
+        "原节的句子一个字都不许被改写挪动"
+
+
 def test_gate_rejects_a_rewrite_without_the_citation(isolated, monkeypatch):
     """🔴 模型只换了说法、没挂上那篇的编号 → 必须整节退回，不能算「补了反证」。"""
     out, calls = _run(isolated, monkeypatch,
