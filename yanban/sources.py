@@ -25,34 +25,55 @@ def clean_abstract(raw: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw or "")).strip()
 
 
-async def crossref_search(topic: str, limit: int) -> list[dict]:
-    """Crossref：返回 [{title, authors, year, venue, doi, citations}]。"""
-    params = {
-        "query": topic,
-        "rows": min(limit, 20),
-        "select": "title,author,issued,DOI,container-title,is-referenced-by-count,abstract",
-        "sort": "relevance",
+SELECT = "title,author,issued,DOI,container-title,is-referenced-by-count,abstract"
+
+
+def _to_hit(it: dict) -> dict:
+    title = (it.get("title") or ["(untitled)"])[0]
+    authors = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in (it.get("author") or [])][:3]
+    year_parts = (it.get("issued") or {}).get("date-parts") or [[None]]
+    return {
+        "title": title,
+        "authors": authors,
+        "year": year_parts[0][0],
+        "venue": (it.get("container-title") or [""])[0],
+        "doi": it.get("DOI", ""),
+        "citations": it.get("is-referenced-by-count", 0),
+        "abstract": clean_abstract(it.get("abstract"))[:1600],
     }
+
+
+ABSTRACT_FILTERS = ("has-abstract:true,type:journal-article,from-pub-date:2021-01-01",
+                    "has-abstract:true,type:journal-article",
+                    "has-abstract:true",
+                    "")   # 最后一档＝不带过滤：冷门主题宁可拿回没摘要的条目，也别空手
+
+
+async def _crossref_once(topic: str, limit: int, filters: str = "") -> list[dict]:
+    params = {"query": topic, "rows": min(limit, 20), "select": SELECT, "sort": "relevance"}
+    if filters:
+        # 逗号是 Crossref 的 AND
+        params["filter"] = filters
     async with httpx.AsyncClient(timeout=30, headers=UA) as client:
         r = await client.get("https://api.crossref.org/works", params=params)
         r.raise_for_status()
     items = r.json()["message"]["items"]
-    out = []
-    for it in items:
-        title = (it.get("title") or ["(untitled)"])[0]
-        authors = [f"{a.get('given','')} {a.get('family','')}".strip() for a in (it.get("author") or [])][:3]
-        year_parts = (it.get("issued") or {}).get("date-parts") or [[None]]
-        year = year_parts[0][0]
-        out.append({
-            "title": title,
-            "authors": authors,
-            "year": year,
-            "venue": (it.get("container-title") or [""])[0],
-            "doi": it.get("DOI", ""),
-            "citations": it.get("is-referenced-by-count", 0),
-            "abstract": clean_abstract(it.get("abstract"))[:1600],
-        })
-    return out
+    return [_to_hit(it) for it in items]
+
+
+async def crossref_search(topic: str, limit: int) -> list[dict]:
+    """Crossref：返回 [{title, authors, year, venue, doi, citations, abstract}]。
+
+    带 `has-abstract:true` 是实测决定的（轮 102）：不带时 24 条检索结果里 **0 条有摘要**
+    （`g66c`），而唯一给摘要的 OpenAlex 被共享出口 IP 的每日额度打满（`g66d`：Retry-After
+    ≈9.6 小时）。没有摘要，`papers_block` 就只剩标题可写，综述里的 [n] 角标全对不上原文。
+    逐级放松（限期刊+新 → 限期刊 → 只要有摘要 → 不限），拿到结果就停。
+    """
+    for filters in ABSTRACT_FILTERS:
+        got = await _crossref_once(topic, limit, filters)
+        if got:
+            return got
+    return []
 
 
 async def arxiv_search_raw(topic: str, limit: int) -> list[dict]:

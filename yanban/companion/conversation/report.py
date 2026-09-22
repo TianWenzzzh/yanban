@@ -97,6 +97,42 @@ def _section_prompt(intent: Any, papers: list[dict], section: str, current: str,
             f"只输出这一节的正文。")
 
 
+def _cite_missing_sections(intent: Any, papers: list[dict], body: str) -> tuple[str, list[str]]:
+    """一条引用都没挂的节，单独重写那一节补上（最多 2 节），返回 (正文, 补上的节名)。
+
+    为什么不是再改一句提示词：提示词已经写明「每节至少挂一条 [编号]」并发了版，
+    带角标的节只从 2/12（`g65`）抬到 3/12（`g66`）——12 节里仍有 9 节一条引用都没挂。
+    提示词只能提高遵守率，剩下的要靠闸门：改完必须自己通过 `grounding_report` 的判定才算数，
+    模型说补了不算。
+    """
+    from llm import LLM_MOCK, chat, run_async
+
+    from companion.literature import evidence
+    # 池子里没有原文时对「这一节一条引用都没挂」动手，只会逼模型补出对不上原文的角标。
+    # 实测线上论文库摘要长度中位为 0（`g66b`/`g66c`），所以闸门先要求至少 2 篇带摘要才开工。
+    if LLM_MOCK or len([p for p in papers if len((p.get("abstract") or "").strip()) >= 80]) < 2:
+        return body, []
+    sections = split_sections(body)
+    todo = [i for i, (h, t) in enumerate(sections)
+            if h and h not in LOCKED_SECTIONS and t.strip()
+            and evidence.grounding_report(t, papers)["cited_sentences"] == 0][:2]
+    fixed: list[str] = []
+    for i in todo:
+        head = sections[i][0]
+        try:
+            raw = run_async(chat(_section_prompt(
+                intent, papers, head, sections[i][1],
+                "这一节现在一条依据都没挂：请保留能挂上 [n] 的句子，挂不上的删掉"),
+                system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
+        except Exception:  # noqa: BLE001 — 补引用失败就保留原节，不能把整篇写坏
+            continue
+        new_text = chr(10) + clean_report(raw, papers) + chr(10)
+        if evidence.grounding_report(new_text, papers)["cited_sentences"] >= 1:
+            sections[i][1] = new_text
+            fixed.append(head)
+    return join_sections(sections), fixed
+
+
 def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
                     section: str, instruction: str = "") -> dict:
     """只重写综述里的某一节，其余节逐字保留——改完仍过同一套落地闸门。"""
@@ -145,11 +181,13 @@ def _finalize(project_id: str, title: str, papers: list[dict], raw: str, degrade
               used_matrix: bool) -> dict:
     """过闸门 → 补小节 → 拼双链 → 落知识库。生成路径只有一条，流式与非流式共用。"""
     missing: list[str] = []
+    cited_fixed: list[str] = []
     if degraded:
         body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(
             f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
     else:
         body, missing = normalize_sections(clean_report(raw, papers))
+        body, cited_fixed = _cite_missing_sections(intent, papers, body)
     removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
     links = "\n".join(f"- [[论文：{p['title']}]]" for p in papers)
     body = f"{body}\n\n## 引用论文\n{links}\n"
@@ -157,7 +195,8 @@ def _finalize(project_id: str, title: str, papers: list[dict], raw: str, degrade
     return {"ok": True, "title": title, "body": body, "note_name": note_name,
             "words": len(body), "sections": re.findall(r"^## (.+)$", body, re.M),
             "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
-            "degraded": degraded, "used_matrix": used_matrix}
+            "degraded": degraded, "used_matrix": used_matrix,
+            "sections_cited": cited_fixed}
 
 
 async def stream_report(project_id: str, intent: Any, papers: list[dict],

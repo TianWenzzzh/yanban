@@ -1,0 +1,6 @@
+上传 probe_openalex_429.py（2804 字节）
+容器出口 IP：（读不到：URLError）
+第 1 次（单发）: HTTP 429｜3.9s｜头 {'Retry-After': '34388', 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0', 'Server': 'cloudflare'}｜体 {"error":"Rate limit exceeded","message":"Insufficient budget. This request has no API key, so it counts against the free daily budget shared by everyone on you
+等 45s 后: HTTP 429｜5.4s｜头 {'Retry-After': '34335', 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0', 'Server': 'cloudflare'}｜体 {"error":"Rate limit exceeded","message":"Insufficient budget. This request has no API key, so it counts against the free daily budget shared by everyone on you
+
+判读：单发就 429 且 Retry-After 很大 → 出口 IP 被共用打满，得换供给源（Crossref 补摘要 / 自建行缓存）；等一轮就通 → 是我们自己的并发太高，加限速与退避即可。

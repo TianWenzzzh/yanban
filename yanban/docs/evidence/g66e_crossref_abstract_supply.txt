@@ -1,0 +1,16 @@
+上传 probe_crossref_abstract_supply.py（3386 字节）
+=== ① filter=has-abstract:true 是否被接受 ===
+  has-abstract:true          HTTP 200｜5 条｜带摘要 5 条
+  full-text:available:true   HTTP 400｜{"status":"failed","message-type":"validation-failure","message":[{"type":"filter-not-available","value":"full-text","message":"Filter 'full-text' specified but there is no such filter for this route. Valid filters for t
+
+=== ② 拿 6 个真实 DOI 逐条二次取摘要 ===
+  10.1007/s10458-023-09633-6           HTTP 200｜摘要 1241 字｜Abstract Communication is an effective mechani
+  10.1007/s10458-024-09644-x           HTTP 200｜摘要 0 字
+  10.1002/9781118884614.ch2            HTTP 200｜摘要 0 字
+  10.1002/9781119699057.ch1            HTTP 200｜摘要 0 字
+  10.3390/s23073625                    HTTP 200｜摘要 1326 字｜Deep reinforcement learning has produced many
+  10.36227/techrxiv.24563293.v1        HTTP 200｜摘要 1676 字｜This paper presents a comprehensive survey of
+
+=== 汇总 ===
+逐 DOI 二次取摘要命中 3/6
+判读：①能用就把「有摘要」变成检索层的硬过滤；②命中率高就在入库后补一轮摘要。两条都不通就只能换供给源（自建 OpenAlex 镜像 / 出版方 OA / PDF 解析），那 P2 的「补引用」必须等供给，不许先上闸门。

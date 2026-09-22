@@ -1,0 +1,19 @@
+上传 probe_abstract_pool.py（2711 字节）
+最新 6 个项目（探针每跑一次就新建项目，最新这几个都是探针留下的）
+
+■ 我们实验室在做光伏功率预测，我想找一个还没人做的     pid=19747a416225 论文 0 篇｜摘要>200 字 0 篇｜长度中位 —｜有 tldr 0 篇｜键 []
+
+■ 我在准备毕业论文，题目是医学图像分割，实验室只有     pid=c1a8ab61c65b 论文 5 篇｜摘要>200 字 0 篇｜长度中位 0｜有 tldr 0 篇｜键 ['abstract', 'authors', 'citation_count', 'doi', 'id', 'open_access', 'recommendation_reason', 'scores', 'source', 'status', 'title', 'tldr']
+    方法对比                   引用句 3｜可核对 1｜编号错位 0｜真缺口 2｜coverage 0.333
+
+■ 我已经读了二十来篇多智能体协作的论文，想整理成一     pid=e3857b741f44 论文 8 篇｜摘要>200 字 0 篇｜长度中位 0｜有 tldr 0 篇｜键 ['abstract', 'authors', 'citation_count', 'doi', 'id', 'open_access', 'recommendation_reason', 'scores', 'source', 'status', 'title', 'tldr']
+    相关工作分类                 引用句 6｜可核对 0｜编号错位 0｜真缺口 6｜coverage 0.0
+    方法对比                   引用句 6｜可核对 0｜编号错位 0｜真缺口 6｜coverage 0.0
+
+■ 我们实验室在做光伏功率预测，我想找一个还没人做的     pid=a0cd388ac84a 论文 0 篇｜摘要>200 字 0 篇｜长度中位 —｜有 tldr 0 篇｜键 []
+
+■ 我在准备毕业论文，题目是医学图像分割，实验室只有     pid=c5798a8f9dac 论文 5 篇｜摘要>200 字 0 篇｜长度中位 0｜有 tldr 0 篇｜键 ['abstract', 'authors', 'citation_count', 'doi', 'id', 'open_access', 'recommendation_reason', 'scores', 'source', 'status', 'title', 'tldr']
+    方法对比                   引用句 2｜可核对 2｜编号错位 0｜真缺口 0｜coverage 1.0
+
+■ 我已经读了二十来篇多智能体协作的论文，想整理成一     pid=0326fe0f11f6 论文 8 篇｜摘要>200 字 0 篇｜长度中位 0｜有 tldr 0 篇｜键 ['abstract', 'authors', 'citation_count', 'doi', 'id', 'open_access', 'recommendation_reason', 'scores', 'source', 'status', 'title', 'tldr']
+    方法对比                   引用句 3｜可核对 3｜编号错位 0｜真缺口 0｜coverage 1.0

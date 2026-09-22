@@ -42,6 +42,81 @@ def _intent() -> ResearchIntent:
     return ResearchIntent(project_id="projX", topic="多模态钓鱼检测")
 
 
+PAPERS2 = [{"title": "Graph anomaly survey",
+            "abstract": "This survey reviews graph anomaly detection methods on large attributed "
+                        "networks and benchmarks them over 40 datasets with unified protocols."},
+           {"title": "Contrastive anomaly detection",
+            "abstract": "We contrast normal and abnormal subgraphs and report state-of-the-art "
+                        "recall on four public graph anomaly benchmarks."}]
+BODY2 = ("## 研究背景与问题\n这一节讲的是背景，没有任何出处。\n\n"
+         "## 方法对比\ngraph anomaly detection 覆盖 40 datasets [1]。\n")
+
+
+def test_cite_gate_wont_fabricate_citations_against_an_empty_pool(monkeypatch):
+    """库里没有摘要时闸门必须收手：没有原文可对，"补引用"就是逼模型编角标。"""
+    import llm
+    from companion.conversation import report
+
+    async def boom(prompt, **kw):
+        raise AssertionError("池子里没原文就不该再调模型")
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", boom)
+    no_abs = [{"title": "Graph anomaly survey", "abstract": ""}]
+    body, fixed = report._cite_missing_sections(None, no_abs, BODY2)
+    assert fixed == [] and body == BODY2
+
+
+def test_cite_gate_skips_llm_in_mock_mode(monkeypatch):
+    """降级路径不花钱也不改内容：MOCK 下闸门必须原样返回。"""
+    import llm
+    from companion.conversation import report
+
+    def boom(*a, **k):
+        raise AssertionError("MOCK 模式不该调用模型")
+
+    monkeypatch.setattr(llm, "LLM_MOCK", True)
+    monkeypatch.setattr(llm, "chat", boom)
+    body, fixed = report._cite_missing_sections(None, PAPERS2, BODY2)
+    assert body == BODY2 and fixed == []
+
+
+def test_cite_gate_replaces_only_sections_without_citations(monkeypatch):
+    """没挂引用的节被单独重写；已经挂了角标的那节一个字都不许动。"""
+    import llm
+    from companion.conversation import report
+
+    seen = {}
+
+    async def fake_chat(prompt, **kw):
+        seen["prompt"] = prompt
+        return "graph anomaly detection 覆盖 40 datasets [1]。"
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    body, fixed = report._cite_missing_sections(None, PAPERS2, BODY2)
+    assert fixed == ["研究背景与问题"]
+    assert "[1]" in body.split("## 方法对比")[0]
+    assert body.split("## 方法对比")[1].count("[1]") == 1, "已合格的节不该被重写第二遍"
+    assert "研究背景与问题" in seen["prompt"]
+
+
+def test_cite_gate_refuses_to_trust_the_model(monkeypatch):
+    """模型说补了但接地判定还是 0 → 不许记成已修好（闸门要测它会不会假绿）。"""
+
+    import llm
+    from companion.conversation import report
+
+    async def fake_chat(prompt, **kw):
+        return "这一节仍然是一句没有出处的话。"
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    body, fixed = report._cite_missing_sections(None, PAPERS2, BODY2)
+    assert fixed == []
+    assert "没有任何出处" in body, "补不上就保留原文，不能把没做到的事记成做完了"
+
+
 def test_report_prompt_requires_a_citation_per_section():
     """综述提示词必须明确要求每节挂角标——实测 12 节里只有 2 节有引用（轮 101）。
 
