@@ -1,0 +1,54 @@
+[sync] 部署源 = E:\AIC智能体迁移包\code\yanban @ cdaa78a
+  $ 发现 leader 容器
+    caddy-https
+    yanban-literature-1
+    yanban-leader-1
+    yanban-review-1
+    yanban-analysis-1
+    yanban-experiment-1
+    yanban-mcp-gateway-1
+    yanban-writing-1
+目标容器: yanban-leader-1
+  $ 备份线上 SQLite（含 WAL）
+    -rw-r--r-- 1 root root  918792 Sep 23 02:04 yanban.db-wal.20260923_020632
+    -rw-r--r-- 1 root root  922912 Sep 23 02:18 yanban.db-wal.20260923_022924
+    -rw-r--r-- 1 root root 4144752 Sep 23 03:31 yanban.db-wal.20260923_040224
+    -rw-r--r-- 1 root root 2892272 Sep 23 04:57 yanban.db-wal.20260923_050734
+  $ 改造前项目数
+    432
+本地包: C:\Users\天问\AppData\Local\Temp\yanban_sync_20260923_050734.tgz 1687625 bytes
+  $ 解包
+    companion
+    dist
+    llm.py
+    sources.py
+  $ docker cp 注入
+  $ 重启 leader
+    yanban-leader-1
+  $ 探活 0s
+  $ 探活 1s
+    {"status":"ok","leader_aic":"1.2.156.3088.1.1.LDR001.LDR001.1.0002","partners":["literature","mcp_gateway","experiment","analysis","writing","review"]}
+健康: OK
+  $ 自检：Crossref 摘要阶梯
+    2
+自检 Crossref 摘要阶梯: 命中 2
+  $ 自检：综述引用闸门
+    2
+自检 综述引用闸门: 命中 2
+  $ 改造后项目数
+    432
+  $ 容器日志
+    provider semantic_scholar 不可用，熔断 480s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+    INFO:     127.0.0.1:37104 - "POST /companion/chat HTTP/1.1" 200 OK
+    INFO:     127.0.0.1:56534 - "POST /companion/report/630fdda32a05 HTTP/1.1" 200 OK
+    INFO:     Shutting down
+    INFO:     Waiting for application shutdown.
+    INFO:     Application shutdown complete.
+    INFO:     Finished server process [1]
+    INFO:     Started server process [1]
+    INFO:     Waiting for application startup.
+    INFO:     Application startup complete.
+    INFO:     Uvicorn running on http://0.0.0.0:8041 (Press CTRL+C to quit)
+    INFO:     172.18.0.1:40114 - "GET /health HTTP/1.1" 200 OK
+项目数对账: 432 -> 432
+SYNC_RC=0
