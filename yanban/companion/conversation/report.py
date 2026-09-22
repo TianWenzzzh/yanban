@@ -51,23 +51,35 @@ def clean_report(text: str, papers: list[dict]) -> str:
 
 
 def normalize_sections(body: str) -> tuple[str, list[str]]:
-    """小节契约由代码兜底：模型把「相关工作分类」写成「工作分类」时改名，整节缺失时补占位并如实上报。
+    """小节契约由代码兜底：小节名被模型改写时认回来，整节缺失时补占位并如实上报。
 
-    线上实测过：GLM 会自己简写小节名，只靠提示词点不了名。
+    线上实测过的两种跑偏：GLM 自己简写成「工作分类」（子串认得回），以及把字序打乱写成
+    「工作相关分类」（`g74` 情景 2——子串认不回，于是旧版既留着跑偏的节、又补了一节同名占位，
+    用户在一份报告里看到两个相近小节）。改名一律**不许造出第二个同名节**。
+    缺节占位句是给学生看的：说清「这节没生成」并指到界面上真有的「重写这节」按钮，
+    不写「需要补」这种分不清该谁补的话。
     """
-    lines = body.splitlines()
-    for i, line in enumerate(lines):
+    def _head(line: str) -> str:
         m = re.match(r"^##\s+(.+?)\s*$", line)
-        if not m:
+        return m.group(1) if m else ""
+
+    lines = body.splitlines()
+    have = {_head(l) for l in lines}
+    for i, line in enumerate(lines):
+        head = _head(line)
+        if not head:
             continue
-        head = m.group(1)
-        canon = next((s for s in SECTIONS if s != head and (s in head or head in s)), None)
-        if canon:
+        canon = next((s for s in SECTIONS if s != head
+                      and (s in head or head in s or sorted(head) == sorted(s))), None)
+        if canon and canon not in have:
             lines[i] = f"## {canon}"
+            have.add(canon)
     body = "\n".join(lines)
     missing = [s for s in SECTIONS if f"## {s}" not in body]
     if missing:
-        body = body.rstrip() + "\n\n" + "\n\n".join(f"## {s}\n（这一节没写出来，需要补）" for s in missing) + "\n"
+        body = body.rstrip() + "\n\n" + "\n\n".join(
+            f"## {s}\n（这一节这次没有生成出来。点本节标题旁的「重写这节」可以再试一次。）"
+            for s in missing) + "\n"
     return body, missing
 
 
@@ -179,7 +191,8 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
     return out
 
 
-def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, list[str]]:
+def _counter_evidence(intent: Any, papers: list[dict],
+                      body: str) -> tuple[str, list[str], list[str]]:
     """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节）。
 
     为什么不靠提示词：`g72` 相反证据率 0/13=0%，`g68` 那个 11% 里的 1 还落在自动生成的
@@ -187,12 +200,16 @@ def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, 
     那比没有分歧更糟。所以程序把带局限的那句原文连编号递给模型，要求写进第一句
     （这一节的论断就是按首句核对的）。改完用同一把尺复算：survey 数不出反证、
     编号没挂上、接地率下降，一律退回原节。
+
+    第三个返回值是「为什么没落地」的说明。`g75` 情景 1 实测到「有料 2 篇、落地=空」，
+    可退回到底是没挂编号、复算数不出反证、还是调用超时，正文里查不到第二份证据——
+    这跟轮 106 P0 修的是同一个毛病：只报结果不报分支，下一轮就只能猜。
     """
     from llm import LLM_MOCK, chat, run_async
 
     from companion.literature import evidence
     if LLM_MOCK or not _pool_has_text(papers):
-        return body, []
+        return body, [], ["闸门没开工：论文池里带原文的不到两篇"]
     cands = []
     for i, (head, text) in enumerate(split_sections(body)):
         if not head or head in LOCKED_SECTIONS or not text.strip():
@@ -208,7 +225,7 @@ def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, 
             picked = (i, head, text, material)
             break
     if picked is None:
-        return body, []
+        return body, [], [f"找料落空：{len(cands)} 个小节所引的论文里都没有否定/局限句"]
     i, head, old_text, material = picked
     hits = "；".join(f"[{m['idx']}]《{m['title']}》（{m['source']}）：{m['text']}" for m in material)
     terms = sorted({t for m in material for t in evidence._tokens(m["text"])
@@ -222,8 +239,8 @@ def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, 
     try:
         raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts),
                              system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
-    except Exception:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
-        return body, []
+    except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
+        return body, [], [f"「{head}」改写的模型调用没成：{type(exc).__name__}"]
     new_text = chr(10) + clean_report(raw, papers) + chr(10)
     sv_new = evidence.survey(_first_sentence(new_text), papers)
     cov_old = evidence.grounding_report(old_text, papers)["coverage"]
@@ -231,10 +248,13 @@ def _counter_evidence(intent: Any, papers: list[dict], body: str) -> tuple[str, 
     cited_ok = any(f"[{m['idx']}]" in new_text for m in material)
     if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
             and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
-        return body, []
+        return body, [], [f"「{head}」改写没通过复算，整节退回："
+                          f"局限句的编号挂上={cited_ok}"
+                          f"｜新首句复算 支持 {sv_new['support']} 相反 {sv_new['against']} 核对 {sv_new['checked']}"
+                          f"｜接地 {cov_old}→{cov_new}"]
     sections = split_sections(body)
     sections[i][1] = new_text
-    return join_sections(sections), [head]
+    return join_sections(sections), [head], []
 
 
 def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
@@ -287,13 +307,14 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
     missing: list[str] = []
     cited_fixed: list[str] = []
     counter_fixed: list[str] = []
+    counter_note: list[str] = []
     if degraded:
         body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(
             f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
     else:
         body, missing = normalize_sections(clean_report(raw, papers))
         body, cited_fixed = _cite_missing_sections(intent, papers, body)
-        body, counter_fixed = _counter_evidence(intent, papers, body)
+        body, counter_fixed, counter_note = _counter_evidence(intent, papers, body)
     removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
     links = "\n".join(f"- [[论文：{p['title']}]]" for p in papers)
     body = f"{body}\n\n## 引用论文\n{links}\n"
@@ -302,7 +323,8 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
             "words": len(body), "sections": re.findall(r"^## (.+)$", body, re.M),
             "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
             "degraded": degraded, "used_matrix": used_matrix,
-            "sections_cited": cited_fixed, "sections_counterev": counter_fixed}
+            "sections_cited": cited_fixed, "sections_counterev": counter_fixed,
+            "counterev_note": counter_note}
 
 
 async def stream_report(project_id: str, intent: Any, papers: list[dict],

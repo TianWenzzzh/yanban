@@ -47,7 +47,7 @@ def isolated(tmp_path, monkeypatch):
     db_module._CONN = None
 
 
-def _run(isolated, monkeypatch, reply: str, papers=None):
+def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False):
     import llm
 
     papers = PAPERS if papers is None else papers
@@ -56,6 +56,8 @@ def _run(isolated, monkeypatch, reply: str, papers=None):
     async def fake(prompt, **kw):
         calls.append(prompt)
         if "这一节现在的样子" in prompt:
+            if boom:
+                raise TimeoutError("测试造的调用超时")
             return reply
         return _skeleton()
 
@@ -81,6 +83,7 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
     assert "However, nonstationarity and protracted cloud transients" in calls[0]
     assert "[1]" in calls[0]
     assert out["sections_counterev"], "改成了就要如实上报"
+    assert out["counterev_note"] == [], "落地了就不该有解释要写"
     head = out["sections_counterev"][0]
     first = report._first_sentence(dict(report.split_sections(out["body"]))[head])
     assert "nonstationarity" in first and "[1]" in first
@@ -94,6 +97,8 @@ def test_gate_rejects_a_rewrite_without_the_citation(isolated, monkeypatch):
     assert out["ok"]
     assert len(calls) == 1
     assert out["sections_counterev"] == []
+    note = "｜".join(out["counterev_note"])
+    assert "没通过复算" in note and "编号挂上=False" in note, f"退回必须说清为什么：{note}"
     for head, text in report.split_sections(out["body"]):
         if head and head not in report.LOCKED_SECTIONS:
             assert "做不到的地方" not in text, "被拒的改写不许留在正文里"
@@ -109,6 +114,19 @@ def test_gate_stays_shut_when_no_paper_admits_a_limitation(isolated, monkeypatch
     assert out["ok"]
     assert out["sections_counterev"] == []
     assert sum("库里核对" in c for c in calls) == 0, "没有素材就不该发起那一次调用"
+    assert "找料落空" in "｜".join(out["counterev_note"]), "没料也要说，别让读数分不清是没料还是没跑"
+
+
+def test_call_failure_is_named_as_such(isolated, monkeypatch):
+    """`g75` 线上「有料、落地=空」的第三种可能：那次改写调用根本没成。
+
+    超时不能被吞成「闸门没动手」——那是 P0 修过的老毛病（只报结果不报分支）。
+    """
+    out, calls = _run(isolated, monkeypatch, "", boom=True)
+    assert out["ok"] and out["sections_counterev"] == []
+    assert len(calls) == 1
+    note = "｜".join(out["counterev_note"])
+    assert "TimeoutError" in note, f"要报出异常类型：{note}"
 
 
 def test_first_sentence_extraction():
