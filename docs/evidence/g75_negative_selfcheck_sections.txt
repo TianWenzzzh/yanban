@@ -1,8 +1,0 @@
-负向自检（轮 106 小节名/占位句闸门）2026-09-23 01:45
-命令：/d/anaconda/python.exe 输出/scripts/mutcheck_sections.py（对 tests2/test_report.py 逐条变异后还原）
-[认不回字序打乱的小节名（退回只认子串）] pytest rc=1 → 红（合格）｜1 failed, 24 passed, 2 warnings in 1.14s
-[改名前不看契约名是否已在（可造出两个同名节）] pytest rc=1 → 红（合格）｜1 failed, 24 passed, 2 warnings in 1.22s
-[缺节占位句退回内部话术] pytest rc=1 → 红（合格）｜1 failed, 24 passed, 2 warnings in 1.22s
-
-全部还原后复跑：rc=0｜25 passed, 2 warnings in 1.14s
-MUT_RC=0
