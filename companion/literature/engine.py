@@ -374,6 +374,10 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
         intent.extra["query_backfilled"] = True
     intent.extra["query_variants"] = len(queries)
     intent.extra["low_relevance"] = bool(papers) and not kept
+    # 「源挂了」与「查无相关」必须分开：provider 的 429/406 在 safe_search 里被咽成空列表，
+    # 不这样捞回来的话，产品会在毫无证据时照常推荐，用户看到的是一句自信的断言。
+    # 并发检索会共享这份名单（只影响诊断字段，最多把别人的失败算进来），不值得为它加锁。
+    note_outage(intent, kept)
     papers = kept
     if year_from := intent.paper_preferences.year_from:
         strict = [p for p in papers if p.get("year") and p["year"] >= year_from - 1]
@@ -383,6 +387,26 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     top = papers[:limit]
     await _attach_tldr(top)
     return top
+
+
+def note_outage(intent, kept) -> str:
+    """把「源挂了」与「查无相关」分开记进 intent.extra，返回失败源名单。
+
+    provider 的 429/406 在 safe_search 里被咽成空列表，不捞回来的话产品会在毫无证据时
+    照常推荐。并发检索共享同一份 outage 名单（只影响诊断字段），不值得为它加锁。
+    """
+    from .providers.base import take_outage
+    outage = ",".join(sorted(set(take_outage())))
+    if not outage:
+        # intent.extra 是持久化的：新一轮明明查好了，就得把上一轮的「检索不可用」标记清掉，
+        # 否则那句"没有文献依据"会一直挂在后面每一轮好结果上。
+        intent.extra.pop("search_error", None)
+        intent.extra.pop("provider_outage", None)
+        return ""
+    intent.extra["provider_outage"] = outage
+    if not kept:
+        intent.extra["search_error"] = f"本轮检索源全部失败：{outage}"
+    return outage
 
 
 def search_for_intent(intent, limit: int = 8) -> list[dict]:

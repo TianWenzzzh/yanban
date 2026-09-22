@@ -7,6 +7,7 @@ import os
 
 os.environ["LLM_MOCK"] = "1"  # 与同目录其它测试一致：import 期定值
 
+import asyncio
 import re
 
 import pytest
@@ -1476,6 +1477,577 @@ def test_provider_cooldown_tiers_and_result_cache():
     second_cool = pbase._DOWN_UNTIL[th.name] - time.monotonic()
     assert 0 < first_cool <= 300 and second_cool > first_cool, "限流该按连击翻倍，且远短于永久拒绝档"
     pbase.reset_breakers()
+
+
+def test_provider_outage_is_recorded_and_labeled():
+    """outage 必须分得清「源挂了」和「查无相关」——前端那句提示全靠它。
+
+    不这样测就得去桩引擎里的局部 import，那种测试只会跟实现细节较劲（本轮真浪费了两轮）。
+    """
+    from companion.literature import engine
+    from companion.literature.providers import base as pbase
+
+    class Dead(pbase.PaperProvider):
+        name = "t-dead"
+
+        async def search(self, query, limit=10):
+            raise pbase.ProviderUnavailable(self.name, "HTTP 429")
+
+    pbase.reset_breakers()
+    assert asyncio.run(Dead().safe_search("multimodal phishing", 5)) == []
+    assert pbase.take_outage() == ["t-dead"], "safe_search 必须把失败源记进 outage"
+    assert pbase.take_outage() == [], "取走即清空，别把上一轮的失败算到这一轮"
+
+    intent = ResearchIntent(project_id="t-outage", topic="钓鱼网站检测")
+    assert engine.note_outage(intent, kept=[]) == ""      # 没失败源就不许乱标
+    pbase._OUTAGE.extend(["openalex", "arxiv", "openalex"])
+    assert engine.note_outage(intent, kept=[]) == "arxiv,openalex"
+    assert "arxiv,openalex" in intent.extra["search_error"]
+    pbase._OUTAGE.extend(["semantic_scholar"])
+    assert engine.note_outage(intent, kept=[{"title": "x"}]) == "semantic_scholar"
+    # 有结果时只记 outage，不许把「不可用」往上盖
+    assert intent.extra["provider_outage"] == "semantic_scholar"
+    assert "arxiv,openalex" in intent.extra["search_error"]
+    assert engine.note_outage(intent, kept=[{"title": "x"}]) == ""
+    assert "search_error" not in intent.extra, "新一轮查好了就必须把上轮的不可用标记清掉"
+    assert "provider_outage" not in intent.extra
+    pbase.reset_breakers()
+
+
+def test_query_variants_stay_in_the_main_query_script():
+    """分支查询只能跟主查询同文字：中文原词送英文库实测会捞回变电站/加油站那类偏题文献。"""
+    def I(**kw):
+        return ResearchIntent(project_id="p", **kw)
+    en = I(topic="phishing website detection", accepted_directions=["URL text modality features"])
+    qs = engine.variant_queries(en, "phishing website detection")
+    assert len(qs) == 2 and "URL text modality" in qs[1]
+    zh = I(topic="phishing website detection", accepted_directions=["只看 URL 文本模态"])
+    assert engine.variant_queries(zh, "phishing website detection") == ["phishing website detection"]
+    assert engine.variant_queries(I(topic="钓鱼网站检测"), "钓鱼网站 检测") == ["钓鱼网站 检测"]
+    assert engine._backfill_query(I(topic="graph neural network"), ["x"]) == "graph neural network"
+    assert engine._backfill_query(I(topic="图神经网络"), ["x"]) == ""
+    assert engine._backfill_query(I(topic="graph neural network"), ["graph neural network"]) == ""
+
+
+def test_search_sends_every_variant_it_kept(monkeypatch):
+    """变体数要真的变成送库的查询数（只算分支不算实现等于没做）。
+
+    必须走 monkeypatch 而不是裸 setattr：上一版直接替换 Provider 类且不还原，
+    同一会话里后面的 e2e 就拿到了哑元空结果——单跑过、整跑红，是套件说谎的一种。
+    """
+    import asyncio
+
+    from companion.literature.providers import crossref_arxiv as cx
+    from companion.literature.providers import openalex as oa
+    from companion.literature.providers import semantic_scholar as ss
+    sent: list[str] = []
+
+    class FakeProvider:
+        name = "fake"
+
+        async def safe_search(self, query, per):
+            sent.append(query)
+            return []
+
+    for mod in (cx, oa, ss):
+        for cls in ("CrossrefProvider", "ArxivProvider", "OpenAlexProvider", "SemanticScholarProvider"):
+            if hasattr(mod, cls):
+                monkeypatch.setattr(mod, cls, FakeProvider)
+    intent = ResearchIntent(project_id="p", topic="phishing detection",
+                            accepted_directions=["URL text features"])
+    asyncio.run(engine.search_for_intent_async(intent, limit=5))
+    assert "phishing detection" in sent
+    assert any("URL text features" in q for q in sent)
+    assert intent.extra["query_variants"] == 2
+
+
+def test_cited_sentence_numbers_must_exist_in_the_cited_record():
+    """真标题配假数字是引用幻觉最常见的形态，早被 strip_unverified 之外的空档漏掉。"""
+    papers = [{"title": "Multimodal phishing detection", "year": 2023, "venue": "PLOS ONE",
+               "abstract": "we crawl 12k urls and reach 0.93 auc on 3 datasets"}]
+    keep_grounded = "这篇用 12k 条 URL 在 3 个数据集上做到 0.93 的 AUC [1]。"
+    fab = "这篇在 30 个站点上做到 99% 准确率 [1]。"
+    year_only = "这是 2023 年发在 PLOS ONE 上的工作 [1]。"
+    no_anchor = "整个流程大概要 3 周。"
+    oob = "这篇提到 77 个特征 [7]。"
+    assert mentor.strip_ungrounded_numbers(keep_grounded, papers) == keep_grounded
+    assert mentor.strip_ungrounded_numbers(year_only, papers) == year_only
+    assert mentor.strip_ungrounded_numbers(no_anchor, papers) == no_anchor
+    assert mentor.strip_ungrounded_numbers(oob, papers) == oob        # 角标越界自有另一道闸门管
+    assert mentor.strip_ungrounded_numbers("开头一句。" + fab, papers) == "开头一句。"
+    assert mentor.ungrounded_number_sentences(keep_grounded + fab, papers) == [fab]
+
+
+def test_repair_tail_strips_fabricated_statistic_from_cited_sentence(monkeypatch):
+    """确定性兜底要接在重采样之后：模型不肯改时，至少把查无此数的句子删掉。"""
+    async def fake_chat(prompt, **kw):
+        return "这篇在 30 个站点上做到 99% 准确率 [1]。建议先复现它的基线，用 3 个公开数据集对照。"
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair("这篇在 30 个站点上做到 99% 准确率 [1]。建议先复现它的基线，用 3 个公开数据集对照。",
+                        user_text="想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "想做钓鱼检测"}],
+                        papers=[{"title": "Multimodal phishing detection", "year": 2023,
+                                 "abstract": "we crawl 12k urls and reach 0.93 auc on 3 datasets"}])
+    assert "99%" not in out and "30 个站点" not in out
+    assert "3 个公开数据集" in out                                  # 不带角标的一般性建议不该被牵连
+
+
+def test_narrowing_student_never_gets_the_question_back():
+    """学生已经自己收窄范围时，计划里那句提问被代码收回——问"你在哪个阶段"等于没听见。"""
+    narrow = "我只想把实验数据的相关性分析跑通，不确定该用什么统计方法，别给我讲太多理论"
+    open_ended = "我第一次做科研，想做多模态钓鱼网站检测，老师要求三个月内出一篇 SCI"
+    assert mentor.narrows_scope(narrow) and not mentor.narrows_scope(open_ended)
+    asked = dict(_PLAN, question="你现在处于哪个研究阶段？")
+    assert mentor.apply_ask_policy(asked, narrow)["question"] == ""
+    assert mentor.apply_ask_policy(asked, open_ended)["question"] == asked["question"]
+    assert "本轮不问问题" in mentor.plan_block(mentor.apply_ask_policy(asked, narrow))
+
+
+def test_plan_carries_decision_shaped_options():
+    """学生问"该用哪个"时要的是决策式答案：候选 + 各自什么时候用。"""
+    data = {"actions": [{"do": "定主指标", "with": "Spearman", "dose": "12 个变量", "check": "出 r 与 p"},
+                        {"do": "稳健性复核", "with": "bootstrap", "dose": "200 次", "check": "区间不含 0"}],
+            "options": [{"pick": "Pearson", "when": "两个连续变量且近似正态"},
+                        {"pick": "Spearman", "when": "非线性或明显偏态"},
+                        {"pick": "Kendall tau-b", "when": "样本小、有大量并列等级"}]}
+    plan = mentor.normalize_plan(data, 0)
+    assert [o["pick"] for o in plan["options"]] == ["Pearson", "Spearman", "Kendall tau-b"]
+    block = mentor.plan_block(plan)
+    assert "近似正态" in block and "偏态" in block and "并列等级" in block
+    assert "options" in mentor.plan_prompt(user_text="该用哪个统计方法", intent=_intent())
+    assert mentor.normalize_plan(dict(data, options=[{"nope": 1}, "x"]), 0)["options"] == []
+
+
+
+def test_citation_gate_does_not_eat_list_numbers_or_provider_metadata():
+    """两类实测样例暴露的误伤：句首列表编号、以及 Provider 自己给的"被引 10 次"。"""
+    papers = [{"title": "A new formal model of collaboration", "year": 2005, "citation_count": 10}]
+    listing = "1. 阅读两篇相关论文[1]。"
+    meta = "1. 《A new formal model of collaboration》（2005年，被引 10 次）[1]。"
+    assert mentor.ungrounded_number_sentences(listing, papers) == []
+    assert mentor.ungrounded_number_sentences(meta, papers) == []
+    assert mentor.ungrounded_number_sentences("这篇在 30 个站点做到 99%[1]。", papers)  # 真编造照删
+
+
+def test_reply_rubric_separates_the_dimensions_the_prompt_asks_for():
+    """评分卡是"提示词有没有被遵守"的实测读数，六个维度都得能各自独立翻转。"""
+    papers = [{"title": "Multimodal phishing detection", "abstract": "we crawl 12k urls, auc 0.93",
+               "year": 2023, "citation_count": 41}]
+    rich = ("你说你只有一台轻薄本，那先把模态收到 URL 文本。第一步用 XGBoost 跑 12k 条数据，"
+            "两周内做到召回 90% 以上再谈多模态；如果是偏态分布就用 Spearman 而不是 Pearson。"
+            "《Multimodal phishing detection》做到 auc 0.93 [1]。第 3—6 个月做消融。")
+    r = mentor.reply_rubric(rich, user_text="我只有一台轻薄本", papers=papers)
+    assert all(r[k] for k in mentor.RUBRIC_KEYS), r
+    poor = mentor.reply_rubric("建议你多读几篇文献，打好基础，有数据了吗？", user_text="想做钓鱼检测", papers=[])
+    assert not poor["acceptance"] and not poor["timeline"] and not poor["evidence"]
+    assert poor["one_question"]
+
+
+def test_constraint_dimension_needs_an_echoed_quantity_not_any_shared_word():
+    """中文里随便两个句子都会撞词——共同词判据实测 100% 命中，等于没有指标。"""
+    generic = mentor.reply_rubric("你做研究要多读论文，方法也很重要。", user_text="我的研究方向是论文", papers=[])
+    echoed = mentor.reply_rubric("你只有两块 3080，那先把 batch 压到 8 跑一天看看。",
+                                 user_text="实验室只有两块 3080，怕算力不够", papers=[])
+    assert generic["constraint"] is False
+    assert echoed["constraint"] is True
+    assert "3080" in mentor._student_quantables("实验室只有两块 3080")
+    assert "两块" in mentor._student_quantables("实验室只有两块 3080")
+
+
+def test_no_echo_gate_names_the_missing_quantables_and_does_not_stack():
+    """闸门只在别的实质问题都干净时触发，且纠正语要点名漏掉的数（实测有胜率梯度的维度）。"""
+    said = "实验室只有两块 3080，还有一年半毕业，Python 只会一点"
+    deaf = "建议你先从公开数据集开始，把基线跑起来，再考虑多模态融合。"
+    echoing = ("只有两块 3080 就别碰大模型全量训练；Python 只会一点也没关系，"
+               "一年半的时间线够你把基线在 BraTS 上跑出来。")
+    missed = mentor.missed_quantables(deaf, said)
+    assert "3080" in missed and "一年" in missed and "两块" in missed
+    assert mentor.missed_quantables(echoing, said) == []
+    v = mentor.violations(echoing, papers=[], history=[{"role": "user"}], user_text=said)
+    assert not v["no_echo"]
+    w = mentor.violations(deaf, papers=[], history=[{"role": "user", "content": said}], user_text="")
+    assert w["no_quantity"] and w["no_echo"]        # 历史里说过的量同样算；追加名单不与"缺数量"打架
+    assert "3080" in "、".join(mentor.missed_quantables(deaf, said))
+    only_echo = mentor.violations(
+        "建议你先用公开数据集跑 5000 条样本，两周内出基线；建议你再用 3 张图看分布；"
+        "建议你控制在 20 页以内写完方法节。",
+        papers=[], history=[{"role": "user", "content": said}], user_text="")
+    assert only_echo["no_echo"] and not only_echo["no_quantity"]   # 独自开火的那种形态
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return echoing
+    import companion.conversation.mentor as m
+    orig = m.chat
+    m.chat = fake_chat
+    try:
+        m.repair(deaf, user_text=said, intent=_intent(),
+                 history=[{"role": "user", "content": said}], papers=[])
+    finally:
+        m.chat = orig
+    assert calls and "3080" in calls[0]            # 纠正语里点名了那个数
+
+
+def test_every_violation_key_has_a_repair_instruction():
+    """每条违规都得在纠正语表里有一项——这次加 no_echo 时漏了它，5 条测试当场 KeyError。"""
+    probe = mentor.violations("一段回复", papers=[], history=[{"role": "user"}])
+    assert set(probe) == set(mentor._REPAIR_SUFFIX), (set(probe) ^ set(mentor._REPAIR_SUFFIX))
+    for key, text in mentor._REPAIR_SUFFIX.items():
+        assert text.strip(), key
+
+
+def test_memory_injection_caps_and_dedupes_user_notes():
+    """显式笔记不封顶会把真正相关的片段挤出窗口（调研 E：干扰条目的代价远大于多塞几条）。"""
+    import re as _re
+
+    from companion import db
+    from companion.memory import retriever
+    pid = "t-memory-cap"
+    conn = db.get_conn()      # events 直接按 project_id 取，不需要会话行
+    for i in range(6):   # 同一句话重复记 6 次 + 若干普通事件
+        db.write_event(conn, pid, "user_note", "我必须坚持用 BraTS 数据集", None)
+    db.write_event(conn, pid, "decision", "先做 URL 模态基线", None)
+    conn.commit()
+    got = retriever.retrieve(pid, "该用什么数据集", k=3)
+    notes = [m for m in got if m.get("kind") == "user_note"]
+    assert len(notes) <= retriever.MAX_NOTES, notes
+    assert len({ _re.sub(r"\s+", "", str(m["summary"]))[:40] for m in notes}) == len(notes)
+    assert len(got) <= 3
+
+
+def test_cite_evidence_finds_only_real_spans():
+    """引用抽屉的证据只能来自我们真持有的文字；找不到就返回空，不许补一段"像依据"的话。"""
+    from companion.literature import evidence
+
+    paper = {"title": "Multimodal phishing detection", "year": 2023,
+             "abstract": "We crawl 12k URLs and train a LightGBM baseline. "
+                         "The model reaches 0.93 AUC on three public datasets.",
+             "tldr": "URL 文本模态在钓鱼检测里已经够用"}
+    hit = evidence.best_spans("这篇用 12k 条 URL 拿到 0.93 的 AUC [1]。", paper)
+    assert hit and "0.93" in hit[0]["text"] and hit[0]["source"] == "摘要"
+    assert evidence.best_spans("作者毕业于斯坦福大学 [1]。", paper) == []
+    assert evidence.best_spans("", paper) == []
+    many = evidence.best_spans("LightGBM AUC datasets baseline", paper, limit=1)
+    assert len(many) == 1
+    assert [s for s, _ in evidence.sources(paper)] == ["标题", "TLDR", "摘要"]
+    assert evidence.pdf_sections_for("no-such-project", "") == []
+
+
+def test_cite_context_endpoint_reports_found_and_says_no_when_ungrounded():
+    import uuid
+
+    from companion.api import router as r
+    from companion.memory import paper_memory
+
+    pid = "t-cite-" + uuid.uuid4().hex[:8]
+    paper = {"title": "Contrastive multimodal network for phishing", "year": 2024, "doi": "10.1/x",
+             "abstract": "We propose a contrastive multimodal network that fuses URL text and "
+                         "visual features on 12k phishing pages, achieving 0.94 F1."}
+    paper_memory.save_many(pid, [paper])
+    ok = r.cite_context({"project_id": pid, "paper_index": 1,
+                         "claim": "它在 12k 条钓鱼页面上做到 0.94 的 F1 [1]。"})
+    assert ok["found"] and ok["spans"][0]["source"] == "摘要" and ok["note"] == ""
+    no = r.cite_context({"project_id": pid, "title": "contrastive multimodal",
+                         "claim": "这套方法已经在 200 家银行上线 [1]。"})
+    assert no["found"] is False and no["spans"] == [] and "核对原文" in no["note"]
+
+
+def test_claim_survey_counts_only_real_overlap_and_labels_negation():
+    """支持/相反计数必须来自真词面重合；没有否定标记就不许报"相反证据"。"""
+    from companion.literature import evidence
+
+    a = {"title": "A", "abstract": "We reach 0.94 F1 on 12k phishing pages using URL text."}
+    b = {"title": "B", "abstract": "However, URL-only features fail to generalise: the same 0.94 F1 "
+                                  "drops sharply on unseen brands."}
+    c = {"title": "C", "abstract": "This survey reviews 40 methods for speech enhancement."}
+    out = evidence.survey("URL 文本模态在 12k 条数据上做到 0.94 F1", [a, b, c])
+    assert out["checked"] == 3 and out["support"] == 2 and out["against"] == 1
+    assert {h["stance"] for h in out["hits"]} == {"support", "against"}
+    empty = evidence.survey("", [a])
+    assert empty == {"checked": 0, "support": 0, "against": 0, "hits": []}
+    none = evidence.survey("完全不搭的一句关于量子误差矫正", [c])
+    assert none["support"] == 0 and none["against"] == 0
+
+
+def test_grounding_report_separates_cited_from_grounded():
+    """"看起来有引用"与"引用得住"必须分开计量——引用痕迹本身就能讨好模型评委。"""
+    from companion.literature import evidence
+
+    papers = [{"title": "Contrastive multimodal network",
+               "abstract": "We fuse URL text and visual features on 12k phishing pages and reach 0.94 F1."},
+              {"title": "Survey of graph anomaly detection",
+               "abstract": "This survey reviews graph methods for anomaly detection on 20 datasets."}]
+    text = ("《Contrastive multimodal network》在 12k 条数据上做到 0.94 F1 [1]。"
+            "这篇论文的作者曾在 200 家银行部署该系统 [1]。"
+            "这篇综述用 graph 方法覆盖 20 个数据集 [2]。"
+            "总之这个方向很有前景。")
+    rep = evidence.grounding_report(text, papers)
+    assert rep["cited_sentences"] == 3 and rep["grounded"] == 2
+    assert abs(rep["coverage"] - 2 / 3) < 0.02
+    assert rep["ungrounded_samples"] and "200 家银行" in rep["ungrounded_samples"][0]
+    empty = evidence.grounding_report("没有引用的一段话。", papers)
+    assert empty["cited_sentences"] == 0 and empty["coverage"] is None
+
+
+def test_grounding_rejects_boilerplate_only_overlap():
+    """每篇摘要都写的套话不能作为依据——纯词面重合的已知假阳性（ALCE/CiteCheck 一路的教训）。
+
+    旧口径下"这篇提出了一个深度学习框架，实验结果表明方法有效"能对上任意一篇摘要，
+    于是每句带角标的废话都算"查过了"，接地率会虚高到看不出真问题。
+    """
+    from companion.literature import evidence
+
+    boiler = "我们提出了一个深度学习框架，实验结果表明方法有效"
+    pool = [{"title": "A", "abstract": boiler + "，并融合文本与视觉特征做钓鱼检测"},
+            {"title": "B", "abstract": boiler + "，用图神经网络做异常检测"},
+            {"title": "C", "abstract": boiler + "，在时序负荷预测上验证"},
+            {"title": "D", "abstract": boiler + "，用于医学图像分割"}]
+    rare = evidence.rare_tokens(pool)
+    assert rare is not None
+    assert "深度学" not in rare and "实验结" not in rare   # 四篇都有 = 套话
+    assert "视觉特" in rare                               # 只有一篇有 = 有区分度
+    sent = "我们提出了一个深度学习框架，实验结果表明方法有效 [1]。"
+    assert evidence.best_spans(sent, pool[0])             # 不看池子时的旧行为仍在（单篇核对用）
+    assert evidence.best_spans(sent, pool[0], rare=rare) == []
+    text = sent + "这篇把文本与视觉特征融合起来做检测 [1]。"
+    rep = evidence.grounding_report(text, pool)
+    assert rep["cited_sentences"] == 2 and rep["grounded"] == 1
+    assert evidence.rare_tokens(pool[:2]) is None         # 池子太小，IDF 本身就是噪声
+
+    # 三篇里两篇共有的词是"共同主题"，不是套话——滤错了会把真依据一起删掉
+    mixed = [{"title": "X", "abstract": "attention mechanism for vision transformer models"},
+             {"title": "Y", "abstract": "attention mechanism beats cnn on small data"},
+             {"title": "Z", "abstract": "pure convolutional network baseline results"}]
+    assert "attention" in evidence.rare_tokens(mixed)
+
+
+def test_renumber_citations_only_moves_markers_that_the_paper_cannot_support():
+    """"论文是真的、这句话不是它说的"是更常见的引用错（ALCE 的 citation precision）。
+
+    只允许在"被引那篇对本句零支撑"时改指；整池都撑不住时必须原样留着，
+    否则等于用改编号把没依据的句子伪装成有依据。
+    """
+    from companion.literature import evidence
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+    pool = [a, b]
+
+    wrong, n = evidence.renumber_citations("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。", pool)
+    assert n == 1 and "[1]" in wrong and "[2]" not in wrong
+    assert evidence.grounding_report(wrong, pool)["grounded"] == 1
+
+    same, n2 = evidence.renumber_citations("该综述覆盖 40 个 datasets 并使用 graph 方法 [2]。", pool)
+    assert n2 == 0 and same.endswith("[2]。")
+
+    orphan, n3 = evidence.renumber_citations("这套方法已在 200 家银行上线 [2]。", pool)
+    assert n3 == 0 and "[2]" in orphan
+    assert evidence.grounding_report(orphan, pool)["grounded"] == 0
+
+    one, n4 = evidence.renumber_citations("这篇在 12k 条上做到 0.94 F1 [2]。", [a])
+    assert n4 == 0 and one.endswith("[2]。")     # 只有一篇时没有"改指"这回事
+
+
+def test_repair_repoints_wrong_paper_marker_without_resampling(monkeypatch):
+    """确认改指真的接在 repair 的确定性兜底里，而不是只活在单元测试里。"""
+    from companion.conversation import mentor
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+
+    def boom(*a2, **k2):
+        raise AssertionError("这条用例不该触发重采样")
+
+    monkeypatch.setattr(mentor, "chat", boom)
+    out = mentor.repair("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。",
+                        user_text="我手上有 12k 条钓鱼页面数据", intent=None,
+                        history=[{"role": "user", "content": "我手上有 12k 条钓鱼页面数据"}],
+                        papers=[a, b])
+    assert "[1]" in out and "[2]" not in out
+
+
+def test_grounding_report_splits_wrong_paper_from_real_gap():
+    """没接住的引用必须分两类报：挂错篇（可机械改指）与真缺证据（要补检索）。
+
+    合成用例对着的是线上实测：3 句"查无依据"里有 2 句在补上标题来源后变成"依据在池里别处"，
+    只看一个接地率会把人推去做二次检索，而那其实是个标注错位问题。
+    """
+    from companion.literature import evidence
+
+    a = {"title": "Contrastive multimodal network",
+         "abstract": "We fuse URL text and visual features on 12k phishing pages, reaching 0.94 F1."}
+    b = {"title": "Graph anomaly survey",
+         "abstract": "This survey reviews graph anomaly detection over 40 datasets."}
+    text = ("这篇把 URL 文本与 visual features 融合，在 12k 条上做到 0.94 F1 [2]。"
+            "这套方法已在 200 家银行上线 [2]。")
+    rep = evidence.grounding_report(text, [a, b])
+    assert rep["cited_sentences"] == 2 and rep["grounded"] == 0
+    assert rep["misnumbered"] == 1 and rep["true_gap"] == 1
+    assert rep["coverage"] == 0.0
+
+
+def test_plan_prefix_cut_only_waits_for_actions():
+    """首字不该押在计划的后半段：actions 一闭合就够写正文。
+
+    实测规划调用 19.8s、正文首字 0.7s，串行等完整份 JSON 是首字延迟的大头。
+    """
+    import json
+
+    from companion.conversation import mentor
+
+    full = ('{"situation": "两块 3080 怕算力", "actions": ['
+            '{"do": "跑通 U-Net 基线", "with": "BraTS + nnU-Net", "dose": "2 周", "check": "Dice 有数"},'
+            '{"do": "退到 2D", "with": "同一份数据", "dose": "1 周", "check": "显存 <20G"}], '
+            '"milestones": ["第 1 段：跑通基线"], "axes": [{"axis": "按任务", "buckets": []}], '
+            '"question": ""}')
+    cut = mentor.plan_prefix_cut(full)
+    assert cut and json.loads(cut)["actions"][1]["do"] == "退到 2D"
+    plan = mentor.normalize_plan(json.loads(cut), 3)      # 缺字段不等于废计划
+    assert plan and len(plan["actions"]) == 2 and "milestones" not in (full[:len(cut) - 1])
+    idx = full.index('"milestones"')
+    before = full[:idx]
+    assert mentor.plan_prefix_cut(before[:before.rindex("]")]) is None   # actions 未闭合就不许切
+    tricky = ('{"situation": "s", "actions": [{"do": "取 [0:10] 切片做增强", "with": "w", '
+              '"dose": "1 周", "check": "c"}], "question": ""}')
+    assert json.loads(mentor.plan_prefix_cut(tricky))["actions"][0]["do"] == "取 [0:10] 切片做增强"
+    assert mentor.plan_prefix_cut('{"situation": "刚开头') is None
+    assert mentor.plan_prefix_cut("") is None
+
+
+def test_ask_stream_starts_reply_before_the_plan_is_finished(monkeypatch):
+    """流式路径只等 actions 闭合：后半份计划（里程碑/候选/组织线）不该压着学生的首字。"""
+    import asyncio
+
+    import llm
+    from companion.conversation import mentor
+
+    PLAN_CHUNKS = [
+        '{"situation": "两块 3080 怕算力", "actions": ['
+        '{"do": "跑通 nnU-Net 基线", "with": "BraTS", "dose": "2 周", "check": "Dice 有数"},'
+        '{"do": "退到 2D 分割", "with": "同一份数据", "dose": "1 周", "check": "显存降一半"}], ',
+        '"milestones": ["等不到的"], "options": [], "axes": [], "question": ""}',
+        "这一段绝不该被等到",
+    ]
+    calls = []
+
+    async def fake_stream(prompt, **kw):
+        is_plan = str(prompt).startswith("学生这轮说")
+        rec = ["plan" if is_plan else "reply", 0]
+        calls.append(rec)
+        for chunk in (PLAN_CHUNKS if is_plan else ["正文第一段。", "第二段。"]):
+            rec[1] += 1
+            yield chunk
+
+    seen = {}
+    real_build = mentor.build_prompt
+
+    def spy_build(**kw):
+        seen["plan"] = kw.get("plan")
+        return real_build(**kw)
+
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream)
+    monkeypatch.setattr(llm, "chat_stream", fake_stream)   # plan_prefix 是从 llm 里现取的
+    monkeypatch.setattr(mentor, "build_prompt", spy_build)
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def drain():
+        return "".join([d async for d in mentor.ask_stream(
+            user_text="实验室只有两块 3080，怕算力不够", intent=None, papers=[])])
+
+    out = asyncio.run(drain())
+    plan = seen["plan"]
+    assert plan and len(plan["actions"]) == 2
+    assert not plan.get("milestones")            # 里程碑根本没被等
+    assert [c[0] for c in calls] == ["plan", "reply"]
+    assert calls[0][1] < len(PLAN_CHUNKS), "计划没吃完就该开始写正文"
+    assert "正文第一段。" in out
+
+
+def test_search_failure_is_labeled_apart_from_no_relevant_papers(monkeypatch):
+    """限流造成的 0 篇必须留下记号 —— 「查不了」被读成「查无相关」，产品和测量都会跟着错。
+
+    这一条是本轮 A/B 的直接教训：6 个情景里 3 个因为 provider 429 静默变成空池子，
+    第一次读数是 0 篇论文的链路上跑出来的，看上去却像质量结论。
+    """
+    from companion.conversation import dialogue_manager as dm
+    from companion.literature import engine
+
+    def boom(intent, limit=8):
+        raise RuntimeError("https://api.openalex.org/works 不可用：HTTP 429")
+
+    monkeypatch.setattr(engine, "search_for_intent", boom)
+    turn = dm.prepare_context("题目已定：多模态钓鱼网站检测，有 12k 条标注数据和两块 3080，"
+                              "导师要求今年发一篇 SCI", None)
+    turn["still_clarifying"] = False
+    turn = dm.run_search(turn)
+    assert turn["papers"] == []
+    assert "429" in str(turn["intent"].extra.get("search_error") or "")
+    assert "429" in str(dm.meta_event(turn)["intent"]["extra"].get("search_error") or "")
+
+
+def test_provider_cooldown_tiers_and_result_cache():
+    """永久拒绝 vs 临时限流分档冷却，并且同一查询只外呼一次 —— P3 的可出示证据。
+
+    线上实测：arXiv 对本出口 IP 恒 406（五组 headers 全拒、空响应体），却和 429 共用 120s 平铺冷却，
+    于是每轮检索都白等一次必然失败的往返；而多查询分支会把同一个源反复撞爆限流。
+    """
+    import asyncio
+    import time
+
+    from companion.literature.providers import base as pbase
+
+    pbase.reset_breakers()
+
+    class Ok(pbase.PaperProvider):
+        name = "t-ok"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def search(self, query, limit=10):
+            self.calls += 1
+            return [{"title": f"Paper about {query}"}]
+
+    class Rejected(pbase.PaperProvider):
+        name = "t-rejected"
+
+        async def search(self, query, limit=10):
+            raise pbase.ProviderUnavailable(self.name, "HTTP 406", permanent=True)
+
+    ok = Ok()
+    first = asyncio.run(ok.safe_search("multimodal phishing", 5))
+    second = asyncio.run(ok.safe_search("  Multimodal   PHISHING ", 5))    # 归一化后同一个查询
+    assert first and second == first and ok.calls == 1, "重复查询不该再外呼"
+    assert pbase.provider_stats()["cache_hits"] >= 1
+    assert asyncio.run(ok.safe_search("graph anomaly detection", 5))
+    assert ok.calls == 2, "不同查询不许误命中缓存"
+
+    bad = Rejected()
+    assert asyncio.run(bad.safe_search("x", 5)) == []
+    assert pbase.breaker_open(bad.name)
+    left = pbase._DOWN_UNTIL[bad.name] - time.monotonic()
+    assert left > 3000, f"永久拒绝该进小时级冷却，实得 {left:.0f}s"
+
+    class Throttled(pbase.PaperProvider):
+        name = "t-429"
+
+        async def search(self, query, limit=10):
+            raise pbase.ProviderUnavailable(self.name, "HTTP 429")
+
+    th = Throttled()
+    asyncio.run(th.safe_search("y", 5))
+    first_cool = pbase._DOWN_UNTIL[th.name] - time.monotonic()
+    pbase._DOWN_UNTIL.clear()
+    asyncio.run(th.safe_search("y", 5))
+    second_cool = pbase._DOWN_UNTIL[th.name] - time.monotonic()
+    assert 0 < first_cool <= 300 and second_cool > first_cool, "限流该按连击翻倍，且远短于永久拒绝档"
+    pbase.reset_breakers()
+
 
 
 def test_subscription_check_only_reports_papers_not_seen_before():
