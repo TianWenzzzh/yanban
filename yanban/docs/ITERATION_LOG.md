@@ -3227,3 +3227,35 @@ g49 断言 39（条均 1.08）可判 36 FOUND 36    g48 断言 15（条均 0.42�
 
 **待办排序（同一实例绝不并发两个探针）**：g90（`too_long` 触发率）还在跑 →
 它收工后同槽位依次 g92（引用支撑分层）→ g93（v2 口径首份线上读数）→ g95（线上池供给复跑，同一个探针）。
+
+### 轮 113 追加：g92 的仪器在烧云端槽位之前被换掉了一把尺
+
+排队要跑的 `probe_citation_gap.py` 读了一遍就发现问题：它自己写了一套
+`classify(grounded_cited / misnumbered / no_evidence)`，而产品 `evidence.grounding_report`
+**早就返回这三个量**（`companion/literature/evidence.py:201-225`）。更糟的是探针调
+`best_spans(sent, paper)` 时**没传 `rare=`**，产品传的是 `rare=rare_tokens(papers)` ——
+套话重合（"实验结果表明性能提升"）在探针里算"接得住"、在产品里不算。
+拿它跑出来的"接地率"会系统性比产品乐观，两份读数放一起就是 g68/今天 22% 那种两把尺事故。
+
+处置（不另造尺）：`classify` 改成与产品同口径（传 `rare`、沿用"没给编号就整池找"那条规则），
+每份回复**当场与产品合计对账**，对不上就 `RC=2` 作废 —— 探针的增值只剩产品给不了的那件事：
+**逐句**印出是哪一句挂错了篇（合计没法拿去改机制）。
+配 4 句手算夹具的 `--selfcheck`（三篇池，两篇会让 `rare_tokens` 整条关掉）：
+`✅ 6/6`；变异测试（把 `rare` 摘掉）当场 `4/6` 且**红在正确两条**（套话句 + 对账项），
+还原后 `6/6`。云端槽位仍排在 g90 之后。
+
+### 轮 113 追加二：同一把尺换七批池子，门槛**一次都没咬**（`g94b`）
+
+`g94` 三个池复跑**逐字节相同**——那只能证明确定性（同一台机器、同一套 provider 熔断状态），
+不能证明"跨池也是空转"。于是给探针加两个参数（`e0fc4a1f8529…`，快照 `measure-20260923c`），
+另找四个主题再跑：`graph neural network recommendation`、`reinforcement learning robot manipulation`、
+`federated learning privacy preserving`、`teacher professional development online`。
+**合计 7 个池：被砍料 0 条，断供池 0/7，探针退出码 0**；10 条料的连续窗口稀有词全 ≥2（抄得动）。
+所以 `_limitation_hits` 里那道门槛的定位要说清楚：它是**防御性**的（合成夹具证明形状存在、
+两条测试证明旧码会收这类料），而**不是这一轮量出来的差分**；
+部署该不该做，看的是 `_counterev_facts` 那半（6 个名额里 2 个被套话占掉，这个是实测到的）。
+
+🔴 顺带量到一个必须写进读数限制的事实：**同一主题的供给随 provider 熔断状态变**。
+MARL 池在 `g94` 是 8/8 全 openalex、产品口径 1 条料；`g94b` 变成 6 openalex + 2 semantic_scholar、
+产品口径 2 条料。也就是说"三池 1、2、0 条"不是这个场景的固定属性，**别拿它当基线去做前后对比**，
+线上那份（`g95`）要连同当时哪些 provider 活着一起记。

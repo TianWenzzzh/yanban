@@ -25,6 +25,10 @@ PINNED = {
         "probe_counterev_supply.py":
             "2f135b2f934de8e35c2e2257ec779e26f26e1f339a05b562756467f91b335977",
     },
+    "measure-20260923c": {
+        "probe_counterev_supply.py":
+            "e0fc4a1f8529704abca72633af7bb0108abc09d93c13d6418a3a429741f72336",
+    },
 }
 
 

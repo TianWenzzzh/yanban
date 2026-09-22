@@ -1,0 +1,137 @@
+# g94b 供给体检修版（轮 113，探针 2 行改动后重跑：命令行可追加主题）
+命令：PYTHONUTF8=1 LLM_MOCK=1 R_OLD=D:/tmp/r113/report_old.py R_NEW=D:/tmp/r113/report_new.py \
+  .venv/Scripts/python.exe ../../输出/scripts/probe_counterev_supply.py \
+  "graph neural network recommendation" "reinforcement learning robot manipulation" \
+  "federated learning privacy preserving" "teacher professional development online"
+→ 退出码 0。前 3 个池 = g94 那三个线上情景主题，后 4 个是**另找的题目**（只问门槛会不会咬）。
+provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+旧 D:/tmp/r113/report_old.py 07bb77c69b14｜新 D:/tmp/r113/report_new.py 91e4f97255cc｜evidence.MIN_TOKENS=2
+追加主题 4 个（合计 7 个池子）——这些是**另找的题目**，不在这三个线上情景里，只用来问「这道门槛会不会咬」，不用来改落地率结论
+
+=== multi-agent collaboration｜池子 8 篇｜带摘要 7 篇｜来源 {"['openalex']": 6, "['semantic_scholar']": 2}
+  旧口径·全量：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 25｜窗口稀有 5｜抄「demonstrated impressive accomplishments 」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「cooperation among individuals often requ」｜However, in real-world scenarios, cooperation among individuals is oft
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 25｜窗口稀有 5｜抄「demonstrated impressive accomplishments 」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「cooperation among individuals often requ」｜However, in real-world scenarios, cooperation among individuals is oft
+  新口径·全量：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 25｜窗口稀有 5｜抄「demonstrated impressive accomplishments 」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「cooperation among individuals often requ」｜However, in real-world scenarios, cooperation among individuals is oft
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 25｜窗口稀有 5｜抄「demonstrated impressive accomplishments 」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「cooperation among individuals often requ」｜However, in real-world scenarios, cooperation among individuals is oft
+  断供检查（全量）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜abilities, accomplishment, accomplishments, agents, among, collaborations
+  可抄词（新）：6 个｜abilities, accomplishment, accomplishments, comparing, cooperation, cooperative
+
+=== medical image segmentation｜池子 8 篇｜带摘要 6 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 3 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+      [8] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「does not explore sufficient information 」｜However, it does not explore sufficient information from full scales a
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+  新口径·全量：料 3 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+      [8] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「does not explore sufficient information 」｜However, it does not explore sufficient information from full scales a
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+  断供检查（全量）：旧 3 条 → 新 3 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜consecutive, convolution, convolutional, demonstrates, dependency, explicitly
+  可抄词（新）：6 个｜consecutive, convolution, convolutional, demonstrates, dependency, explicitly
+
+=== photovoltaic power forecasting｜池子 8 篇｜带摘要 3 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  旧口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  断供检查（全量）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：0 个｜
+  可抄词（新）：0 个｜
+
+=== graph neural network recommendation｜池子 8 篇｜带摘要 8 篇｜来源 {"['openalex']": 7, "['crossref']": 1}
+  旧口径·全量：料 4 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 1 相反 1｜整句稀有 5｜窗口稀有 3｜抄「based gnns faces challenges」｜However, building social recommender systems based on GNNs faces chall
+      [4] 支持 1 相反 1｜整句稀有 11｜窗口稀有 5｜抄「hundreds millions users remains unsolved」｜However, making these methods practical and scalable to web-scale reco
+      [5] 支持 1 相反 1｜整句稀有 15｜窗口稀有 5｜抄「attributes contents text image associate」｜This task, however, is challenging not only because of the demand to i
+      [7] 支持 1 相反 1｜整句稀有 15｜窗口稀有 5｜抄「fail take full advantage rich」｜Moreover, they only utilize attribute and statistic information of use
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 1 相反 1｜整句稀有 5｜窗口稀有 3｜抄「based gnns faces challenges」｜However, building social recommender systems based on GNNs faces chall
+      [4] 支持 1 相反 1｜整句稀有 11｜窗口稀有 5｜抄「hundreds millions users remains unsolved」｜However, making these methods practical and scalable to web-scale reco
+  新口径·全量：料 4 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 1 相反 1｜整句稀有 5｜窗口稀有 3｜抄「based gnns faces challenges」｜However, building social recommender systems based on GNNs faces chall
+      [4] 支持 1 相反 1｜整句稀有 11｜窗口稀有 5｜抄「hundreds millions users remains unsolved」｜However, making these methods practical and scalable to web-scale reco
+      [5] 支持 1 相反 1｜整句稀有 15｜窗口稀有 5｜抄「attributes contents text image associate」｜This task, however, is challenging not only because of the demand to i
+      [7] 支持 1 相反 1｜整句稀有 15｜窗口稀有 5｜抄「fail take full advantage rich」｜Moreover, they only utilize attribute and statistic information of use
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 1 相反 1｜整句稀有 5｜窗口稀有 3｜抄「based gnns faces challenges」｜However, building social recommender systems based on GNNs faces chall
+      [4] 支持 1 相反 1｜整句稀有 11｜窗口稀有 5｜抄「hundreds millions users remains unsolved」｜However, making these methods practical and scalable to web-scale reco
+  断供检查（全量）：旧 4 条 → 新 4 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜based, billions, building, challenge, challenges, faces
+  可抄词（新）：6 个｜billions, building, challenge, challenges, faces, hundreds
+
+=== reinforcement learning robot manipulation｜池子 8 篇｜带摘要 8 篇｜来源 {"['openalex']": 6, "['crossref']": 2}
+  旧口径·全量：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 6｜抄「however there still long way ahead」｜However, there is still a long way ahead for reinforcement learning to
+      [7] 支持 2 相反 1｜整句稀有 12｜窗口稀有 5｜抄「real world remains challenging because」｜However, realizing the full potential of RL in the real world remains 
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 6｜抄「however there still long way ahead」｜However, there is still a long way ahead for reinforcement learning to
+      [7] 支持 2 相反 1｜整句稀有 12｜窗口稀有 5｜抄「real world remains challenging because」｜However, realizing the full potential of RL in the real world remains 
+  新口径·全量：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 6｜抄「however there still long way ahead」｜However, there is still a long way ahead for reinforcement learning to
+      [7] 支持 2 相反 1｜整句稀有 12｜窗口稀有 5｜抄「real world remains challenging because」｜However, realizing the full potential of RL in the real world remains 
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [5] 支持 1 相反 1｜整句稀有 10｜窗口稀有 6｜抄「however there still long way ahead」｜However, there is still a long way ahead for reinforcement learning to
+      [7] 支持 2 相反 1｜整句稀有 12｜窗口稀有 5｜抄「real world remains challenging because」｜However, realizing the full potential of RL in the real world remains 
+  断供检查（全量）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜ahead, applications, because, become, challenging, efficiency
+  可抄词（新）：6 个｜ahead, because, become, challenging, efficiency, element
+
+=== federated learning privacy preserving｜池子 8 篇｜带摘要 8 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 4 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 1 相反 1｜整句稀有 2｜窗口稀有 2｜抄「new privacy concerns have」｜However, new privacy concerns have …
+      [3] 支持 1 相反 1｜整句稀有 13｜窗口稀有 6｜抄「sets may contain lots user private」｜However, these data sets may contain lots of user's private data, whic
+      [6] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「providers share their data wireless netw」｜However, security and privacy concerns (e.g., data leakage) are major 
+      [7] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「processes does not provide sufficient」｜However, recent attacks demonstrate that simply maintaining data local
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 1 相反 1｜整句稀有 2｜窗口稀有 2｜抄「new privacy concerns have」｜However, new privacy concerns have …
+      [3] 支持 1 相反 1｜整句稀有 13｜窗口稀有 6｜抄「sets may contain lots user private」｜However, these data sets may contain lots of user's private data, whic
+  新口径·全量：料 4 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 1 相反 1｜整句稀有 2｜窗口稀有 2｜抄「new privacy concerns have」｜However, new privacy concerns have …
+      [3] 支持 1 相反 1｜整句稀有 13｜窗口稀有 6｜抄「sets may contain lots user private」｜However, these data sets may contain lots of user's private data, whic
+      [6] 支持 1 相反 1｜整句稀有 10｜窗口稀有 5｜抄「providers share their data wireless netw」｜However, security and privacy concerns (e.g., data leakage) are major 
+      [7] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「processes does not provide sufficient」｜However, recent attacks demonstrate that simply maintaining data local
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 1 相反 1｜整句稀有 2｜窗口稀有 2｜抄「new privacy concerns have」｜However, new privacy concerns have …
+      [3] 支持 1 相反 1｜整句稀有 13｜窗口稀有 6｜抄「sets may contain lots user private」｜However, these data sets may contain lots of user's private data, whic
+  断供检查（全量）：旧 4 条 → 新 4 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜approaches, calling, challenging, concern, concerns, contain
+  可抄词（新）：6 个｜calling, challenging, concern, concerns, contain, prediction
+
+=== teacher professional development online｜池子 8 篇｜带摘要 2 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  旧口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  断供检查（全量）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：0 个｜
+  可抄词（新）：0 个｜
+
+=== 汇总 ===
+可判池 7/7
+**断供池（旧 limit=2 有料、新没有）= 0/7** []
+被砍料 0 条，其中「本来就核不回」0 条（=100%）　——只有这一维能说明砍的是废柴还是好料
+新料（产品口径）共 10 条：连续窗口抄得动 10 条｜抄不动 0 条｜核不回 0 条
+✅ 无断供、无核不回 —— 可以部署；但「窗口抄不动」的条数就是残余缺口，别把落地率没涨全算到模型头上
