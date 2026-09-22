@@ -96,7 +96,7 @@ def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
     """闸门递的那段事实必须出自 `_counterev_facts`——探针靠它复用同一段文本。
 
     为什么钉这条：位置实验（`probe_counterev_position.py`）要回答"是不是首句这个要求卡住了落地"，
-    前提是她递给模型的 facts 与线上逐字相同。措辞一旦在两处各存一份，测的就不是发的。
+    前提是它递给模型的 facts 与线上逐字相同。措辞一旦在两处各存一份，测的就不是发的。
     """
     material = report._limitation_hits(PAPERS, {1})
     assert material, "夹具里那篇必须带局限句，否则这条测试什么都没测"
