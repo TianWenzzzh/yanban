@@ -212,15 +212,37 @@ def _counterev_facts(material: list[dict]) -> str:
             f"不得新增任何数字、百分比或年份；其余句子能挂上 [n] 的保留、挂不上的删掉。\n\n")
 
 
+def _counterev_sentence_prompt(intent: Any, papers: list[dict], section: str, current: str,
+                               facts: str) -> str:
+    """只让模型写**那一句**反证，由程序插到节首——不再整节重写。
+
+    为什么改（`g87`，6 小节 × 4 个核对口径）：
+    - 首句过关率 17%、整节 50%（3.0 倍、+33pp）→ 预登记判据①成立，**位置是主卡点**；
+    - 而唯一一次首句就过关的改写被"接地率不得下降"退回（0.833→0.417）：
+      整节重写会顺手重排无关句子，把它们的无据表述一起算进分母（分割那节 1.0→0.5 同因）。
+    只写一句 + 程序插入之后：原节一字不动 → 位置问题消失，接地率也不会被无关重排拖低，
+    `cov_new ≥ cov_old` 从此只在"新写的这句自己不带依据"时失败——那正是它该失败的时候。
+    """
+    return (f"下面这份综述里「{section}」这一节现在的样子：\n{current.strip()[:1200]}\n\n"
+            f"可引用的论文（编号就是角标）：\n{mentor.papers_block(papers)}\n\n"
+            f"{facts}"
+            f"只写**一句话**（不超过 80 字）：指出上面这些论文里已有的证据与这一节论断的冲突或局限，"
+            f"句末加 [n] 指向该原文所在编号。不要重写本节、不要解释、不要引号、不要 ## 标题，"
+            f"只输出这一句。")
+
+
 def _counter_evidence(intent: Any, papers: list[dict],
                       body: str) -> tuple[str, list[str], list[str]]:
-    """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节）。
+    """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节，**只写那一句**）。
 
     为什么不靠提示词：`g72` 相反证据率 0/13=0%，`g68` 那个 11% 里的 1 还落在自动生成的
     「引用论文」节——正文等于零。提示词只能让模型更想说「但也有争议」，不给它原文就只能编，
-    那比没有分歧更糟。所以程序把带局限的那句原文连编号递给模型，要求写进第一句
-    （这一节的论断就是按首句核对的）。改完用同一把尺复算：survey 数不出反证、
-    编号没挂上、接地率下降，一律退回原节。
+    那比没有分歧更糟。所以程序把带局限的那句原文连编号递给模型。
+    改完用同一把尺复算：survey 数不出反证、编号没挂上、接地率下降，一律整节退回。
+
+    🔴 从 `g87` 起改成"只写一句 + 程序插到节首"（见 `_counterev_sentence_prompt`）：
+    整节重写会让无关句子被重排，接地率被一起拖下去（实测 0.833→0.417、1.0→0.5），
+    而它同时是"反证写在第二句之后"这种位置退回的根源。
 
     第三个返回值是「为什么没落地」的说明。`g75` 情景 1 实测到「有料 2 篇、落地=空」，
     可退回到底是没挂编号、复算数不出反证、还是调用超时，正文里查不到第二份证据——
@@ -254,14 +276,21 @@ def _counter_evidence(intent: Any, papers: list[dict],
     facts = _counterev_facts(material)
     cov_old = evidence.grounding_report(old_text, papers)["coverage"]
     try:
-        raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts),
-                             system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
+        raw = run_async(chat(_counterev_sentence_prompt(intent, papers, head, old_text, facts),
+                             system=SYSTEM, max_tokens=220, temperature=0.5, timeout=120.0))
     except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
         return body, [], [f"「{head}」改写的模型调用没成：{type(exc).__name__}"]
-    new_text = chr(10) + clean_report(raw, papers) + chr(10)
-    sv_new = evidence.survey(_first_sentence(new_text), papers)
+    # 模型若不安分地多写了几句，只取它的第一句；插进节首时原节其余文字一个字符都不动
+    sentence = _first_sentence(clean_report(raw, papers)).strip()
+    if not sentence:
+        return body, [], [f"「{head}」模型没交回可用的句子（改写：{str(raw)[:60]}）"]
+    new_text = chr(10) + sentence + chr(10) + old_text.strip(chr(10)) + chr(10)
+    sv_new = evidence.survey(sentence, papers)
     cov_new = evidence.grounding_report(new_text, papers)["coverage"]
-    cited_ok = any(f"[{m['idx']}]" in new_text for m in material)
+    # 只看**新插的那一句**有没有挂上局限句的编号：整节文字原样保留，
+    # 在 new_text 上找会得到恒真——原节本来就带 [1]，这条检查会当场变成假绿
+    # （正是改完之后 test_gate_rejects_a_rewrite_without_the_citation 红出来告诉我的）。
+    cited_ok = any(f"[{m['idx']}]" in sentence for m in material)
     if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
             and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
         return body, [], [f"「{head}」改写没通过复算，整节退回："
