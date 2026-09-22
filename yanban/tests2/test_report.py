@@ -117,6 +117,45 @@ def test_cite_gate_refuses_to_trust_the_model(monkeypatch):
     assert "没有任何出处" in body, "补不上就保留原文，不能把没做到的事记成做完了"
 
 
+def test_report_generation_path_actually_runs_the_cite_gate(tmp_path, monkeypatch):
+    """🔴 线上回归：闸门只挂在 `_finalize` 的非降级分支上，而那条分支在 MOCK 测试里永远早退。
+
+    结果 `intent` 没传进 `_finalize` 的 NameError 把线上 `/report` 打成 500，G1 却全绿。
+    所以这条测试走**完整的 `build_report` 产品路径**（不是直接调私有函数），
+    并断言模型真的被叫去补引用、补上的节如实记进 `sections_cited`。
+    """
+    import llm
+    from companion.conversation import report
+    from companion.intent.model import ResearchIntent
+
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    calls = []
+    skeleton = "\n\n".join(f"## {s}\n这一节讲的是背景，没有任何出处，需要先补上可核对的依据。"
+                           for s in report.SECTIONS)
+
+    async def fake(prompt, **kw):
+        if "这一节现在的样子" in prompt:          # 逐节重写的提示词
+            calls.append(prompt)
+            return "graph anomaly detection 覆盖 40 datasets [1]。"
+        return skeleton                          # 兜底：万一有人把生成改回非流式
+
+    async def fake_stream(prompt, **kw):         # 整篇综述走流式，必须一起替身
+        for chunk in (skeleton[:300], skeleton[300:]):
+            if chunk:
+                yield chunk
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", fake)
+    monkeypatch.setattr(llm, "chat_stream", fake_stream)
+    out = report.build_report("projGate", ResearchIntent(project_id="projGate", topic="图异常检测综述"),
+                              PAPERS2)
+    assert out["ok"] and out["degraded"] is False
+    assert len(calls) == 2, "非降级路径必须真的叫模型补引用（最多 2 节），不许静默跳过"
+    assert out["sections_cited"], "补上的节要如实上报，不能只改正文不留痕迹"
+    for head in out["sections_cited"]:
+        assert "[1]" in dict(report.split_sections(out["body"]))[head]
+
+
 def test_report_prompt_requires_a_citation_per_section():
     """综述提示词必须明确要求每节挂角标——实测 12 节里只有 2 节有引用（轮 101）。
 

@@ -2187,3 +2187,41 @@ G1 **221 passed**，RC=0；线上 `c3fdd4e`。
 旧断言只查 `"select":` 那一行有没有 abstract，抽常量后会假红，属于测试写法的问题，不是行为变了）。
 证据：`g66_prompt_only_n3.txt`、`g66b_abstract_pool.txt`、`g66c_provider_abstract_yield.txt`、
 `g66d_openalex_429.txt`、`g66e_crossref_abstract_supply.txt`。
+
+
+## 轮 104 — 🔴 线上 500：闸门接在产品路径上那行代码从来没跑过，G1 却全绿
+
+发版 `c6609e9`（轮 102 闸门 + 轮 103 摘要阶梯）后第一件事就是跑 `probe_critique_depth.py`，结果
+**三个情景全灭**（`g67`：case 1/2 HTTP 500，case 3 依旧是 0 篇论文的 400）。容器日志：
+
+```
+File "/app/companion/conversation/report.py", line 190, in _finalize
+    body, cited_fixed = _cite_missing_sections(intent, papers, body)
+NameError: name 'intent' is not defined
+```
+
+**根因**：`_finalize` 的参数表里根本没有 `intent`，我在轮 102 写闸门时直接引用了它。
+为什么 230 条测试一条都拦不住——`_cite_missing_sections` 的第一行就是 `if LLM_MOCK …: return`，
+而 G1 全程跑在 MOCK 下；我写的三条闸门测试又是**直接调那个私有函数**、手动传 `intent=None`，
+于是"产品路径上这行调用"从来没被执行过一次。**这是我自己的规矩第 5 条（测产物必须比内容、
+闸门要测会不会假绿）的又一次落地失败：绿的是函数，不是链路。**
+
+**修法（两件事一起做）**：
+- `_finalize(project_id, intent, title, …)` 把 `intent` 补成正式参数，调用点同步传；
+- 新增 `test_report_generation_path_actually_runs_the_cite_gate`：走**完整 `build_report` 产品路径**
+  （替身 `chat_stream` 生成整篇、替身 `chat` 逐节重写），断言模型确实被叫去补引用（`len(calls) == 2`）、
+  且 `sections_cited` 非空并真的在正文里带上了 `[1]`。
+- 🔴 **负向自检**：把调用点改回漏传 `intent` 的旧写法，这条测试当场
+  `TypeError: _finalize() missing 1 required positional argument: 'used_matrix'` 变红；
+  改回来变绿。绿灯是有原因的绿灯，不是"恰好没炸"。（第一次做这个自检时用了裸 `python`＝3.8 崩在
+  `write_text(newline=)`，测试文件根本没被改坏，那次"红了"不作数。）
+
+**顺带查明一个部署洞**：`sync_cloud.py` 的打包清单只有 `llm.py / companion / webui-dist`，
+**`sources.py` 从来不在里面**——轮 103 的 Crossref 摘要阶梯如果就这么发版，线上跑的还是旧取数层。
+已加入打包与 `docker cp`，并在部署后加两条 grep 自检（`ABSTRACT_FILTERS`、`_cite_missing_sections`）。
+
+**仍未解决（照实记）**：case 3「光伏功率预测」连续三轮 0 篇论文 → 四档阶梯全空，
+要么是 Crossref 对该中文英译查询真的无结果、要么是熔断/低相关过滤把结果吃光，**还没定位**。
+`g67` 因此一份报告都没拿到，**摘要供给的实际效果至今没有读数**——它排在轮 105 的第一位。
+
+验证：G1 **231 passed**，RC=0。证据：`g67_abstract_supply_after_n3.txt`（全灭那份就是这次事故的原始记录，保留）。

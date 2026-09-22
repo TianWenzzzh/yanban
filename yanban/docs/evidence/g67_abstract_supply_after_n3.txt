@@ -1,0 +1,6 @@
+上传 probe_critique_depth.py（6851 字节）
+--- 情景 1 失败：RuntimeError HTTP 500 /report/ffd6e1e36606 → Internal Server Error
+--- 情景 2 失败：RuntimeError HTTP 500 /report/0d9658311d87 → Internal Server Error
+--- 情景 3 失败：RuntimeError HTTP 400 /report/11143bd371fd → {"detail":"还没有论文，先聊到出结果再写综述"}
+=== 汇总 ===
+三个情景全部失败，一份报告都没拿到 —— 没有数可印（不是 0%）
