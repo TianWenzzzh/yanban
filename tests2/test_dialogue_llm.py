@@ -904,30 +904,36 @@ def test_plan_prompt_only_offers_retrieved_titles():
 
 
 def test_stream_path_also_gets_the_plan(monkeypatch):
-    """线上走的是流式；测量路径与产品路径必须是同一个 build，否则读数不代表产品。"""
+    """线上走的是流式；测量路径与产品路径必须是同一个 build，否则读数不代表产品。
+
+    轮 91 起计划只等到 actions 闭合，所以这里改用流式喂计划 —— 断言一条不减：
+    动作清单必须进到正文提示词里；再加一条新的：闭合之后的里程碑那段不该被等。
+    """
     import asyncio
 
     import llm
     seen = {}
+    PLAN = ('{"situation": "想做钓鱼检测", "actions": [{"do": "先跑 URL 基线", "with": "XGBoost", '
+            '"dose": "12k 条", "check": "出 AUC"}, {"do": "补一张对比表", "with": "scikit-learn", '
+            '"dose": "3 个数据集", "check": "同口径"}], "milestones": ["这段不该被等"]}')
 
-    async def fake_json(prompt, **kw):
-        seen["prompt"] = prompt
-        return {"situation": "想做钓鱼检测", "actions": [{"do": "先跑 URL 基线", "with": "XGBoost",
-                                                         "dose": "12k 条", "check": "出 AUC"},
-                                                        {"do": "补一张对比表", "with": "scikit-learn",
-                                                         "dose": "3 个数据集", "check": "同口径"}]}
-
-    async def fake_stream_gen(prompt, **kw):
-        seen["reply_prompt"] = prompt
-        yield "好"
+    async def fake_stream(prompt, **kw):
+        if str(prompt).startswith("学生这轮说"):
+            seen["plan_prompt"] = prompt
+            yield PLAN[:40]
+            yield PLAN[40:]
+        else:
+            seen["reply_prompt"] = prompt
+            yield "好"
 
     monkeypatch.setattr(llm, "LLM_MOCK", False)
-    monkeypatch.setattr(llm, "chat_json", fake_json)
-    monkeypatch.setattr(mentor, "chat_stream", fake_stream_gen)
+    monkeypatch.setattr(llm, "chat_stream", fake_stream)
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream)
     out = "".join(asyncio.run(_collect(mentor.ask_stream(user_text="想做钓鱼检测",
                                                         intent=_intent()))))
     assert out == "好"
     assert "动作清单" in seen["reply_prompt"] and "先跑 URL 基线" in seen["reply_prompt"]
+    assert "这段不该被等" not in seen["reply_prompt"]
 
 
 async def _collect(agen):
@@ -1312,6 +1318,83 @@ def test_grounding_report_splits_wrong_paper_from_real_gap():
     assert rep["cited_sentences"] == 2 and rep["grounded"] == 0
     assert rep["misnumbered"] == 1 and rep["true_gap"] == 1
     assert rep["coverage"] == 0.0
+
+
+def test_plan_prefix_cut_only_waits_for_actions():
+    """首字不该押在计划的后半段：actions 一闭合就够写正文。
+
+    实测规划调用 19.8s、正文首字 0.7s，串行等完整份 JSON 是首字延迟的大头。
+    """
+    import json
+
+    from companion.conversation import mentor
+
+    full = ('{"situation": "两块 3080 怕算力", "actions": ['
+            '{"do": "跑通 U-Net 基线", "with": "BraTS + nnU-Net", "dose": "2 周", "check": "Dice 有数"},'
+            '{"do": "退到 2D", "with": "同一份数据", "dose": "1 周", "check": "显存 <20G"}], '
+            '"milestones": ["第 1 段：跑通基线"], "axes": [{"axis": "按任务", "buckets": []}], '
+            '"question": ""}')
+    cut = mentor.plan_prefix_cut(full)
+    assert cut and json.loads(cut)["actions"][1]["do"] == "退到 2D"
+    plan = mentor.normalize_plan(json.loads(cut), 3)      # 缺字段不等于废计划
+    assert plan and len(plan["actions"]) == 2 and "milestones" not in (full[:len(cut) - 1])
+    idx = full.index('"milestones"')
+    before = full[:idx]
+    assert mentor.plan_prefix_cut(before[:before.rindex("]")]) is None   # actions 未闭合就不许切
+    tricky = ('{"situation": "s", "actions": [{"do": "取 [0:10] 切片做增强", "with": "w", '
+              '"dose": "1 周", "check": "c"}], "question": ""}')
+    assert json.loads(mentor.plan_prefix_cut(tricky))["actions"][0]["do"] == "取 [0:10] 切片做增强"
+    assert mentor.plan_prefix_cut('{"situation": "刚开头') is None
+    assert mentor.plan_prefix_cut("") is None
+
+
+def test_ask_stream_starts_reply_before_the_plan_is_finished(monkeypatch):
+    """流式路径只等 actions 闭合：后半份计划（里程碑/候选/组织线）不该压着学生的首字。"""
+    import asyncio
+
+    import llm
+    from companion.conversation import mentor
+
+    PLAN_CHUNKS = [
+        '{"situation": "两块 3080 怕算力", "actions": ['
+        '{"do": "跑通 nnU-Net 基线", "with": "BraTS", "dose": "2 周", "check": "Dice 有数"},'
+        '{"do": "退到 2D 分割", "with": "同一份数据", "dose": "1 周", "check": "显存降一半"}], ',
+        '"milestones": ["等不到的"], "options": [], "axes": [], "question": ""}',
+        "这一段绝不该被等到",
+    ]
+    calls = []
+
+    async def fake_stream(prompt, **kw):
+        is_plan = str(prompt).startswith("学生这轮说")
+        rec = ["plan" if is_plan else "reply", 0]
+        calls.append(rec)
+        for chunk in (PLAN_CHUNKS if is_plan else ["正文第一段。", "第二段。"]):
+            rec[1] += 1
+            yield chunk
+
+    seen = {}
+    real_build = mentor.build_prompt
+
+    def spy_build(**kw):
+        seen["plan"] = kw.get("plan")
+        return real_build(**kw)
+
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream)
+    monkeypatch.setattr(llm, "chat_stream", fake_stream)   # plan_prefix 是从 llm 里现取的
+    monkeypatch.setattr(mentor, "build_prompt", spy_build)
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def drain():
+        return "".join([d async for d in mentor.ask_stream(
+            user_text="实验室只有两块 3080，怕算力不够", intent=None, papers=[])])
+
+    out = asyncio.run(drain())
+    plan = seen["plan"]
+    assert plan and len(plan["actions"]) == 2
+    assert not plan.get("milestones")            # 里程碑根本没被等
+    assert [c[0] for c in calls] == ["plan", "reply"]
+    assert calls[0][1] < len(PLAN_CHUNKS), "计划没吃完就该开始写正文"
+    assert "正文第一段。" in out
 
 
 def test_subscription_check_only_reports_papers_not_seen_before():
