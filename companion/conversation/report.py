@@ -193,11 +193,7 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
 
 def _counter_evidence(intent: Any, papers: list[dict],
                       body: str) -> tuple[str, list[str], list[str]]:
-    """把库里**真有的**局限原文注入最弱那一节（最多两次模型调用，最多一节）。
-
-    为什么要第二次：`g77` 三个情景全部有料、全部退回，退回原因每次都是同一句
-    「编号挂上了、但新首句里一个原文词都没有」。闸门自己算得出缺什么却不告诉模型，
-    等于握着判据不用——所以第二版把失败原因点名回递，仍不过就退回（不多烧第三次）。
+    """把库里**真有的**局限原文注入最弱那一节（一次模型调用，最多一节）。
 
     为什么不靠提示词：`g72` 相反证据率 0/13=0%，`g68` 那个 11% 里的 1 还落在自动生成的
     「引用论文」节——正文等于零。提示词只能让模型更想说「但也有争议」，不给它原文就只能编，
@@ -208,6 +204,9 @@ def _counter_evidence(intent: Any, papers: list[dict],
     第三个返回值是「为什么没落地」的说明。`g75` 情景 1 实测到「有料 2 篇、落地=空」，
     可退回到底是没挂编号、复算数不出反证、还是调用超时，正文里查不到第二份证据——
     这跟轮 106 P0 修的是同一个毛病：只报结果不报分支，下一轮就只能猜。
+
+    试过再给一版（把失败原因回递给模型）但 `g78` 三情景仍 0 落地，白多一次调用，
+    已撤回；实现在 493d6f3 里，下一轮若把「引文单独成句」做进去可以再拿回来。
     """
     from llm import LLM_MOCK, chat, run_async
 
@@ -241,32 +240,25 @@ def _counter_evidence(intent: Any, papers: list[dict],
              f"（照抄两个词以内，程序就核不回原文；单句可用的词有：{', '.join(terms)}）。"
              f"纯中文转述读者也核对不回原文，所以必须带这段原文；"
              f"不得新增任何数字、百分比或年份；其余句子能挂上 [n] 的保留、挂不上的删掉。\n\n")
-    extra = ""
     cov_old = evidence.grounding_report(old_text, papers)["coverage"]
-    why = "一次都没跑成"
-    for attempt in (1, 2):
-        try:
-            raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts + extra),
-                                 system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
-        except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
-            return body, [], [f"「{head}」第 {attempt} 次改写的模型调用没成：{type(exc).__name__}"]
-        new_text = chr(10) + clean_report(raw, papers) + chr(10)
-        sv_new = evidence.survey(_first_sentence(new_text), papers)
-        cov_new = evidence.grounding_report(new_text, papers)["coverage"]
-        cited_ok = any(f"[{m['idx']}]" in new_text for m in material)
-        if (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
-                and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
-            sections = split_sections(body)
-            sections[i][1] = new_text
-            return join_sections(sections), [head], []
-        why = (f"局限句的编号挂上={cited_ok}"
-               f"｜新首句复算 支持 {sv_new['support']} 相反 {sv_new['against']} 核对 {sv_new['checked']}"
-               f"｜接地 {cov_old}→{cov_new}")
-        extra = (f"\n上一版（第 {attempt} 次）没通过程序核对，原因：{why}。\n"
-                 f"这一版必须做到：第一句里**原样带上**那条英文局限句的连续几个词，形如"
-                 f"「……（原文：{material[0]['text'][:90]}）」，并在句末挂 [{material[0]['idx']}]。"
-                 f"不逐字带原文，系统就没法把这节核对回论文，这一版也会被退回。\n")
-    return body, [], [f"「{head}」连试两版都没通过复算，整节退回：{why}"]
+    try:
+        raw = run_async(chat(_section_prompt(intent, papers, head, old_text, "", facts),
+                             system=SYSTEM, max_tokens=900, temperature=0.5, timeout=120.0))
+    except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
+        return body, [], [f"「{head}」改写的模型调用没成：{type(exc).__name__}"]
+    new_text = chr(10) + clean_report(raw, papers) + chr(10)
+    sv_new = evidence.survey(_first_sentence(new_text), papers)
+    cov_new = evidence.grounding_report(new_text, papers)["coverage"]
+    cited_ok = any(f"[{m['idx']}]" in new_text for m in material)
+    if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
+            and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
+        return body, [], [f"「{head}」改写没通过复算，整节退回："
+                          f"局限句的编号挂上={cited_ok}"
+                          f"｜新首句复算 支持 {sv_new['support']} 相反 {sv_new['against']} 核对 {sv_new['checked']}"
+                          f"｜接地 {cov_old}→{cov_new}"]
+    sections = split_sections(body)
+    sections[i][1] = new_text
+    return join_sections(sections), [head], []
 
 
 def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
