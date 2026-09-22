@@ -100,14 +100,17 @@ def _section_prompt(intent: Any, papers: list[dict], section: str, current: str,
 def _cite_missing_sections(intent: Any, papers: list[dict], body: str) -> tuple[str, list[str]]:
     """一条引用都没挂的节，单独重写那一节补上（最多 2 节），返回 (正文, 补上的节名)。
 
-    为什么不是再改一句提示词：提示词已经写明「每节至少挂一条 [编号]」，
-    实测挂了引用的节 20% → 20%、角标总数 9 → 5（轮 101/102）——提示词只能提高遵守率。
-    所以这里用闸门：改完必须自己通过 `grounding_report` 的判定才算数，模型说补了不算。
+    为什么不是再改一句提示词：提示词已经写明「每节至少挂一条 [编号]」并发了版，
+    带角标的节只从 2/12（`g65`）抬到 3/12（`g66`）——12 节里仍有 9 节一条引用都没挂。
+    提示词只能提高遵守率，剩下的要靠闸门：改完必须自己通过 `grounding_report` 的判定才算数，
+    模型说补了不算。
     """
     from llm import LLM_MOCK, chat, run_async
 
     from companion.literature import evidence
-    if LLM_MOCK or not papers:
+    # 池子里没有原文时对「这一节一条引用都没挂」动手，只会逼模型补出对不上原文的角标。
+    # 实测线上论文库摘要长度中位为 0（`g66b`/`g66c`），所以闸门先要求至少 2 篇带摘要才开工。
+    if LLM_MOCK or len([p for p in papers if len((p.get("abstract") or "").strip()) >= 80]) < 2:
         return body, []
     sections = split_sections(body)
     todo = [i for i, (h, t) in enumerate(sections)

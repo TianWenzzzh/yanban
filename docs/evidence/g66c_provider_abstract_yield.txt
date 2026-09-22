@@ -1,0 +1,9 @@
+上传 probe_abstract_yield.py（2847 字节）
+■ openalex         multi-:✗ProviderUnavailable https://api.openalex.org/works 不可用：HTTP 429｜medica:✗ProviderUnavailable https://api.openalex.org/works 不可用：HTTP 429｜photov:✗ProviderUnavailable https://api.openalex.org/works 不可用：HTTP 429
+■ crossref         multi-:0/8（中位 0 字）｜medica:0/8（中位 0 字）｜photov:0/8（中位 0 字）
+■ semantic_scholar multi-:✗ProviderUnavailable https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429｜medica:✗ProviderUnavailable https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429｜photov:✗ProviderUnavailable https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+■ arxiv            multi-:✗ProviderUnavailable arXiv 不可用：HTTP 406｜medica:✗ProviderUnavailable arXiv 不可用：HTTP 406｜photov:✗ProviderUnavailable arXiv 不可用：HTTP 406
+
+=== 汇总 ===
+带摘要条目 0/24 = 0%　（四家 Provider × 三个查询合计，分子分母可与上面逐格相加核对）
+判读：这个比例就是「综述有多少原文可对」。若接近 0，问题不在提示词也不在接地判定，而在**检索层根本没把摘要带回来**——补引用只会补出对不上原文的角标。

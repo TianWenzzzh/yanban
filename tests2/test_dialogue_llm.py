@@ -508,11 +508,69 @@ def test_crossref_abstract_strips_jats_markup():
 
 
 def test_crossref_select_asks_for_abstract():
-    path = os.path.join(os.path.dirname(__file__), os.pardir, "sources.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
-    line = next(l for l in src.splitlines() if '"select":' in l)
-    assert "abstract" in line
+    from sources import SELECT
+
+    assert "abstract" in SELECT
+
+
+def _fake_crossref(monkeypatch, by_filter):
+    """把 Crossref 的 HTTP 换成按 filter 分派的假响应，记录实际发出的每一档 filter。"""
+    import httpx
+
+    import sources
+    calls: list[str] = []
+
+    class Resp:
+        def __init__(self, items):
+            self._items = items
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": {"items": self._items}}
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            f = (params or {}).get("filter", "")
+            calls.append(f)
+            return Resp(by_filter.get(f, []))
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    return calls
+
+
+def test_crossref_first_query_demands_abstracts(monkeypatch):
+    """🔴 不带 has-abstract 时实测 24 条检索 0 条有摘要（g66c）→ 综述只能凭标题编角标。"""
+    import asyncio
+
+    import sources
+    calls = _fake_crossref(monkeypatch, {
+        sources.ABSTRACT_FILTERS[0]: [{"title": ["A paper"], "DOI": "10.1/x",
+                                       "abstract": "<jats:p>We test on 40 datasets.</jats:p>"}]})
+    got = asyncio.run(sources.crossref_search("x", 5))
+    assert calls == [sources.ABSTRACT_FILTERS[0]], "第一档就该带上摘要过滤，且命中即停"
+    assert got[0]["abstract"] == "We test on 40 datasets."
+
+
+def test_crossref_relaxes_then_gives_up_to_unfiltered(monkeypatch):
+    """冷门主题四档过滤全空时必须退回「不带过滤」再试一次，而不是直接交白卷。"""
+    import asyncio
+
+    import sources
+    calls = _fake_crossref(monkeypatch, {"": [{"title": ["Odd paper"], "DOI": "10.1/y"}]})
+    got = asyncio.run(sources.crossref_search("冷门题目", 5))
+    assert calls == list(sources.ABSTRACT_FILTERS)
+    assert got and got[0]["title"] == "Odd paper"
 
 
 # ── engine：英译回退、反馈排序、TLDR ─────────────────────────────────

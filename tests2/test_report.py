@@ -43,9 +43,28 @@ def _intent() -> ResearchIntent:
 
 
 PAPERS2 = [{"title": "Graph anomaly survey",
-            "abstract": "This survey reviews graph anomaly detection over 40 datasets."}]
+            "abstract": "This survey reviews graph anomaly detection methods on large attributed "
+                        "networks and benchmarks them over 40 datasets with unified protocols."},
+           {"title": "Contrastive anomaly detection",
+            "abstract": "We contrast normal and abnormal subgraphs and report state-of-the-art "
+                        "recall on four public graph anomaly benchmarks."}]
 BODY2 = ("## 研究背景与问题\n这一节讲的是背景，没有任何出处。\n\n"
          "## 方法对比\ngraph anomaly detection 覆盖 40 datasets [1]。\n")
+
+
+def test_cite_gate_wont_fabricate_citations_against_an_empty_pool(monkeypatch):
+    """库里没有摘要时闸门必须收手：没有原文可对，"补引用"就是逼模型编角标。"""
+    import llm
+    from companion.conversation import report
+
+    async def boom(prompt, **kw):
+        raise AssertionError("池子里没原文就不该再调模型")
+
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    monkeypatch.setattr(llm, "chat", boom)
+    no_abs = [{"title": "Graph anomaly survey", "abstract": ""}]
+    body, fixed = report._cite_missing_sections(None, no_abs, BODY2)
+    assert fixed == [] and body == BODY2
 
 
 def test_cite_gate_skips_llm_in_mock_mode(monkeypatch):
