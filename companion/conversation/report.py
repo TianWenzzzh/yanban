@@ -177,8 +177,8 @@ def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str
                                                 if h and i != idx]}
 
 
-def _finalize(project_id: str, title: str, papers: list[dict], raw: str, degraded: bool,
-              used_matrix: bool) -> dict:
+def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw: str,
+              degraded: bool, used_matrix: bool) -> dict:
     """过闸门 → 补小节 → 拼双链 → 落知识库。生成路径只有一条，流式与非流式共用。"""
     missing: list[str] = []
     cited_fixed: list[str] = []
@@ -221,7 +221,7 @@ async def stream_report(project_id: str, intent: Any, papers: list[dict],
     except Exception as exc:  # noqa: BLE001 — 生成失败要如实报，不落半篇进知识库
         yield ("error", {"ok": False, "note": f"综述生成暂时不可用（{str(exc)[:120]}）"})
         return
-    yield ("done", _finalize(project_id, title, papers, raw, bool(LLM_MOCK),
+    yield ("done", _finalize(project_id, intent, title, papers, raw, bool(LLM_MOCK),
                              bool(matrix and matrix.get("rows"))))
 
 
