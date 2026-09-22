@@ -417,6 +417,48 @@ def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = Non
     return "\n\n".join(parts)
 
 
+def plan_prefix_cut(text: str) -> str | None:
+    """把「正在生成的计划」切成能立刻用的合法前缀：`actions` 一闭合就够写正文了。
+
+    为什么要切：实测规划调用 19.8s、而正文首字只要 0.7s —— 等整份 JSON 写完才开写正文，
+    就是把学生的首字押在最没有信息增量的后半段（milestones/options/axes）上。
+    字段顺序由 plan_prompt 固定（situation → actions → …），所以 actions 一闭合，
+    「这几件事做什么、用什么、多大量、怎么验收」已经齐了。
+    没闭合到就返回 None；不靠字符串找 `]`（值里可能带方括号），按 JSON 结构走。
+    """
+    start = (text or "").find("{")
+    if start < 0:
+        return None
+    body = text[start:]
+    depth = 0
+    in_str = esc = False
+    key = pending = ""
+    for i, ch in enumerate(body):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            else:
+                pending += ch
+            continue
+        if ch == '"':
+            in_str, pending = True, ""
+        elif ch == ":" and depth == 1:
+            key = pending
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth < 0:
+                return None
+            if depth == 1 and ch == "]" and key == "actions":
+                return body[:i + 1] + "}"
+    return None
+
+
 def normalize_plan(data: Any, n_papers: int) -> dict | None:
     """只接受结构过关的计划；动作少于 2 条就不如不规划——多一次调用换一条更差回复不划算。"""
     if not isinstance(data, dict):
@@ -859,27 +901,60 @@ def followups(*, user_text: str, intent: Any, reply: str, papers: list[dict] | N
         return []
 
 
+def _plan_from(text: str, n_papers: int, user_text: str) -> dict | None:
+    from llm import parse_json
+    data = parse_json(text)
+    if not isinstance(data, dict):
+        return None
+    return apply_ask_policy(normalize_plan(data, n_papers), user_text)
+
+
+async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None = None,
+                      memory_ctx: str = "", papers: list[dict] | None = None) -> dict | None:
+    """流式读规划，**actions 一闭合就收手**——学生不该等完整份 JSON 才看到正文。
+
+    实测：规划调用 19.8s、正文首字 0.7s，串行等整份计划是首字延迟的大头；
+    而正文真正依赖的是 actions（做什么/用什么/多大量/怎么验收）。
+    切不出可用计划时按原样降级（plan=None 走无规划路径），与 make_plan 失败时同一口径。
+    """
+    from llm import chat_stream
+    n = len(papers or [])
+    buf = ""
+    agen = None
+    try:
+        agen = chat_stream(plan_prompt(user_text=user_text, intent=intent, history=history,
+                                       memory_ctx=memory_ctx, papers=papers),
+                           system=PLAN_SYSTEM, temperature=0.2,
+                           max_tokens=PLAN_MAX_TOKENS, timeout=PLAN_TIMEOUT)
+        async for delta in agen:
+            buf += delta
+            cut = plan_prefix_cut(buf)
+            if cut:
+                plan = _plan_from(cut, n, user_text)
+                if plan:
+                    return plan
+    except LLMError as exc:
+        _plan_fail(intent, f"通道:{type(exc).__name__} {exc}")
+    finally:
+        if agen is not None:
+            await agen.aclose()
+    return _plan_from(buf, n, user_text)      # 计划可能本来就写完了，别浪费已经收下的段
+
+
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
                      gaps: list[str] | None = None) -> AsyncIterator[str]:
     """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。
 
     规划阶段在这里也跑（与 ask 同一条链路），否则测出来的质量与线上发的不是同一个 build。
-    代价是首字延迟多一次规划调用，实测后如实记进 G5。
-    不能在这条 async 路径里调 run_async，所以直接 await chat_json。
+    但只等 actions 闭合（见 plan_prefix），不再把首字押在整份计划上。
+    不能在这条 async 路径里调 run_async，所以直接走 async 生成器。
     """
-    from llm import LLM_MOCK, chat_json
+    from llm import LLM_MOCK
     plan = None
     if not LLM_MOCK:
-        try:
-            data = await chat_json(plan_prompt(user_text=user_text, intent=intent, history=history,
-                                               memory_ctx=memory_ctx, papers=papers),
-                                   system=PLAN_SYSTEM, temperature=0.2,
-                                   max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT)
-            plan = apply_ask_policy(normalize_plan(data, len(papers or [])), user_text)
-        except LLMError as exc:
-            _plan_fail(intent, f"通道:{type(exc).__name__} {exc}")
-            plan = None
+        plan = await plan_prefix(user_text=user_text, intent=intent, history=history,
+                                 memory_ctx=memory_ctx, papers=papers)
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
     async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
