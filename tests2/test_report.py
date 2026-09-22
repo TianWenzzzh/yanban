@@ -224,8 +224,26 @@ def test_normalize_sections_renames_near_miss_and_reports_missing():
     out, missing = report.normalize_sections(body)
     assert "## 相关工作分类" in out                      # 模型简写的小节名被改回契约名
     assert missing == ["研究空白与可切入方向", "下一步建议"]  # 真缺的两节如实上报
-    assert "（这一节没写出来，需要补）" in out
+    assert "重写这节" in out                              # 占位句指向上真有的那个按钮
+    assert "需要补" not in out                             # 「这节没写出来，需要补」是内部话术
     assert "## 引用论文" in out                          # 非契约小节不动
+
+
+def test_normalize_sections_reorders_and_never_duplicates_a_head():
+    """`g74` 情景 2 复现：模型把「相关工作分类」写成「工作相关分类」，子串认不回，
+
+    旧版于是同时留着跑偏节 + 补一节同名占位——学生在一份报告里看到两个相近小节。
+    另一半要钉的是：契约名与跑偏名同时在正文里时宁可不改，也不许改名改出两个同名节。
+    """
+    body = "## 工作相关分类\n两类…\n\n## 方法对比\n差异…\n"
+    out, missing = report.normalize_sections(body)
+    assert "## 相关工作分类" in out and "工作相关分类" not in out
+    assert missing == ["研究背景与问题", "研究空白与可切入方向", "下一步建议"]
+
+    both = "## 相关工作分类\n正的…\n\n## 工作相关分类\n又写了一遍…\n"
+    out2, _ = report.normalize_sections(both)
+    assert out2.count("## 相关工作分类") == 1             # 不许造出第二个同名节
+    assert "又写了一遍" in out2                            # 正文一个字都不丢
 
 
 def test_report_endpoint_requires_papers(client):

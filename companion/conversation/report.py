@@ -51,23 +51,35 @@ def clean_report(text: str, papers: list[dict]) -> str:
 
 
 def normalize_sections(body: str) -> tuple[str, list[str]]:
-    """小节契约由代码兜底：模型把「相关工作分类」写成「工作分类」时改名，整节缺失时补占位并如实上报。
+    """小节契约由代码兜底：小节名被模型改写时认回来，整节缺失时补占位并如实上报。
 
-    线上实测过：GLM 会自己简写小节名，只靠提示词点不了名。
+    线上实测过的两种跑偏：GLM 自己简写成「工作分类」（子串认得回），以及把字序打乱写成
+    「工作相关分类」（`g74` 情景 2——子串认不回，于是旧版既留着跑偏的节、又补了一节同名占位，
+    用户在一份报告里看到两个相近小节）。改名一律**不许造出第二个同名节**。
+    缺节占位句是给学生看的：说清「这节没生成」并指到界面上真有的「重写这节」按钮，
+    不写「需要补」这种分不清该谁补的话。
     """
-    lines = body.splitlines()
-    for i, line in enumerate(lines):
+    def _head(line: str) -> str:
         m = re.match(r"^##\s+(.+?)\s*$", line)
-        if not m:
+        return m.group(1) if m else ""
+
+    lines = body.splitlines()
+    have = {_head(l) for l in lines}
+    for i, line in enumerate(lines):
+        head = _head(line)
+        if not head:
             continue
-        head = m.group(1)
-        canon = next((s for s in SECTIONS if s != head and (s in head or head in s)), None)
-        if canon:
+        canon = next((s for s in SECTIONS if s != head
+                      and (s in head or head in s or sorted(head) == sorted(s))), None)
+        if canon and canon not in have:
             lines[i] = f"## {canon}"
+            have.add(canon)
     body = "\n".join(lines)
     missing = [s for s in SECTIONS if f"## {s}" not in body]
     if missing:
-        body = body.rstrip() + "\n\n" + "\n\n".join(f"## {s}\n（这一节没写出来，需要补）" for s in missing) + "\n"
+        body = body.rstrip() + "\n\n" + "\n\n".join(
+            f"## {s}\n（这一节这次没有生成出来。点本节标题旁的「重写这节」可以再试一次。）"
+            for s in missing) + "\n"
     return body, missing
 
 
