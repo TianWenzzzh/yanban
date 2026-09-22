@@ -197,6 +197,12 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
         add_message(project_id, "assistant",
                     f"[系统] 文献检索这一步暂时不可用（{str(exc)[:120]}），先按已有信息继续和你讨论。",
                     {"kind": "search_error", "error": str(exc)[:200]})
+        # 「这轮没有相关论文」和「这轮根本查不了」必须分开：把它们混成同一个空列表，
+        # 产品会在没有证据的情况下继续推荐，探针也会把限流当成内容质量读（本轮 A/B 真踩过）。
+        try:
+            intent.extra["search_error"] = str(exc)[:160]
+        except Exception:  # noqa: BLE001 — 诊断字段写不进去不影响回复
+            pass
     turn["papers"] = papers
     turn["gaps"] = []
     transition(project_id, State.SCREEN if papers else State.DELIVER,
@@ -288,6 +294,8 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
             out["off_topic_dropped"] = extra["off_topic_dropped"]
         if turn["intent"].extra.get("query_fallback"):
             out["query_fallback"] = True
+        if turn["intent"].extra.get("search_error"):
+            out["search_error"] = turn["intent"].extra["search_error"]
     return out
 
 

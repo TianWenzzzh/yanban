@@ -1397,6 +1397,28 @@ def test_ask_stream_starts_reply_before_the_plan_is_finished(monkeypatch):
     assert "正文第一段。" in out
 
 
+def test_search_failure_is_labeled_apart_from_no_relevant_papers(monkeypatch):
+    """限流造成的 0 篇必须留下记号 —— 「查不了」被读成「查无相关」，产品和测量都会跟着错。
+
+    这一条是本轮 A/B 的直接教训：6 个情景里 3 个因为 provider 429 静默变成空池子，
+    第一次读数是 0 篇论文的链路上跑出来的，看上去却像质量结论。
+    """
+    from companion.conversation import dialogue_manager as dm
+    from companion.literature import engine
+
+    def boom(intent, limit=8):
+        raise RuntimeError("https://api.openalex.org/works 不可用：HTTP 429")
+
+    monkeypatch.setattr(engine, "search_for_intent", boom)
+    turn = dm.prepare_context("题目已定：多模态钓鱼网站检测，有 12k 条标注数据和两块 3080，"
+                              "导师要求今年发一篇 SCI", None)
+    turn["still_clarifying"] = False
+    turn = dm.run_search(turn)
+    assert turn["papers"] == []
+    assert "429" in str(turn["intent"].extra.get("search_error") or "")
+    assert "429" in str(dm.meta_event(turn)["intent"]["extra"].get("search_error") or "")
+
+
 def test_subscription_check_only_reports_papers_not_seen_before():
     """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
     import uuid
