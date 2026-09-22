@@ -2106,3 +2106,31 @@ G1 **221 passed**，RC=0；线上 `c3fdd4e`。
 
 证据：`docs/evidence/g65_critique_baseline_n2.txt`。G1 223 passed，RC=0。
 
+
+
+## 轮 102 — 综述「每节挂引用」从提示词改成程序化闸门
+
+轮 101 把「每节至少挂一条 [编号]」写进提示词并发版（`0abe202`）。**光改提示词这条路不成立**：
+重跑同一份探针，带角标的节没有按比例抬起来，角标总数反而更少。⚠ 这一轮的重跑输出我
+**没有落盘**，所以那几个数不算证据、下面也不引——能引的只有 `g65`（12 节里 2 节有引用句）。
+真正站得住的理由是：提示词里那句话已经在仓库里、线上也跑过一遍，仍然没让多数节挂上引用，
+说明这条约束在模型侧没有强制力。
+
+**改成闸门**（`companion/conversation/report.py::_cite_missing_sections`）：`normalize_sections`
+之后逐节跑 `evidence.grounding_report`，`cited_sentences == 0` 的节单独重发一次提示词重写，
+最多 2 节；**重写结果必须自己通过 `grounding_report` 才算数**，不通过就保留原文，
+`fixed` 里也不记那一节。`_finalize` 的非降级分支调用，返回值新增 `sections_cited`（改了哪几节，
+可核对，不写「已全部补齐」这种自证句）。降级路径直接原样返回，不花钱也不改内容。
+
+代价说清楚：每份报告最多多 2 次 LLM 调用（单次 `max_tokens=900`），报告本来就要 139–189s，
+这个数会变大——探针按情景打印秒数，发版后一并量。
+
+**闸门配 3 条测试**（`tests2/test_report.py`）：① MOCK 下不调模型；② 只重写没引用的节，
+已合格那节一个字不许动；③ **模型说补了但接地判定还是 0 → 不许记成已修好**（这条是我自己
+定的「闸门必须测它会不会假绿」的落地）。
+
+顺带记一次自伤：三条测试用 heredoc 追加时，`BODY2` 里的 `\n` 被写成了真换行 →
+`SyntaxError: unterminated string literal (detected at line 47)`，collection 直接断掉。
+今天第二次栽在同一件事上（`probe_critique_depth.py` 第一次也是这个）。改用 Edit 工具落盘。
+
+验证：G1 **227 passed**，RC=0（`tests2/test_report.py` 单跑 22 passed）。
