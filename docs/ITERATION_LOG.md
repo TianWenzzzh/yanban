@@ -3243,3 +3243,19 @@ g49 断言 39（条均 1.08）可判 36 FOUND 36    g48 断言 15（条均 0.42�
 配 4 句手算夹具的 `--selfcheck`（三篇池，两篇会让 `rare_tokens` 整条关掉）：
 `✅ 6/6`；变异测试（把 `rare` 摘掉）当场 `4/6` 且**红在正确两条**（套话句 + 对账项），
 还原后 `6/6`。云端槽位仍排在 g90 之后。
+
+### 轮 113 追加二：同一把尺换七批池子，门槛**一次都没咬**（`g94b`）
+
+`g94` 三个池复跑**逐字节相同**——那只能证明确定性（同一台机器、同一套 provider 熔断状态），
+不能证明"跨池也是空转"。于是给探针加两个参数（`e0fc4a1f8529…`，快照 `measure-20260923c`），
+另找四个主题再跑：`graph neural network recommendation`、`reinforcement learning robot manipulation`、
+`federated learning privacy preserving`、`teacher professional development online`。
+**合计 7 个池：被砍料 0 条，断供池 0/7，探针退出码 0**；10 条料的连续窗口稀有词全 ≥2（抄得动）。
+所以 `_limitation_hits` 里那道门槛的定位要说清楚：它是**防御性**的（合成夹具证明形状存在、
+两条测试证明旧码会收这类料），而**不是这一轮量出来的差分**；
+部署该不该做，看的是 `_counterev_facts` 那半（6 个名额里 2 个被套话占掉，这个是实测到的）。
+
+🔴 顺带量到一个必须写进读数限制的事实：**同一主题的供给随 provider 熔断状态变**。
+MARL 池在 `g94` 是 8/8 全 openalex、产品口径 1 条料；`g94b` 变成 6 openalex + 2 semantic_scholar、
+产品口径 2 条料。也就是说"三池 1、2、0 条"不是这个场景的固定属性，**别拿它当基线去做前后对比**，
+线上那份（`g95`）要连同当时哪些 provider 活着一起记。
