@@ -500,7 +500,9 @@ export default function Companion() {
           {usedMem.length > 0 && (
             <details className="ml-1 rounded-xl bg-gray-100/70 px-3 py-2">
               <summary className="cursor-pointer text-[11.5px] text-gray-500">
-                研伴这轮用了 {usedMem.length} 条你以前说过的话（点开看是哪几条）
+                研伴这轮参考了 {usedMem.length} 条记录（点开看是哪几条、各自来自哪里）
+                {/* 原来写的是「你以前说过的话」：实测里面混着本轮状态机自己写的事件，
+                    那不是学生以前说的，是这一轮刚产生的——说成记忆就是假记忆的味道。 */}
               </summary>
               <ul className="mt-1 space-y-0.5 text-[11px] text-gray-400">
                 {usedMem.map((m, i) => (
