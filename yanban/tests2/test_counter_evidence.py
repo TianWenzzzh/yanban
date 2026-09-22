@@ -82,6 +82,9 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
     # 递给模型的必须是原文那句，连编号一起——不是「你去谈谈争议」这种空话
     assert "However, nonstationarity and protracted cloud transients" in calls[0]
     assert "[1]" in calls[0]
+    # 光给原文不够，得把「照抄几个词」的下限一起递过去：
+    # `exp_quote_floor.py` 量到 MIN_TOKENS=2，一个词核不回、两个词起判得出 against=1
+    assert "逐字照抄" in calls[0] and "4—6" in calls[0]
     assert out["sections_counterev"], "改成了就要如实上报"
     assert out["counterev_note"] == [], "落地了就不该有解释要写"
     head = out["sections_counterev"][0]
