@@ -42,6 +42,21 @@ def _intent() -> ResearchIntent:
     return ResearchIntent(project_id="projX", topic="多模态钓鱼检测")
 
 
+def test_report_prompt_requires_a_citation_per_section():
+    """综述提示词必须明确要求每节挂角标——实测 12 节里只有 2 节有引用（轮 101）。
+
+    这条断言不是为了锁文案，是因为「节里没有引用」是呈现层的诚信问题，
+    而它的成因就是提示词压根没提过角标。
+    """
+    from companion.conversation import report
+    from companion.intent.model import ResearchIntent
+
+    prompt = report.build_prompt(ResearchIntent(project_id="p", topic="多智能体协作综述"),
+                                 [{"title": "A paper", "abstract": "abstract text here"}])
+    assert "每节至少挂一条" in prompt and "[编号]" in prompt
+    assert "只能用这些" in prompt
+
+
 def test_clean_report_drops_invented_titles_and_out_of_range_anchors():
     text = "这篇工作用了 CLIP [1]。《不存在的论文标题》非常厉害 [2]。顺带提一下 [9]。"
     out = report.clean_report(text, PAPERS)

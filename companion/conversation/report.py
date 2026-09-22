@@ -38,7 +38,9 @@ def build_prompt(intent: Any, papers: list[dict], matrix: dict | None = None) ->
             f"｜研究阶段：{getattr(intent, 'research_stage', 'unknown')}\n")
     tail = (f"\n\n请写一份中文综述，小节固定为 {'、'.join(SECTIONS)} 这五节。"
             "「方法对比」要落到这些论文之间的具体差异，"
-            "「研究空白」必须是从上面这些摘要里读出来的缺口，不要写放之四海皆准的话。")
+            "「研究空白」必须是从上面这些摘要里读出来的缺口，不要写放之四海皆准的话。\n"
+            "每节至少挂一条 [编号] 角标（编号就是上面论文列表里的序号，只能用这些）；"
+            "挂不上角标的话就别写那句——宁可少一句，也不要留一句看起来对但没有出处的话。")
     block = matrix_block(matrix)
     return head + (block + "\n\n" if block else "") + mentor.papers_block(papers) + tail
 
