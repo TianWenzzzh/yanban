@@ -1,5 +1,37 @@
 # 交接日志（HANDOFF）
 
+## 2026-09-23（06:4x）· AI-S · 轮 113：**上一轮那处"修机制"在真实池上没咬到**，同时丢了一份读数
+
+**一句话 + 三条可直接用的结论**（细节在 `yanban/docs/ITERATION_LOG.md` 轮 113 四段追加）：
+1. **`_limitation_hits` 的稀有词门槛是防御性的，不是实测差分**。新探针
+   `probe_counterev_supply.py` 把线上 `report.py`（`07bb77c69b14`）与轮 112 工作副本
+   （`91e4f97255cc`）同时喂同一批真实池：3 池 0 条被砍（`g94`），扩到 7 池仍 0 条（`g94b`）。
+   所以 `g88` 那次反证退回**不能记在它名下**。有差分的是 `_counterev_facts`：
+   旧码递出的 6 个"可抄词"名额里 **2 个是套话**（`agents`、`collaborations`）。
+2. **P1 的天花板是取数面，不是措辞**。`g94c`：七池合计 15—16 条可用反证料，
+   **标题 0 条、TLDR 1 条、其余全在摘要**；产品口径（每节最多递 2 条）三池只有 **1、2、0** 条。
+   想再往上只剩"拿 PDF 正文"或"把验收分母换成有料的节"两条路，别在措辞与门槛上继续投入。
+3. **`g90` 那份 `too_long` 触发率读数丢了**，丢因值得记：探针只在收尾印数、只靠 SSH 通道回传，
+   通道断了整轮就没了（`g90_gate_yield_LOST_channel_died.txt` 留着当反面教材）。
+   现在探针会在容器里写边车 `/tmp/probe_out.txt`，重跑 **g90b**（06:44 到 13/24，仍在跑）。
+   **"不会误伤"这句话目前仍然欠着**。
+
+**新增的可复用件（各一条命令）**：
+- `输出/scripts/check_cloud_drift.py`：只读对账"线上跑的到底是哪份"。首跑 `g94d`：
+  41 个待上线 `.py` 里只有 `report.py` 与线上不同 → RC=3。**部署前跑它、部署后它必须转 0**。
+- `输出/scripts/probe_counterev_supply.py`：新旧两份 `report.py` 同池对照（`--selfcheck` 8/8）。
+- `输出/scripts/probe_material_source.py`：反证料来源面（一次性，不进 CI）。
+- 快照 `yanban/tools/snapshots/measure-20260923c/`（`e0fc4a1f8529…`），由
+  `tests2/test_measure_snapshot.py` 钉字节；**同一份代码连跑两次池子会随 provider 熔断状态微漂**
+  （MARL 池 1 条料 → 2 条料），所以供给数不能当固定基线。
+
+**门禁**：G1 **253 passed / 5 deselected / RC=0**（62.59s）。
+yanban 已提交到 `9d707fd`；本仓已镜像推送到 `be5fbe5`（`yanban/data/yanban.db` 照例不进镜像）。
+**下一棒要做的**：g90b 收工 → 部署 `report.py` → `check_cloud_drift` 转 0 → 同槽位跑
+g92（引用支撑分层，探针已换成与产品同口径 + 对账不过就 RC=2 作废）→ g93 → g95。
+三者的判据已在跑之前写死（轮 113 追加四），不许看完数再商量。
+
+
 ## 2026-09-23（06:2x）· AI-S · 轮 113：上一轮那处"修机制"的改动，**真实池量下来是没咬到**
 
 **一句话**：新探针 `probe_counterev_supply.py`（快照 `tools/snapshots/measure-20260923b/`，字节
