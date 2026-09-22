@@ -3142,3 +3142,20 @@ strong ：标题断言  5 条（条均 0.14，>120 字 0 条）｜判不了 4｜
   所以它的"0%"**不能读成"强基线在编造"**）；③ FOUND 里最低重合 0.80 → 100% 不是阈值放水放出来的。
 - 因此这份读数只支持两句话：**认知层让回复带上了 9 倍多的可核对具名依据（p=0.0118）**，
   且**这批依据里没有发现编造**。它**不支持**"2.0 的回答更有用"——那仍是未证问题。
+
+### 仪器快照入仓（把"换机就丢"这条老风险关掉）
+本项目的仪表/探针一直在迁移包 `输出/scripts/`，**不在任何 git 仓里**（轮 108 就记过这条）。
+读数一旦落进 `docs/evidence/`，产出它的代码却是仓外的一次性脚本 —— 换机器就只剩分数、没有算分过程。
+办法不是把 `输出/scripts/` 搬进仓（那会变成第二份工作副本，早晚漂移），而是**按日期冻结一份只读快照**：
+```
+tools/snapshots/measure-20260923/{README.md,verify_title_claims.py,probe_critique_depth.py,probe_counterev_position.py}
+```
+配 `tests2/test_measure_snapshot.py` 把三个 sha256 钉成断言（README 里印的哈希必须与钉住值一致，
+否则两处一旦分开就没人知道信哪个）。**三态自证**：
+```
+pytest tests2/test_measure_snapshot.py      → 2 passed            GREEN_RC=0
+给快照文件追加一个换行后再跑                 → 1 failed            NEG_RC=1
+还原后复跑                                  → 2 passed            RESTORED_RC=0
+```
+全量 G1 = **251 passed / 5 deselected / RC=0**（63.67s）。
+🔴 规矩：要改仪器改 `输出/scripts/` 的工作副本；刷新快照请**新建日期目录**，不要就地编辑本目录（改了就红）。
