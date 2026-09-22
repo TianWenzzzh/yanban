@@ -1479,6 +1479,31 @@ def test_provider_cooldown_tiers_and_result_cache():
     pbase.reset_breakers()
 
 
+def test_current_turn_words_are_not_reported_as_older_memory():
+    """本轮刚说的那句不许被当成「你以前说过的话」——它是同一条消息，不是记忆。
+
+    截图取证时在一个全新项目上看到「用了 4 条你以前说过的话」，查下来是
+    `retrieve` 在 messages 表里搜，而本轮这句在检索前就入库了。
+    """
+    import uuid
+
+    from companion.conversation import dialogue_manager as dm
+    from companion.intent.model import ResearchIntent
+
+    pid = "t-mem-" + uuid.uuid4().hex[:8]
+    older = "上次说过：多模态钓鱼网站检测要同时用 URL 文本模态和截图模态"
+    now = "我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点"
+    dm.add_message(pid, "user", older)
+    dm.add_message(pid, "user", now)
+    turn = {"project_id": pid, "intent": ResearchIntent(project_id=pid, topic="多模态钓鱼网站检测"),
+            "history": [], "papers": [], "gaps": []}
+    dm._mentor_kwargs(turn, now)
+    texts = [str(m.get("summary") or m.get("content") or "") for m in turn["memory_items"]]
+    assert texts, "旧记忆应当还能被想起来"
+    assert not any(t.strip() == now.strip() for t in texts), "本轮原话不该出现在记忆里"
+    assert any("URL 文本模态" in t for t in texts)
+
+
 def test_provider_outage_is_recorded_and_labeled():
     """outage 必须分得清「源挂了」和「查无相关」——前端那句提示全靠它。
 

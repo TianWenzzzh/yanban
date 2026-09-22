@@ -231,9 +231,18 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     if "memory_items" not in turn:
         items_all = retriever.retrieve(turn["project_id"], intent.topic or "", k=8)
         blocked = [b for b in (intent.extra.get("memory_blocklist") or []) if b]
+        now = "".join((user_text or "").split())
+
+        def _just_said(m: dict[str, Any]) -> bool:
+            """本轮这句在检索前就已入库，不滤掉的话它会被当成「你以前说过的话」注入并显示，
+            既挤掉真正相关的旧记忆，又给模型递上「你之前说过」的假记忆素材。"""
+            t = "".join(str(m.get("summary") or m.get("content") or "").split())
+            return bool(now) and bool(t) and t in now
+
         items_all = [m for m in items_all
-                     if not any(b in (m.get("summary") or m.get("content") or "")
-                                for b in blocked)][:5]
+                     if not _just_said(m)
+                     and not any(b in (m.get("summary") or m.get("content") or "")
+                                 for b in blocked)][:5]
         turn["memory_items"] = items_all
     items = turn["memory_items"]
     memory_ctx = "\n".join(
