@@ -107,3 +107,20 @@ def test_report_delivery_moves_state_to_deliver(client):
     r = client.post(f"/companion/report/{pid}")
     assert r.status_code == 200 and r.json()["state"] == "DELIVER"
     assert dm.get_state(pid) is State.DELIVER
+
+
+def test_report_refuses_a_paperless_project_with_an_actionable_note(client):
+    """0 篇时端点必须 400 并且**说得出下一步**，状态一步都不许动。
+
+    这条测试的由来：`g74` 情景 3 报告端点回 HTTP 400，而探针只会印 "HTTP 400" 四个字，
+    于是整整一轮都查不到是被哪条拒绝路径挡的（真因是当时检索压根没被调用，库里 0 篇）。
+    拒绝本身是对的，**不可读**才是缺陷——所以钉住 note 内容与状态不变。
+    """
+    pid = _new_project(client)
+    for t in (State.CLARIFY, State.FORMULATE, State.SEARCH):
+        dm.transition(pid, t)
+    r = client.post(f"/companion/report/{pid}")
+    assert r.status_code == 400
+    note = r.json()["detail"]
+    assert "论文" in note and "先" in note, f"拒绝得说清下一步该干什么：{note}"
+    assert dm.get_state(pid) is State.SEARCH, "被拒绝的交付不许推进状态机"
