@@ -1,17 +1,22 @@
 # RUNTIME STATE（机器可读优先，勿改结构）
 
 run_started: 2026-09-20T22:59+08:00   deadline: 2026-09-21T22:59+08:00（24h 连续执行）
-clock: 轮 1-48 完成（续跑到 2026-09-21 23:15；轮 48 已提交未上线，排在轮 47 盲评之后）；G1 67 → **180 passed / 36s 离线**；剩余缺口见本文件底部与 ITERATION_LOG 各轮"已知限制"
-接手者第一件事：读 docs/ITERATION_LOG.md 的轮 18-36（含被数据推翻的假设与五次测量口径返工），再看 docs/YANBAN2_V2_UPGRADE_REPORT.md
+clock: 轮 1-106 收口，轮 107 进行中（2026-09-23 03:00）；G1 67 → **246 passed / 63s 离线**；剩余缺口见本文件底部与 ITERATION_LOG 各轮"已知限制"
+接手者第一件事：读 docs/ITERATION_LOG.md 的轮 106-107（反证注入的落地率账：更强措辞与失败重试都被证伪），
+再读轮 18-36（含被数据推翻的假设与五次测量口径返工），最后看 docs/YANBAN2_V2_UPGRADE_REPORT.md
 
 ## 门
-G1 pytest=180 passed ✅（36s，退出码判定；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
-G2 typecheck=0 ✅   G3 build=0 ✅（13.68s）
+G1 pytest=246 passed / 5 deselected ✅（63s，退出码判定；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
+G2 typecheck=0 ✅   G3 build=0 ✅（27.03s，2026-09-23 03:07 复跑）
 G4/G4′ 对话质量=PASS 本地 sim 0.319 / 线上 sim 0.398（探针修正后） — UNIQUE 5/5、模板腔 0/5、承接 4/4
-G5/G5′ 流式=**待复测（旧 PASS 数字已失效）**：0.55–1.08s 是 150—350 字预算下测的；轮 44 把预算抬到 450—700 后
+G5/G5′ 流式=**已复测（轮 84 → 轮 93）**：0.55–1.08s 是 150—350 字预算下测的；轮 44 把预算抬到 450—700 后
   实测 TTFB 4.21/4.60/11.17s、整段 27.4—34.4s（探针 `probe_stream_latency.py`），但该测量期间同一容器正跑 n=36 盲评，
-  存在争用 → 数值只算下界。已做的处置：`REPLY_TIMEOUT=90s`（旧的 30/45s 已被整段耗时贴脸）；
-  空闲实例上重测一遍再改判这扇门。
+  存在争用 → 数值只算下界。已做的处置：`REPLY_TIMEOUT=90s`（旧的 30/45s 已被整段耗时贴脸）。
+  轮 84 用专门的时延探针单独量（`probe_stream_latency.py`；报告类探针的 wall-clock 不能当延迟读数，里面混着检索熔断重试）：
+  正文首字中位 **40.9s**、整段 74.7s（规划整段挡在首字前）→
+  轮 90-93 把计划改成流式读（`plan_prefix`，`actions` 一闭合就写正文），**产品路径实测正文首字 19.1s→11.9s、
+  最差 28.3s→14.9s、整段 42.8s→37.0s**。这扇门现在判 PASS-with-caveat：11.9s 仍远高于一流产品，
+  下一步是"检索(2—13s) 与规划(19.1s) 并发"，不是继续压字数。
 G6 检索=PASS — 根因修复后中文主题 2.0/2；云端逐源=crossref OK/openalex OK/arxiv 406/S2 429，可用源 2/4
 G7 知识库 UI=PASS ✅（线上 DOM 断言 + 双链/backlinks）   G8 首屏=实拍确认 ✅   G9 渲染=线上 mdNodes=40 ✅
 G10 云端=已同步 20+ 次，每次项目数对账一致（83 → 83）✅
