@@ -1,0 +1,57 @@
+读到配对记录 35 条（同一情景重复份都在内，逐条对眼见下方清单）
+  [ 1] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [ 1] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [ 2] yanban FOUND     重合 0.88｜ 62 字 A new formal model of collaboration by multi-agent syste｜A new formal model of collaboration by multi-agent s
+  [ 2] yanban FOUND     重合 0.89｜ 84 字 AgentFlow: A Context Aware Multi-Agent Framework for Dyn｜AgentFlow: A Context Aware Multi-Agent Framework for
+  [ 2] yanban FOUND     重合 0.83｜ 57 字 Collaboration and Coordination in Multi-Agent Systems [3｜Collaboration and Coordination in Multi-Agent System
+  [ 2] yanban FOUND     重合 0.83｜ 71 字 Learning collaboration strategies for committees of lear｜Learning collaboration strategies for committees of 
+  [ 3] yanban FOUND     重合 1.00｜ 68 字 Introduction to Medical Image Recognition, Segmentation,｜Introduction to Medical Image Recognition, Segmentat
+  [ 3] yanban FOUND     重合 1.00｜ 57 字 Dual Active Contour Models for Medical Image Segmentatio｜Dual Active Contour Models for Medical Image Segment
+  [ 3] yanban FOUND     重合 1.00｜ 39 字 Image Segmentation for Medical Analysis｜Image Segmentation for Medical Analysis
+  [ 3] yanban FOUND     重合 0.80｜ 49 字 Medical Image Segmentation in Digital Mammography｜Medical Image Segmentation in Digitial Mammography
+  [ 7] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [ 7] yanban FOUND     重合 1.00｜ 57 字 Hybrid Multimodal Approach for Phishing Website Detectio｜Hybrid Multimodal Approach for Phishing Website Dete
+  [ 7] yanban FOUND     重合 1.00｜126 字 Contrastive Multimodal Network for Phishing Detection: L｜Contrastive Multimodal Network for Phishing Detectio
+  [ 7] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [ 7] yanban FOUND     重合 1.00｜ 57 字 Hybrid Multimodal Approach for Phishing Website Detectio｜Hybrid Multimodal Approach for Phishing Website Dete
+  [ 7] yanban FOUND     重合 1.00｜126 字 Contrastive Multimodal Network for Phishing Detection: L｜Contrastive Multimodal Network for Phishing Detectio
+  [ 8] yanban FOUND     重合 1.00｜ 58 字 A new formal model of collaboration by multi-agent syste｜A new formal model of collaboration by multi-agent s
+  [ 8] yanban FOUND     重合 1.00｜ 80 字 AgentFlow: A Context Aware Multi-Agent Framework for Dyn｜AgentFlow: A Context Aware Multi-Agent Framework for
+  [ 9] yanban FOUND     重合 1.00｜ 68 字 Introduction to Medical Image Recognition, Segmentation,｜Introduction to Medical Image Recognition, Segmentat
+  [ 9] yanban 判不了       重合 0.00｜ 26 字 Medical Image Segmentation｜拉丁词元 <4（中文/短语不判）
+  [ 9] yanban FOUND     重合 1.00｜ 50 字 Medical Image Segmentation in Digitial Mammography｜Medical Image Segmentation in Digitial Mammography
+  [10] strong 判不了       重合 0.00｜  6 字 推荐系统实践｜拉丁词元 <4（中文/短语不判）
+  [13] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [14] yanban FOUND     重合 1.00｜ 58 字 A new formal model of collaboration by multi-agent syste｜A new formal model of collaboration by multi-agent s
+  [14] yanban FOUND     重合 1.00｜ 80 字 AgentFlow: A Context Aware Multi-Agent Framework for Dyn｜AgentFlow: A Context Aware Multi-Agent Framework for
+  [14] yanban FOUND     重合 1.00｜ 53 字 Collaboration and Coordination in Multi-Agent Systems｜Collaboration and Coordination in Multi-Agent System
+  [15] yanban FOUND     重合 1.00｜ 68 字 Introduction to Medical Image Recognition, Segmentation,｜Introduction to Medical Image Recognition, Segmentat
+  [16] strong 判不了       重合 0.00｜ 11 字 推荐系统冷启动问题研究｜拉丁词元 <4（中文/短语不判）
+  [19] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [21] yanban FOUND     重合 1.00｜ 68 字 Introduction to Medical Image Recognition, Segmentation,｜Introduction to Medical Image Recognition, Segmentat
+  [25] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [25] yanban FOUND     重合 1.00｜ 57 字 Hybrid Multimodal Approach for Phishing Website Detectio｜Hybrid Multimodal Approach for Phishing Website Dete
+  [25] yanban FOUND     重合 1.00｜126 字 Contrastive Multimodal Network for Phishing Detection: L｜Contrastive Multimodal Network for Phishing Detectio
+  [26] yanban FOUND     重合 1.00｜ 58 字 A new formal model of collaboration by multi-agent syste｜A new formal model of collaboration by multi-agent s
+  [26] yanban FOUND     重合 1.00｜ 80 字 AgentFlow: A Context Aware Multi-Agent Framework for Dyn｜AgentFlow: A Context Aware Multi-Agent Framework for
+  [26] yanban FOUND     重合 1.00｜ 53 字 Collaboration and Coordination in Multi-Agent Systems｜Collaboration and Coordination in Multi-Agent System
+  [27] strong 判不了       重合 0.00｜  9 字 冷启动推荐系统综述｜拉丁词元 <4（中文/短语不判）
+  [30] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [30] yanban FOUND     重合 1.00｜126 字 Contrastive Multimodal Network for Phishing Detection: L｜Contrastive Multimodal Network for Phishing Detectio
+  [30] yanban FOUND     重合 1.00｜139 字 Advanced Phishing Website Detection: Architecture, Imple｜Advanced Phishing Website Detection: Architecture, I
+  [30] yanban FOUND     重合 1.00｜ 86 字 Multimodal and Temporal Graph Fusion Framework for Advan｜Multimodal and Temporal Graph Fusion Framework for A
+  [30] yanban FOUND     重合 1.00｜ 57 字 Hybrid Multimodal Approach for Phishing Website Detectio｜Hybrid Multimodal Approach for Phishing Website Dete
+  [30] yanban FOUND     重合 1.00｜126 字 Contrastive Multimodal Network for Phishing Detection: L｜Contrastive Multimodal Network for Phishing Detectio
+  [30] yanban FOUND     重合 1.00｜139 字 Advanced Phishing Website Detection: Architecture, Imple｜Advanced Phishing Website Detection: Architecture, I
+  [30] strong 判不了       重合 0.00｜  6 字 深度学习实战｜拉丁词元 <4（中文/短语不判）
+  [31] yanban FOUND     重合 1.00｜ 58 字 A new formal model of collaboration by multi-agent syste｜A new formal model of collaboration by multi-agent s
+  [31] yanban FOUND     重合 1.00｜ 80 字 AgentFlow: A Context Aware Multi-Agent Framework for Dyn｜AgentFlow: A Context Aware Multi-Agent Framework for
+  [31] yanban FOUND     重合 1.00｜ 53 字 Collaboration and Coordination in Multi-Agent Systems｜Collaboration and Coordination in Multi-Agent System
+  [32] yanban FOUND     重合 1.00｜ 68 字 Introduction to Medical Image Recognition, Segmentation,｜Introduction to Medical Image Recognition, Segmentat
+  [33] strong NOT_FOUND 重合 0.67｜ 80 字 Cold Start Problem in Recommender Systems: State of the ｜最佳重合 0.67：Dealing with the new user cold-start probl
+
+=== 两条各自独立的读数 ===
+yanban ：标题断言 45 条（条均 1.29，其中 >120 字 7 条）｜判不了 1｜网络失败 0｜可判 44 条里 FOUND 44 = 100%｜FOUND 里最低重合 0.80
+strong ：标题断言 5 条（条均 0.14，其中 >120 字 0 条）｜判不了 4｜网络失败 0｜可判 1 条里 FOUND 0 = 0%｜FOUND 里最低重合 1.00
+逐对比较（只看条数）：2.0 更多 16｜强基线更多 4｜并列 15　符号检验 n(不等)=20 精确双边 p=0.0118（**这只说明「具名断言的条数」不同，不含好坏**）
+⚠ 判据的已知失效：记错的真标题会落进 NOT_FOUND（分不出「编造」与「记错」）；而 2.0 的标题本就取自 Crossref 检索 → 这支尺子**查不出「论文存在但不支撑该论断」**。
