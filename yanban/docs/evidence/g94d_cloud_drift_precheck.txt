@@ -1,0 +1,6 @@
+本地待上线 41 个 .py｜容器现有 72 个｜两边都有 41 个
+  ≠ companion/conversation/report.py
+      本地 91e4f97255cc｜线上 07bb77c69b14　← 部署会把这一份换掉
+  · 只在容器 31 个（通常是镜像自带的脚手架，不算漂移）：aip_slow.py, amp_report.py, bench.py, discovery.py, gateway_compat.py, gen_acs.py …
+→ 漂移 1 个内容不同 + 0 个线上缺失。要么部署，要么把本地回退；不要带着未知差值读数。
+RC=3
