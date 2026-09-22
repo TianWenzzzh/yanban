@@ -1,0 +1,18 @@
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+DB=C:\Users\天问\AppData\Local\Temp\yb_p0_ldb3jm7h\yanban.db exists=False
+
+项目 c164712482ef
+  [第1轮] 闸门：topic='光伏功率预测' stage='topic_selection' conf=0.577 ready=True
+  [第1轮] 反问非空=False wants_results=False → still_clarifying=False
+  [第1轮] 反问内容=''
+  prepare_context 给的 still_clarifying=False
+  run_search 后：papers=8 入库=8 state=SCREEN extra={'query_fallback': True, 'off_topic_dropped': 4, 'query_variants': 1, 'low_relevance': False, 'provider_outage': 'arxiv,semantic_scholar', 'search_engine_returned': 8, 'search_stored': 8}
+  [第2轮] 闸门：topic='光伏功率预测' stage='topic_selection' conf=0.577 ready=True
+  [第2轮] 反问非空=False wants_results=False → still_clarifying=False
+  [第2轮] 反问内容=''
+  prepare_context 给的 still_clarifying=False
+  run_search 后：papers=8 入库=8 state=SCREEN
+  落库的 extra={'query_fallback': True, 'off_topic_dropped': 4, 'query_variants': 1, 'low_relevance': False, 'search_engine_returned': 8, 'search_stored': 0}
+
+判读：still_clarifying=True → 假设 A（闸门压根没让它查）；两问都是 False 而入库仍 0 → 假设 B（丢在引擎/去重/未落库）。

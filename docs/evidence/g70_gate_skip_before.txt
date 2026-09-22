@@ -1,0 +1,16 @@
+DB=C:\Users\天问\AppData\Local\Temp\yb_p0_b_nyl7oi\yanban.db exists=False
+
+项目 14554177e5e7
+  [第1轮] 闸门：topic='光伏功率预测' stage='unknown' conf=0.231 ready=False
+  [第1轮] 反问非空=True wants_results=False → still_clarifying=True
+  [第1轮] 反问内容='先跟你对齐两件事：你现在处于哪个阶段：刚想了解这个领域，还是已经准备定题、做实验，或者开始写论文了？；你的目标大概是什么类型？比如发 SCI'
+  prepare_context 给的 still_clarifying=True
+  run_search 后：papers=0 入库=0 state=CLARIFY extra={}
+  [第2轮] 闸门：topic='光伏功率预测' stage='unknown' conf=0.231 ready=False
+  [第2轮] 反问非空=True wants_results=False → still_clarifying=True
+  [第2轮] 反问内容='先跟你对齐两件事：你现在处于哪个阶段：刚想了解这个领域，还是已经准备定题、做实验，或者开始写论文了？；你的目标大概是什么类型？比如发 SCI'
+  prepare_context 给的 still_clarifying=True
+  run_search 后：papers=0 入库=0 state=CLARIFY
+  落库的 extra={}
+
+判读：still_clarifying=True → 假设 A（闸门压根没让它查）；两问都是 False 而入库仍 0 → 假设 B（丢在引擎/去重/未落库）。

@@ -172,6 +172,23 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
             "still_clarifying": still_clarifying}
 
 
+def _diagnose(intent: ResearchIntent, **kv: Any) -> None:
+    """检索路径的诊断读数一律写进 extra 并**落库**。
+
+    引擎一直在往内存里的 intent.extra 写 query_variants / provider_outage，但这条路径上
+    没有任何一处调 save_intent，于是探针 load_intent 回来永远是 {}——「产品吞了结果」
+    因此完全不可观测（轮 105 的 g69b 一份读数都拿不到就是这个原因）。
+    诊断本身不许成为新的静默失败点，所以整体包 except。
+    """
+    try:
+        extra = dict(intent.extra or {})
+        extra.update(kv)
+        intent.extra = extra
+        save_intent(intent)
+    except Exception:  # noqa: BLE001 — 诊断写不进去不能影响回复
+        pass
+
+
 def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     """信息够了才推进状态机；失败写一条带原因的 [系统] 消息，不再留空气泡。
 
@@ -181,28 +198,41 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     不是一份书目，回复的篇幅被"这三篇为什么适合你"吃掉之后，可执行计划就变薄了。
     所以这里恢复"反问轮不检索"，并把结论留在原地别再踩。
     """
-    if turn["still_clarifying"]:
-        return turn
     project_id, intent = turn["project_id"], turn["intent"]
+    if turn["still_clarifying"]:
+        # 反问轮不检索不是错，不检索却一个字都不留才是错（轮 105 情景 3 就卡在这）
+        _diagnose(intent, search_skipped="clarifying",
+                  search_confidence=intent.recompute_confidence(),
+                  search_missing=intent.missing_fields()[:5])
+        return turn
     transition(project_id, State.FORMULATE, "把研究需求写成检索式")
     transition(project_id, State.SEARCH, "多源检索")
     papers: list[dict] = []
+    stored = 0
+    err = ""
+    exc_type = ""
     try:
         from companion.literature.engine import search_for_intent
         from companion.memory import paper_memory
         papers = search_for_intent(intent, limit=8)
         if papers:
-            paper_memory.save_many(project_id, papers, status="recommended")
+            stored = paper_memory.save_many(project_id, papers, status="recommended")
     except Exception as exc:  # noqa: BLE001 — 检索失败不阻断对话
         add_message(project_id, "assistant",
                     f"[系统] 文献检索这一步暂时不可用（{str(exc)[:120]}），先按已有信息继续和你讨论。",
                     {"kind": "search_error", "error": str(exc)[:200]})
         # 「这轮没有相关论文」和「这轮根本查不了」必须分开：把它们混成同一个空列表，
         # 产品会在没有证据的情况下继续推荐，探针也会把限流当成内容质量读（本轮 A/B 真踩过）。
-        try:
-            intent.extra["search_error"] = str(exc)[:160]
-        except Exception:  # noqa: BLE001 — 诊断字段写不进去不影响回复
-            pass
+        err = str(exc)[:160]
+        exc_type = type(exc).__name__
+    # 三项读数无条件落库：引擎给回几篇 / 真进了库几篇 / 有没有炸。
+    # returned>stored 是去重吃掉的；returned=0 而库里没有 search_error 是供给问题。
+    # 这两件事以前在 intent 上完全看不出来。
+    diag: dict[str, Any] = {"search_engine_returned": len(papers), "search_stored": stored}
+    if err:
+        diag["search_error"] = err
+        diag["search_exc_type"] = exc_type
+    _diagnose(intent, **diag)
     turn["papers"] = papers
     turn["gaps"] = []
     transition(project_id, State.SCREEN if papers else State.DELIVER,
