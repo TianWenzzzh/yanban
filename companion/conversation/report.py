@@ -171,6 +171,10 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
     """
     from companion.literature import evidence
 
+    # `survey` 只认池子里"少数篇才有"的词（`rare_tokens`），套话一律丢掉。
+    # 所以要的句子里必须至少留着 `MIN_TOKENS` 个稀有词，否则模型照抄也核不回来 ——
+    # `g88` 那次退回（编号挂上=True、支持 0 相反 0）就是这个形状：料是真的，但抄不动。
+    rare = evidence.rare_tokens(papers)
     out: list[dict] = []
     for n in sorted(only):
         if not 1 <= n <= len(papers):
@@ -178,10 +182,13 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
         hit = None
         for label, body in evidence.sources(papers[n - 1]):
             for sent in evidence._sentences(body) or ([body.strip()] if body.strip() else []):
-                if evidence.NEGATION_RE.search(sent):
-                    hit = {"idx": n, "title": str(papers[n - 1].get("title") or "")[:120],
-                           "source": label, "text": sent[:400]}
-                    break
+                if not evidence.NEGATION_RE.search(sent):
+                    continue
+                if rare is not None and len(evidence._tokens(sent) & rare) < evidence.MIN_TOKENS:
+                    continue
+                hit = {"idx": n, "title": str(papers[n - 1].get("title") or "")[:120],
+                       "source": label, "text": sent[:400]}
+                break
             if hit:
                 break
         if hit:
@@ -191,7 +198,7 @@ def _limitation_hits(papers: list[dict], only: set[int], limit: int = 2) -> list
     return out
 
 
-def _counterev_facts(material: list[dict]) -> str:
+def _counterev_facts(material: list[dict], papers: list[dict] | None = None) -> str:
     """把 `_limitation_hits` 找到的原文拼成递给模型的那段事实与写法要求。
 
     单独成函数是为了让**测量能复用同一段文本**：`probe_counterev_position.py` 要在不改写
@@ -202,7 +209,14 @@ def _counterev_facts(material: list[dict]) -> str:
 
     hits = "；".join(f"[{m['idx']}]《{m['title']}》（{m['source']}）：{m['text']}" for m in material)
     terms = sorted({t for m in material for t in evidence._tokens(m["text"])
-                    if t.isascii() and not t.isdigit() and len(t) > 4})[:6]
+                    if t.isascii() and not t.isdigit() and len(t) > 4})
+    if papers is not None:
+        # 递给模型的"可抄词"必须先过 `survey` 自己那把尺：池子里到处都有的套话会被它整个丢掉，
+        # 让模型照抄一批抄了也核不回的词，就是 `g88` 那次「编号挂上=True、支持 0 相反 0」的形状。
+        rare = evidence.rare_tokens(papers)
+        if rare is not None:
+            terms = [t for t in terms if t in rare] or terms
+    terms = terms[:6]
     return (f"库里核对：这几篇原文里作者自己写了否定或局限（下面引号内的英文是原文，一个字都不许改写）："
             f"{hits}\n"
             f"写法要求：第一句就点出这套做法的争议或受限之处，句末挂那条对应的 [编号]，"
@@ -273,7 +287,7 @@ def _counter_evidence(intent: Any, papers: list[dict],
     if picked is None:
         return body, [], [f"找料落空：{len(cands)} 个小节所引的论文里都没有否定/局限句"]
     i, head, old_text, material = picked
-    facts = _counterev_facts(material)
+    facts = _counterev_facts(material, papers)
     cov_old = evidence.grounding_report(old_text, papers)["coverage"]
     try:
         raw = run_async(chat(_counterev_sentence_prompt(intent, papers, head, old_text, facts),

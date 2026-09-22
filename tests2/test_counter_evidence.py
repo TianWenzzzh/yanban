@@ -170,3 +170,39 @@ def test_first_sentence_extraction():
     assert report._first_sentence("短句。第二句够长够长够长够长够长。") == "第二句够长够长够长够长够长。"
     assert report._first_sentence("") == ""
     assert report._first_sentence("只有一句且足够长的一段话用于核对。") == "只有一句且足够长的一段话用于核对。"
+
+
+BOILER = ("However, the reported results remain limited because the method was evaluated "
+          "only on the same dataset with the same model and the same metric.")
+
+
+def test_facts_block_only_offers_words_the_checker_can_actually_see():
+    """递给模型的「可抄词」必须 ∈ rare_tokens(池子)。
+
+    为什么钉这条：`survey` 先把论断词元与 `rare_tokens` 求交，池子里到处都有的套话会被整个丢掉。
+    原实现只按「ASCII、非数字、长度>4」筛，于是可能让模型照抄一批**抄了也核不回**的词——
+    `g88` 唯一那次退回就是那个形状（编号挂上=True、支持 0、相反 0）。
+    """
+    from companion.literature import evidence
+
+    rare = evidence.rare_tokens(PAPERS)
+    assert rare is not None, "夹具池子不足 3 篇时稀有词判定整条关掉，这条测试什么都没测"
+    material = report._limitation_hits(PAPERS, {1})
+    facts = report._counterev_facts(material, PAPERS)
+    seg = facts.split("单句可用的词有：", 1)[1].split("）", 1)[0]
+    offered = {t.strip() for t in seg.split(",") if t.strip()}
+    assert offered, "可用词被过滤成空 → 提示词里会出现残句，模型无从照抄"
+    assert offered <= rare, f"这些词 survey 根本不看：{sorted(offered - rare)}"
+
+
+def test_limitation_hits_refuses_a_quote_made_only_of_boilerplate():
+    """只有套话局限句的那篇**不该进闸门**：抄得再全是核不回来的，白叫一次模型。
+
+    夹具做法：四篇摘要逐字相同（每个词 df=4 → 全是套话），因此任何一句都不含稀有词。
+    加这条之前 `_limitation_hits` 会照收不误（它只看否定标记），这正是一次注定失败的调用。
+    """
+    pool = [{"id": f"b{i}", "title": f"Paper {i} on distinct topics", "abstract": BOILER,
+             "year": 2024} for i in range(4)]
+    assert report._limitation_hits(pool, {1, 2}) == [], "套话局限句仍被当成可用材料送进闸门"
+    # 正对照：同一函数在真料上必须仍然找得到（否则上面那条只是"永远返回空"的假绿）
+    assert report._limitation_hits(PAPERS, {1}), "真料被一起滤掉了——那不是收紧判据，是关掉闸门"
