@@ -1,0 +1,36 @@
+上传 probe_scored_rubric.py（12183 字节）
+上传 blind_eval.py（14338 字节）
+第 1 轮｜判断题 8 道｜2.0 通过 8/8｜等长强基线 8/8｜长度 959/676
+第 1 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 6/8｜长度 857/572
+第 1 轮｜判断题 8 道｜2.0 通过 8/8｜等长强基线 5/8｜长度 762/512
+第 1 轮｜判断题 8 道｜2.0 通过 7/8｜等长强基线 4/8｜长度 819/633
+第 1 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 5/8｜长度 866/642
+第 1 轮｜判断题 8 道｜2.0 通过 7/8｜等长强基线 7/8｜长度 1055/610
+第 2 轮｜判断题 8 道｜2.0 通过 7/8｜等长强基线 8/8｜长度 911/643
+第 2 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 7/8｜长度 919/547
+第 2 轮｜判断题 8 道｜2.0 通过 8/8｜等长强基线 5/8｜长度 782/651
+第 2 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 5/8｜长度 847/559
+第 2 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 5/8｜长度 934/550
+第 2 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 7/8｜长度 840/667
+第 3 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 6/8｜长度 922/640
+第 3 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 7/8｜长度 697/505
+第 3 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 5/8｜长度 692/640
+第 3 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 7/8｜长度 997/627
+第 3 轮｜判断题 8 道｜2.0 通过 5/8｜等长强基线 5/8｜长度 810/770
+第 3 轮｜判断题 8 道｜2.0 通过 6/8｜等长强基线 7/8｜长度 814/553
+
+判断题通过率：2.0 = 77%　等长强基线 = 76%　（18 份回复）
+逐份配对差值（2.0 − 基线）95% CI [-7pp, +10pp]；每份回复一个数，这个 CI 比配对盲评窄得多
+=== RUBRIC_JSON ===
+[{"ours": 1.0, "base": 1.0}, {"ours": 0.75, "base": 0.75}, {"ours": 1.0, "base": 0.625}, {"ours": 0.875, "base": 0.5}, {"ours": 0.625, "base": 0.625}, {"ours": 0.875, "base": 0.875}, {"ours": 0.875, "base": 1.0}, {"ours": 0.75, "base": 0.875}, {"ours": 1.0, "base": 0.625}, {"ours": 0.75, "base": 0.625}, {"ours": 0.625, "base": 0.625}, {"ours": 0.625, "base": 0.875}, {"ours": 0.75, "base": 0.75}, {"ours": 0.625, "base": 0.875}, {"ours": 0.625, "base": 0.625}, {"ours": 0.75, "base": 0.875}, {"ours": 0.625, "base": 0.625}, {"ours": 0.75, "base": 0.875}]
+[stderr] g/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider arxiv 不可用，熔断 120s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
