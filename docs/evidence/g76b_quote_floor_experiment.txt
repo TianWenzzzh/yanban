@@ -1,0 +1,18 @@
+照抄长度的地板实验（`输出/scripts/exp_quote_floor.py`，2026-09-23 01:59，本地零模型调用）
+命令：PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/exp_quote_floor.py　RC=0
+
+MIN_TOKENS=2｜原局限句 13 词
+照抄  1 词 → support 0 against 0 checked 1｜命中句 —
+照抄  2 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+照抄  3 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+照抄  4 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+照抄  6 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+照抄  8 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+照抄 13 词 → support 1 against 1 checked 1｜命中句 However, nonstationarity and protracte
+
+读法：`survey` 判「相反」的门槛是**同一句里 ≥2 个词面重合 + 该句带否定标记**，
+所以中文首句里逐字带进 2 个原文词就够尺子看见；1 个词完全看不见（against 0）。
+这正是 `g76` 情景 1 退回的形态：编号挂上=True、接地 0.833→0.857 反而升了，
+但新首句与带否定标记的那句重合不足 → 支持 2 相反 0 → 闸门按设计退回。
+据此把写法要求从「照抄用到的术语」改成「用括号逐字照抄连续 4—6 个英文词」——
+留一倍余量在门槛之上，且比让模型整句写成英文更可读（`g75` 那次落地的首句是整句英文）。
