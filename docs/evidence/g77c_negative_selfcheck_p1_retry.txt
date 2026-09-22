@@ -1,0 +1,14 @@
+轮 106 P1 重试闸门负向自检（2026-09-23 02:25）
+命令：PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/mutcheck_p1.py（对 tests2/test_counter_evidence.py 逐条变异后字节级还原）
+本轮把变异表从 3 条扩到 5 条，新增的两条专门钉"重试"这件事；锚点找不到时改成硬退出 2（跳过=假绿）。
+
+[退回判定形同虚设（改完就收，不再复算）] pytest rc=1 → 红（合格）｜2 failed, 4 passed in 0.31s
+[找料不看否定/局限标记（什么句子都当反证）] pytest rc=1 → 红（合格）｜3 failed, 3 passed in 1.95s
+[递给模型的不再是原文（只剩一句空话指令）] pytest rc=1 → 红（合格）｜1 failed, 5 passed in 0.23s
+[拿掉第二次机会（闸门知道缺什么却不回递）] pytest rc=1 → 红（合格）｜2 failed, 4 passed in 0.28s
+[重试时不点名失败原因（第二版照样写歪）] pytest rc=1 → 红（合格）｜1 failed, 5 passed in 0.25s
+
+全部还原后复跑：rc=0｜6 passed in 0.25s
+MUT_RC=0
+
+配套全量：G1 245 passed / 5 deselected / RC=0（基线 244 + 新增「第二版要带上失败原因并真能落地」一条）。
