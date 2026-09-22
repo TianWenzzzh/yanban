@@ -4,6 +4,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import logging
+import re
 import time
 
 import httpx
@@ -14,16 +15,26 @@ UA = {"User-Agent": "yanban-companion/2.0 (research assistant; contact: team@yan
 
 RETRY_STATUS = (429, 500, 502, 503, 504)
 BREAKER_STATUS = RETRY_STATUS + (406, 403)
+# 403/406 是「这台出口 IP 被这个源拒了」，不是「现在太挤」：实测 arXiv 五组 headers 全 406、空响应体。
+# 和 429 共用 120s 平铺冷却 = 每轮检索都白等一次必然失败的往返，所以分档。
+PERMANENT_STATUS = (403, 406)
 COOLDOWN = 120.0
+MAX_COOLDOWN = 900.0        # 限流类连击后的冷却上限
+LONG_COOLDOWN = 3600.0      # 永久拒绝类：一小时内别再碰它
+RESULT_TTL = 6 * 3600.0     # 同一查询的文献结果一天内基本不变，缓存掉重复外呼
 _DOWN_UNTIL: dict[str, float] = {}
+_STRIKES: dict[str, int] = {}
+_CACHE: dict[tuple[str, str, int], tuple[float, list]] = {}
+_STATS = {"calls": 0, "cache_hits": 0}
 
 
 class ProviderUnavailable(RuntimeError):
     """源明确不可用（限流/拒绝），值得熔断一段时间，别每次检索都白等它。"""
 
-    def __init__(self, name: str, detail: str):
+    def __init__(self, name: str, detail: str, permanent: bool = False):
         super().__init__(detail)
         self.name = name
+        self.permanent = permanent
 
 
 def breaker_open(name: str) -> bool:
@@ -34,8 +45,32 @@ def trip(name: str, seconds: float = COOLDOWN) -> None:
     _DOWN_UNTIL[name] = time.monotonic() + seconds
 
 
+def trip_for(name: str, exc: ProviderUnavailable) -> float:
+    """按失败性质决定冷却多久：永久拒绝一步到位，限流按连击翻倍（封顶 MAX_COOLDOWN）。"""
+    if exc.permanent:
+        trip(name, LONG_COOLDOWN)
+        return LONG_COOLDOWN
+    _STRIKES[name] = _STRIKES.get(name, 0) + 1
+    seconds = min(COOLDOWN * (2 ** (_STRIKES[name] - 1)), MAX_COOLDOWN)
+    trip(name, seconds)
+    return seconds
+
+
 def reset_breakers() -> None:
+    """测试/探针用：把熔断、连击与结果缓存一起清干净，别把上一轮的状态带进下一轮测量。"""
     _DOWN_UNTIL.clear()
+    _STRIKES.clear()
+    _CACHE.clear()
+    _STATS.update(calls=0, cache_hits=0)
+
+
+def provider_stats() -> dict:
+    """外呼次数与缓存命中：轮 93 之后「有没有少撞限流」必须是个可出示的数，不是感觉。"""
+    return dict(_STATS)
+
+
+def _norm_key(name: str, query: str, limit: int) -> tuple[str, str, int]:
+    return (name, re.sub(r"\s+", " ", (query or "").strip().lower()), limit)
 
 
 class PaperProvider(abc.ABC):
@@ -50,19 +85,30 @@ class PaperProvider(abc.ABC):
 
         实测背景：arXiv 对本项目出口 IP 恒 406、Semantic Scholar 恒 429，
         不熔断的话每次检索都要为这两个必然失败的源等完超时与退避（含检索轮首字 10.2s）。
+        缓存的是**外呼**：一个查询多分支/多轮重复出现时只真打一次，撞限流的次数直接下降。
         """
         if breaker_open(self.name):
             log.info("provider %s 熔断中，本轮跳过", self.name)
             return []
+        key = _norm_key(self.name, query, limit)
+        hit = _CACHE.get(key)
+        if hit and hit[0] > time.monotonic():
+            _STATS["cache_hits"] += 1
+            return list(hit[1])
         try:
-            return await self.search(query, limit)
+            found = await self.search(query, limit)
         except ProviderUnavailable as exc:
-            trip(self.name)
-            log.warning("provider %s 不可用，熔断 %.0fs：%s", self.name, COOLDOWN, exc)
+            seconds = trip_for(self.name, exc)
+            log.warning("provider %s 不可用，熔断 %.0fs：%s", self.name, seconds, exc)
             return []
         except Exception as exc:  # noqa: BLE001
             log.warning("provider %s failed: %s", self.name, exc)
             return []
+        _STRIKES[self.name] = 0
+        _STATS["calls"] += 1
+        if found:          # 空结果不缓存：多半是限流或抖动，不是「真没有」
+            _CACHE[key] = (time.monotonic() + RESULT_TTL, list(found))
+        return found
 
 
 def _client(timeout: float = 30.0) -> httpx.AsyncClient:
@@ -85,6 +131,8 @@ async def get_json(url: str, *, params: dict | None = None, timeout: float = 30.
             if r.status_code == 200:
                 return r.json()
             last = f"HTTP {r.status_code}"
+            if r.status_code in PERMANENT_STATUS:
+                break               # 拒了就别退避重试，重试只会 more 429
             if r.status_code not in RETRY_STATUS:
                 break
             if r.status_code in BREAKER_STATUS and attempt == retries:
@@ -95,5 +143,6 @@ async def get_json(url: str, *, params: dict | None = None, timeout: float = 30.
                 raise
         await asyncio.sleep(1.5 * (2 ** attempt))
     if r is not None and r.status_code in BREAKER_STATUS:
-        raise ProviderUnavailable(name or url, f"{url} 不可用：HTTP {r.status_code}")
+        raise ProviderUnavailable(name or url, f"{url} 不可用：HTTP {r.status_code}",
+                                  permanent=r.status_code in PERMANENT_STATUS)
     raise RuntimeError(f"{url} 不可用：{last}")

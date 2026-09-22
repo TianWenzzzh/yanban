@@ -1419,6 +1419,65 @@ def test_search_failure_is_labeled_apart_from_no_relevant_papers(monkeypatch):
     assert "429" in str(dm.meta_event(turn)["intent"]["extra"].get("search_error") or "")
 
 
+def test_provider_cooldown_tiers_and_result_cache():
+    """永久拒绝 vs 临时限流分档冷却，并且同一查询只外呼一次 —— P3 的可出示证据。
+
+    线上实测：arXiv 对本出口 IP 恒 406（五组 headers 全拒、空响应体），却和 429 共用 120s 平铺冷却，
+    于是每轮检索都白等一次必然失败的往返；而多查询分支会把同一个源反复撞爆限流。
+    """
+    import asyncio
+    import time
+
+    from companion.literature.providers import base as pbase
+
+    pbase.reset_breakers()
+
+    class Ok(pbase.PaperProvider):
+        name = "t-ok"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def search(self, query, limit=10):
+            self.calls += 1
+            return [{"title": f"Paper about {query}"}]
+
+    class Rejected(pbase.PaperProvider):
+        name = "t-rejected"
+
+        async def search(self, query, limit=10):
+            raise pbase.ProviderUnavailable(self.name, "HTTP 406", permanent=True)
+
+    ok = Ok()
+    first = asyncio.run(ok.safe_search("multimodal phishing", 5))
+    second = asyncio.run(ok.safe_search("  Multimodal   PHISHING ", 5))    # 归一化后同一个查询
+    assert first and second == first and ok.calls == 1, "重复查询不该再外呼"
+    assert pbase.provider_stats()["cache_hits"] >= 1
+    assert asyncio.run(ok.safe_search("graph anomaly detection", 5))
+    assert ok.calls == 2, "不同查询不许误命中缓存"
+
+    bad = Rejected()
+    assert asyncio.run(bad.safe_search("x", 5)) == []
+    assert pbase.breaker_open(bad.name)
+    left = pbase._DOWN_UNTIL[bad.name] - time.monotonic()
+    assert left > 3000, f"永久拒绝该进小时级冷却，实得 {left:.0f}s"
+
+    class Throttled(pbase.PaperProvider):
+        name = "t-429"
+
+        async def search(self, query, limit=10):
+            raise pbase.ProviderUnavailable(self.name, "HTTP 429")
+
+    th = Throttled()
+    asyncio.run(th.safe_search("y", 5))
+    first_cool = pbase._DOWN_UNTIL[th.name] - time.monotonic()
+    pbase._DOWN_UNTIL.clear()
+    asyncio.run(th.safe_search("y", 5))
+    second_cool = pbase._DOWN_UNTIL[th.name] - time.monotonic()
+    assert 0 < first_cool <= 300 and second_cool > first_cool, "限流该按连击翻倍，且远短于永久拒绝档"
+    pbase.reset_breakers()
+
+
 def test_subscription_check_only_reports_papers_not_seen_before():
     """主题跟踪的全部价值在"只报新的"：去重按 DOI，没 DOI 的按标题归一化。"""
     import uuid
