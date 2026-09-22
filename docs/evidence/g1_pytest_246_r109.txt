@@ -1,0 +1,12 @@
+G1 回归门复核（轮 109，2026-09-23 04:32 本地）
+
+命令：
+  cd E:/AIC智能体迁移包/code/yanban && PYTHONUTF8=1 ./.venv/Scripts/python.exe -m pytest -q
+
+输出末行（原样）：
+  246 passed, 5 deselected, 2 warnings in 64.26s (0:01:04)
+  G1_RC=0
+
+为什么要单独存这一份：246 这个数字此前同时写在 ITERATION_LOG / RUNTIME_STATE / HANDOFF / 记忆里，
+但仓库里没有任何一份产物印过它（独立评审查到的：档案里最高的 pytest 计数是 151）。
+今后引用 G1 数字时以本文件这类"命令 + 原样输出"为准。
