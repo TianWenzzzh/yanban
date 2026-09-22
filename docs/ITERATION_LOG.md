@@ -2419,6 +2419,12 @@ G1 **242 passed / 5 deselected / RC=0**（238 基线 + 新增 4）。
 
 **排期**：等 P1 的线上复测（`g74`）跑完再开，两个重探针不同时时打同一台机器。
 
+> **01:57 更正（只改命令行，三条判据一个字没动）**：预登记里写的
+> `run_cloud_probe.py probe_scored_rubric.py 10` **判断跑不通**——该探针第 140 行 `import blind_eval`，
+> 评委模块得一起上传。按 runner「参数是存在的文件就上传、其余原样传给脚本」的分流规则，
+> 该用的写法是 `run_cloud_probe.py <abs>/probe_scored_rubric.py <abs>/blind_eval.py 10`
+> （`N_REP` 才会是 10）。这是照代码推出来的，**不是实测**——P2 开跑那一刻才是它的验证。
+
 
 ### 抽查 2 份线上报告正文（`g74b_read_reports.txt`）——读出两个只看分数看不见的缺陷
 
