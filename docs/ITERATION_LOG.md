@@ -3279,7 +3279,7 @@ n=24 与 g90 同参），旧文件改名 `g90_gate_yield_LOST_channel_died.txt` 
 ### 轮 113 追加四：g92 / g93 / g95 的判据**在跑之前**写死（不看数不改）
 
 **g92（引用支撑分层，`probe_citation_gap.py 2`）**
-产品 `mentor.repair()` 在收尾处已经调过 `evidence.renumber_citations`（`mentor.py:866`），
+产品 `mentor.repair()` 在收尾处已经调过 `evidence.renumber_citations`（`mentor.py:859`，实测行号），
 所以线上回复里"依据在别篇、角标挂错"这一类**理论上应当已被就地改指**。于是这份读数的判据是：
 - `misnumbered` **仍 >0** → 不是"再补一个机制"，而是**查 `renumber_citations` 为什么没兜住**
   （它只在前两轮重采样之后跑一次，还是被别的分支跳过了？）；
