@@ -47,21 +47,17 @@ def isolated(tmp_path, monkeypatch):
     db_module._CONN = None
 
 
-def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False,
-         replies: list[str] | None = None):
+def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False):
     import llm
 
     papers = PAPERS if papers is None else papers
     calls: list[str] = []
-    seq = list(replies) if replies is not None else None
 
     async def fake(prompt, **kw):
         calls.append(prompt)
         if "这一节现在的样子" in prompt:
             if boom:
                 raise TimeoutError("测试造的调用超时")
-            if seq is not None:
-                return seq.pop(0) if seq else ""
             return reply
         return _skeleton()
 
@@ -96,16 +92,33 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
     assert "nonstationarity" in first and "[1]" in first
 
 
+def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
+    """闸门递的那段事实必须出自 `_counterev_facts`——探针靠它复用同一段文本。
+
+    为什么钉这条：位置实验（`probe_counterev_position.py`）要回答"是不是首句这个要求卡住了落地"，
+    前提是她递给模型的 facts 与线上逐字相同。措辞一旦在两处各存一份，测的就不是发的。
+    """
+    material = report._limitation_hits(PAPERS, {1})
+    assert material, "夹具里那篇必须带局限句，否则这条测试什么都没测"
+    facts = report._counterev_facts(material)
+    assert "However, nonstationarity and protracted cloud transients" in facts
+    assert "4—6 个英文词" in facts
+    _out, calls = _run(isolated, monkeypatch,
+                       "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
+                       "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
+    assert facts in calls[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
+
+
 def test_gate_rejects_a_rewrite_without_the_citation(isolated, monkeypatch):
     """🔴 模型只换了说法、没挂上那篇的编号 → 必须整节退回，不能算「补了反证」。"""
     out, calls = _run(isolated, monkeypatch,
                       "这套办法其实也有做不到的地方，未来还需要更多验证。"
                       "这类做法在光伏预测里被反复使用 [2]。多数基准上误差下降 [3][4]。")
     assert out["ok"]
-    assert len(calls) == 2, "闸门知道缺什么，就该再给一次机会（上限两版）"
+    assert len(calls) == 1, "只许一次改写调用（重试在 g78 被证伪，见 493d6f3 与日志）"
     assert out["sections_counterev"] == []
     note = "｜".join(out["counterev_note"])
-    assert "连试两版" in note and "编号挂上=False" in note, f"退回必须说清为什么：{note}"
+    assert "没通过复算" in note and "编号挂上=False" in note, f"退回必须说清为什么：{note}"
     for head, text in report.split_sections(out["body"]):
         if head and head not in report.LOCKED_SECTIONS:
             assert "做不到的地方" not in text, "被拒的改写不许留在正文里"
@@ -122,24 +135,6 @@ def test_gate_stays_shut_when_no_paper_admits_a_limitation(isolated, monkeypatch
     assert out["sections_counterev"] == []
     assert sum("库里核对" in c for c in calls) == 0, "没有素材就不该发起那一次调用"
     assert "找料落空" in "｜".join(out["counterev_note"]), "没料也要说，别让读数分不清是没料还是没跑"
-
-
-def test_second_attempt_gets_told_why_the_first_one_failed(isolated, monkeypatch):
-    """`g77` 三次全退回，每次都是同一句「编号挂上了、第一句里一个原文词都没有」。
-
-    闸门自己算得出缺什么，却从没告诉模型——所以第二版必须点名失败原因，
-    并且模型照做之后要真能落地（这条钉的是"重试有没有用"，不是"重试跑没跑"）。
-    """
-    out, calls = _run(isolated, monkeypatch, "", replies=[
-        "这套做法仍有做不到的地方 [1]。多数基准上误差下降 [2][3][4]。",
-        "nonstationarity and protracted cloud transients remain unresolved 至今没被解决 [1]。"
-        "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。"])
-    assert len(calls) == 2
-    assert "没通过程序核对" in calls[1] and "nonstationarity" in calls[1], "第二次要带上失败原因"
-    head = out["sections_counterev"][0]
-    first = report._first_sentence(dict(report.split_sections(out["body"]))[head])
-    assert "nonstationarity" in first, "第二版过了就该落地，且首句带逐字原文"
-    assert out["counterev_note"] == []
 
 
 def test_call_failure_is_named_as_such(isolated, monkeypatch):
