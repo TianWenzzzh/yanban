@@ -1,0 +1,7 @@
+[删掉检索后的诊断落库调用] pytest rc=1 → 红（合格）｜3 failed, 4 passed in 0.39s
+[删掉反问轮的诊断落库调用] pytest rc=1 → 红（合格）｜1 failed, 6 passed in 0.43s
+[save_many 退回谎报传入条数] pytest rc=1 → 红（合格）｜2 failed, 5 passed in 0.42s
+[抽不取 user_goal 都无所谓（退回旧规则）] pytest rc=1 → 红（合格）｜4 failed, 3 passed in 0.39s
+[诊断写进内存但不落库] pytest rc=1 → 红（合格）｜4 failed, 3 passed in 0.40s
+
+全部还原后复跑：rc=0｜7 passed in 0.35s

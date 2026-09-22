@@ -7,9 +7,14 @@ from companion import db
 
 
 def save_many(project_id: str, papers: list[dict], status: str = "recommended") -> int:
-    """批量写入推荐结果（去重：同项目同标题更新而非重复插入）。"""
+    """批量写入推荐结果（去重：同项目同标题更新而非重复插入）。
+
+    返回**真正插进去的条数**。原先 return len(papers)，去重吃掉多少完全看不出来，
+    调用方眼里「入库 0 篇」和「入库 8 篇」是同一个数（轮 106 查「产品吞结果」时踩实）。
+    """
     conn = db.get_conn()
     now = db.utcnow()
+    inserted = 0
     for p in papers:
         title = p.get("title", "")
         row = conn.execute(
@@ -22,8 +27,9 @@ def save_many(project_id: str, papers: list[dict], status: str = "recommended") 
             "INSERT INTO papers (id, project_id, paper_json, status, created_at) VALUES (?,?,?,?,?)",
             (p.get("id"), project_id, json.dumps(p, ensure_ascii=False), status, now),
         )
+        inserted += 1
     conn.commit()
-    return len(papers)
+    return inserted
 
 
 def record_feedback(project_id: str, paper: dict, status: str, reason: str = "") -> dict:

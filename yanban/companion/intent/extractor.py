@@ -14,7 +14,7 @@ from .model import RESEARCH_STAGES
 _STAGE_HINTS = [
     (r"第一次做科研|不知道从哪|刚接触|入门|不了解.*(研究|科研)", "exploration"),
     (r"大量看论文|读文献|综述|领域地图|研究现状", "literature_review"),
-    (r"确定.*选题|定题|选方向|论文选题", "topic_selection"),
+    (r"确定.*选题|定题|选方向|论文选题|还没人做的|没人做过|没被研究过|研究空白|创新点", "topic_selection"),
     (r"设计.*(方法|模型|方案)|方法设计|提出.*方法", "method_design"),
     (r"做实验|跑实验|复现|baseline", "experiment"),
     (r"写论文|投稿|写作", "writing"),
@@ -27,6 +27,8 @@ _GOAL_HINTS = [
     (r"(比赛|竞赛)", "参加竞赛"),
     (r"(半年|6个月).*(投稿|论文)", "半年内投稿"),
     (r"老师让|导师让", "导师要求的科研任务"),
+    # 「找一个还没人做的点」本身就是目标，实测一个字都没接住 → user_goal 空、置信度不涨
+    (r"还没人做的|没人做过|没被人做|研究空白|创新点|新的?切入点", "找一个还没人做过、又做得动的切入点"),
 ]
 
 _LEVEL_HINTS: dict[str, list[tuple[str, str]]] = {
@@ -66,11 +68,15 @@ _CONSTRAINT_HINTS: list[tuple[str, str, str]] = [
     ("research_constraints.compute", r"(只有.{0,6}(笔记本|轻薄本|电脑))", "仅笔记本"),
     ("research_constraints.dataset", r"(自己采集|没有数据集|找不到数据集)", "缺数据集"),
     ("research_constraints.dataset", r"(有.{0,6}(数据集|标注数据))", "已有数据集"),
+    # 「有两年历史数据，15 分钟采样」实测全落空：原规则硬要求出现「数据集」三个字
+    ("research_constraints.dataset",
+     r"([一两二三四五六七八九十]|\d+)\s*年.{0,4}(历史|实测|现场)?数据", "已有多年历史数据"),
+    ("research_constraints.dataset", r"(\d+\s*分钟.{0,4}采样|采样(间隔|频率)|时间分辨率)", "已有时序采样数据"),
     # "数据是公开的 BraTS 脑肿瘤 MRI 数据集" 实测抽不出来（原规则要求出现"有"字）
     ("research_constraints.dataset", r"(公开的?|公共的?|public).{0,12}(数据集|dataset)", "已有公开数据集"),
     ("research_constraints.dataset", r"(BraTS|ImageNet|COCO|KITTI|MIMIC|UCI|SQuAD|GLUE)", "已有公开数据集"),
     ("research_constraints.experiment_time", r"(三个月|3 个月|3个月).{0,8}(内|要|得|出)", "三个月内"),
-    ("research_constraints.experiment_time", r"(明年|今年).{0,4}(三月|3 ?月|年中|底|毕业|前)", "一年内"),
+    ("research_constraints.experiment_time", r"(明年|今年).{0,4}(三月|3 ?月|年中|春天|春季|上半年|底|毕业|前)", "一年内"),
     ("research_constraints.coding_difficulty", r"(不想写代码|代码能力(弱|差)|不会写代码)", "回避编码"),
 ]
 
