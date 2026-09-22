@@ -10,6 +10,7 @@
 **门状态（2026-09-23 05:2x 实测，退出码逐个接住）**：G1 **249 passed / 5 deselected / RC=0**（62.31s）、
 G2 tsc **0**、G3 vite build **0**（21.45s）；仪器自检 `verify_title_claims.py --selfcheck` **2/2 RC=0**
 （第一次跑就因我把 `urlopen(headers=…)` 写错而**拒绝出数**，RC=1 —— 这是它该有的行为）。
+↑ **本节写下之后又涨了**：仪器快照钉扎测试 +2 → G1 现在 **251 passed**，以 `yanban/docs/RUNTIME_STATE.md` 顶部为准。
 
 **线上跑的是哪个 build**：容器 `report.py = 07bb77c69b14…`、`mentor.py = aa285f879d11…`
 **与本地 HEAD `77c63c4` 所在工作树逐字符全等**（轮 110/111 两个产品改动都已上线；
