@@ -2309,8 +2309,9 @@ conf 0.231 = 权重总和 13.0 里只拿到 `topic` 的 3.0，**第二句一个�
 第 2 轮的 `returned=8 / stored=0` 正是过去最缺的那一格：去重把 8 篇全认成已有，现在看得见。
 落库的 extra 也回来了：`query_fallback=True, off_topic_dropped=4, query_variants=1,
 provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_stored=8`。
-⚠ 顺手记一条新线索，不据此下结论：本机真实网络下 `query_fallback=True`（英译那步回退），
-与 g69b 云端「英译成功」不一致，属取数侧待查。
+⚠ 一条**当场被推翻的误判**：本地那次 extra 里 `query_fallback=True`，我一度记成「本机英译回退、与线上不一致，属取数侧待查」。
+其实原因就是我这次跑探针带着 `LLM_MOCK=1`——MOCK 下英译原样返回，`en==base` 自然落进回退分支。
+线上同一探针 `translated=True`、无 `query_fallback`（`g71_zero_papers_cloud.txt`）。**是自己的读数条件骗了自己，不是产品缺陷**。
 
 **负向自检（五条变异逐条改回旧写法，问的是「修复没生效时测试会不会照样绿」）**：
 删掉检索后落库调用 → 3 failed；删掉反问轮落库调用 → 1 failed；`save_many` 退回 `len(papers)` → 2 failed；
@@ -2319,7 +2320,7 @@ provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_store
 **没做完的（照实记）**：
 - 轮 105 那张表的**归因还没拆**：`g68` 的 54% 是「摘要阶梯 + 引用闸门」合并效果，
   要靠线上一跑 `sections_cited` 才分得开；`has-abstract` 第一档偏 Elsevier/Springer 的年份分布也还没量。
-  本轮改动**尚未部署**，线上复现与拆归因排在部署之后（`probe_zero_papers` + `probe_critique_depth`）。
+  本轮改动已于 00:57 部署（`8347603`），线上复现见本节末「部署后」段与 `g71_zero_papers_cloud.txt`。
 - 闸门策略本身没动：conf 0.52/0.57 的阈值、以及「反问轮不检索」都保持原样。
   如果线上复现显示仍有情景出不来，再单独评估阈值，不和本轮的覆盖面修补混在一起。
 
@@ -2331,3 +2332,22 @@ provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_store
 产品入口，且 `test_clarifying_turn_leaves_a_trace` 先断言样本**真的**被判成反问轮才继续——
 防的就是轮 104 那种「绿的是函数，不是链路」。
 证据：`g70_gate_skip_before.txt`、`g70_gate_skip_after.txt`、`g70b_negative_selfcheck.txt`。
+
+
+### 部署后线上复现（00:57 部署 `8347603`，00:58 跑 `probe_zero_papers`，同探针同两句原话）
+
+| 读数 | g69b（轮 105，改动前） | g71（本轮，改动后） |
+|---|---|---|
+| 产品两轮实际入库 | **0 篇** | **8 篇** |
+| `intent.extra` 读回 | `{}` | `{query_variants, low_relevance, search_engine_returned: 8, search_stored: 0}` |
+| 同进程直调 Crossref | 8 条 / 8 带摘要 | 8 条 / 8 带摘要（未变，供给一直是对的） |
+
+`search_stored=0` 是**第二轮**的数：第一轮 8 篇已入库，第二轮引擎又给同样 8 篇、去重全命中——
+这正是以前完全看不见的那一格，现在能分清「又查了一批新的」和「查了但没有新增」。
+情景 3 的产品症状（用户被提示「先聊到出结果再写综述」）根因消除。
+
+部署自检：健康 OK、`Crossref 摘要阶梯 命中 2`、`综述引用闸门 命中 2`、项目数 385 → 385。
+证据：`g71_zero_papers_cloud.txt`。
+
+**仍欠**：`g68` 那 54% 的**归因拆分**（摘要阶梯 vs 引用闸门）要靠这一版线上跑的
+`probe_critique_depth`（它会打 `sections_cited`）——正在跑，读数出来后单独记，不提前下结论。
