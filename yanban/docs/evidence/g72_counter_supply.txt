@@ -1,0 +1,23 @@
+上传 probe_counter_supply.py（2184 字节）
+
+=== multi-agent collaboration｜池子 8 篇｜带摘要 8 篇
+  survey(topic)：支持 0｜相反 0｜核对 0 篇｜hits []
+  [1] 带否定/局限标记的句子 1 条｜例：However, these capabilities remain locked inside platforms, organizations, and runtimes, while existing framew
+  [4] 带否定/局限标记的句子 1 条｜例：However, enabling secure and trustworthy collaboration among distributed agents remains a major challenge due
+  判读：池子里 2/8 篇含否定/局限标记；survey(topic) 相反=0 —— 0 且 neg_total=0 才是真没料
+
+=== medical image segmentation｜池子 8 篇｜带摘要 8 篇
+  survey(topic)：支持 0｜相反 0｜核对 0 篇｜hits []
+  [2] 带否定/局限标记的句子 1 条｜例：Failure cases and methodological limitations are discussed to provide balanced insight and guide future improv
+  判读：池子里 1/8 篇含否定/局限标记；survey(topic) 相反=0 —— 0 且 neg_total=0 才是真没料
+
+=== photovoltaic power forecasting｜池子 8 篇｜带摘要 8 篇
+  survey(topic)：支持 0｜相反 0｜核对 0 篇｜hits []
+  [1] 带否定/局限标记的句子 1 条｜例：However, PV generation is extremely variable and non-linear due to environmental fluctuations, which challenge
+  [2] 带否定/局限标记的句子 1 条｜例：However, the PV system has assertive stochastic behavior, requiring advanced forecasting methods, such as mach
+  [6] 带否定/局限标记的句子 1 条｜例：ABSTRACT The stability of power grid systems can be significantly affected by the unpredictability and volatil
+  [8] 带否定/局限标记的句子 1 条｜例：However, PV output sequences exhibit strong non-stationarity and a superposition of high-frequency disturbance
+  判读：池子里 4/8 篇含否定/局限标记；survey(topic) 相反=0 —— 0 且 neg_total=0 才是真没料
+[stderr] provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429

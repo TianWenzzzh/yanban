@@ -1,0 +1,5 @@
+[退回判定形同虚设（改完就收）] pytest rc=1 → 红（合格）｜1 failed, 3 passed in 0.41s
+[找料不看否定/局限标记（什么句子都当反证）] pytest rc=1 → 红（合格）｜2 failed, 2 passed in 0.42s
+[递给模型的不再是原文（只剩一句空话指令）] pytest rc=1 → 红（合格）｜1 failed, 3 passed in 0.36s
+
+全部还原后复跑：rc=0｜4 passed in 1.21s

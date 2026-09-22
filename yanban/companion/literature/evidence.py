@@ -167,7 +167,7 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
         return {"checked": 0, "support": 0, "against": 0, "hits": []}
     support = against = checked = 0
     hits: list[dict] = []
-    for p in papers[:limit]:
+    for n, p in enumerate(papers[:limit], start=1):
         recs = sources(p)
         if not recs:
             continue
@@ -184,8 +184,8 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
                     neg = True
         if best:
             support += 1
-            hits.append({"title": str(p.get("title") or "")[:120], "stance": "against" if neg else "support",
-                         **best})
+            hits.append({"idx": n, "title": str(p.get("title") or "")[:120],
+                         "stance": "against" if neg else "support", **best})
         if neg:
             against += 1
     return {"checked": checked, "support": support, "against": against, "hits": hits[:4]}

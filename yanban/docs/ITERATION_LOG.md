@@ -2309,8 +2309,9 @@ conf 0.231 = 权重总和 13.0 里只拿到 `topic` 的 3.0，**第二句一个�
 第 2 轮的 `returned=8 / stored=0` 正是过去最缺的那一格：去重把 8 篇全认成已有，现在看得见。
 落库的 extra 也回来了：`query_fallback=True, off_topic_dropped=4, query_variants=1,
 provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_stored=8`。
-⚠ 顺手记一条新线索，不据此下结论：本机真实网络下 `query_fallback=True`（英译那步回退），
-与 g69b 云端「英译成功」不一致，属取数侧待查。
+⚠ 一条**当场被推翻的误判**：本地那次 extra 里 `query_fallback=True`，我一度记成「本机英译回退、与线上不一致，属取数侧待查」。
+其实原因就是我这次跑探针带着 `LLM_MOCK=1`——MOCK 下英译原样返回，`en==base` 自然落进回退分支。
+线上同一探针 `translated=True`、无 `query_fallback`（`g71_zero_papers_cloud.txt`）。**是自己的读数条件骗了自己，不是产品缺陷**。
 
 **负向自检（五条变异逐条改回旧写法，问的是「修复没生效时测试会不会照样绿」）**：
 删掉检索后落库调用 → 3 failed；删掉反问轮落库调用 → 1 failed；`save_many` 退回 `len(papers)` → 2 failed；
@@ -2319,7 +2320,7 @@ provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_store
 **没做完的（照实记）**：
 - 轮 105 那张表的**归因还没拆**：`g68` 的 54% 是「摘要阶梯 + 引用闸门」合并效果，
   要靠线上一跑 `sections_cited` 才分得开；`has-abstract` 第一档偏 Elsevier/Springer 的年份分布也还没量。
-  本轮改动**尚未部署**，线上复现与拆归因排在部署之后（`probe_zero_papers` + `probe_critique_depth`）。
+  本轮改动已于 00:57 部署（`8347603`），线上复现见本节末「部署后」段与 `g71_zero_papers_cloud.txt`。
 - 闸门策略本身没动：conf 0.52/0.57 的阈值、以及「反问轮不检索」都保持原样。
   如果线上复现显示仍有情景出不来，再单独评估阈值，不和本轮的覆盖面修补混在一起。
 
@@ -2331,3 +2332,66 @@ provider_outage='arxiv,semantic_scholar', search_engine_returned=8, search_store
 产品入口，且 `test_clarifying_turn_leaves_a_trace` 先断言样本**真的**被判成反问轮才继续——
 防的就是轮 104 那种「绿的是函数，不是链路」。
 证据：`g70_gate_skip_before.txt`、`g70_gate_skip_after.txt`、`g70b_negative_selfcheck.txt`。
+
+
+### 部署后线上复现（00:57 部署 `8347603`，00:58 跑 `probe_zero_papers`，同探针同两句原话）
+
+| 读数 | g69b（轮 105，改动前） | g71（本轮，改动后） |
+|---|---|---|
+| 产品两轮实际入库 | **0 篇** | **8 篇** |
+| `intent.extra` 读回 | `{}` | `{query_variants, low_relevance, search_engine_returned: 8, search_stored: 0}` |
+| 同进程直调 Crossref | 8 条 / 8 带摘要 | 8 条 / 8 带摘要（未变，供给一直是对的） |
+
+`search_stored=0` 是**第二轮**的数：第一轮 8 篇已入库，第二轮引擎又给同样 8 篇、去重全命中——
+这正是以前完全看不见的那一格，现在能分清「又查了一批新的」和「查了但没有新增」。
+情景 3 的产品症状（用户被提示「先聊到出结果再写综述」）根因消除。
+
+部署自检：健康 OK、`Crossref 摘要阶梯 命中 2`、`综述引用闸门 命中 2`、项目数 385 → 385。
+证据：`g71_zero_papers_cloud.txt`。
+
+**仍欠**：`g68` 那 54% 的**归因拆分**（摘要阶梯 vs 引用闸门）要靠这一版线上跑的
+`probe_critique_depth`（它会打 `sections_cited`）——正在跑，读数出来后单独记，不提前下结论。
+
+
+## 轮 106 · P1 — 反证注入闸门：先量出「料是有的、尺子量不到」，再决定怎么做
+
+**部署后基线（`g72_critique_depth_after_p0_n3.txt`，P0 那版线上跑的，3 情景 3 份报告）**：
+带角标的节 **12/19 = 63%**（g68 是 7/13=54%，但分母从 13 节变 19 节——情景 3 从「0 篇没报告」
+变成有报告，**两数不可直接同比**）；角标句 48；分节接地率中位 1.00、接地为 0 的节 0/7；
+**相反证据率 0/13 = 0%**（g68 那个 11% 里的 1 落在自动生成的「引用论文」节，正文仍是 0）。
+
+**归因拆分（P0 欠的那笔，`sections_cited` 逐情景打印）**：三份报告里闸门补引用的节共
+1 + 2 + 1 = **4 节 / 19 节**。也就是说 63% 中约 21pp 是闸门补的，其余是摘要供给 + 提示词抬起来的；
+`g68` 那个「合并效果」到此才算拆开一角。⚠ 单份报告耗时 156—208s（改造前 121—206s），
+闸门每题最多 2 次调用这笔账照记。
+
+**为什么不能按文档原写法做**：`probe_counter_supply.py`（`g72_counter_supply.txt`）实测——
+三个主题的池子里分别有 **2/8、1/8、4/8 篇**带 "However, … remain unresolved / major challenge"
+这类**作者自写的局限原文**，可 `evidence.survey(节首句)` 对每一节都返回 `checked=0 / against=0`。
+机制在 `_tokens`：中文按三元组切、英文按词切，**中文论断与英文原文词面永不相交**，
+重合词元凑不满 `MIN_TOKENS`。所以「拿 survey 的 against 找料」这条路是死的，
+而 `相反证据率` 这把尺在中文报告上**天生测不到东西**——这是度量缺陷，不是内容缺陷。
+**没有改这把尺**（改了 g65/g66/g68/g72 就全不可比），改的是写法要求：
+注入的第一句必须**照抄原文术语**（如 nonstationarity、protracted cloud transients），
+这样读者与尺子才都核对得回原文——这两件事是同一个动作，但要把话说明白。
+
+**落地（`report.py` +114 行，`evidence.survey` 的 hits 加 `idx`）**：
+`_limitation_hits` 只在**这一节已经引到的那几篇**里找带否定/局限标记的原文句（语言无关，
+且不引入池外内容）；`_counter_evidence` 按接地率从弱到试第一节，把原句连编号递进提示词，
+要求写进第一句、挂 [编号]、不得新增数字；**改完用同一把尺复算**
+（`survey(新首句)["against"]>=1` 且 `checked>=2` 且接地率不降且编号真挂上），任一不满足整节退回。
+一次报告最多 1 次额外模型调用。MOCK 与空池（<2 篇带 ≥80 字摘要）下整个闸门闭嘴，
+与补引用闸门共用 `_pool_has_text`。
+
+**本地验证**：`tests2/test_counter_evidence.py` 4 条走 `build_report` 产品路径——
+① 原文与编号必须进提示词、改后首句带上 `nonstationarity` + `[1]`、`sections_counterev` 如实上报；
+② 🔴 模型只换说法不挂编号 → **必须整节退回**，被拒的文本不许留在正文里；
+③ 池子里没有局限原文 → 一次调用都不许发起；④ 首句切分本身。
+**负向自检三条变异全红**（`g73_negative_selfcheck_p1.txt`）：退回判定形同虚设 → 1 failed；
+找料不看否定标记 → 2 failed；递给模型的不给原文 → 1 failed；全部还原后 4 passed。
+G1 **242 passed / 5 deselected / RC=0**（238 基线 + 新增 4）。
+
+**仍未证明**：线上相反证据率会不会真的动起来，要等这一版部署后重跑 `probe_critique_depth`
+（基线就是上面的 0/13）。**没有线上读数之前，本节不许被当成「批判深度已改善」引用**。
+另有一条已知副作用要认：报告里出现了「工作相关分类」这种模型自造的小节名（情景 3 同时出现
+「相关工作分类」与「工作相关分类」两节），说明 `normalize_sections` 的标题纠偏还漏一种写法。
