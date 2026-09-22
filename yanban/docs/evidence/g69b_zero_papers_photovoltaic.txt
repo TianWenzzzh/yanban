@@ -1,0 +1,22 @@
+上传 probe_zero_papers.py（3619 字节）
+项目 f4e08f2765bb｜topic='光伏功率预测'
+产品这两轮实际入库 0 篇｜intent.extra={}
+① base_query='光伏功率预测'
+② en_query='photovoltaic power prediction solar energy forecasting renewable energy forecasting'｜cjk=True translated=True
+③ 送库查询式 1 条：['photovoltaic power prediction solar energy forecasting renewable energy forecasting']
+④ crossref         返回  8 条｜带摘要  8 条｜样例 Time series model for real-time forecasting of Austr
+④ arxiv            返回  0 条｜带摘要  0 条｜样例 —
+④ openalex         返回  0 条｜带摘要  0 条｜样例 —
+④ semantic_scholar 返回  0 条｜带摘要  0 条｜样例 —
+⑤ 去重后 8 条 → filter_relevant 后 8 条（丢掉 0）
+⑥ 主题词元 ['energy', 'forecasting', 'photovoltaic', 'power', 'prediction', 'renewable', 'solar', '伏功率预', '光伏功率', '功率预测']
+    命中 4/10｜Time series model for real-time forecasting of Australian ph
+    命中 6/10｜Hybrid Forecasting Methodology for Wind Power-Photovoltaic-C
+    命中 5/10｜Forecasting and Prediction of Solar Energy in Solar Photovol
+    命中 4/10｜A novel hybrid GWO-Bi-LSTM-based metaheuristic framework for
+    命中 5/10｜Short-term solar photovoltaic power forecasting using ensemb
+
+判读：④ 全 0 → 供给问题（Provider 被熔断或摘要阶梯太窄）；④ 有数而 ⑤ 归零 → 相关性门槛或主题词元取错；③ 里还是中文原词 → 英译那一步就没成。熔断余量 3 条。
+[stderr] provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider openalex 不可用，熔断 120s：https://api.openalex.org/works 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
