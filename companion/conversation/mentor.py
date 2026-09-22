@@ -24,6 +24,8 @@ CORRECTIVE_S = ("\n\n注意：你上一版只提了问题、或只承诺「我�
 CORRECTIVE_N = ("\n\n注意：你上一版的建议几乎没有一处数量、时长或指标，学生照着做不了。"
                 "请重写：至少两条建议各带一个可核对的量（几篇/几周/多少条数据/什么指标的百分之几），"
                 "没有依据的数字不要编。")
+CORRECTIVE_L = ("\n\n注意：你上一版长得收不住（超过 1200 字），学生读不完，也拖慢了整段回复。"
+                "请压到 700 字以内：只留最可执行的那几条，删掉铺垫、复述与重复，不要新增内容。")
 CORRECTIVE_P = ("\n\n注意：你上一版完全没按给定的动作清单来写，学生拿不到规划好的那几件事。"
                 "请重写：把清单里每一条动作都写成一句完整的话，保留它带的工具/数据集/指标、量，"
                 "以及「做完的判据」；一条都不许丢，也不许另外加没在清单里的动作。")
@@ -130,6 +132,11 @@ SYSTEM = """你是「研伴」，一位温和但判断力很强的研究生导�
 # 提示词字数预算（450—700，内联论文 850）需要 max_tokens 兜得住：中文约 1 字 ≈ 1 token，
 # 原来 600 会在写到第 3 条建议时截断，看起来就像"只给了两条"。
 REPLY_MAX_TOKENS = 1300
+# 长度**保险阀**，不是风格旋钮：提示词自陈 450—700（内联论文 850），但线上实测到过 1151/1171 字，
+# 而 n=161 重放里的胜局长度上到 925 —— 阀定在 700 会切掉已经赢过的那一簇，所以取 1200：
+# 只拦失控输出（整段延迟与前端可读性都由它引起），不干预正常篇幅。触发率由
+# `输出/scripts/probe_gate_yield_v2.py` 体检，误伤率不为 0 就该再往上抬。
+MAX_REPLY_CHARS = 1200
 # 一轮 450—700 字的回复，线上实测整段 27—34s（`probe_stream_latency.py`，2026-09-21 21:21）。
 # 原来的 45s/30s 超时是 150—350 字那档留下的，预算抬上去之后已经贴着上限，慢一点就被掐成半条回复；
 # 宁等不截断——流式首字不受影响。
@@ -811,13 +818,15 @@ def violations(text: str, *, papers: list[dict] | None = None,
         and not thin and not v["false_memory"]
     # 组织线不互斥时正文写得再顺也是错的分类；真人最容易被这种骨架带偏
     v["bad_axes"] = bool(axes_problems(plan)) and not any(v.values())
+    # 放在最后：它进 `any(v.values())` 会让 bad_axes 在长回复上闭嘴，先算完那条再挂它
+    v["too_long"] = len(text) > MAX_REPLY_CHARS
     return v
 
 
 _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
-                  "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A}
+                  "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
