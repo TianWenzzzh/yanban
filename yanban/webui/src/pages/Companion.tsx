@@ -29,6 +29,7 @@ interface Msg {
   role: string;
   text: string;
   degraded?: boolean;
+  searchNote?: string;
   error?: boolean;
   streaming?: boolean;
 }
@@ -180,6 +181,8 @@ export default function Companion() {
     } catch (e) { setSecMsg(`这一节没改成：${(e as Error).message}`); }
   };
   const abortRef = useRef<AbortController | null>(null);
+  // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
+  const searchErrRef = useRef<string>("");
 
   const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean; low_relevance?: boolean; off_topic_dropped?: number; state?: string }) => {
     if (d.project_id) setProjectId(d.project_id);
@@ -187,9 +190,15 @@ export default function Companion() {
     if (d.papers?.length) setPapers(d.papers);
     if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
+    if (d.search_error !== undefined) searchErrRef.current = String(d.search_error || "");
     if (d.state) setFlow(d.state);
   }, []);
 
+  const takeSearchNote = useCallback(() => {
+    const v = searchErrRef.current;
+    searchErrRef.current = "";
+    return v;
+  }, []);
   const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
     setMessages(m => {
       const last = m[m.length - 1];
@@ -250,7 +259,7 @@ export default function Companion() {
         }
       }
       pushAssistant(got || "（这次没答上来，你再说一遍？）",
-        { degraded: got.startsWith("[降级]"), streaming: false });
+        { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false });
     } catch (err) {
       if (ac.signal.aborted) {
         stopped = true;
@@ -266,7 +275,7 @@ export default function Companion() {
           if (d.chips) setChips(d.chips);
           if (d.suggestions) setSuggests(d.suggestions.filter((s: { say: string }) => s.say));
           pushAssistant(d.reply || "", {
-            degraded: String(d.reply || "").startsWith("[降级]"), streaming: false });
+            degraded: String(d.reply || "").startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false });
         } catch {
           pushAssistant("网络异常，研伴没能连上服务。", { error: true, streaming: false });
         }
@@ -466,6 +475,7 @@ export default function Companion() {
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-400">
                     {m.degraded && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600">模型不可用，已降级回复</span>}
+                    {m.searchNote && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600" title={m.searchNote}>这轮文献检索没成功，下面的话暂时没有文献依据</span>}
                     {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
                   </div>
                 </div>

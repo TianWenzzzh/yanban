@@ -26,6 +26,16 @@ _DOWN_UNTIL: dict[str, float] = {}
 _STRIKES: dict[str, int] = {}
 _CACHE: dict[tuple[str, str, int], tuple[float, list]] = {}
 _STATS = {"calls": 0, "cache_hits": 0}
+# 本轮有哪些源是「失败」而不是「查无结果」。不记这个，provider 的 429/406 就被 safe_search
+# 咽成空列表，产品与探针都分不清「没有相关论文」和「源全挂了」。
+_OUTAGE: list[str] = []
+
+
+def take_outage() -> list[str]:
+    """取走并清空本轮失败源名单（引擎在每次检索前后各调一次）。"""
+    out = list(_OUTAGE)
+    _OUTAGE.clear()
+    return out
 
 
 class ProviderUnavailable(RuntimeError):
@@ -61,6 +71,7 @@ def reset_breakers() -> None:
     _DOWN_UNTIL.clear()
     _STRIKES.clear()
     _CACHE.clear()
+    _OUTAGE.clear()      # 少了这行，上一条测试留下的失败源会污染下一条（全量跑才暴露）
     _STATS.update(calls=0, cache_hits=0)
 
 
@@ -99,9 +110,11 @@ class PaperProvider(abc.ABC):
             found = await self.search(query, limit)
         except ProviderUnavailable as exc:
             seconds = trip_for(self.name, exc)
+            _OUTAGE.append(self.name)
             log.warning("provider %s 不可用，熔断 %.0fs：%s", self.name, seconds, exc)
             return []
         except Exception as exc:  # noqa: BLE001
+            _OUTAGE.append(self.name)
             log.warning("provider %s failed: %s", self.name, exc)
             return []
         _STRIKES[self.name] = 0
