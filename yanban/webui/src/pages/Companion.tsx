@@ -180,6 +180,8 @@ export default function Companion() {
         (d.removed_titles.length ? `，剔除 ${d.removed_titles.length} 处论文列表之外的标题` : ""));
     } catch (e) { setSecMsg(`这一节没改成：${(e as Error).message}`); }
   };
+  // 有 outage 时优先报「源挂了」，别让下面那条英译兜底提示抢着解释原因
+  const outage = String((intent?.extra as Record<string, unknown> | null)?.provider_outage || "");
   const abortRef = useRef<AbortController | null>(null);
   // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
   const searchErrRef = useRef<string>("");
@@ -749,7 +751,14 @@ export default function Companion() {
                   所以宁可不推。换个更具体的说法，或告诉我想限定的方向，我再查一次。
                 </div>
               )}
-              {fallback && (
+              {outage ? (
+                /* 源不可用时绝不能报「英译没生效」：那是把基础设施故障算到学生的说法上。
+                   截图取证实测到过这个错诊断（轮 99）。 */
+                <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
+                  这一轮文献检索源不可用（{outage}），所以下面的话没有文献依据。
+                  这不是你的说法有问题，是外部库暂时连不上，稍后我再查一次。
+                </div>
+              ) : fallback && (
                 <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
                   这次英译检索没有生效，是用中文原词直接查英文库的，相关性可能偏低——换个说法或让我再查一次会更好。
                 </div>
