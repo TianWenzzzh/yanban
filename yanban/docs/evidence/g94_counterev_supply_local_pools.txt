@@ -1,0 +1,63 @@
+# g94 反证料供给体检（轮 113，本地跑，探针 2f135b2f934d）
+命令：PYTHONUTF8=1 LLM_MOCK=1 R_OLD=D:/tmp/r113/report_old.py R_NEW=D:/tmp/r113/report_new.py \
+  .venv/Scripts/python.exe ../../输出/scripts/probe_counterev_supply.py　→ 退出码 0
+对照两份 report.py：旧 07bb77c69b14（= 本地 HEAD = 线上部署那份）｜新 91e4f97255cc（轮 112 工作副本）
+自检：--selfcheck 8/8 通过（套话否定句旧收新砍 + 稀有词否定句两边都收，两端都分得开）
+⚠️ 这批池子与线上不同：本机 OpenAlex 活着、Crossref 一条没进（三个池 8/8 全 openalex），
+   线上那台是 Crossref 单源（轮 103）。所以这份读数是「同一段代码、另一批池子」的对照，
+   不能当线上供给；线上池复跑排在云端槽位空出之后（g90 在跑，同一实例不并发两个探针）。
+
+provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+旧 D:/tmp/r113/report_old.py 07bb77c69b14｜新 D:/tmp/r113/report_new.py 91e4f97255cc｜evidence.MIN_TOKENS=2
+
+=== multi-agent collaboration｜池子 8 篇｜带摘要 7 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 1 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 27｜窗口稀有 6｜抄「have demonstrated impressive accomplishm」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+  旧口径·产品：料 1 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 27｜窗口稀有 6｜抄「have demonstrated impressive accomplishm」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+  新口径·全量：料 1 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 27｜窗口稀有 6｜抄「have demonstrated impressive accomplishm」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+  新口径·产品：料 1 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [1] 支持 2 相反 1｜整句稀有 27｜窗口稀有 6｜抄「have demonstrated impressive accomplishm」｜While Large Language Models (LLMs) have demonstrated impressive accomp
+  断供检查（全量）：旧 1 条 → 新 1 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 1 条 → 新 1 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜abilities, accomplishments, agents, collaborations, comparing, cooperative
+  可抄词（新）：6 个｜abilities, accomplishments, comparing, cooperative, demonstrated, evaluates
+
+=== medical image segmentation｜池子 8 篇｜带摘要 6 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 3 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+      [8] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「does not explore sufficient information 」｜However, it does not explore sufficient information from full scales a
+  旧口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+  新口径·全量：料 3 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+      [8] 支持 1 相反 1｜整句稀有 12｜窗口稀有 5｜抄「does not explore sufficient information 」｜However, it does not explore sufficient information from full scales a
+  新口径·产品：料 2 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+      [2] 支持 2 相反 1｜整句稀有 12｜窗口稀有 6｜抄「generally demonstrates limitations expli」｜However, due to the intrinsic locality of convolution operations, U-Ne
+      [4] 支持 1 相反 1｜整句稀有 8｜窗口稀有 5｜抄「consecutive pooling and strided convolut」｜However, the consecutive pooling and strided convolutional operations 
+  断供检查（全量）：旧 3 条 → 新 3 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 2 条 → 新 2 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：6 个｜consecutive, convolution, convolutional, demonstrates, dependency, explicitly
+  可抄词（新）：6 个｜consecutive, convolution, convolutional, demonstrates, dependency, explicitly
+
+=== photovoltaic power forecasting｜池子 8 篇｜带摘要 3 篇｜来源 {"['openalex']": 8}
+  旧口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  旧口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·全量：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  新口径·产品：料 0 条｜survey 核不回 0 条｜连续窗口凑不满 2 个稀有词 0 条
+  断供检查（全量）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  断供检查（产品）：旧 0 条 → 新 0 条｜被砍 0 条，其中「本来就核不回」0 条、「窗口本来抄得动」0 条
+  可抄词（旧）：0 个｜
+  可抄词（新）：0 个｜
+
+=== 汇总 ===
+可判池 3/3
+**断供池（旧 limit=2 有料、新没有）= 0/3** []
+被砍料 0 条，其中「本来就核不回」0 条（=100%）　——只有这一维能说明砍的是废柴还是好料
+新料（产品口径）共 3 条：连续窗口抄得动 3 条｜抄不动 0 条｜核不回 0 条
+✅ 无断供、无核不回 —— 可以部署；但「窗口抄不动」的条数就是残余缺口，别把落地率没涨全算到模型头上
