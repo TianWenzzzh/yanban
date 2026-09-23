@@ -35,6 +35,10 @@ CORRECTIVE_A = ("\n\n注意：你上一版给的组织线里有类别互相包�
 CORRECTIVE_E = ("\n\n注意：你上一版把学生自己给出的数字与专名一个都没用进去。"
                 "它们就是方案的边界，重写时逐条接住（照 ta 的说法写，不要改成约数、不要四舍五入），"
                 "但也不要靠复述这些词凑长度，不得新增没出现过的数字。漏掉的是：")
+# 引用密度闸门（g96 前测：线上 6 条"手里有论文卡"的回复里 2 条零引用痕迹 = 33%，梯度成立才开这条）
+CORRECTIVE_C = ("\n\n注意：你上一版一处来源都没挂，而这一轮上面明明给了论文卡。"
+                "重写时至少两处把给出的判断落到具体论文上（句末写 [编号]，编号取上面论文卡的序号）；"
+                "宁可少说一句判断，也不要把没挂来源的话当结论写。")
 
 
 
@@ -794,6 +798,19 @@ def strip_dangling_citations(text: str, papers: list[dict]) -> str:
 
 REPAIR_ROUNDS = 2
 
+# 引用痕迹：与 evidence/llm 认的是同一套（[n]、【n】、《论文》），换口径会让闸门与产品各说一遍
+_CITE_TRACE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
+
+
+def thin_citation(text: str, papers: list[dict] | None) -> bool:
+    """手里给了论文卡、正文却一处来源都没挂。
+
+    为什么单开一条：`no_substance` 只管"有没有能用的东西"，一句不引来源的建议也算合格。
+    线上量到"有卡却零引用"占这类回复的 33%（g92 夹具重放：有论文卡的 6 条里 2 条，
+    两条都是"手里有 8 篇却让学生自己去读文献"），梯度成立才开这条闸门。
+    """
+    return bool(papers) and not _CITE_TRACE.search(text or "")
+
 
 def violations(text: str, *, papers: list[dict] | None = None,
                history: list[dict] | None = None, plan: dict | None = None,
@@ -818,6 +835,8 @@ def violations(text: str, *, papers: list[dict] | None = None,
         and not thin and not v["false_memory"]
     # 组织线不互斥时正文写得再顺也是错的分类；真人最容易被这种骨架带偏
     v["bad_axes"] = bool(axes_problems(plan)) and not any(v.values())
+    # 排在 bad_axes 之后：它进 `any(v.values())` 会让 bad_axes 少开火，先算完那条再挂它
+    v["no_citation"] = thin_citation(text, papers) and not thin
     # 放在最后：它进 `any(v.values())` 会让 bad_axes 在长回复上闭嘴，先算完那条再挂它
     v["too_long"] = len(text) > MAX_REPLY_CHARS
     return v
@@ -826,7 +845,8 @@ def violations(text: str, *, papers: list[dict] | None = None,
 _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
-                  "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L}
+                  "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L,
+                  "no_citation": CORRECTIVE_C}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,

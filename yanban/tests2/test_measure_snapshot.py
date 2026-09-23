@@ -34,6 +34,12 @@ PINNED = {
         "probe_gate_yield_v2.py":
             "c197a37415e3e866fa38e762aaec3df448b960ff4fae2636093e52c4a1d6d689",
     },
+    # e 冻结在**跑 g96 之前**：它是轮 115 那条预登记判据（有卡零引用 33%）的出处，
+    # 判据一旦写死，产出它的仪器就不许再动，否则"基线"会变成跟着读数走的东西
+    "measure-20260923e": {
+        "probe_cite_density_baseline.py":
+            "615682e7a36be8b3d5da3c40d9f74ac437dc50dafac14f1513ab882f3a78bf32",
+    },
 }
 
 
