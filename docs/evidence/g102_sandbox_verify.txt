@@ -1,0 +1,13 @@
+上传 probe_sandbox_verify.py（3792 字节）
+上传 sandbox_data.py（2898 字节）
+跑前生产库 /app/data/yanban.db：{'projects': 754, 'messages': 2349, 'conversations': 754, 'papers': 3414, 'events': 3715}
+V3 落点对照：
+  DB_PATH     /app/data/yanban.db  →  /tmp/probe_sandbox_verify/yanban.db
+  KB_ROOT     /app/data/knowledge  →  /tmp/probe_sandbox_verify/knowledge
+  MATRIX_DIR  /app/companion/data/matrix  →  /tmp/probe_sandbox_verify/matrix
+  PDF_DIR     /app/companion/data/papers/pdf  →  /tmp/probe_sandbox_verify/papers/pdf
+这条回复：项目 31791f0acb35｜长度 284 字
+跑后生产库：{'projects': 754, 'messages': 2349, 'conversations': 754, 'papers': 3414, 'events': 3715}
+跑后沙箱库：{'projects': 1, 'messages': 2, 'conversations': 1, 'papers': 0, 'events': 3}
+沙箱知识库文件：0 个 []
+判读：隔离成立（V1 沙箱 1 个项目、V2 生产库五表零变化、V3 四落点已改）⇒ 后续探针都带 sandbox_data.isolate()，线上库不再涨垃圾项目（RC=0）
