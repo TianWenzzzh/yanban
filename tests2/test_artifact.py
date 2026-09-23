@@ -1,0 +1,161 @@
+"""自包含 HTML 产物的测试：安全属性优先（转义 / 协议白名单 / 无 JS 无外链 / 不留死锚点）。
+
+为什么这些是主判据而不是排版：产物是要**双击在浏览器里打开**的，
+里面的标题、摘要、链接全部来自外部文献库与模型输出 —— 一处不转义就是 XSS，
+一条 `javascript:` 链接就是一个可点击的载荷。排版坏了看得见，安全坏了看不见。
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+import sys
+
+os.environ["LLM_MOCK"] = "1"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import pytest
+
+import companion.artifact as A
+import companion.db as db_module
+import companion.knowledge as knowledge
+from companion.memory import paper_memory
+
+PAPERS = [
+    {"title": "钓鱼检测的多模态方法", "authors": ["张三", "李四"], "year": 2024,
+     "venue": "ACSAC", "source": "crossref", "oa_url": "https://example.org/a.pdf"},
+    {"title": "Contrastive learning for phish", "authors": ["Doe"], "year": 2023,
+     "venue": "", "source": "openalex", "doi_url": "https://doi.org/10.1/x"},
+]
+NOTES = [{"note": "综述", "body": "# 相关工作\n\n第一条结论 [1]，第二条 [2]。\n\n- 要点甲\n- 要点乙\n"}]
+
+
+def render(papers=None, notes=None):
+    return A.render_artifact("钓鱼检测研究", notes if notes is not None else NOTES,
+                             papers if papers is not None else PAPERS, generated_at="2026-09-24T07:00:00Z")
+
+
+# ── 安全 ──────────────────────────────────────────────────────────────
+def test_external_text_is_escaped_not_executed():
+    evil = [{"note": "n", "body": '标题 <script>alert("x")</script> 与 <img src=x onerror=alert(1)> [1]'}]
+    out = render(notes=evil)
+    # 判据是"不再生成标签"，不是"文字消失"：正文里那串东西应当以文本形式留着。
+    assert "<script" not in out and "<img" not in out
+    assert "&lt;script&gt;" in out and "&lt;img" in out
+
+
+def test_hostile_paper_title_escaped():
+    out = render(papers=[{"title": '<b>粗</b>"引"', "authors": ['<i>x</i>']}])
+    assert "<b>粗</b>" not in out
+    assert "&lt;b&gt;" in out and "&lt;i&gt;" in out
+
+
+def test_url_scheme_allowlist():
+    papers = [{"title": "T", "oa_url": "javascript:alert(1)", "doi_url": "data:text/html;base64,AA",
+               "doi": "javascript:void(0)"},
+              {"title": "U", "oa_url": "https://ok.example/x"}]
+    out = render(papers=papers)
+    assert 'href="javascript' not in out and 'href="data' not in out
+    assert 'href="https://ok.example/x"' in out
+    assert "javascript:alert(1)" not in out   # 被整体丢掉，不伪装成 DOI 文本
+
+
+def test_no_javascript_and_no_external_resources():
+    out = render()
+    for banned in ("<script", "</script", "javascript:", " src=", "<link", "@import", "url("):
+        assert banned not in out, banned
+    assert "<style>" in out                   # 样式内联，断网可开
+
+
+# ── 锚点完整性 ────────────────────────────────────────────────────────
+def test_citations_become_in_page_anchors():
+    out = render()
+    assert 'href="#ref-1"' in out and 'href="#ref-2"' in out
+    assert 'id="ref-1"' in out and 'id="ref-2"' in out
+    assert re.search(r'<li id="ref-1">.*钓鱼检测的多模态方法', out, re.S)
+
+
+def test_out_of_range_citation_is_downgraded_not_dead_link():
+    out = render(papers=PAPERS[:1],
+                 notes=[{"note": "n", "body": "在架的 [1] 与越界的 [7]，还有零号的 [0]。"}])
+    assert 'href="#ref-1"' in out
+    assert 'href="#ref-7"' not in out and 'href="#ref-0"' not in out
+    assert "cite dead\">[7]</span>" in out
+    assert "[7]" in out                       # 文本还在，只是不再假装能点开
+
+
+def test_every_anchor_target_exists():
+    out = render()
+    hrefs = set(re.findall(r'href="#(ref-\d+)"', out))
+    ids = set(re.findall(r'id="(ref-\d+)"', out))
+    assert hrefs and hrefs <= ids, hrefs - ids
+
+
+# ── 内容与空态 ────────────────────────────────────────────────────────
+def test_markdown_subset_renders():
+    out = render(notes=[{"note": "n", "body": "## 二级\n\n- 甲\n- 乙\n\n1. 一\n2. 二\n\n**粗** 与 [[另一篇]]\n"}])
+    assert "<h3>二级</h3>" in out
+    assert "<li>甲</li>" in out and "<li>一</li>" in out
+    assert "<ol>" in out and "<ul>" in out
+    assert "<strong>粗</strong>" in out
+    assert 'class="wikilink">另一篇</span>' in out   # 双链留成文本标记，不造死链
+
+
+def test_empty_project_renders_honest_notice():
+    out = render(papers=[], notes=[])
+    assert "还没有笔记" in out and "还没有入库论文" in out
+    assert 'href="#ref-' not in out
+    assert "参考文献（0）" in out              # 计数与实物一致，不写个"参考文献"标题空着
+
+
+def test_paper_without_status_has_no_placeholder_badge():
+    """没有 status 的论文不该出现徽章，更不该把 None 印给用户（第一次跑就当场露馅过）。"""
+    out = render(papers=[{"title": "无状态"}])
+    assert 'class="badge"' not in out      # 注意别断言 "badge"：CSS 里就有 .badge{}
+    assert ">None<" not in out
+
+
+def test_static_snapshot_line_present():
+    assert "静态快照" in render()
+
+
+# ── 端点（走入口，不只测纯函数）────────────────────────────────────────
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    db_module._CONN = None
+    from fastapi.testclient import TestClient
+    from leader import app
+    return TestClient(app)
+
+
+def _seed(client, pid="p-art"):
+    conn = db_module.get_conn()
+    conn.execute("INSERT INTO projects (id,user_id,name,state,created_at,updated_at) "
+                 "VALUES (?, 'u', '钓鱼检测研究', 'DISCOVER', 'now', 'now')", (pid,))
+    conn.commit()
+    paper_memory.save_many(pid, PAPERS)
+    knowledge.upsert_note(pid, "综述", NOTES[0]["body"])
+    return pid
+
+
+def test_endpoint_returns_html(client):
+    pid = _seed(client)
+    r = client.get(f"/companion/artifact/{pid}")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "inline" in r.headers["content-disposition"]
+    body = r.text
+    assert 'href="#ref-1"' in body and "&lt;script" not in body
+    assert "钓鱼检测的多模态方法" in body        # 论文真的进了参考文献，不是空壳
+
+
+def test_endpoint_download_disposition(client):
+    pid = _seed(client, "p-dl")
+    r = client.get(f"/companion/artifact/{pid}?download=1")
+    assert "attachment" in r.headers["content-disposition"]
+
+
+def test_endpoint_404_for_unknown_project(client):
+    assert client.get("/companion/artifact/does-not-exist").status_code == 404

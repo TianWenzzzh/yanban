@@ -80,6 +80,17 @@ def list_notes(project_id: str) -> list[dict]:
     return out
 
 
+def note_body(project_id: str, name: str) -> str | None:
+    """按 list_notes 给出的笔记名取正文（去掉 front-matter）。
+
+    不走 get_note(title)：那个会再 slug 一次，而这里的 name 已经是文件名本体。
+    """
+    f = _vault(project_id) / f"{name}.md"
+    if not f.exists():
+        return None
+    return strip_front(f.read_text(encoding="utf-8"))[0]
+
+
 def backlinks(project_id: str, title: str) -> list[str]:
     """引用了 [[title]] 的其他笔记。"""
     needle = f"[[{title}]]"
