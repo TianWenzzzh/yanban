@@ -67,6 +67,17 @@ def main() -> int:
                    rc3 == 0 and "无从还原" in out3 and "还原出 6 条" in out3
                    and "❌" not in out3,
                    [l.strip() for l in out3.splitlines() if "无从还原" in l]))
+    # g98 的真形状：过场句档**真的是空**，探针印的是「这一档一条都没有」（不匹配汇总行正则）。
+    # 不认这一行就会把"两边都说 0"当成"没比对过"⇒ 判分器拒绝判一份完好读数（本轮真犯过一次）。
+    empty = GOOD.replace("[5] 长度  90（前置   60）｜卡 8｜闸门前 no_citation｜闸门后 无｜接地 0/0｜计划=有\n", "")
+    empty = empty.replace(
+        "代价·过场句（前置 <200 字）：1 条｜no_citation 开火 1/1 = 100%｜接地 0/0（带角标句 0 条 ⇒ 接地率无从算，这不是 0%）",
+        "代价·过场句（前置 <200 字）：这一档一条都没有 ⇒ 无读数的维度，不判")
+    rc4, out4 = run(empty)
+    empty_line = [l.strip() for l in out4.splitlines() if l.startswith("还原·过场句")]
+    checks.append(("空档：探针与还原器都说 0 ⇒ 算比对通过（不是「没比对」）",
+                   rc4 == 0 and out4.count("✅ 对上了") == 2 and "两边都空" in out4,
+                   empty_line))
     bad = 0
     for name, ok, evid in checks:
         bad += not ok

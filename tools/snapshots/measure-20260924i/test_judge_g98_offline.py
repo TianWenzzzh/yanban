@@ -103,7 +103,7 @@ def main() -> int:
                    [l for l in out.splitlines() if l.startswith("Q1/Q2")]))
     rc, out = run(HEAD + SMALL + TAIL)
     checks.append(("两档分母都 <8 ⇒ 判不了，且不许写成通过",
-                   rc == 0 and "判读：Q2/Q3 至少一档仍是未测" in out and "判读：留下" not in out,
+                   rc == 0 and "判读：Q2/Q3 至少一档停在「未测」或「只作个案」" in out and "判读：留下" not in out,
                    [l for l in out.splitlines() if "未测" in l]))
     rc, out = run(HEAD + REAL_OK + TRANS_OK
                   + "  fake_title      1/76 =   1%  →  3/76 =   4%　✗ 变差\n" + TAIL)
@@ -130,6 +130,20 @@ def main() -> int:
     checks.append(("缺收尾行 ⇒ Q6 判不了（已有结论不被它顶掉）",
                    "Q6 成本 ❌" in out and "判读：留下" in out,
                    [l for l in out.splitlines() if l.startswith("Q6")]))
+    # g98 的真形状（这一条就是本轮我自己踩出来的那个拒判）：过场句档**真的是空**，
+    # 探针印「这一档一条都没有」；还原器若不认这一行，main() 就会算成「没比对过」⇒ 一份完好读数被判"不判"。
+    rows = "".join(f"[{i}] 长度 500（前置  520）｜卡 8｜闸门前 "
+                   f"{'no_citation' if i <= 3 else '无'}｜闸门后 无｜接地 1/1｜计划=有\n"
+                   for i in range(1, 11))
+    g98_shape = (HEAD + rows
+                 + "代价·实质回复（前置 ≥200 字）：10 条｜no_citation 开火 3/10 = 30%｜接地 10/10\n"
+                 + "  开火那 3 条才是代价所在：长度中位 520 → 500 字（-4%，线是下降不超 15%）｜这批接地 3/3\n"
+                 + "代价·过场句（前置 <200 字）：这一档一条都没有 ⇒ 无读数的维度，不判\n" + TAIL)
+    rc, out = run_cli(g98_shape)
+    checks.append(("空档不再被当成「没比对」：Q5 ✅、开火 3<8 记「只作个案」、0 条那档报上界",
+                   "Q5 对账 ✅" in out and "只作个案描述" in out and "这一档 **0 条**" in out
+                   and "Q5 对账 ⚠️" not in out,
+                   [l for l in out.splitlines() if l.startswith(("Q5", "Q1/Q2", "Q1/Q3")) or l.startswith("判读")]))
     # 两把尺的口径差：闸门认 `[\d]`/【\d】/《》（mentor.py:802），计数尺只数"≥8 字句子里的 [n] 或《》"。
     # 所以"计数尺读到 0 句"的回复，闸门可以按自己的宽口径认它已经挂了来源 ⇒ 不开火。
     diverge = "[1] 长度 210（前置  150）｜卡 8｜闸门前 无｜闸门后 无｜接地 0/0｜计划=有\n"
