@@ -1,0 +1,87 @@
+轮 123 证据：配对读数脚本的「空分母 / 部分样本 / 缺字段」三种态（产品代码零改动，全部在量具侧）
+运行时间：2026-09-24 06:5x—07:0x　解释器：code/yanban/.venv/Scripts/python.exe（3.13）　跑法都带 PYTHONUTF8=1
+
+────────────────────────────────────────────────────────────────────
+① 先测量再改：四把尺的分母口径在真实转储上到底差多少
+命令：PYTHONUTF8=1 python 输出/scripts/exp_tie_convention.py $(grep -rl PAIRS_JSON code/yanban/docs/evidence)
+自检（跑数前）：[自检] 手算样例 4 胜 2 负 1 平 1 未判 ⇒ 计数 (4, 2, 1, 1)｜三率 66.7% / 57.1% / 50.0% ✅
+读数（11 份真实转储全过，RC=0）：
+  g36_before   行 6｜胜 2 负 4 平 0 未判 0 ⇒ 剔平局 33.3%｜含平局 33.3%｜lc_winrate 口径 33.3%
+  g37_n18      行 18｜胜 3 负 15 ⇒ 三档同 16.7%
+  g42_n18      行 18｜胜 4 负 14 ⇒ 22.2%
+  g46_n36      行 36｜胜 14 负 22 ⇒ 38.9%
+  g48_n36      行 36｜胜 12 负 24 ⇒ 33.3%
+  g49_n36      行 36｜胜 7 负 29 ⇒ 19.4%
+  g51_n36      行 36｜胜 9 负 27 ⇒ 25.0%
+  g52_n36      行 35｜胜 11 负 24 ⇒ 31.4%　← 35 行装在名为 n36 的文件里
+  g58_n36      行 18｜胜 2 负 16 ⇒ 11.1%
+  g59 outcome  行 18｜胜 7 负 11 ⇒ 38.9%
+  g59 strong   行 18｜胜 10 负 8 ⇒ 55.6%
+  最大口径差 = 0.0 个百分点
+判读（负结果，按规矩记）：真实评委从不出「相当」，也从不出空判定 ⇒ 四种分母取法在这批数据上
+  给出同一个数，**统一口径这件事不立项**，日志里已引用的 17%/22%/39%/56% 等数不需要重算。
+  但 g52 的「35 行 / 文件名 n=36」是实测发生的部分样本，之前没有任何一台仪器会喊出来。
+
+────────────────────────────────────────────────────────────────────
+② 修之前：两台读数脚本在真实证据文件上当场崩（都是印完前半截才死）
+$ python 输出/scripts/read_lcarm.py code/yanban/docs/evidence/g58_blind_r50_2turn_n36.txt
+  File "read_lcarm.py", line 40, in <module>
+    print(f"{key} 合并: {tot_w}/{tot_w + tot_l} = {tot_w / (tot_w + tot_l):.0%} "
+ZeroDivisionError: division by zero                                        RC=1
+$ python 输出/scripts/analyze_blind_pairs.py code/yanban/docs/evidence/g36_blind_before.txt
+  File "analyze_blind_pairs.py", line 88, in <genexpr>
+    print(f"条目数 2.0={statistics.mean(len(p['yanban_items']) for p in pairs):.2f}"
+KeyError: 'yanban_items'                                                    RC=1
+夹具复现的另两条：只有一份重复 ⇒ recs[1] IndexError；分母 0 ⇒ wins/max(1,decided) 印成「胜率 0%」
+  （0% 会被读成「一局没赢」，而真相是「压根没判」）。
+
+────────────────────────────────────────────────────────────────────
+③ 修之后：guard_pairwise_readers.py　命令：python 输出/scripts/guard_pairwise_readers.py　RC=0
+A1 空分母说未测 → ✅ RC=0
+A2 只有一份重复 ⇒ 翻转率未测 → ✅ RC=0
+A3 真文件没这个键 ⇒ RC=2 而不是胜率为 0 → ✅ RC=2
+A4 g59 回归：日志引用过的六个数一个不许动 → ✅ RC=0
+B1 旧转储缺字段 ⇒ 说不印，不印 0.00 → ✅ RC=0
+B2 行数≠文件名 n ⇒ 自己喊部分样本 → ✅ RC=0
+B3 0 行转储 ⇒ 未测而不是 0% → ✅ RC=0
+判据：7 条，红 0 条
+M1 空分母改回 max(1,n) 掩盖 ⇒ A1 必须红 → ✅ 红在 ['A1']
+M2 拆掉「只有一份重复」的护栏 ⇒ A2 必须红 → ✅ 红在 ['A2']
+M3 拆掉部分样本告警 ⇒ B2 必须红 → ✅ 红在 ['B2']
+M4 缺字段改成返回 0.00 ⇒ B1 必须红 → ✅ 红在 ['B1']
+变异：4 条，没抓到 0 条
+判读：判据全在咬、四条变异全被抓、源文件字节还原一致 ⇒ 这三种态真有人看着。
+
+B2 的真文件输出（g52）：
+  ⚠️ 部分样本：转储 35 行 ≠ 文件名声明 n=36（差 1 对被剔除）⇒ 下面的聚合只作个案，
+     不得当作那份预登记的读数
+  n=35：2.0 胜 11／裸问胜 24／相当 0｜胜率 31% Wilson [19%, 48%]｜按人设 bootstrap [18%, 42%]
+
+A4 回归读数（g59，与轮 73 日志逐字相同 ⇒ 修复没动任何已引用的数）：
+  outcome 重复1: 7 胜 / 18 判负 → 胜率 39% Wilson [20%, 61%]
+  outcome 重复2: 5 胜 / 17 判负 → 胜率 29% Wilson [13%, 53%]
+  outcome 合并: 12/35 = 34% Wilson [21%, 51%]
+  strong_outcome 重复1: 10 胜 / 18 判负 → 胜率 56% Wilson [34%, 75%]
+  strong_outcome 重复2: 11 胜 / 17 判负 → 胜率 65% Wilson [41%, 83%]
+  strong_outcome 合并: 21/35 = 60% Wilson [44%, 74%]
+  胜负翻转：outcome 10/17=59%，strong_outcome 7/17=41%
+
+────────────────────────────────────────────────────────────────────
+④ 改动的文件（全在 输出/scripts/，companion/** 一字未动 ⇒ 不需要部署）
+  read_lcarm.py            rate()/wilson() 空分母说「未测」与「—」；缺键与「全空判定」分开印；
+                           只有一份重复时不再 IndexError；recs 为空 ⇒ RC=2
+  analyze_blind_pairs.py   胜率空分母不再用 max(1,n) 掩盖；行数≠文件名 n ⇒ 印部分样本告警；
+                           avg() 区分「字段不存在」与「值为空」；0 行转储不印结构指标；--dump 缺字段不再崩
+  exp_tie_convention.py    新增（零模型调用的口径体检，带手算样例自检）
+  guard_pairwise_readers.py 新增（7 判据 + 4 变异的活性探针；变异后按字节还原源文件并断言 sha 一致）
+
+⑤ 回归门 G1：PYTHONUTF8=1 ./.venv/Scripts/python.exe -m pytest -q
+  → 260 passed, 5 deselected, 2 warnings in 61.81s　RC=0（与轮 122 同数：本轮没动被测物）
+
+已知限制（不粉饰）：
+  · 本探针覆盖 read_lcarm.py / analyze_blind_pairs.py 两台；lc_winrate.py 与
+    probe_citation_effect.py 的空分母分支本来就印「0 对」（诚实），故未纳入判据，
+    但它们对「部分样本」同样无感 —— 下一轮要么一起纳入，要么明说不管。
+  · 「文件名里的 n 就是预登记样本量」这个前提只在 g52 这类命名约定下成立；
+    g36_blind_before.txt 这种不带 n 的文件，告警分支根本不触发（不触发 ≠ 正确）。
+  · 评委从不出「相当」是**这批数据**的事实（n=143 局），不是评委代码禁止了平局。
