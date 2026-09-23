@@ -64,6 +64,17 @@ PINNED = {
         "probe_gate_yield_v2.py":
             "5be1011ecc80bfda935f78bff7cb822aa777844ca564b6d8942d1d984bd04281",
     },
+    # 判 g98 的那一代：探针字节与 h 相同（冻结脚本当场断言过），判分器与它的离线测试是新的一代
+    "measure-20260924i": {
+        "parse_gate_yield_lines.py":
+            "ebddffe28ac4a6c84942d9a64ac5dc56fd4c0fb1c6f4d4cc77a32aad7c8e60bb",
+        "probe_gate_yield_v2.py":
+            "5be1011ecc80bfda935f78bff7cb822aa777844ca564b6d8942d1d984bd04281",
+        "test_judge_g98_offline.py":
+            "526c1ee41d5cd8a53e18363eff68b5582dfc2a95cbe3020c12441b8d77ccc50c",
+        "test_parse_tier_offline.py":
+            "89e57337ec07520e788590ef0bbf4fc56b46fd9b568e5803e1c0766acea3c1db",
+    },
 }
 
 
