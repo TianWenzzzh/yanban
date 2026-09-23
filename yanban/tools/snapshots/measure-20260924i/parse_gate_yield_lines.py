@@ -82,6 +82,10 @@ def one(path: pathlib.Path, stat: dict | None = None) -> int:
     # 关键是下面那次对账：这台还原器和探针自己的汇总不一致就得作废，别让两份数各说一遍。
     cost = [r for r in typed if r["pre"] is not None and int(r["cards"])]
     own_lines = {m.group("label"): m.groupdict() for l in lines if (m := TIER.match(l))}
+    # 探针遇到空档印的是「这一档一条都没有 ⇒ 无读数的维度，不判」，不匹配 TIER 那条正则。
+    # 不认这一行，"两边都说这档是 0" 这种**真的对上**就会被算成"没比对过"（g98 第一判就这么被我拒掉的）。
+    own_empty = {l.split("：")[0][3:] for l in lines
+                 if l.startswith("代价·") and "这一档一条都没有" in l}
     rec = 0
     if not cost:
         print("这批行里没有「前置」列或没有带卡样本 ⇒ 两档代价无从还原")
@@ -89,7 +93,11 @@ def one(path: pathlib.Path, stat: dict | None = None) -> int:
         for label, keep in TIERS:
             tier = [r for r in cost if keep(int(r["pre"]))]
             if not tier:
-                print(f"还原·{label}：0 条 ⇒ 无读数")
+                both_empty = label in own_empty
+                rec += int(both_empty)
+                print(f"还原·{label}：0 条"
+                      + ("｜探针也说这一档一条都没有 ⇒ ✅ 对上了（两边都空，这档确实没有对象）"
+                         if both_empty else "（文件里没有这档的汇总行，无从对账）"))
                 continue
             fired_t = [r for r in tier if "no_citation" in r["before"]]
             g = sum(int(r["grounded"] or 0) for r in tier)
@@ -197,8 +205,10 @@ def judge(path: pathlib.Path, recon: str) -> int:
         t = real
         head = (f"Q1/Q2 实质回复档：{t['total']} 条｜开火 {t['fired']}/{t['total']} = "
                 f"{100 * t['fired'] / t['total']:.0f}%｜带角标句 {t['cited']} 条")
-        if t["total"] < MIN_N or t["fired"] < MIN_N:
-            print(head + f" ⇒ 分母或开火数 <{MIN_N} ⇒ **未测**（不写「没有代价」，也不写「不会误伤」）")
+        if t["total"] < MIN_N:
+            print(head + f" ⇒ 分母 <{MIN_N} ⇒ **未测**（不写「没有代价」，也不写「不会误伤」）")
+        elif t["fired"] < MIN_N:
+            print(head + f" ⇒ 开火 {t['fired']} 条 <{MIN_N} ⇒ 按预登记**只作个案描述、不判显著**")
         elif t.get("post_med") is None:
             print(head + " ⇒ 没有「开火那 N 条」那行 ⇒ Q2 未测")
         else:
@@ -212,7 +222,10 @@ def judge(path: pathlib.Path, recon: str) -> int:
         rate = 100 * t["fired"] / t["total"] if t["total"] else 0.0
         head = (f"Q1/Q3 过场句档：{t['total']} 条｜开火 {t['fired']}/{t['total']} = {rate:.0f}%"
                 f"｜带角标句 {t['cited']} 条")
-        if t["total"] < MIN_N:
+        if t["total"] == 0:
+            print(head + " ⇒ 这一档 **0 条**：池子里带卡的回复全在 ≥200 字那档 ⇒ "
+                  "「闸门在过场句上误伤」这一风险本轮**无从发作**（是计数层面的上界，不等于「不会误伤」）")
+        elif t["total"] < MIN_N:
             print(head + f" ⇒ 分母 <{MIN_N} ⇒ **未测**")
         else:
             got3 = True
@@ -234,7 +247,8 @@ def judge(path: pathlib.Path, recon: str) -> int:
     if verdict is None and got2 and got3:
         verdict = "留下（Q2 通过、Q3 未触发收窄）"
     print("判读：" + (verdict if verdict else
-                     "Q2/Q3 至少一档仍是未测 ⇒ 本轮判不了留下还是收窄（这是未测，不是通过）"))
+                     "Q2/Q3 至少一档停在「未测」或「只作个案」⇒ 本轮判不了留下还是收窄"
+                     "（这不是通过，也不是「没有代价」）"))
     return 0
 
 

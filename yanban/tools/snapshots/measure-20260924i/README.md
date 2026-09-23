@@ -1,9 +1,9 @@
 # measure-20260924i（轮 117→118 · 判 g98 的那一代仪器）
 
 - `probe_gate_yield_v2.py`　sha256 = 5be1011ecc80bfda935f78bff7cb822aa777844ca564b6d8942d1d984bd04281（24281 字节）
-- `parse_gate_yield_lines.py`　sha256 = ebddffe28ac4a6c84942d9a64ac5dc56fd4c0fb1c6f4d4cc77a32aad7c8e60bb（15894 字节）
-- `test_parse_tier_offline.py`　sha256 = 89e57337ec07520e788590ef0bbf4fc56b46fd9b568e5803e1c0766acea3c1db（4408 字节）
-- `test_judge_g98_offline.py`　sha256 = 526c1ee41d5cd8a53e18363eff68b5582dfc2a95cbe3020c12441b8d77ccc50c（9039 字节）
+- `parse_gate_yield_lines.py`　sha256 = 3a07bd776eea8781cc1c90b238cf07c3014ebf235779bfbdf5b904bd5eb687d2（17086 字节）
+- `test_parse_tier_offline.py`　sha256 = fc0b686ba1be1e97601f6f8cf9e7d56d07f192ba5d92065ec8a4d4501c183ee5（5471 字节）
+- `test_judge_g98_offline.py`　sha256 = bbf839b0e0bb7292e7188dad43d291c756464acaabf0a3e996934194b4d19562（10423 字节）
 
 探针 `probe_gate_yield_v2.py` 与 `measure-20260923h` 里那份**逐字节相同**（冻结脚本当场断言过一次，
 不同就拒绝冻结）—— 本轮只动判分器与离线测试，没动印读数的代码。
