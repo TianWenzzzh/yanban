@@ -112,6 +112,10 @@ def resolve_cases(path: str) -> str:
 
 
 keys = list(mentor.violations("试", papers=[], history=[]).keys())
+# 从 `grounding_report` 里取哪两个键。**g98 第一次跑就死在这里**：我照猜测写了 `cited`，
+# 而产品返回的是 `cited_sentences` → 分母恒为 0、分子照常非零，印出「接地 3/0」这种结构上不可能的数。
+# 所以键名只允许写在这一处，并由自检 J 拿真 `grounding_report` 的返回形状现场验。
+CITE_CITED, CITE_GROUNDED = "cited_sentences", "grounded"
 pre = collections.Counter()
 post = collections.Counter()
 plan_ok = 0
@@ -170,7 +174,7 @@ def spy_repair(text, **kw):
         ev = evidence.grounding_report(out, arg["papers"])
     rows.append({"n": n, "cards": nc, "pre_len": len(text or ""), "post_len": len(out),
                  "fired": bool(v_pre["no_citation"]) if "no_citation" in v_pre else False,
-                 "cited": (ev or {}).get("cited", 0), "grounded": (ev or {}).get("grounded", 0)})
+                 "cited": (ev or {}).get(CITE_CITED, 0), "grounded": (ev or {}).get(CITE_GROUNDED, 0)})
     # 逐样本即时打印：这支探针原来只在最后一次性输出，几小时的跑法中途看不出
     # "卡住了"还是"在跑"，也看不见失败/跳过计数（长跑前的只读体检因此无从下手）。
     # 卡数必须一起印：轮 115 的 `no_citation` 报了 0/48 开火，可没有分母就分不清
@@ -201,6 +205,12 @@ def tier_report(rows: list[dict]) -> None:
     这条打印路径没有模型就跑不到 —— 轮 90 的规矩：新指标先过手算样例自检才许出数）。
     """
     withc = [r for r in rows if r["cards"]]
+    # 结构不变量：接地句数 ≤ 带角标句数。违反它只可能是"仪器读错了键名/口径"，不是模型行为——
+    # g98 第一次跑就印出「接地 3/0」，正是我把 `cited` 当成键名（实为 `cited_sentences`）。
+    impossible = [r for r in withc if r["grounded"] > r["cited"]]
+    if impossible:
+        print(f"❌ 结构不可能：{len(impossible)}/{len(withc)} 条的接地数 > 带角标句数 ⇒ "
+              f"仪器与 `grounding_report` 的口径已分叉，**这份代价整体作废**（先修仪器再跑）。")
     for label, tier in (("实质回复（前置 ≥200 字）", [r for r in withc if r["pre_len"] >= 200]),
                         ("过场句（前置 <200 字）", [r for r in withc if r["pre_len"] < 200])):
         if not tier:
@@ -240,6 +250,11 @@ def selfcheck() -> int:
     必须只剩 2 个提问，且自报的分母要说真话。
     H 用例池路径：给的路径不存在时必须返回空串（调用方据此 RC=2），不许把原路径回吐。
     I `--cases` 光杆：写了 flag 却没带上值 ⇒ 必须判 2（不许静默用内置情景）。
+    J `grounding_report` 的键名与不变量：直接用产品函数跑一次，键不在或 grounded>cited 就红。
+    K 结构不变量必须会喊：喂一条 grounded>cited 的假样本，`tier_report` 必须印「结构不可能」。
+
+    J/K 的夹具就是 g98 第一次跑的现代场事故：键名写成 `cited`（实为 `cited_sentences`），
+    分母恒 0、分子照常 → 印出「接地 3/0」。这种数**只错在键名上**，两档对账两边同源、照样"对上了"。
     """
     def row(**kw):
         base = {"n": 1, "cards": 8, "pre_len": 500, "post_len": 300,
@@ -307,11 +322,31 @@ def selfcheck() -> int:
     ok_i = i_results == (2, None, None)
     bad += not ok_i
     print(f"[自检 I --cases 缺值] {'✅' if ok_i else '❌ 应为 (2, None, None)，实得 ' + str(i_results)}")
+    # J：拿**产品真的那个 `grounding_report`** 校键名与不变量。
+    #    夹具就是本轮的事故本身：g98 第一次跑印出「接地 3/0」，因为我把键名写成 `cited`。
+    from companion.literature import evidence
+    try:
+        real = evidence.grounding_report("这套方法在低照度下仍然有效[1]。",
+                                         [{"title": "Low-light survey",
+                                           "abstract": "低照度 图像 增强 方法 在夜间 仍然 有效"}])
+    except Exception as e:                                      # noqa: BLE001 — 报出来，别咽
+        real = {"_调用失败": f"{type(e).__name__}: {str(e)[:70]}"}
+    ok_j = (CITE_CITED in real and CITE_GROUNDED in real
+            and real[CITE_GROUNDED] <= real[CITE_CITED])
+    bad += not ok_j
+    print(f"[自检 J grounding_report 键名] {'✅' if ok_j else '❌ 实得形状 ' + str(sorted(real))}")
+    # K：结构不变量必须真的会喊（喂一条 grounded>cited 的假样本，必须印「结构不可能」）
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        tier_report([row(grounded=3, cited=0)])
+    ok_k = "结构不可能" in buf.getvalue()
+    bad += not ok_k
+    print(f"[自检 K 不变量会喊] {'✅' if ok_k else '❌ grounded>cited 竟无人报警'}")
     print(f"[自检 H 用例池路径] {'✅' if ok_h else '❌ resolve_cases 没把「找不到」关在门外'}")
     print(f"[自检 G 用例池读入] {'✅' if ok_g else '❌ ' + str(why_g)}")
     print("  " + line_g.strip())
     bad += not ok_g
-    print("判读：" + (f"{len(cases) + 3} 项都过 ⇒ 这份汇总打印的算术、措辞、分档条件与用例池读入可信，可以拿去烧模型。"
+    print("判读：" + (f"{len(cases) + 5} 项都过 ⇒ 这份汇总打印的算术、措辞、分档条件与用例池读入可信，可以拿去烧模型。"
                      if not bad else f"{bad} 项不过 ⇒ 仪器自己就错，先去修它，别跑真样本。"))
     return 1 if bad else 0
 
