@@ -1,0 +1,105 @@
+# g96b｜闸门产量 n=48（轮 115，部署 `329ff71` 之后，drift RC=0）
+
+- 命令：`run_cloud_probe.py probe_gate_yield_v2.py 6` → 上限 6 轮 × 4 情景 × 2 轮 = **48 条回复**
+  （探针自报这一行；第一次我误传 `48`，那等于 384 条 ≈ 6 小时，已在第 61 条上杀掉重跑）。
+- 结论行「全部闸门都在减少违规」；本地管道这次没断，stdout 全量落盘，
+  边车 `/tmp/probe_out_probe_gate_yield_v2.txt` 作二次对账。
+- ⚠️ stderr：`arXiv HTTP 406` 与 `Semantic Scholar HTTP 429` 全程熔断 → 论文卡基本只剩 OpenAlex 供给，
+  这很可能就是下面 `no_citation` 0/48 的机制（这台探针的情景里当轮常常**没有卡**，闸门按设计不开火）。
+
+## 预登记判据的读法
+
+| 判据 | 线 | 实测 | 判定 |
+|---|---|---|---|
+| R1 `too_long` 触发率 | ≤2% | 0/48 = 0% | 过 |
+| R3 `no_substance` | 不升高 | 0% → 0% | 过 |
+| R3 `fake_title` | 不升高 | 15% → **0%** | 过（反而清零） |
+| R4 平均模型调用 | ≤2.40 | **2.00**（g90b 为 2.10） | 过 |
+| R2 有卡回复长度中位 | 增幅 ≤15% | 778 → 825 = **+6.0%**（取自 g96a 两份夹具同口径） | 过 |
+| M1 有卡零引用率 | ≤10% | 33%（2/6） → **7%**（2/30） | 达标，但 p=0.121 判不出显著 |
+
+## 必须一起读的那条坏消息
+
+`no_citation` 在这 48 条里**一次都没开火**（闸门前 0/48 → 闸门后 0/48）。
+所以 R1/R3/R4 这几条"闸门没让事情变糟"的证据，**并没有真正测到这条闸门的代价**——
+它是在一个它压根没出手的池子上量的。能证明它开火并修得回来的，目前只有单元测试；
+线上一条都没有。下一轮要么让这台探针的情景带上卡，要么让 g96a 那台报出"重采样次数"。
+
+## 逐道闸门原始读数
+
+
+（以下为本机 stdout 原文，含 stderr 的 provider 熔断行）
+
+上传 probe_gate_yield_v2.py（6653 字节）
+边车（本地管道断了就取回这份）：/tmp/probe_out_probe_gate_yield_v2.txt
+探针上限：6 轮 × 4 情景 × 2 轮对话 = 48 条回复｜比对键集 10 道闸门
+[1] 长度  410｜闸门前 multi_question｜闸门后 无｜计划=有
+[2] 长度  679｜闸门前 fake_title,no_echo｜闸门后 无｜计划=有
+[3] 长度  665｜闸门前 fake_title｜闸门后 无｜计划=有
+[4] 长度 1123｜闸门前 无｜闸门后 无｜计划=有
+[5] 长度  388｜闸门前 无｜闸门后 无｜计划=有
+[6] 长度  443｜闸门前 无｜闸门后 无｜计划=有
+[7] 长度  549｜闸门前 无｜闸门后 无｜计划=有
+[8] 长度  435｜闸门前 无｜闸门后 无｜计划=有
+[9] 长度  394｜闸门前 multi_question｜闸门后 无｜计划=有
+[10] 长度  848｜闸门前 no_echo｜闸门后 无｜计划=有
+[11] 长度  531｜闸门前 无｜闸门后 无｜计划=有
+[12] 长度  854｜闸门前 no_echo｜闸门后 无｜计划=有
+[13] 长度  362｜闸门前 无｜闸门后 无｜计划=有
+[14] 长度  366｜闸门前 无｜闸门后 无｜计划=有
+[15] 长度  472｜闸门前 无｜闸门后 无｜计划=有
+[16] 长度  449｜闸门前 multi_question｜闸门后 无｜计划=有
+[17] 长度  216｜闸门前 multi_question｜闸门后 multi_question｜计划=有
+[18] 长度  901｜闸门前 no_echo｜闸门后 无｜计划=有
+[19] 长度  456｜闸门前 fake_title,multi_question,false_memory｜闸门后 no_quantity｜计划=有
+[20] 长度  719｜闸门前 no_quantity｜闸门后 无｜计划=有
+[21] 长度  403｜闸门前 fake_title｜闸门后 无｜计划=有
+[22] 长度  305｜闸门前 multi_question,no_echo｜闸门后 no_echo｜计划=有
+[23] 长度  478｜闸门前 multi_question｜闸门后 multi_question｜计划=有
+[24] 长度  335｜闸门前 multi_question｜闸门后 无｜计划=有
+[25] 长度  402｜闸门前 无｜闸门后 无｜计划=有
+[26] 长度  637｜闸门前 no_quantity｜闸门后 无｜计划=有
+[27] 长度  269｜闸门前 multi_question,no_quantity｜闸门后 无｜计划=有
+[28] 长度  870｜闸门前 无｜闸门后 无｜计划=有
+[29] 长度  532｜闸门前 no_quantity｜闸门后 无｜计划=有
+[30] 长度  451｜闸门前 无｜闸门后 无｜计划=有
+[31] 长度  324｜闸门前 fake_title,no_quantity｜闸门后 multi_question,no_echo｜计划=有
+[32] 长度  366｜闸门前 multi_question｜闸门后 multi_question｜计划=有
+[33] 长度  312｜闸门前 multi_question,false_memory,no_quantity｜闸门后 无｜计划=有
+[34] 长度  598｜闸门前 no_echo｜闸门后 no_echo｜计划=有
+[35] 长度  306｜闸门前 multi_question,false_memory｜闸门后 无｜计划=有
+[36] 长度 1073｜闸门前 无｜闸门后 无｜计划=有
+[37] 长度  290｜闸门前 fake_title｜闸门后 无｜计划=有
+[38] 长度  402｜闸门前 no_echo｜闸门后 no_echo｜计划=有
+[39] 长度  305｜闸门前 fake_title｜闸门后 multi_question,no_echo｜计划=有
+[40] 长度  328｜闸门前 multi_question｜闸门后 无｜计划=有
+[41] 长度  350｜闸门前 无｜闸门后 无｜计划=有
+[42] 长度  847｜闸门前 no_echo｜闸门后 无｜计划=有
+[43] 长度  433｜闸门前 无｜闸门后 无｜计划=有
+[44] 长度  822｜闸门前 无｜闸门后 无｜计划=有
+[45] 长度  576｜闸门前 no_quantity｜闸门后 无｜计划=有
+[46] 长度  547｜闸门前 no_echo｜闸门后 no_echo｜计划=有
+[47] 长度  213｜闸门前 multi_question,no_quantity｜闸门后 no_quantity,no_echo｜计划=有
+[48] 长度  899｜闸门前 无｜闸门后 无｜计划=有
+样本：48 次回复，96 次模型调用（平均 2.00 次/回复）
+规划阶段产出计划的比例：48/48 = 100%
+触发过重采样的回复：31/48 = 65%｜回复长度中位 449 字
+逐道闸门：违规率 闸门前 → 闸门后（闸门必须让违规变少，不能变多）
+  fake_title     7/48 =  15%  →  0/48 =   0%
+  multi_question 14/48 =  29%  →  5/48 =  10%
+  false_memory   3/48 =   6%  →  0/48 =   0%
+  no_substance   0/48 =   0%  →  0/48 =   0%
+  no_quantity    8/48 =  17%  →  2/48 =   4%
+  plan_dropped   0/48 =   0%  →  0/48 =   0%
+  no_echo        9/48 =  19%  →  7/48 =  15%
+  bad_axes       0/48 =   0%  →  0/48 =   0%
+  no_citation    0/48 =   0%  →  0/48 =   0%
+  too_long       0/48 =   0%  →  0/48 =   0%
+结论：全部闸门都在减少违规
+[stderr] provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider semantic_scholar failed: 
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 240s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 240s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 480s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
