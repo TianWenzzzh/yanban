@@ -75,6 +75,12 @@ PINNED = {
         "test_parse_tier_offline.py":
             "fc0b686ba1be1e97601f6f8cf9e7d56d07f192ba5d92065ec8a4d4501c183ee5",
     },
+    "measure-20260924j": {
+        "mutate_trace_selfcheck.py":
+            "6a8c4dea71d76316db46a2979f52c135b836f9ebb945bb812913f95a1a981a1d",
+        "probe_trace_vs_count.py":
+            "20627646b59016632714b14a11ca96e18c88d9aaab0677c1d2c1cdb7d50b6518",
+    },
 }
 
 
