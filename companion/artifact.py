@@ -92,6 +92,12 @@ def md_to_html(text: str) -> str:
     return "\n".join(out)
 
 
+def _cite_cap() -> int:
+    """报告可引用的论文上限，直接取产品那个常量（改它这里跟着变，不钉字面量）。"""
+    from companion.conversation.mentor import MAX_PAPER_CANDIDATES
+    return MAX_PAPER_CANDIDATES
+
+
 def _kill_dead_anchors(body: str, n_refs: int) -> str:
     """角标编号超出参考文献条数 ⇒ 降级成纯文本，产物里不留死链。"""
     def sub(m: re.Match) -> str:
@@ -137,6 +143,10 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                     generated_at: str = "") -> str:
     """notes: [{"note": 标题, "body": 去 front-matter 的 markdown}]；papers: 论文卡字典列表。"""
     title = html.escape(project_name or "研伴研究产物")
+    # 报告能引用的只有 `papers_block` 给到的前 N 篇（N 从 mentor 派生，不在这钉数字）。
+    # 产物要是把库里第 7、8 篇也编成 ref-7/ref-8，就等于宣称它们被引用过 —— 编号上限必须同源。
+    cap = _cite_cap()
+    citable, rest = papers[:cap], papers[cap:]
     blocks: list[str] = []
     for n in notes:
         body = n.get("body") or ""
@@ -146,7 +156,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         '再来导出这个文件。</p>')
 
     refs: list[str] = []
-    for p in papers:
+    for p in citable:
         t = html.escape(str(p.get("title") or "未命名论文"))
         authors = ", ".join(str(a) for a in (p.get("authors") or [])[:6]) or "佚名"
         bits = [f'<strong>{t}</strong>', html.escape(authors)]
@@ -166,6 +176,16 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         refs.append(f"<li>{' — '.join(bits)}{'（' + ' · '.join(links) + '）' if links else ''}</li>")
     refs_html = ("<ol class=\"refs\">" + "\n".join(refs) + "</ol>") if refs else \
         '<p class="meta">这个项目还没有入库论文，因此没有参考文献。</p>'
+    rest_html = ""
+    if rest:
+        items = "".join(f"<li>{html.escape(str(p.get('title') or '未命名论文'))}"
+                        f" — {html.escape(', '.join(str(a) for a in (p.get('authors') or [])[:3]) or '佚名')}"
+                        f"（{html.escape(str(p.get('year') or '年份未知'))}）</li>"
+                        for p in rest)
+        rest_html = (f'<h2>库里其余论文（{len(rest)} 篇，不参与编号）</h2>\n'
+                     f'<p class="meta">报告只引用了下面这 {cap} 篇之内的文献；'
+                     f'这些是同一项目里检索到但没有被编号引用的论文。</p>\n'
+                     f'<ul class="rest">{items}</ul>\n')
     body_html = _kill_dead_anchors(body_html, len(refs))
 
     stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"
@@ -176,12 +196,14 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         f"<title>{title} · 研伴</title>\n"
         f"<style>{_CSS}</style>\n</head>\n<body>\n<main>\n"
         f"<h1>{title}</h1>\n"
-        f"<p class=\"meta\">{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条</p>\n"
+        f"<p class=\"meta\">{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条"
+        + (f"（另有 {len(rest)} 篇不参与编号）" if rest else "") + "</p>\n"
         f"{body_html}\n"
         f"<h2 id=\"refs\">参考文献（{len(refs)}）</h2>\n"
-        + _with_ids(refs_html) + "\n"
+        + _with_ids(refs_html) + "\n" + rest_html +
         "<p class=\"honesty\">这是一个<strong>静态快照</strong>：正文里的角标链向本页的参考文献条目，"
-        "而参考文献里的链接指向生成时各文献库给出的出处。文件本身不再联网取数，也不会随项目后续变化。</p>\n"
+        f"而参考文献里的链接指向生成时各文献库给出的出处。可引用的编号只有前 {cap} 篇"
+        "（与生成报告时喂给模型的清单同源同序），文件本身不再联网取数，也不会随项目后续变化。</p>\n"
         "</main>\n</body>\n</html>\n")
 
 
