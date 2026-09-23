@@ -3693,10 +3693,10 @@ g98 的情景表不必再编，直接从这份池子取。
   **实质回复（前置 ≥200 字）/ 过场句（前置 <200 字）** 两档 —— 轮 116 的 N2/N3 判据之所以落空，
   就是因为这台仪器当时既没印前置长度也没印接地率，判据绑定在它不产出的字段上。
 - 新增 `--selfcheck`：`main()` 在 `LLM_MOCK=1` 下直接退出，所以这段汇总打印平时**一次都不会被执行**；
-  自检用手算样例喂 `tier_report()` 与用例池读入，八项断言（A 空池 / B 0 次开火 / C 角标句 0 /
-  D 中位数算术 / E 切分线归属 / F 空池不进档 / G 用例池去重 / H 用例池路径找不到必须拒）。跑法
-  `PYTHONUTF8=1 .venv/Scripts/python.exe 输出/scripts/probe_gate_yield_v2.py --selfcheck` → 8/8 过 RC=0；
-  `mutate_tier_selfcheck.py` → M1—M6 六条改坏全部被抓到、各自红在该抓的那一项。
+  自检用手算样例喂 `tier_report()` 与用例池读入，九项断言（A 空池 / B 0 次开火 / C 角标句 0 /
+  D 中位数算术 / E 切分线归属 / F 空池不进档 / G 用例池去重 / H 用例池路径、I `--cases` 光杆缺值）。跑法
+  `PYTHONUTF8=1 .venv/Scripts/python.exe 输出/scripts/probe_gate_yield_v2.py --selfcheck` → 9/9 过 RC=0；
+  `mutate_tier_selfcheck.py` → M1—M7 七条改坏全部被抓到、各自红在该抓的那一项。
 - 自检自己也假绿过一次：`mutate_tier_selfcheck.py` 第一轮把「两档切分线 200」改成 0，
   前四项样例照样全绿 —— 样例全在 ≥200 字那一侧。**已固化为一条命令**（四条→五条变异，
   每条断言"红在该抓的那一项"），现在 M1—M5 全部被抓到，RC=0。
@@ -3725,3 +3725,26 @@ g98 的情景表不必再编，直接从这份池子取。
 - **Q6 成本**：只有跑完才有的「平均 X 次调用/回复」；中途被杀则这一维判不了（逐样本行不含 calls）。
 - **已知代价**：这一跑会在生产 SQLite 里新建约 76 个项目 —— 评测垃圾，用户 2026-09-23 已决定
   本轮不清理、只登记。跑前照例先做只读体检：`check_cloud_drift.py` 必须 0，且容器里没有别的探针在跑。
+### 轮 117 补记（接 g98 之前）：接线时撞出一个自己造的坑，h 同轮重冻过一次
+
+- `--cases` 第一次接真池子就露馅：`run_cloud_probe.py` 会把**本地存在的文件**当数据上传、并从 argv 里剔掉，
+  所以 `--cases <本地绝对路径>` 到了容器里只剩一个光杆 `--cases` ⇒ 探针会静默改用内置 5 情景，
+  印出一份与 g97 长得一模一样、输入却完全不同的数。两端各堵一次：
+  探针新增 `cases_preflight`（判 RC=2，对应自检 I 与变异 M7）；
+  runner 对 `/tmp/` 开头的容器内路径不再报「文件不存在」（那条护栏是为本地路径打错设的）。
+- 冻结之后又动了仪器 ⇒ **h 在同一轮里重冻过一次**。允许的理由写清楚：h 还没产出任何读数，
+  换字节不会让「钉住的哈希」与「跑出读数的字节」分家；一旦跑出读数就只许另起日期目录。
+  `pin_r117_snapshot.py` 现在会跟着换成当前哈希（留着旧哈希＝让测试替一份不存在的代码背书）。
+- `freeze_r117_snapshot.py` 加了一步：**拿快照里那份字节跑 `--selfcheck`**，不绿就不算冻结完成。
+  工作副本绿不代表钉住的绿 —— 这两份可以完全不同。实测快照字节 9 项全过 RC=0。
+- 现行数（2026-09-24 02:0x）：`--selfcheck` **9 项全过**；`mutate_tier_selfcheck.py` **M1—M7 七条改坏全部被抓到**
+  且各自红在该抓的那一项；`test_parse_tier_offline.py` **4/4**；G1 **260 passed / 5 deselected / RC=0**（64.40s）；
+  `check_cloud_drift.py` **RC=0**（42 个 .py 逐文件一致 + 前端逐份核对），线上仍是 `329ff71`，本轮产品代码零改动。
+- g98 的起法（照抄即可，别再现场想）：
+
+      PYTHONUTF8=1 uv run --no-project --with paramiko python 输出/scripts/run_cloud_probe.py \
+          输出/scripts/probe_gate_yield_v2.py code/yanban/docs/evidence/g98_cite_pool.json \
+          --cases /tmp/g98_cite_pool.json 4
+
+  容器里没有别的探针在跑（`ps -eo args | grep probe_` 空）才开始；先读「用例池 31 行 → 去重 19」
+  与「探针上限 … = 76 条回复」两行再走开（Q0）。

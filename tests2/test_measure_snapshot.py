@@ -62,7 +62,7 @@ PINNED = {
         "parse_gate_yield_lines.py":
             "d2606c18674a1b7006081f23aa252e52afe442b4b8f1c06825bd0c6deeffdd7b",
         "probe_gate_yield_v2.py":
-            "e5cef1f2b24bec1b9e7edc5a0042f8689ed3f254f8b1a97eec6a58f0bf2f5256",
+            "010b533788a43f84009052ea9b280271ade0a0c4a2992825fadcfb4be1cd5453",
     },
 }
 
