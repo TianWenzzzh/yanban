@@ -292,6 +292,29 @@ def test_repair_resamples_a_runaway_reply_and_asks_for_compression(monkeypatch):
     assert len(out) < mentor.MAX_REPLY_CHARS
 
 
+def test_repair_gives_up_on_length_rather_than_truncating(monkeypatch):
+    """两轮都用完仍然超长时，产品的现状是**照发**，没有任何确定性截断兜底。
+
+    这条钉的是"没有截断"这个事实（此前该分支一行测试都没有，g90b 只量到"那 1 次被修回来了"，
+    1/48 撑不起"永远修得回来"）。哪天加了截断，这条会红——那时要么连 docstring 与
+    ITERATION_LOG 一起改，要么就别悄悄加：静默截断会把句子切在半截上，比发一条长文更糟。
+    """
+    long_text = "先固定一个公开数据集只跑现成权重的推理再量一次评估耗时；" * 60   # ≈1680 字
+    assert len(long_text) > mentor.MAX_REPLY_CHARS
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return long_text
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair(long_text, user_text="我想做钓鱼检测", intent=_intent(),
+                        history=[{"role": "user", "content": "我想做钓鱼检测"}], papers=[])
+    assert len(calls) == mentor.REPAIR_ROUNDS                    # 重采样预算花完仍未修好
+    assert len(out) == len(long_text)                            # 原样交回：一个字都没被裁掉
+    assert mentor.violations(out)["too_long"] is True            # 违规还挂着，闸门放行
+
+
 def test_grounded_facts_block_passes_only_verified_cells():
     """对比表每格都过了逐字依据校验，块里只能出现真事实；「未知」一格都不许带进去。"""
     cols = [("method", "方法"), ("dataset", "数据")]
