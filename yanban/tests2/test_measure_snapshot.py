@@ -55,6 +55,15 @@ PINNED = {
         "parse_gate_yield_lines.py":
             "f2680e0b1d117f793f2d4a9dd0a0f4912e744ac318de8231ff32071a439978e3",
     },
+    # h = 轮 117 起 g98 之前钉的新一代：逐样本行加「前置长度 + 接地率」两列、
+    # 代价按实质/过场两档分开、`--cases` 能吃 #19 的线上靶子池。
+    # 这一代的「改坏必须红」由 输出/scripts/mutate_tier_selfcheck.py 守着（README 记它的 sha）。
+    "measure-20260923h": {
+        "parse_gate_yield_lines.py":
+            "d2606c18674a1b7006081f23aa252e52afe442b4b8f1c06825bd0c6deeffdd7b",
+        "probe_gate_yield_v2.py":
+            "e5cef1f2b24bec1b9e7edc5a0042f8689ed3f254f8b1a97eec6a58f0bf2f5256",
+    },
 }
 
 
