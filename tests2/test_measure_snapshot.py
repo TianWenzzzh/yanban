@@ -40,6 +40,21 @@ PINNED = {
         "probe_cite_density_baseline.py":
             "615682e7a36be8b3d5da3c40d9f74ac437dc50dafac14f1513ab882f3a78bf32",
     },
+    # f = 轮 115 两台仪器**事后补钉**，字节从云端容器 /tmp 取回（工作副本跑完之后又改过，
+    # 复制工作副本等于钉一份从没跑过的代码）。取回时容器 sha 与本地 sha 双向核过。
+    "measure-20260923f": {
+        "probe_citation_gap.py":
+            "859c404913bc6989e07a7a822054cf6da177f405de9b30dd1f445e7bf0cf4777",
+        "probe_gate_yield_v2.py":
+            "0354cb048e92b4e61738b7a9dbe93c6e00d68e6ba6e786a743e007bfcb2e9387",
+    },
+    # g = 轮 116 起 g97 之前钉的新一代：给 `no_citation` 配上"带卡回复数"这个分母
+    "measure-20260923g": {
+        "probe_gate_yield_v2.py":
+            "f24bc80b9f799da0c51ba931250a459624e552721c36fc49eb0699d932cbf8fe",
+        "parse_gate_yield_lines.py":
+            "f2680e0b1d117f793f2d4a9dd0a0f4912e744ac318de8231ff32071a439978e3",
+    },
 }
 
 
@@ -58,3 +73,21 @@ def test_frozen_instruments_are_byte_identical():
             got = hashlib.sha256(path.read_bytes()).hexdigest()
             assert got == digest, \
                 f"{snap}/{name} 被改过，快照已不再是产出那些数的那一份\n  期望 {digest}\n  实际 {got}"
+
+
+def test_every_snapshot_on_disk_is_pinned():
+    """防"落盘了但没钉"：冻结脚本会建目录、复制字节，而 PINNED 是另一处手工编辑。
+
+    为什么单开一条：上面两条测试都只遍历 PINNED，所以一次只改了一半的冻结
+    （新建了 measure-* 目录却忘了登记哈希）会让那份读数**仍然没有**任何测试守着，
+    而整套测试照绿——这是"人工维护层不进 sha"的同一类事故。
+    """
+    on_disk = {p.name for p in SNAPSHOTS.iterdir() if p.is_dir() and p.name.startswith("measure-")}
+    missing_dirs = sorted(on_disk - set(PINNED))
+    assert not missing_dirs, f"这些快照目录没登记进 PINNED，等于没钉：{missing_dirs}"
+    for snap in sorted(on_disk):
+        py = {p.name for p in (SNAPSHOTS / snap).glob("*.py")}
+        untracked = sorted(py - set(PINNED[snap]))
+        assert not untracked, f"{snap} 里有 .py 未钉哈希（多一份没主的同名代码）：{untracked}"
+    assert on_disk == {p.name for p in SNAPSHOTS.iterdir() if p.is_dir()}, \
+        "snapshots 下出现了非 measure-* 目录：命名约定一旦被绕过，这条扫描就会漏掉它"
