@@ -115,6 +115,19 @@ def test_paper_without_status_has_no_placeholder_badge():
     assert ">None<" not in out
 
 
+def test_citation_numbering_stops_where_the_report_stops():
+    """报告只能引用 papers_block 给到的前 N 篇 ⇒ 产物也不许把第 N+1 篇编成 ref-N+1，
+    否则等于宣称它被引用过。N 从 mentor 派生，测试里也不钉字面量。"""
+    from companion.conversation.mentor import MAX_PAPER_CANDIDATES as N
+    many = [{"title": f"论文{i + 1}", "authors": ["x"], "year": 2024} for i in range(N + 2)]
+    out = render(papers=many, notes=[{"note": "n", "body": f"引到最后一篇 [{N}]，再引一篇 [{N + 1}]。"}])
+    ids = set(re.findall(r'id="ref-(\d+)"', out))
+    assert ids == {str(i) for i in range(1, N + 1)}, ids     # 正则捕获的是数字本身
+    assert f'href="#ref-{N + 1}"' not in out          # 越界 ⇒ 不可点
+    assert f"论文{N + 1}" in out                        # 但信息不丢：列在不参与编号那一节
+    assert f"不参与编号" in out and f"另有 {2} 篇" in out
+
+
 def test_static_snapshot_line_present():
     assert "静态快照" in render()
 
