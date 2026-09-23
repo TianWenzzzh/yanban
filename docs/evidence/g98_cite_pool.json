@@ -1,0 +1,188 @@
+[
+ {
+  "user_text": "我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的",
+  "paper_count": 8,
+  "reply_chars": 57,
+  "conversation_id": "8434b946a0df"
+ },
+ {
+  "user_text": "我深度学习学过一点，LLM 不太了解，老板让我三个月内出一篇 SCI。",
+  "paper_count": 8,
+  "reply_chars": 565,
+  "conversation_id": "03779d212b43"
+ },
+ {
+  "user_text": "我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的",
+  "paper_count": 6,
+  "reply_chars": 58,
+  "conversation_id": "6940794fab80"
+ },
+ {
+  "user_text": "我想研究钓鱼网站检测，目标发SCI，看近两年的论文，深度学习熟练，有GPU，优先开放获取",
+  "paper_count": 6,
+  "reply_chars": 86,
+  "conversation_id": "0f9df3dd68f5"
+ },
+ {
+  "user_text": "我想研究钓鱼网站检测，我只有两块3080，目标发SCI，看近两年的，深度学习熟练，优先开放获取",
+  "paper_count": 6,
+  "reply_chars": 80,
+  "conversation_id": "fe97c27cc76d"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标是三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 97,
+  "conversation_id": "11d02d5db630"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标三个月内发一篇 SCI",
+  "paper_count": 8,
+  "reply_chars": 74,
+  "conversation_id": "78a4855c0d4e"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标是三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 88,
+  "conversation_id": "698b3af01f8a"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标是三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 100,
+  "conversation_id": "9de9d2ff5691"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标是三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 106,
+  "conversation_id": "159f2cb8722f"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 106,
+  "conversation_id": "c82b93287dc1"
+ },
+ {
+  "user_text": "我想做多模态钓鱼网站检测，第一次做科研，深度学习学过一点，目标三个月内发一篇 SCI，只看 2020 年以后的开放获取论文，我有两块 3080",
+  "paper_count": 8,
+  "reply_chars": 97,
+  "conversation_id": "10a3662fe3a6"
+ },
+ {
+  "user_text": "我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点，老师要求三个月内出一篇 SCI",
+  "paper_count": 8,
+  "reply_chars": 510,
+  "conversation_id": "d672a99c5769"
+ },
+ {
+  "user_text": "目标一年发 SCI，要近两年的英文文献，开放获取优先",
+  "paper_count": 8,
+  "reply_chars": 724,
+  "conversation_id": "c296e1121d88"
+ },
+ {
+  "user_text": "不太会调参",
+  "paper_count": 6,
+  "reply_chars": 631,
+  "conversation_id": "3d74cf149655"
+ },
+ {
+  "user_text": "我读的多是 MARL 协作算法，导师想让我投一个 CCF-B 的会议；我不确定该按算法还是按任务分。",
+  "paper_count": 8,
+  "reply_chars": 924,
+  "conversation_id": "21c693931f6c"
+ },
+ {
+  "user_text": "数据是公开的 BraTS 脑肿瘤 MRI，导师要求今年底前给出实验结果",
+  "paper_count": 6,
+  "reply_chars": 911,
+  "conversation_id": "b33ca293041b"
+ },
+ {
+  "user_text": "数据是公开的 BraTS 脑肿瘤 MRI，导师要求今年底前给出实验结果",
+  "paper_count": 8,
+  "reply_chars": 543,
+  "conversation_id": "4eb76e1cba5b"
+ },
+ {
+  "user_text": "我们实验室在做光伏功率预测，我想找一个还没人做的点",
+  "paper_count": 8,
+  "reply_chars": 973,
+  "conversation_id": "10e0b9d57970"
+ },
+ {
+  "user_text": "有两年历史数据，15 分钟采样，想赶在明年春天投一篇",
+  "paper_count": 8,
+  "reply_chars": 715,
+  "conversation_id": "10e0b9d57970"
+ },
+ {
+  "user_text": "有两年历史数据，15 分钟采样，想赶在明年春天投一篇",
+  "paper_count": 8,
+  "reply_chars": 1003,
+  "conversation_id": "d70fbdecff41"
+ },
+ {
+  "user_text": "数据是公开的 BraTS 脑肿瘤 MRI，导师要求今年底前给出实验结果",
+  "paper_count": 8,
+  "reply_chars": 486,
+  "conversation_id": "bf242b60f512"
+ },
+ {
+  "user_text": "我读的多是 MARL 协作算法，导师想让我投一个 CCF-B 的会议",
+  "paper_count": 8,
+  "reply_chars": 1243,
+  "conversation_id": "cd288022f028"
+ },
+ {
+  "user_text": "我第一次做科研，想做多模态钓鱼网站检测，深度学习只学过一点，老师要求三个月内出一篇 SCI",
+  "paper_count": 8,
+  "reply_chars": 1393,
+  "conversation_id": "fffcfc640689"
+ },
+ {
+  "user_text": "主题是 GNN 做异常检测，60 篇都在 Zotero 里；我需要一个能写进开题报告的缺口。",
+  "paper_count": 8,
+  "reply_chars": 687,
+  "conversation_id": "6f52b562f2f4"
+ },
+ {
+  "user_text": "目标是先发一篇 SCI 就行，时间其实有一年；我只有一台轻薄本，没有 GPU；数据我可以自己爬。",
+  "paper_count": 8,
+  "reply_chars": 1268,
+  "conversation_id": "81223b377cd1"
+ },
+ {
+  "user_text": "导师想让我投 CCF-B",
+  "paper_count": 8,
+  "reply_chars": 1003,
+  "conversation_id": "51424f2d1c1c"
+ },
+ {
+  "user_text": "有两年历史数据，15 分钟采样",
+  "paper_count": 8,
+  "reply_chars": 744,
+  "conversation_id": "c2399637e594"
+ },
+ {
+  "user_text": "有两年历史数据，15 分钟采样",
+  "paper_count": 8,
+  "reply_chars": 528,
+  "conversation_id": "7736284ac141"
+ },
+ {
+  "user_text": "导师想让我投 CCF-B",
+  "paper_count": 8,
+  "reply_chars": 476,
+  "conversation_id": "7b7e6114cf3b"
+ },
+ {
+  "user_text": "导师想让我投 CCF-B",
+  "paper_count": 8,
+  "reply_chars": 586,
+  "conversation_id": "bc2f7cca15d2"
+ }
+]
