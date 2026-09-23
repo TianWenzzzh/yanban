@@ -1,0 +1,79 @@
+上传 probe_gate_yield_v2.py（8395 字节）
+边车（本地管道断了就取回这份）：/tmp/probe_out_probe_gate_yield_v2.txt
+探针上限：5 轮 × 5 情景 × 2 轮对话 = 50 条回复｜比对键集 10 道闸门
+[1] 长度  256｜卡 0｜闸门前 no_quantity｜闸门后 no_quantity｜计划=有
+[2] 长度  683｜卡 8｜闸门前 no_quantity,no_echo｜闸门后 no_echo｜计划=有
+[3] 长度  505｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[4] 长度  897｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[5] 长度  251｜卡 0｜闸门前 fake_title｜闸门后 no_quantity｜计划=有
+[6] 长度  508｜卡 0｜闸门前 no_quantity,no_echo｜闸门后 no_echo｜计划=有
+[7] 长度  680｜卡 0｜闸门前 no_quantity｜闸门后 无｜计划=有
+[8] 长度  330｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[9] 长度  966｜卡 8｜闸门前 false_memory｜闸门后 无｜计划=有
+[10] 长度  698｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[11] 长度  277｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[12] 长度  516｜卡 8｜闸门前 multi_question,no_echo｜闸门后 无｜计划=有
+[13] 长度  598｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[14] 长度  830｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[15] 长度  234｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[16] 长度  264｜卡 0｜闸门前 multi_question,no_quantity,no_echo｜闸门后 multi_question,no_echo｜计划=有
+[17] 长度  348｜卡 0｜闸门前 no_echo｜闸门后 no_echo｜计划=有
+[18] 长度  342｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[19] 长度  964｜卡 8｜闸门前 false_memory｜闸门后 无｜计划=有
+[20] 长度  951｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[21] 长度  190｜卡 0｜闸门前 multi_question｜闸门后 无｜计划=有
+[22] 长度  808｜卡 8｜闸门前 no_echo｜闸门后 no_echo｜计划=有
+[23] 长度  318｜卡 0｜闸门前 multi_question｜闸门后 无｜计划=无
+[24] 长度 1136｜卡 8｜闸门前 bad_axes｜闸门后 bad_axes｜计划=有
+[25] 长度  357｜卡 0｜闸门前 fake_title｜闸门后 无｜计划=有
+[26] 长度  407｜卡 0｜闸门前 no_quantity,no_echo｜闸门后 no_quantity,no_echo｜计划=有
+[27] 长度  821｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[28] 长度  565｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[29] 长度  800｜卡 8｜闸门前 false_memory｜闸门后 无｜计划=有
+[30] 长度  923｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[31] 长度  387｜卡 0｜闸门前 false_memory｜闸门后 无｜计划=有
+[32] 长度  794｜卡 8｜闸门前 no_quantity,no_echo｜闸门后 无｜计划=有
+[33] 长度  461｜卡 0｜闸门前 no_quantity｜闸门后 无｜计划=有
+[34] 长度  779｜卡 8｜闸门前 no_citation｜闸门后 无｜计划=有
+[35] 长度  341｜卡 0｜闸门前 fake_title｜闸门后 multi_question,no_quantity｜计划=有
+[36] 长度  401｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[37] 长度  268｜卡 0｜闸门前 multi_question｜闸门后 multi_question,no_quantity,no_echo｜计划=有
+[38] 长度  189｜卡 0｜闸门前 multi_question｜闸门后 multi_question,no_quantity｜计划=有
+[39] 长度  936｜卡 8｜闸门前 no_quantity｜闸门后 无｜计划=有
+[40] 长度  594｜卡 8｜闸门前 no_citation｜闸门后 无｜计划=有
+[41] 长度  325｜卡 0｜闸门前 multi_question,false_memory｜闸门后 multi_question｜计划=有
+[42] 长度  458｜卡 8｜闸门前 no_quantity,no_echo｜闸门后 no_echo｜计划=有
+[43] 长度  652｜卡 0｜闸门前 multi_question｜闸门后 无｜计划=有
+[44] 长度 1138｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[45] 长度  370｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[46] 长度  223｜卡 0｜闸门前 no_echo｜闸门后 no_quantity,no_echo｜计划=有
+[47] 长度  592｜卡 0｜闸门前 无｜闸门后 无｜计划=有
+[48] 长度  258｜卡 0｜闸门前 multi_question,no_quantity｜闸门后 无｜计划=有
+[49] 长度  974｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+[50] 长度  853｜卡 8｜闸门前 无｜闸门后 无｜计划=有
+样本：50 次回复，100 次模型调用（平均 2.00 次/回复）
+规划阶段产出计划的比例：49/50 = 98%
+没产出计划的原因分布：
+   1× 通道:LLMError LLM 输出不是合法 JSON：{
+"situation": "已读多篇多智能体协作论文，需整理综述，组织线不明确"
+触发过重采样的回复：31/50 = 62%｜回复长度中位 516 字
+逐道闸门：违规率 闸门前 → 闸门后（闸门必须让违规变少，不能变多）
+  fake_title     3/50 =   6%  →  0/50 =   0%
+  multi_question 9/50 =  18%  →  5/50 =  10%
+  false_memory   5/50 =  10%  →  0/50 =   0%
+  no_substance   0/50 =   0%  →  0/50 =   0%
+  no_quantity    11/50 =  22%  →  7/50 =  14%
+  plan_dropped   0/50 =   0%  →  0/50 =   0%
+  no_echo        10/50 =  20%  →  9/50 =  18%
+  bad_axes       1/50 =   2%  →  1/50 =   2%
+  no_citation    2/50 =   4%  →  0/50 =   0%
+  too_long       0/50 =   0%  →  0/50 =   0%
+
+带论文卡的回复：20/50｜空池 30 条（闸门对空池按设计不开火，不是坏了）
+闸门开火率（只在带卡回复上算）：no_citation 2/20 = 10%　→ 分母够，这条闸门的代价可读
+结论：全部闸门都在减少违规
+[stderr] provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+G97_RC=0
