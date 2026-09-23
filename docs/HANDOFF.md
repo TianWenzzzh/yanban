@@ -1,5 +1,14 @@
 # 交接日志（HANDOFF）
 
+## 2026-09-24（07:4x）· AI-S · 轮 125：**交付物形态**补上了——自包含 HTML 产物（对标 WorkBuddy 差距②）
+
+- 差距来源是 `yanban/docs/METHOD_BACKLOG.md`：WorkBuddy 三条可操作差距里，①多步执行透明度已有、③上下文接入超出边界，只剩 **②「可点击的产物」**；我们此前所有出口（zip / RIS / 分享 JSON）**都是数据包，要接收方自带工具**。
+- 做法：`companion/artifact.py`（纯函数 `render_artifact`）+ `GET /companion/artifact/{pid}`（`?download=1` 转附件）+ 知识库导出旁的前端入口。产物是**单文件 HTML**：样式内联、零 JS、零外链，断网可开。
+- 🔴 **三条安全属性当主要约束**（不是"顺手注意一下"）：① **先 `html.escape` 再套标记** ⇒ 外部内容里的 `<script>` 只能是文本；② **URL 只放过 http/https** ⇒ provider 给的 `javascript:`/`data:` 一律不出 `href`；③ 零 JS 零外链 ⇒ 没有可注入执行面。加一条**诚实性属性**：**越界角标降级成灰色文本**，绝不生成指向不存在位置的死链。
+- 验收：`tests2/test_artifact.py` **14 条**（转义两路 / 协议白名单 / 无 JS 无外链 / 锚点完整性 / 越界角标 / 空态诚实 / `>None<` 占位符负测 + **走入口的端点测试**），G1 **274 passed / 5 deselected**、G2 tsc、G3 vite build 全 RC=0。
+- 🔴 **渲染产物我亲自看了图**（`yanban/docs/evidence/g106_artifact_demo.png`）：`<script>` 以文本留在句子里、那条 `javascript:` 的 DOI 干脆没有链接、`[9]` 灰而不可点。看图当场逼出一个纯函数测试永远看不见的缺陷（笔记首节标题与分隔线叠了两层间距），已补 CSS。
+- 已知限制：markdown 只覆盖笔记里真会出现的子集（表格/代码块/图片按文本转义，**不猜着加**）；`[[双链]]` 留成灰字不做站内跳转；**参考文献顺序=入库顺序，与聊天里的 `[n]` 尚未保证逐字对齐**（下一步要把编号写进 paper_memory）。
+- ⚠️ **端点尚未上线**：`companion/**` 改了 ⇒ 需要部署 + `check_cloud_drift.py` 转 0 才算线上可用。#25 的 A/B 长跑仍等你点头。
 ## 2026-09-24（07:2x）· AI-S · 轮 124 补：把「部分样本」这条判断抽成四台共用的**一条线**（不是四份抄本）
 
 - 轮 123 明记的限制本轮解掉：新建 `输出/scripts/pairwise_note.py`，`analyze_blind_pairs` / `lc_winrate` / `probe_citation_effect` 共用同一句措辞 —— 各抄一份就会漂（轮 122 已量过「换决策量会让旧夹具失去鉴别力」是同一类失效）。

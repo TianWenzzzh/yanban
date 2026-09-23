@@ -525,6 +525,29 @@ def kb_export(project_id: str) -> StreamingResponse:
         headers={"Content-Disposition": f'attachment; filename="yanban-kb-{project_id}.zip"'})
 
 
+@router.get("/artifact/{project_id}")
+def artifact_html(project_id: str, download: int = 0) -> StreamingResponse:
+    """自包含 HTML 产物：双击即读、角标能点回参考文献（对标 WorkBuddy 的「可点击交付物」）。
+
+    与 `/knowledge/{pid}/export`（zip 数据包）的区别是**接收方不需要任何工具**。
+    项目不存在 ⇒ 404，不给一个看起来正常的空文件冒充产物。
+    """
+    from companion import artifact
+
+    row = db.get_conn().execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    notes = [{"note": m["note"], "body": knowledge.note_body(project_id, m["note"]) or ""}
+             for m in knowledge.list_notes(project_id)]
+    html_text = artifact.render_artifact(
+        row["name"], notes, paper_memory.list_papers(project_id),
+        generated_at=db.utcnow())
+    disposition = "attachment" if download else "inline"
+    return StreamingResponse(
+        iter([html_text.encode("utf-8")]), media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'{disposition}; filename="yanban-{project_id}.html"'})
+
+
 # ── 自适应工作流路由 ──────────────────────────────────────────────────
 @router.post("/route")
 def route_workflow(body: dict) -> dict:

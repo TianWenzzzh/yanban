@@ -838,6 +838,10 @@ export default function Companion() {
                 className="mb-2 inline-block rounded-lg bg-white px-3 py-1.5 text-[12px] text-primary-700 shadow-sm hover:bg-primary-50">
                 导出知识库（.zip，Obsidian 可用）
               </a>
+              <a href={`${API}/artifact/${projectId}`} target="_blank" rel="noreferrer"
+                className="mb-2 ml-2 inline-block rounded-lg bg-white px-3 py-1.5 text-[12px] text-primary-700 shadow-sm hover:bg-primary-50">
+                打开单文件报告（.html，断网可看、角标可点）
+              </a>
               <ToolsPanel projectId={projectId} />
               <div className="mt-2 text-[11px] text-gray-400">点导图上的论文节点可直接跳到右栏对应卡片。</div>
             </div>

@@ -1,0 +1,195 @@
+"""自包含 HTML 产物（对标 WorkBuddy 差距②「交付可点击的产物」，不是交付数据包）。
+
+现有的三种出口都是**数据包**：知识库 zip、RIS/BibTeX、分享用的 JSON 快照——它们要求接收方
+再有一个工具才看得到内容。这里补的是「双击就能读、引用能点回出处」的单文件产物：
+
+- **先转义再套标记**：所有文本（论文标题、摘要、笔记正文，全部来自外部 provider 与模型）
+  先 `html.escape`，再把 `**粗体**` / `[n]` / `[[双链]]` 这些安全的行内记号换成标签。
+  转义先生效 ⇒ 外部内容里的 `<script>` 只可能是文本，不可能是标签。
+- **零 JS、零外部资源**：不写 `<script>`、不引外链 CSS/字体/图片，断网也能完整打开。
+- **URL 只认 http/https**：`javascript:` / `data:` 之类的值一律降级成纯文本，不进 `href`。
+- **不许有死锚点**：正文里 `[7]` 而参考文献只有 5 篇时，那个角标降级成文本而不是链到不存在的位置。
+
+渲染是**纯函数**（数据进、字符串出），取数由调用方负责——便于逐条写夹具断言。
+"""
+from __future__ import annotations
+
+import html
+import re
+from urllib.parse import urlparse
+
+_SAFE_SCHEMES = {"http", "https"}
+_CITE = re.compile(r"\[(\d{1,2})\]")
+
+
+def safe_url(value: object) -> str:
+    """外部 provider 给的链接：只放过 http/https，其余一律空串（调用方据此降级为文本）。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return ""
+    return raw if parsed.scheme in _SAFE_SCHEMES else ""
+
+
+def inline(escaped: str) -> str:
+    """作用在**已转义**的文本上，因此这里只可能生成白名单内的标签。"""
+    out = _CITE.sub(lambda m: f'<a class="cite" href="#ref-{m.group(1)}">[{m.group(1)}]</a>', escaped)
+    out = re.sub(r"\*\*([^*\n]+)\*\*", r"<strong>\1</strong>", out)
+    out = re.sub(r"\[\[([^\]\n]+)\]\]", r'<span class="wikilink">\1</span>', out)
+    return out
+
+
+def md_to_html(text: str) -> str:
+    """笔记里真用到的那几点：#~### 标题、- / 1. 列表、粗体、段落。其余原样转义。"""
+    out: list[str] = []
+    para: list[str] = []
+    list_kind = ""          # "ul" | "ol" | ""
+    list_open = False
+
+    def flush_para() -> None:
+        if para:
+            out.append("<p>" + inline(html.escape(" ".join(para))) + "</p>")
+            para.clear()
+
+    def close_list() -> None:
+        nonlocal list_open
+        if list_open:
+            out.append(f"</{list_kind}>")
+            list_open = False
+
+    for line in text.splitlines():
+        raw = line.rstrip()
+        if not raw.strip():
+            flush_para()
+            close_list()
+            continue
+        head = re.match(r"^(#{1,4})\s+(.*)$", raw)
+        if head:
+            flush_para()
+            close_list()
+            lvl = min(len(head.group(1)) + 1, 5)   # 笔记里的 # 是 h1，产物里让位给文档标题
+            out.append(f"<h{lvl}>{inline(html.escape(head.group(2)))}</h{lvl}>")
+            continue
+        bullet = re.match(r"^[-*]\s+(.*)$", raw)
+        numbered = re.match(r"^\d+[.)]\s+(.*)$", raw)
+        if bullet or numbered:
+            flush_para()
+            kind = "ul" if bullet else "ol"
+            if list_kind != kind:
+                close_list()
+                list_kind = kind
+                out.append(f"<{kind}>")
+                list_open = True
+            out.append(f"<li>{inline(html.escape((bullet or numbered).group(1)))}</li>")
+            continue
+        close_list()
+        para.append(raw.strip())
+    flush_para()
+    close_list()
+    return "\n".join(out)
+
+
+def _kill_dead_anchors(body: str, n_refs: int) -> str:
+    """角标编号超出参考文献条数 ⇒ 降级成纯文本，产物里不留死链。"""
+    def sub(m: re.Match) -> str:
+        num = int(m.group(1))
+        if 1 <= num <= n_refs:
+            return m.group(0)
+        return f'<span class="cite dead">[{m.group(1)}]</span>'
+    return re.sub(r'<a class="cite" href="#ref-(\d{1,2})">\[\d{1,2}\]</a>', sub, body)
+
+
+_CSS = """
+:root{color-scheme:light dark}
+body{margin:0;padding:2rem 1.25rem 4rem;background:#fff;color:#1c1c1e;
+ font:16px/1.75 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:46rem;margin:0 auto}
+h1{font-size:1.6rem;line-height:1.35;margin:0 0 .35rem}
+h2{font-size:1.25rem;margin:2.2rem 0 .6rem;padding-bottom:.3rem;border-bottom:1px solid #e5e5ea}
+h3{font-size:1.05rem;margin:1.6rem 0 .4rem}
+h4{font-size:1rem;margin:1.2rem 0 .3rem;color:#3a3a3c}
+p,li{overflow-wrap:anywhere}
+.meta{color:#8e8e93;font-size:.85rem;margin:0 0 2rem}
+.note{border-top:1px solid #f0f0f2;padding-top:1.2rem;margin-top:1.2rem}
+.note>h2:first-child,.note>h3:first-child{margin-top:0}
+a{color:#0a6cff}
+.cite{text-decoration:none;font-variant-numeric:tabular-nums}
+.cite.dead{color:#8e8e93}
+.wikilink{border-bottom:1px dotted #c7c7cc}
+ol.refs{padding-left:1.4rem}
+ol.refs li{margin:.55rem 0}
+.badge{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border:1px solid #d1d1d6;
+ border-radius:999px;color:#3a3a3c;margin-right:.3rem;vertical-align:.1rem}
+.honesty{margin-top:2.5rem;padding:1rem 1.1rem;background:#f7f7f9;border-left:3px solid #c7c7cc;
+ font-size:.85rem;color:#3a3a3c}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}
+ h4{color:#c7c7cc}.meta,.cite.dead{color:#98989f}.honesty{background:#2c2c2e;color:#c7c7cc;border-color:#48484a}
+ a{color:#6cb2ff}.badge{border-color:#48484a;color:#c7c7cc}.note{border-color:#2c2c2e}
+ .wikilink{border-color:#5a5a5f}}
+@media print{body{padding:0}h2{page-break-after:avoid}.note{page-break-inside:avoid}}
+"""
+
+
+def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
+                    generated_at: str = "") -> str:
+    """notes: [{"note": 标题, "body": 去 front-matter 的 markdown}]；papers: 论文卡字典列表。"""
+    title = html.escape(project_name or "研伴研究产物")
+    blocks: list[str] = []
+    for n in notes:
+        body = n.get("body") or ""
+        blocks.append(f'<section class="note">\n{md_to_html(body)}\n</section>')
+    body_html = "\n".join(blocks) or (
+        '<p class="meta">这个项目还没有笔记。先在对话里让研伴生成一份综述报告或对比表，'
+        '再来导出这个文件。</p>')
+
+    refs: list[str] = []
+    for p in papers:
+        t = html.escape(str(p.get("title") or "未命名论文"))
+        authors = ", ".join(str(a) for a in (p.get("authors") or [])[:6]) or "佚名"
+        bits = [f'<strong>{t}</strong>', html.escape(authors)]
+        meta = "｜".join(x for x in (str(p.get("year") or ""), str(p.get("venue") or ""),
+                                     str(p.get("source") or "")) if x and x != "None")
+        if meta:
+            bits.append(html.escape(meta))
+        links = []
+        for label, key in (("全文", "oa_url"), ("DOI", "doi_url"), ("DOI", "doi")):
+            url = safe_url(p.get(key))
+            if url:
+                links.append(f'<a href="{html.escape(url, quote=True)}">{label}</a>')
+                break
+        status = str(p.get("status") or "").strip()
+        if status and status != "recommended":
+            links.append(f'<span class="badge">{html.escape(status)}</span>')
+        refs.append(f"<li>{' — '.join(bits)}{'（' + ' · '.join(links) + '）' if links else ''}</li>")
+    refs_html = ("<ol class=\"refs\">" + "\n".join(refs) + "</ol>") if refs else \
+        '<p class="meta">这个项目还没有入库论文，因此没有参考文献。</p>'
+    body_html = _kill_dead_anchors(body_html, len(refs))
+
+    stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"
+    return (
+        "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n"
+        "<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+        f"<title>{title} · 研伴</title>\n"
+        f"<style>{_CSS}</style>\n</head>\n<body>\n<main>\n"
+        f"<h1>{title}</h1>\n"
+        f"<p class=\"meta\">{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条</p>\n"
+        f"{body_html}\n"
+        f"<h2 id=\"refs\">参考文献（{len(refs)}）</h2>\n"
+        + _with_ids(refs_html) + "\n"
+        "<p class=\"honesty\">这是一个<strong>静态快照</strong>：正文里的角标链向本页的参考文献条目，"
+        "而参考文献里的链接指向生成时各文献库给出的出处。文件本身不再联网取数，也不会随项目后续变化。</p>\n"
+        "</main>\n</body>\n</html>\n")
+
+
+def _with_ids(refs_html: str) -> str:
+    """给每条参考文献补 id，顺序与正文角标一致（第 1 条 = ref-1）。"""
+    counter = {"n": 0}
+
+    def sub(_m: re.Match) -> str:
+        counter["n"] += 1
+        return f'<li id="ref-{counter["n"]}">'
+    return re.sub(r"<li>", sub, refs_html)
