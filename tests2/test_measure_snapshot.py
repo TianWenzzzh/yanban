@@ -91,6 +91,25 @@ PINNED = {
         "probe_plan_ab.py":
             "3857cca42e8dba1da5655866b412590600869667a030c6c2661656d97b79534c",
     },
+    # l = 轮 123/124 的配对读数仪器（产出 g105）。冻的是跑完 guard 之后的工作副本字节。
+    # 这一代值得单独一句：`pairwise_note.py` 是四台共用的判断，**它一旦动，四台一起动**，
+    # 所以它的 sha 是这条链的锚；guard 的 M3 就是靠就地改它来验证"三台同时红"。
+    "measure-20260924l": {
+        "pairwise_note.py":
+            "e7f82f672d40571ce3369a4991022d3d56f601d15093a87e89f512637c3101a4",
+        "guard_pairwise_readers.py":
+            "3bb1d288a93bcd78c64afe7b306e104453ebb2320d6da061380097999002f1fa",
+        "exp_tie_convention.py":
+            "4a6f5241b23a1c1c54b85eb8bb2d02abe24df378366e2d8f44853a5e129ef2c3",
+        "read_lcarm.py":
+            "5ab5d5f4dd899a2dc7a6e78cc80762f280e574479bd57aa709bfbebcdad3bae0",
+        "analyze_blind_pairs.py":
+            "f34e416ef0a3505599cc8174590a33d464c9da2c30cb1b3cca34922e17277511",
+        "lc_winrate.py":
+            "38d7285339ceb6deeda3eb7ff3f10ef586ff8abc242b3c2edf47e2a71ec72e80",
+        "probe_citation_effect.py":
+            "52de28513c9c485571633553c284bff45510d75d3c0bb6941bb940be81cf3241",
+    },
 }
 
 
