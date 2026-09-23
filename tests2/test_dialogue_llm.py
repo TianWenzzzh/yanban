@@ -205,6 +205,76 @@ def test_too_long_valve_only_fires_past_the_measured_ceiling():
     assert mentor.violations("好" * (mentor.MAX_REPLY_CHARS + 1))["too_long"] is True
 
 
+_CARDS = [{"title": "Photovoltaic power forecasting using LSTM", "year": 2023,
+           "abstract": "LSTM on two years of 15-minute power curves"},
+          {"title": "PV-Python for solar energy", "year": 2022, "abstract": "open source models"}]
+
+# 有 2 张卡在手上，整段却一处来源都没挂 —— g92 夹具里这类占「有卡回复」的 33%（6 条里 2 条），
+# 且抽出来看的两条都是真缺陷：学生要"找个还没人做的点"，回复让 ta 自己去读 5 篇文献。
+_UNCITED = ("你手上是两年 15 分钟采样的功率曲线，那先把基线钉死再谈换模型："
+            "1. 用 Pandas 算逐时均值与日累计，把夜间零值和缺失先剔干净；"
+            "2. 用 persistence 做对照基线，记下同一口径的 RMSE；"
+            "3. 再跑 LSTM 与它对比，对照表出来了才有资格说谁好。"
+            "接下来三个月每周固定复跑一次，中途不要换数据集。")
+
+
+def test_no_citation_valve_fires_only_when_cards_were_handed_over():
+    """闸门的靶子是"该挂没挂"：没卡时不许开火，那是取数面的问题，不是措辞问题。"""
+    assert mentor.violations(_UNCITED, papers=_CARDS)["no_citation"] is True
+    assert mentor.violations(_UNCITED, papers=[])["no_citation"] is False
+    assert mentor.violations(_UNCITED, papers=None)["no_citation"] is False
+
+
+def test_no_citation_accepts_every_trace_the_product_reads():
+    """[n]、【n】、《论文》三种都算挂上来源——口径必须与 llm/evidence 同一套。
+
+    换口径会让闸门与产品各认一遍：模型写了《论文名》却被闸门判"零引用"，重采样只是白烧一次调用。
+    """
+    for trace in ("这跟第 1 篇的做法一致 [1]。", "对照基线见【2】这篇。", "《PV-Python》给的就是这条路径。"):
+        assert mentor.violations(_UNCITED + trace, papers=_CARDS)["no_citation"] is False, trace
+
+
+def test_no_citation_does_not_collide_with_no_substance():
+    """两条管的是不同病：这条只管来源，"整段没东西"仍归 no_substance。
+
+    负测方向也要对：抽样的句子本身有料（否则 `and not thin` 会让这条永远不咬）。
+    """
+    v = mentor.violations(_UNCITED, papers=_CARDS)
+    assert v["no_substance"] is False and v["no_citation"] is True
+    empty = mentor.violations("我这就去查几篇相关的论文，然后一并整理给你看。", papers=_CARDS)
+    assert empty["no_substance"] is True and empty["no_citation"] is False
+
+
+def test_repair_asks_for_a_source_when_the_reply_cited_nothing(monkeypatch):
+    """闸门要真的接进重采样，不能只活在字典里。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return _UNCITED + "其中第 2 篇的对照口径可以直接抄 [2]。"
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair(_UNCITED, user_text="我们实验室在做光伏功率预测",
+                        intent=_intent(), history=[], papers=_CARDS)
+    assert len(calls) == 1 and "一处来源都没挂" in calls[0]
+    assert "[2]" in out
+
+
+def test_repair_keeps_a_reply_that_already_cited(monkeypatch):
+    """已经挂了角标的回复不该被这条逼着重写（负向用例：分支方向要被测到）。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):
+        calls.append(prompt)
+        return "重来一遍的版本 [1]。"
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    src = _UNCITED + "persistence 那条对照在《PV-Python》里有现成实现 [2]。"
+    out = mentor.repair(src, user_text="我们实验室在做光伏功率预测",
+                        intent=_intent(), history=[], papers=_CARDS)
+    assert calls == [] and out == src
+
+
 def test_repair_resamples_a_runaway_reply_and_asks_for_compression(monkeypatch):
     """失控长文（实测到过 1151/1171 字）要触发一次点名"压到 N 字"的重采样。"""
     calls = []
