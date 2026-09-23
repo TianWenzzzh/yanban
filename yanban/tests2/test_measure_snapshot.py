@@ -29,6 +29,11 @@ PINNED = {
         "probe_counterev_supply.py":
             "e0fc4a1f8529704abca72633af7bb0108abc09d93c13d6418a3a429741f72336",
     },
+    # d 这一份是从**容器里**取回的：跑完之后工作副本又改过，复制工作副本就等于钉住一份从没跑过的代码
+    "measure-20260923d": {
+        "probe_gate_yield_v2.py":
+            "c197a37415e3e866fa38e762aaec3df448b960ff4fae2636093e52c4a1d6d689",
+    },
 }
 
 
