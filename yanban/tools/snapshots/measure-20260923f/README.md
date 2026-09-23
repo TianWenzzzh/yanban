@@ -26,7 +26,7 @@
   与 `g96a_citegap_online.txt`：轮 115 预登记判据 M1 的「有卡零引用 33%」靶子出自这里。
   它与产品 `grounding_report` 逐份对账，对不上就整份作废（RC=2）。
 - `probe_gate_yield_v2.py`（这一代）→ `g96b0_gate_yield_aborted_n61.txt`（误参跑批，中途杀）
-  与 `g96b2_gate_yield.txt`：轮 115 三条不粉饰结论里的两条（p=0.121、`no_citation` 0/48 未开火）
+  与 `g96b_gate_yield_n48.txt`：轮 115 三条不粉饰结论里的两条（p=0.121、`no_citation` 0/48 未开火）
   出自这份读数。**注意 0/48 的分母里没有卡数**——这一代仪器印不出分母，那正是 next 代要修的。
 
 ## 换一代的条件
