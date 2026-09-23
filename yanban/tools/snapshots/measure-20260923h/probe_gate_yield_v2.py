@@ -53,7 +53,21 @@ SELFCHECK = "--selfcheck" in sys.argv     # 不烧模型，只验汇总打印的
 # --cases <池子.json>：改用线上真实对话里 harvested 出来的提问当情景（g98 的靶子池）。
 # 为什么需要：内置 5 个情景在 g97 只喂出 20 条带卡回复、2 次开火，代价读不出置信区间；
 # 而 #19 从会话库里捞到的 31 条历史上"有卡却零引用"的提问才是闸门该治的对象。
-CASES_ARG = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--cases"), "")
+CASES_ARG = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--cases"), "")
+
+
+def cases_preflight(argv: list[str], cases_arg: str) -> int | None:
+    """`--cases` 写了却没带上值 ⇒ 拒绝出数（返回 2），不许退回内置情景。
+
+    这个形状是 `run_cloud_probe.py` 造出来的：它会把"本地存在的文件"当数据上传并从 argv 里剔掉，
+    所以 `--cases <本地路径>` 到容器里就只剩一个光杆 `--cases`。此时若默默用内置 5 情景，
+    印出来的读数与 g97 那份看着一模一样，却是另一批输入 —— 归因会整个错掉。
+    """
+    if "--cases" in argv and not cases_arg:
+        print("⚠️ --cases 后面没有值（多半是被 runner 当成待上传文件吃掉了）。"
+              "不出数：请传容器内路径，例如 --cases /tmp/g98_cite_pool.json。")
+        return 2
+    return None
 
 CASES = [
     ("我在准备毕业论文，题目是医学图像分割，实验室只有两块 3080，怕算力不够", "不太会调参"),
@@ -225,6 +239,7 @@ def selfcheck() -> int:
     G 用例池读入（g98 新增的 `--cases` 路径）：31 行里 2 个重复 + 1 条空 user_text →
     必须只剩 2 个提问，且自报的分母要说真话。
     H 用例池路径：给的路径不存在时必须返回空串（调用方据此 RC=2），不许把原路径回吐。
+    I `--cases` 光杆：写了 flag 却没带上值 ⇒ 必须判 2（不许静默用内置情景）。
     """
     def row(**kw):
         base = {"n": 1, "cards": 8, "pre_len": 500, "post_len": 300,
@@ -282,11 +297,21 @@ def selfcheck() -> int:
             and resolve_cases("nope-not-a-pool-xyz.json") == "")
     here.unlink(missing_ok=True)
     bad += not ok_h
+    # I：`--cases` 写了却没带上值 ⇒ 必须拒绝出数（runner 会把本地存在的文件当数据吃掉，
+    # 这个形状就是这么来的），而正常带值/不带 --cases 两种情况都不该拦。
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        i_results = (cases_preflight(["p", "--cases"], ""),
+                     cases_preflight(["p", "--cases", "x.json"], "x.json"),
+                     cases_preflight(["p"], ""))
+    ok_i = i_results == (2, None, None)
+    bad += not ok_i
+    print(f"[自检 I --cases 缺值] {'✅' if ok_i else '❌ 应为 (2, None, None)，实得 ' + str(i_results)}")
     print(f"[自检 H 用例池路径] {'✅' if ok_h else '❌ resolve_cases 没把「找不到」关在门外'}")
     print(f"[自检 G 用例池读入] {'✅' if ok_g else '❌ ' + str(why_g)}")
     print("  " + line_g.strip())
     bad += not ok_g
-    print("判读：" + (f"{len(cases) + 2} 项都过 ⇒ 这份汇总打印的算术、措辞、分档条件与用例池读入可信，可以拿去烧模型。"
+    print("判读：" + (f"{len(cases) + 3} 项都过 ⇒ 这份汇总打印的算术、措辞、分档条件与用例池读入可信，可以拿去烧模型。"
                      if not bad else f"{bad} 项不过 ⇒ 仪器自己就错，先去修它，别跑真样本。"))
     return 1 if bad else 0
 
@@ -294,6 +319,9 @@ def selfcheck() -> int:
 def main() -> int:
     if SELFCHECK:
         return selfcheck()
+    blocked = cases_preflight(sys.argv, CASES_ARG)
+    if blocked:
+        return blocked
     if getattr(llm, "LLM_MOCK", False):
         print("LLM_MOCK=1：闸门产量必须在真模型上测，这里不出数。")
         return 3
