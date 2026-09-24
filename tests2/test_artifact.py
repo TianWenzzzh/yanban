@@ -267,6 +267,20 @@ def test_source_string_still_renders_once():
     assert out.count("crossref") == 1     # 纯字符串不重复、也不被当成列表拆开
 
 
+def test_real_field_shapes_never_leak_python_repr():
+    """按真实库里的字段形状来一份（普查 data/yanban.db 118 条：列表形状只有
+    authors / source / recommendation_reason，其余是 str/int）——
+    渲染层任何一格把它们 `str()` 成 repr 都该红，而不是等人看图发现。
+    """
+    papers = [{"title": "多模态钓鱼检测", "authors": ["张三", "李四"], "year": 2024,
+               "venue": "ACSAC", "source": ["crossref", "openalex"],
+               "recommendation_reason": ["与主题语义相关", "近一年"],
+               "abstract": "A multimodal pipeline.", "oa_url": "https://example.org/a.pdf"}]
+    out = render(papers=papers, notes=[])
+    assert "张三, 李四" in out and "crossref·openalex" in out
+    assert "['" not in out and "&#x27;" not in out and '["' not in out
+
+
 # ── 端点（走入口，不只测纯函数）────────────────────────────────────────
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
