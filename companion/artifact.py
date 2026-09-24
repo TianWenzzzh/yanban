@@ -113,10 +113,11 @@ def _checkability(report_text: str, citable: list[dict]) -> str:
     g = evidence.grounding_report(report_text, citable)
     cited, grounded = g["cited_sentences"], g["grounded"]
     if not cited:
-        return ('<p class="check"><strong>可核对性</strong>：这份综述里<strong>没有</strong>带角标的句子，'
+        return ('<p class="check"><strong>可核对性</strong>：这份综述里<strong>没有</strong>带出处标记的句子，'
                 '因此「引用接得住多少」<strong>未测</strong>：没有可数的句子，这个比例不存在。</p>')
     pct = round(100 * grounded / cited)
-    parts = [f'综述里带角标的句子 <strong>{cited}</strong> 句，其中 <strong>{grounded}/{cited}</strong>'
+    parts = [f'带出处标记（[n] 角标或《篇名》）的句子 <strong>{cited}</strong> 句，'
+             f'其中 <strong>{grounded}/{cited}</strong>'
              f' 能在被引论文自己的文字里找到字面依据（{pct}%）']
     if g["misnumbered"]:
         parts.append(f'{g["misnumbered"]} 句依据其实在别篇（挂错编号）')

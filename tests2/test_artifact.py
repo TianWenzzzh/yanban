@@ -188,6 +188,15 @@ def test_checkability_block_absent_without_a_report_note():
     assert "可核对性" not in out and 'class="check"' not in out
 
 
+def test_checkability_denominator_matches_its_own_label():
+    """量的到底是啥就得写啥：grounding_report 的分母含《篇名》句，不止 [n] 角标句。
+    线上第一版读数就是靠这条抓出来的（角标 6 处 / 分母 21 句）。
+    """
+    body = "# 综述\n\n《PrismDraft decoding》提出了新的草稿接受率评估方法。\n"
+    out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
+    assert "带出处标记（[n] 角标或《篇名》）的句子 <strong>1</strong>" in out
+
+
 def test_zero_cited_sentences_says_unmeasured_not_a_rate():
     body = "# 综述\n\n这一节一个角标都没有挂。\n"
     out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
