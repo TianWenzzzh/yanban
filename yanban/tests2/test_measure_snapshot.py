@@ -130,6 +130,10 @@ PINNED = {
         "probe_plan_ab.py":
             "6f663e924775eacec1e3dade9eb7b7065a39f8c2d56e64cfa43e38130637da20",
     },
+    "measure-20260924p": {
+        "probe_gap_attribution.py":
+            "5428fcd944cb145c054b4ccb4efa31c05347765a6e09d440a30052db74136fe0",
+    },
 }
 
 
