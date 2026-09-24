@@ -1,0 +1,26 @@
+轮 135 窄视口横向溢出勘察（png_right_edge.py，纯标准库解 PNG；零产品代码改动）
+
+工具：输出/scripts/png_right_edge.py（zlib + 五种 PNG filter 还原，取左上角为背景，找最右一列非背景像素）
+截图：headless Edge --headless --disable-gpu --hide-scrollbars --window-size=<W>,<H>
+
+1) 正对照（真溢出，必须开火）
+   overflow_control.html：body 里一个 width:2000px 的色块，--window-size=600,500
+   g122_overflow_control_600.png：宽 600px｜内容最右 x=599｜距右边缘 0px  ⇒ 🔴 贴边，真溢出（RC=1）
+
+2) 被测物：轮 134 的最坏情况渲染（6 条参考文献、长英文标题、6 条标签全是「撑住 0 句」红色）
+   g122_full500.png：宽 500px｜内容最右 x=478｜距右边缘 21px  ⇒ 未贴边
+   g122_full560.png：宽 560px｜内容最右 x=540｜距右边缘 19px  ⇒ 未贴边
+   g119_refs_labels_ragged.png（1080 CSS @2x）：宽 2160px｜最右 x=1815｜留白 344px ⇒ 未贴边
+   g113_trail_collapsed.png（线上真产物 @920）：最右 x=827｜留白 92px ⇒ 未贴边
+
+3) 🔴 仪器自身的失真区（本轮新发现，已写进工具的可靠下限）
+   --window-size=390 时：正对照与被测物**都**报「贴边 x=389」——同一读数无法区分两者 ⇒ 不可信。
+   自证方法：viewport_probe.html 放一条 float:right 的 24px 蓝带 + 一条 120px 绿块，
+   在 390 截图上取样：x=100 绿(0,170,0)、x=300/360/370/380/388 全是白(255,255,255)
+   ⇒ 蓝带整条落在截图之外 ⇒ **布局视口比截图宽**（headless Edge 有最小窗口宽度 ~500px），
+     不是内容溢出。
+   处置：png_right_edge.py 加 MIN_RELIABLE_W=500，低于下限的图一律标「未判」，不计入结论。
+
+判读：产物在 ≥500px 的可靠区间内**没有**横向溢出（含最坏情况：6 条红色标签 + 长英文标题）；
+<500px 这一段本仪器看不见 ⇒ 记为**未测**，不写"任意宽度都不溢出"。
+本轮零产品代码改动 ⇒ 不部署。
