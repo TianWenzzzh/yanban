@@ -31,9 +31,10 @@ PAPERS = [
 NOTES = [{"note": "综述", "body": "# 相关工作\n\n第一条结论 [1]，第二条 [2]。\n\n- 要点甲\n- 要点乙\n"}]
 
 
-def render(papers=None, notes=None):
+def render(papers=None, notes=None, events=None):
     return A.render_artifact("钓鱼检测研究", notes if notes is not None else NOTES,
-                             papers if papers is not None else PAPERS, generated_at="2026-09-24T07:00:00Z")
+                             papers if papers is not None else PAPERS, generated_at="2026-09-24T07:00:00Z",
+                             events=events)
 
 
 # ── 安全 ──────────────────────────────────────────────────────────────
@@ -396,3 +397,66 @@ def test_endpoint_carries_tags_through_to_the_block(client):
     knowledge.upsert_note("p-tag", "综述：边缘推理", REPORT_BODY, tags=["report"])
     body = client.get("/companion/artifact/p-tag").text
     assert "可核对性" in body and "1/2" in body
+
+
+# ── 执行轨迹（对标 WorkBuddy 差距①：交付物要看得见做了哪几步）───────────────
+STEPS = [{"kind": "project_created", "summary": "创建研究项目 钓鱼检测",
+          "created_at": "2026-09-24T07:00:00+00:00"},
+         {"kind": "decision", "summary": "选定对比维度：数据集/指标",
+          "created_at": "2026-09-24T07:01:00+00:00"}]
+
+
+def test_steps_block_absent_without_events():
+    """没有事件 ⇒ 整块不出现：印一个「0 步」是拿空分母冒充交代。"""
+    assert "执行轨迹" not in render()
+
+
+def test_steps_list_every_event_in_order_with_time():
+    out = render(events=STEPS)
+    assert "执行轨迹 <strong>2</strong> 步" in out
+    i, j = out.find("创建研究项目 钓鱼检测"), out.find("选定对比维度：数据集/指标")
+    assert 0 < i < j
+    assert "2026-09-24 07:00" in out and "UTC" in out
+    assert "+00:00" not in out        # 整串 ISO 会把一行撑到换行、日期从中间折断（看图看到的）
+
+
+def test_steps_time_falls_back_to_raw_when_unparseable():
+    """认不出的时间格式原样印，不猜一个钟点出来（猜错就是给读者一个假时间）。"""
+    odd = [{"kind": "note", "summary": "旧数据没有时间", "created_at": "昨天下午"}]
+    out = render(events=odd)
+    assert "昨天下午" in out and "2026-" not in out.split("执行轨迹")[1][:400]
+
+
+def test_steps_header_count_and_list_share_one_source():
+    """总数与列出的条目同取一个 rows —— 各算一遍会印「共 15 步」却只列得出 12 步，两边都不红。"""
+    many = [{"kind": "user_note", "summary": f"第 {n} 步", "created_at": ""}
+            for n in range(A._STEPS_MAX + 3)]
+    out = render(events=many)
+    assert f"执行轨迹 <strong>{A._STEPS_MAX + 3}</strong> 步" in out
+    assert out.count("<li>第 ") == A._STEPS_MAX
+    assert "另有 3 步未列出" in out
+    for n in range(A._STEPS_MAX, A._STEPS_MAX + 3):
+        assert f"第 {n} 步" not in out          # 被封顶掐掉的确实没进来
+
+
+def test_steps_collapsed_by_default_and_tags_balanced():
+    """默认折叠：轨迹摊开会把综述正文推下去（轮 130 看图学到的同一条教训）。"""
+    out = render(events=STEPS)
+    assert '<details class="steps"><summary>' in out
+    assert '<details class="steps" open' not in out
+    assert out.count("<details") == out.count("</details>")
+
+
+def test_steps_summary_is_escaped_not_executed():
+    evil = [{"kind": "note", "summary": '<script>alert(1)</script> 与 <b>粗</b>', "created_at": ""}]
+    out = render(events=evil)
+    assert "<script>alert" not in out and "&lt;script&gt;alert" in out
+    assert "<li><b>" not in out                 # 不得逃成标签
+
+
+def test_endpoint_emits_steps_from_written_events(client):
+    """走 HTTP 入口的活性测试：端点漏传 events 时，纯函数测试全绿而真产物里根本没有这块。"""
+    pid = _seed(client, "p-steps")
+    db_module.write_event(db_module.get_conn(), pid, "decision", "生成综述报告并挂上引用")
+    body = client.get(f"/companion/artifact/{pid}").text
+    assert "执行轨迹" in body and "生成综述报告并挂上引用" in body

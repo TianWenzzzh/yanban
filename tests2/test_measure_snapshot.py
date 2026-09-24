@@ -125,6 +125,11 @@ PINNED = {
         "probe_artifact_online.py":
             "83bf17838388e658499d81f2bec8e5cf18f71099eb64a97da6495b8df7dbf2ac",
     },
+    # o 这一份同样是从容器 /tmp 取回来的（跑完即取，工作副本与容器份 sha 当场双向核对过）
+    "measure-20260924o": {
+        "probe_plan_ab.py":
+            "6f663e924775eacec1e3dade9eb7b7065a39f8c2d56e64cfa43e38130637da20",
+    },
 }
 
 
