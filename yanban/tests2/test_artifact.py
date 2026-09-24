@@ -19,6 +19,7 @@ import pytest
 import companion.artifact as A
 import companion.db as db_module
 import companion.knowledge as knowledge
+import companion.literature.evidence as evidence
 from companion.memory import paper_memory
 
 PAPERS = [
@@ -219,6 +220,65 @@ def test_sample_markup_renders_and_keeps_no_dead_anchor():
     assert "<strong>GalloMerge 的结论</strong>" in out and "**" not in out
     assert 'href="#ref-9"' not in out
     assert 'class="cite dead">[9]</span>' in out
+
+
+# ── 逐句依据台账（轮 130 · R4 逐句证据绑定）─────────────────────────────
+def _report_note(body: str) -> dict:
+    return {"note": "综述", "body": body, "tags": ["report"]}
+
+
+def test_trail_quotes_the_supporting_passage_verbatim():
+    out = render(papers=GROUND, notes=[_report_note(REPORT_BODY)])
+    assert "ZephyrNet reduces median latency by 14 percent on Jetson hardware." in out
+    assert "依据：《ZephyrNet edge inference》（ref-1）" in out
+    assert "出自该篇的「摘要」" in out
+
+
+def test_trail_rows_equal_the_headline_counts():
+    """台账与汇总同源：headline 说接地几句，正文里就得恰好有几行带「依据：」。
+    两条各自实现一遍的话，迟早一个说 18 句、另一个只列得出 15 句还各自绿。"""
+    g = evidence.grounding_report(REPORT_BODY, GROUND)
+    assert (g["cited_sentences"], g["grounded"]) == (2, 1)
+    out = render(papers=GROUND, notes=[_report_note(REPORT_BODY)])
+    assert out.count("依据：《") == g["grounded"]
+    assert "整池查无依据" in out                 # 没接住的那句明说，不靠读者自己数
+
+
+def test_misnumbered_row_points_at_where_the_evidence_actually_is():
+    """挂错编号那句：不许替它把编号圆回去，要写「依据其实在」并指到真正撑住它的那篇。"""
+    body = "# 综述\n\nGalloMerge studies gradient batch tradeoffs in federated settings [1]。\n"
+    out = render(papers=GROUND, notes=[_report_note(body)])
+    assert "这句挂的编号没接住，依据其实在《GalloMerge batching》（ref-2）" in out
+
+
+def test_true_gap_row_prints_no_fake_evidence_line():
+    body = "# 综述\n\nKleptoScribe 的收敛性与批次大小无关 [1]。\n"
+    out = render(papers=GROUND, notes=[_report_note(body)])
+    assert "整池查无依据" in out and "依据：《" not in out
+
+
+def test_trail_is_capped_and_says_what_it_left_out():
+    body = "# 综述\n\n" + ("ZephyrNet 把中位延迟降低 14 个百分点 [1]。\n\n" * 13)
+    out = render(papers=GROUND, notes=[_report_note(body)])
+    assert out.count("依据：《ZephyrNet edge inference》") == A._TRAIL_MAX
+    assert f"（另有 {13 - A._TRAIL_MAX} 句未列出）" in out
+
+
+def test_trail_details_carry_no_js_and_survive_escaping():
+    hostile = [{"title": 'X "y"', "abstract": "ZephyrNet 14 percent <script>alert(1)</script>"}]
+    body = "# 综述\n\nZephyrNet 把中位延迟降低 14 个百分点 [1]。\n"
+    out = render(papers=hostile + GROUND, notes=[_report_note(body)])
+    assert "<script" not in out and "&lt;script&gt;" in out
+    assert "<onerror=" not in out and "onclick=" not in out
+
+
+def test_trail_is_collapsed_by_default_so_the_report_stays_readable():
+    """线上真产物截图实测出来的：12 行台账摊开会把综述正文推到两三屏之后，
+    「可核对」反而挡住了要读的东西 ⇒ 默认折叠，点开就在。
+    这条测的是**真实状态**：外层不得带 open，开合标签还得配平（配不平就是坏 HTML）。"""
+    out = render(papers=GROUND, notes=[_report_note(REPORT_BODY)])
+    assert '<details class="trail"><summary>' in out
+    assert out.count("<details") == out.count("</details>") == 3     # 外层 1 + 两句各 1
 
 
 def test_report_note_renders_before_other_notes():

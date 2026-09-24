@@ -111,6 +111,47 @@ def _ordered(notes: list[dict]) -> list[dict]:
     return sorted(notes, key=lambda n: 0 if "report" in (n.get("tags") or []) else 1)
 
 
+_TRAIL_MAX = 12   # 台账长度上限：产物是给人读的文档，不是逐句 dump
+
+
+def _trail(rows: list[dict], citable: list[dict]) -> str:
+    """逐句把「这句对上哪篇的哪段原文」摊开，读者不必自己去检索就能核。
+
+    片段是从论文自己的标题/TLDR/摘要里**逐字摘**出来的（`best_spans`），不是模型转述；
+    挂错编号那句照实说依据在别篇，不替它把编号圆回去 —— 圆回去就等于替报告撒谎。
+    """
+    if not rows:
+        return ""
+    items = []
+    for row in rows[:_TRAIL_MAX]:
+        sent = inline(html.escape(row["sentence"]))
+        span = row.get("span")
+        if not span:
+            items.append(
+                f'<details class="ev"><summary>{sent}</summary>'
+                f'<p class="meta">被引各篇的标题/摘要里<strong>找不到</strong>能回连的原文片段 —— '
+                f'这句整池查无依据，请优先复核。</p></details>')
+            continue
+        ref = int(span["paper"]) + 1
+        title = _text((citable[ref - 1] if 1 <= ref <= len(citable) else {}).get("title"))
+        who = f"《{html.escape(title)}》" if title else f"第 {ref} 篇"
+        head = (f"依据：{who}（ref-{ref}）" if row["status"] == "grounded"
+                else f"这句挂的编号没接住，依据其实在{who}（ref-{ref}）")
+        quote = inline(html.escape(str(span.get("text") or "")))
+        meta = _text(span.get("source"))
+        items.append(
+            f'<details class="ev"><summary>{sent}</summary>'
+            f'<p class="meta">{head}｜出自该篇的{("「" + meta + "」") if meta else "原文"}，'
+            f'词面重合 <strong>{span.get("overlap")}</strong> 词</p>'
+            f'<blockquote>{quote}</blockquote></details>')
+    omitted = len(rows) - len(items)
+    more = f"（另有 {omitted} 句未列出）" if omitted > 0 else ""
+    # 整条台账默认折起来：线上真产物截图实测，12 行摊开会把综述正文推到两三屏之后，
+    # 「可核对」反而挡住了要读的东西。折叠不影响可得性，点开就在。
+    return (f'<details class="trail"><summary>逐句依据{more}：点开看那句在论文原文里到底对上了什么。</summary>'
+            f'<div class="evs">{"".join(items)}</div></details>')
+
+
 def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
     """综述自身的接地读数：分句回连到被引论文自己的文字上，纯词面匹配、零模型调用。
 
@@ -132,11 +173,9 @@ def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
         parts.append(f'{g["misnumbered"]} 句依据其实在别篇（挂错编号）')
     if g["true_gap"]:
         parts.append(f'{g["true_gap"]} 句整池查无依据')
-    samples = "".join(f"<li>{inline(html.escape(s))}</li>" for s in g["ungrounded_samples"])
-    tail = (f'<p class="meta">下面这几句没找到依据，请优先复核：</p><ul class="gap">{samples}</ul>'
-            if samples else "")
+    trail = _trail(g["rows"], citable)
     return _kill_dead_anchors(
-        f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{tail}</div>', n_refs)
+        f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{trail}</div>', n_refs)
 
 
 def _kill_dead_anchors(body: str, n_refs: int) -> str:
@@ -162,8 +201,18 @@ p,li{overflow-wrap:anywhere}
 .meta{color:#8e8e93;font-size:.85rem;margin:0 0 2rem}
 .check{margin:0 0 1.6rem;padding:.85rem 1.1rem;background:#f2f7ff;border-left:3px solid #0a6cff;font-size:.92rem}
 .check p{margin:.2rem 0}
-ul.gap{margin:.4rem 0 .1rem;padding-left:1.35rem;font-size:.88rem}
-ul.gap li{margin:.25rem 0}
+.trail{margin:.5rem 0 .1rem}
+.trail>summary{cursor:pointer;font-size:.9rem;color:#0a6cff;list-style:none}
+.trail>summary::-webkit-details-marker{display:none}
+.trail>summary::before{content:"▸ ";color:#0a6cff}
+.trail[open]>summary::before{content:"▾ "}
+details.ev{margin:.35rem 0;border:1px solid #dde6f7;border-radius:5px;padding:.3rem .55rem}
+details.ev>summary{cursor:pointer;font-size:.88rem;list-style:none}
+details.ev>summary::-webkit-details-marker{display:none}
+details.ev>summary::before{content:"▸ ";color:#0a6cff}
+details.ev[open]>summary::before{content:"▾ "}
+details.ev p.meta{margin:.35rem 0 .2rem}
+details.ev blockquote{margin:.2rem 0 .3rem;padding-left:.6rem;border-left:2px solid #cddcf7;font-size:.88rem}
 .note{border-top:1px solid #f0f0f2;padding-top:1.2rem;margin-top:1.2rem}
 .note>h2:first-child,.note>h3:first-child{margin-top:0}
 a{color:#0a6cff}
