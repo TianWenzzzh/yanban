@@ -1,0 +1,35 @@
+上传 probe_supply_precheck.py（4332 字节）
+上传 g98_cite_pool.json（6356 字节）
+上传 sandbox_data.py（2898 字节）
+沙箱已接管落点：['before', 'after']
+用例池 31 条，取前 24 条（与 A/B 同序）｜可用对下限 16
+C0 控制查询（首）：8 篇｜{"['openalex']": 7, "['crossref']": 1}｜13631ms
+case  1｜卡 8｜{"['openalex']": 6, "['crossref']": 2}｜13783ms｜我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI
+case  2｜卡 8｜{"['openalex']": 1, "['crossref']": 7}｜18133ms｜我深度学习学过一点，LLM 不太了解，老板让我三个月
+case  3｜卡 8｜{"['openalex']": 6, "['crossref']": 2}｜8783ms｜我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI
+case  4｜卡 8｜{"['openalex']": 5, "['crossref']": 3}｜13663ms｜我想研究钓鱼网站检测，目标发SCI，看近两年的论文，
+case  5｜卡 8｜{"['crossref']": 6, "['openalex']": 2}｜14271ms｜我想研究钓鱼网站检测，我只有两块3080，目标发SC
+case  6｜卡 5｜{"['crossref']": 5}｜13999ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case  7｜卡 8｜{"['openalex']": 1, "['crossref']": 7}｜13789ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case  8｜卡 6｜{"['openalex']": 1, "['crossref']": 5}｜12112ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case  9｜卡 5｜{"['crossref']": 5}｜9854ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case 10｜卡 5｜{"['crossref']": 5}｜17212ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case 11｜卡 6｜{"['openalex']": 1, "['crossref']": 5}｜7680ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case 12｜卡 5｜{"['crossref']": 5}｜13281ms｜我想做多模态钓鱼网站检测，第一次做科研，深度学习学过
+case 13｜卡 8｜{"['openalex']": 3, "['crossref']": 5}｜9280ms｜我第一次做科研，想做多模态钓鱼网站检测，深度学习只学
+case 14｜卡 5｜{"['crossref']": 5}｜11222ms｜目标一年发 SCI，要近两年的英文文献，开放获取优先
+case 15｜卡 8｜{"['openalex']": 2, "['crossref']": 6}｜9393ms｜不太会调参
+case 16｜卡 8｜{"['crossref']": 7, "['openalex']": 1}｜11656ms｜我读的多是 MARL 协作算法，导师想让我投一个 C
+case 17｜卡 8｜{"['openalex']": 8}｜10432ms｜数据是公开的 BraTS 脑肿瘤 MRI，导师要求今
+case 18｜卡 8｜{"['openalex']": 8}｜7207ms｜数据是公开的 BraTS 脑肿瘤 MRI，导师要求今
+case 19｜卡 7｜{"['openalex']": 7}｜10941ms｜我们实验室在做光伏功率预测，我想找一个还没人做的点
+case 20｜卡 5｜{"['crossref']": 5}｜10245ms｜有两年历史数据，15 分钟采样，想赶在明年春天投一篇
+case 21｜卡 5｜{"['crossref']": 5}｜7515ms｜有两年历史数据，15 分钟采样，想赶在明年春天投一篇
+case 22｜卡 8｜{"['openalex']": 8}｜7589ms｜数据是公开的 BraTS 脑肿瘤 MRI，导师要求今
+case 23｜卡 8｜{"['openalex']": 5, "['crossref']": 3}｜14599ms｜我读的多是 MARL 协作算法，导师想让我投一个 C
+case 24｜卡 8｜{"['openalex']": 3, "['crossref']": 5}｜8264ms｜我第一次做科研，想做多模态钓鱼网站检测，深度学习只学
+C0 控制查询（尾）：8 篇｜{"['openalex']": 7, "['crossref']": 1}｜8487ms
+判读：24 条里 24 条有卡（≥16）｜供给在这轮里没掉 ⇒ 供给够，可以起 #25 的长跑（RC=0）
+[stderr] provider arxiv 不可用，熔断 3600s：arXiv 不可用：HTTP 406
+provider semantic_scholar 不可用，熔断 120s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
+provider semantic_scholar 不可用，熔断 240s：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429
