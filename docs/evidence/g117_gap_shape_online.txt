@@ -1,0 +1,18 @@
+上传 probe_gap_shape.py（10263 字节）
+夹具：版式行命中 ['F1', 'F2', 'F3', 'F5']、普通陈述句命中 无 ✅｜轮 132 对账目标 {'projects': 754, 'reports': 49, 'cited': 596, 'true_gap': 69}
+对账通过：754 项目／49 份带角标报告／596 句／true_gap 69——与 g116 逐项相等（同池复跑，只证明确定性）
+
+grounded 497 句：B 294 (59.2%)｜F3 202 (40.6%)｜F4 424 (85.3%)｜F5 474 (95.4%)
+misnumbered 30 句：B 22 (73.3%)｜F3 13 (43.3%)｜F4 22 (73.3%)｜F5 30 (100.0%)
+true_gap 69 句：B 52 (75.4%)｜F3 39 (56.5%)｜F4 51 (73.9%)｜F5 68 (98.6%)
+
+断言行口径（剔除 F1∪F2）：带角标句 596 → 228｜true_gap 69 → 17｜率 7.5%（原口径 11.6%）
+    B 类样本：grounded｜F1F2F3F4F5｜1. **多智能体框架构建**：AgentVerse [1] 提出了一个多智能体框架，旨在促进基于大型语言模型的
+    B 类样本：grounded｜F1F2F3F4F5｜2. **协作机制研究**：Multi-Agent Collaboration Mechanisms [2] 综
+    B 类样本：grounded｜F1F2F3F4F5｜3. **动态编排**：Multi-Agent Collaboration via Evolving Orche
+    B 类样本：grounded｜F1F2F3F4F5｜4. **通信效率提升**：AgentDropout [4] 提出了动态智能体消除方法，提高基于LLM的多智能体
+    B 类样本：grounded｜F1F2F3F4F5｜5. **扩展性研究**：Scaling Large-Language-Model-based Multi-Ag
+    B 类样本：grounded｜F1F4F5｜- AgentVerse [1] 和 Multi-Agent Collaboration Mechanisms
+    B 类样本：grounded｜F1F4F5｜- Multi-Agent Collaboration via Evolving Orchestration [
+    B 类样本：grounded｜F1F4F5｜- Scaling Large-Language-Model-based Multi-Agent Collabo
+判读：判 S2：true_gap 里版式行占 75.4%、grounded 里占 59.2%（差 16.2pp < 20pp）⇒ 版式行不是本池缺口的主要解释，A/B 分母维持轮 132 的 69/596，可直接按那条口径预登记。
