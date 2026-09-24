@@ -1,0 +1,7 @@
+轮 128 线上复测（curl 只读，端点同 g110）
+GET /companion/artifact/a3e3f3dbe496 → HTTP 200，12031 字节
+Python repr 残留：[' 计数=0｜&#x27; 计数=0
+<li id="ref-1"><strong>Agent Network for Open Multi-Agent Collaboration with Shared Cognition</strong> — Lan Zhang, Yunhao Liu — 2026｜Tsinghua Science and Technology｜crossref</li>
+
+修前同一位置：…｜['crossref']（见 g110_cover.html，轮 127 截图）
+截图 g112_refs.png：已亲眼看图，参考文献读作 2026 | Tsinghua Science and Technology | crossref

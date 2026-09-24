@@ -251,6 +251,22 @@ def test_hostile_report_title_cannot_escape_into_a_tag():
     assert "<script" not in out and "&lt;script&gt;" in out
 
 
+# ── 字段形状（轮 128：线上产物把 Python 的 list repr 印给了用户）───────────
+def test_source_list_renders_as_words_not_python_repr():
+    """`engine.py:129` 存的是列表 ["crossref"]，`str()` 出来就是 ['crossref']。
+    线上 a3e3f3dbe496 的 ref-1 就是这么印的（截图里能看到方括号和 &#x27;）。"""
+    papers = [{"title": "Agent Network", "year": 2026, "venue": "Tsinghua Science and Technology",
+               "source": ["crossref", "openalex"]}]
+    out = render(papers=papers, notes=[])
+    assert "crossref·openalex" in out
+    assert "['" not in out and "&#x27;" not in out     # 不许有 repr 的引号与方括号
+
+
+def test_source_string_still_renders_once():
+    out = render(papers=[{"title": "T", "source": "crossref"}], notes=[])
+    assert out.count("crossref") == 1     # 纯字符串不重复、也不被当成列表拆开
+
+
 # ── 端点（走入口，不只测纯函数）────────────────────────────────────────
 @pytest.fixture()
 def client(tmp_path, monkeypatch):

@@ -98,6 +98,14 @@ def _cite_cap() -> int:
     return MAX_PAPER_CANDIDATES
 
 
+def _text(value: object) -> str:
+    """字段可能存成列表（`engine.py` 把来源写成 `[source]`）——`str()` 会把 Python 的
+    list repr 直接印进交付物（线上实测 `｜['crossref']`），这里统一成可读文本。"""
+    if isinstance(value, (list, tuple, set)):
+        return "·".join(str(v).strip() for v in value if str(v).strip())
+    return str(value or "").strip()
+
+
 def _ordered(notes: list[dict]) -> list[dict]:
     """综述排最前：产物是给人读的文档，不是文件列表。分组依据用产品自己打的 tag。"""
     return sorted(notes, key=lambda n: 0 if "report" in (n.get("tags") or []) else 1)
@@ -205,8 +213,8 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         t = html.escape(str(p.get("title") or "未命名论文"))
         authors = ", ".join(str(a) for a in (p.get("authors") or [])[:6]) or "佚名"
         bits = [f'<strong>{t}</strong>', html.escape(authors)]
-        meta = "｜".join(x for x in (str(p.get("year") or ""), str(p.get("venue") or ""),
-                                     str(p.get("source") or "")) if x and x != "None")
+        meta = "｜".join(x for x in (_text(p.get("year")), _text(p.get("venue")),
+                                     _text(p.get("source"))) if x and x != "None")
         if meta:
             bits.append(html.escape(meta))
         links = []
