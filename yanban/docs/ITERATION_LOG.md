@@ -4711,3 +4711,44 @@ G1 = **316 passed / 5 deselected / RC=0**（权威行由 `test_doc_g1_count.py` 
 与上一轮的 `png_right_edge.py` 同属本机工具，**没冻进 `tools/snapshots/`**（冻结脚本按"容器取字节"设计）⇒
 仍等 `输出/scripts/` 入版本控制的批准。
 
+## 轮 137（2026-09-24 21:5x）：第一次看线上聊天 UI，抓到 Tailwind 色板缺档（条、焦点环、加载点全不显示）
+
+**动机**：轮 136 把产物的三个渲染面看完，还剩一个从没看过的面——`webui/` 本身。本轮第一次把它截出来看。
+
+**看图路径**：线上 8041 可从本机直连，`?page=<companion|workbench|history|data|protocol|settings>` 与
+`?dark=1` 是产品自带的深链（`App.tsx:19-25`），于是六页 × 明暗两色共 12 张图一次跑完，不需要点。
+主题判据用像素占比（浅色 97–100% vs 深色 96–99%），两分支都出现过 ⇒ 这台仪器会区分。
+窄视口 500px / 760px 用 `png_right_edge.py`：留白 16–53px，**没测到横向溢出**（<500px 未判，本机下限）。
+
+**真缺陷（一条根因、九处症状）**：`tailwind.config.js` 的 `primary` 只定义 50/100/200/500/600/700，
+**没有 300 和 400**；而 `src` 里用了 `bg-primary-300`×1（数据概览非冠军行的横条）、
+`focus:border-primary-400`×7（各页输入框焦点环）、`bg-primary-400`×1（`Companion.tsx:473` 那颗
+`animate-pulse` 的「正在工作」点）。Tailwind 对不存在的档位**不报错、不生成 CSS**（类名只是字符串），
+所以 tsc、vite build、pytest 全都绿——只有渲染出来才看得见。
+判据不靠眼睛：同一台仪器同一组区域（x=325..720、行高 12px），第 2 行（9.2）改前
+`#f3f4f6 49.6%、0 个填充像素`，改后 `#93c5fd 45.7% + 轨道 3.7%` ⇒ 填充宽度 ≈92%，与 9.2/10 吻合；
+第 1 行冠军 `#2563eb 97.6%` 一直正常，**同时充当这条判据的正对照**。图 `g128_bars_before.png`／
+`g128_bars_after.png`，读数 `g128_tailwind_tokens.txt`。
+
+🔴 **差点误判成更大的缺陷**：`?page=data` 用常规 headless 参数截出来是**整页纯白**（浅色 100.0%、深色 0.0%），
+连侧边栏都没有，看着像这一页挂了。但 `--dump-dom` 显示 DOM 内容齐全（数据概览/任务完成率/Partner/对抗样例，
+81 个 div）、`/stats/bench` 0.17s、`/stats/quality` 1.2s、控制台无报错、代码里没有 lazy/Suspense
+⇒ 是「**没画**」不是「**没有**」；加 `--run-all-compositor-stages-before-draw` 后同一页正常出图。
+规则升级为：**判空白截图之前必须先证 DOM 有内容**，否则会把渲染管线的问题记成产品缺陷
+（这是同一族错误的第三次——把 4 看成 1、把注释当内容、把没画当没有）。
+
+**回归**：新增 `tests2/test_webui_tailwind_tokens.py`（4 条）——「用了但配置里没定义的档位」一律判红，
+只查配置自己声明过的色板（gray/red 等走 Tailwind 默认色板，不误伤）。
+🔴 解析器自己也要带植入用例：第一版正则把外层 `colors` 当成色板名，档位从内层行里照样抠得出来，
+于是「查不到缺失」是恒真——被 `test_webui_exists_and_config_parses` 当场抓红，改判最内层块后 4 passed。
+负控：从配置里删掉 300/400 ⇒ 该测试 FAILED 且点名 `primary-300、primary-400`；还原 ⇒ 4 passed。
+
+**门与部署**：G2 `tsc --noEmit` RC=0、G3 `vite build` RC=0；动了 `webui/` ⇒ 部署 sync RC=0、`/health` 200、
+项目数 754→754、`check_cloud_drift.py` RC=0（Python 逐文件 + 前端产物逐份核对）。
+G1 = **320 passed / 5 deselected**（`test_doc_g1_count.py` 第 7 次对账，本轮又先红了一次：文档 316 / 采集 320）。
+
+**已知限制 / 未测**：那颗 `animate-pulse` 的点与七处焦点环，只证明了「档位现在存在」，
+没有逐一目视确认（要抓到加载中的瞬间、要真实聚焦事件）；窄视口只量了 500/760px，<500px 未判；
+`history/protocol/settings` 三页只看了整体截图，没逐段裁开细看；深色面只看了六页首屏。
+新仪器 `png_colors.py`（区域颜色占比）与上一轮三件同属本机 `输出/scripts/`，仍未入版本控制。
+
