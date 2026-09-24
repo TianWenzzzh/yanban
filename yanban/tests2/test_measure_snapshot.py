@@ -149,6 +149,14 @@ PINNED = {
         "sandbox_data.py":
             "7f98ff37be4361f186618e690d768629f388addc497d0b78ae2f1c8328f8b065",
     },
+    # 25b = 轮 140 的 #26 外部语料两件仪器。g132 那个「206 条外部提问、自家树 0 命中、
+    # 正对照 7/7」的读数是这两份印的，判线一改（比如把正对照删了）读数就再也复现不出来。
+    "measure-20260925b": {
+        "fetch_external_questions.py":
+            "3c949040a36101e2446020b9b9dfee78c82b3ff930697a7ca58a9c0ff03b61c2",
+        "verify_question_origin.py":
+            "a77eeecbb0f929c2b4b3d198ad74fc46d5326dda5ad7d3fe9de2b199091bc20d",
+    },
 }
 
 
