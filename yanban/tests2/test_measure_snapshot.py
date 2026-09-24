@@ -163,6 +163,16 @@ PINNED = {
         "probe_plan_ab.py":
             "4283ca1ca5c3663831d780ce27bd0f3a76d969b5ba56c4df0700b3f94c5b9c37",
     },
+    # 25d/25e = 轮 144 那对互相矛盾的读数（体检 69/70 有卡 vs A/B 140 条零卡）的两台仪器。
+    # 归因结论只由这两份字节印出，改判据（比如把 D1/D2/D3 的分支调个向）历史读数就复现不出来。
+    "measure-20260925d": {
+        "probe_supply_precheck.py":
+            "dfac15fe08670f176ba154bf7017cc4053d9e13cbf033dfa1b28c09a080569d4",
+    },
+    "measure-20260925e": {
+        "probe_card_drop.py":
+            "b83fd1f1acccb64c69c35e039229fea1789f8030cdbbad0f5a23e23f8e4fed3b",
+    },
 }
 
 
