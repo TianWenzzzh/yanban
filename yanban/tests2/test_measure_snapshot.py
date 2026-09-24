@@ -157,6 +157,12 @@ PINNED = {
         "verify_question_origin.py":
             "a77eeecbb0f929c2b4b3d198ad74fc46d5326dda5ad7d3fe9de2b199091bc20d",
     },
+    # 25c = 轮 141 起跑、轮 144 收尾的 #25 第一次真跑（外部池 N=70）。字节从容器 /tmp 取回，
+    # 与工作副本当场比过一致（同一 sha 也印在 probe_supply_precheck.py 的阈值来源行里）。
+    "measure-20260925c": {
+        "probe_plan_ab.py":
+            "4283ca1ca5c3663831d780ce27bd0f3a76d969b5ba56c4df0700b3f94c5b9c37",
+    },
 }
 
 
