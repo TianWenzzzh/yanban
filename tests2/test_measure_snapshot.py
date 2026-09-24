@@ -118,6 +118,13 @@ PINNED = {
         "render_artifact_demo.py":
             "d6c2524e9507f2926e07ce80aa8477a08bfec45dfd6c2b666d2bf2a68c15346f",
     },
+    # n = 轮 130 的产物台账验收仪器。这一代多了一道 **C8**：逐句台账必须与汇总数对得上账
+    # （行数 == min(带出处句数, 产品常量 `_TRAIL_MAX`)，且「给出依据 + 明说查无」== 行数）。
+    # 封顶从线上那份产品读，读不到就 RC=2 —— 在这钉 12 的话，改产品常量时这台仪器不会红。
+    "measure-20260924n": {
+        "probe_artifact_online.py":
+            "83bf17838388e658499d81f2bec8e5cf18f71099eb64a97da6495b8df7dbf2ac",
+    },
 }
 
 
