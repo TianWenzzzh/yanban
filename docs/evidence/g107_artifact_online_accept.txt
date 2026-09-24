@@ -1,0 +1,23 @@
+上传 probe_artifact_online.py（5277 字节）
+知识库目录 67 个｜其中正文带 [n] 角标的 48 个
+线上项目共 754 个；本轮按上面的「有角标」名单取 12 个当验收对象
+  a3e3f3dbe496 论文8｜HTTP 200｜text/html; charset=utf-8｜7706 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  cec00ea55e03 论文8｜HTTP 200｜text/html; charset=utf-8｜7439 字｜参考文献 6 条｜角标 5 处｜死链 0｜不参与编号一节=True｜<script=False
+  15718d76e347 论文8｜HTTP 200｜text/html; charset=utf-8｜6789 字｜参考文献 6 条｜角标 4 处｜死链 0｜不参与编号一节=True｜<script=False
+  c1a8ab61c65b 论文5｜HTTP 200｜text/html; charset=utf-8｜4738 字｜参考文献 5 条｜角标 5 处｜死链 0｜不参与编号一节=False｜<script=False
+  c5798a8f9dac 论文5｜HTTP 200｜text/html; charset=utf-8｜4549 字｜参考文献 5 条｜角标 2 处｜死链 0｜不参与编号一节=False｜<script=False
+  f7770dfa5e43 论文8｜HTTP 200｜text/html; charset=utf-8｜6786 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  e0b0e5815958 论文8｜HTTP 200｜text/html; charset=utf-8｜7407 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  39fed6688f01 论文8｜HTTP 200｜text/html; charset=utf-8｜7385 字｜参考文献 6 条｜角标 5 处｜死链 0｜不参与编号一节=True｜<script=False
+  72ef9bdf2dce 论文8｜HTTP 200｜text/html; charset=utf-8｜7472 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  575a874bb8eb 论文8｜HTTP 200｜text/html; charset=utf-8｜7471 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  274c96d323ef 论文8｜HTTP 200｜text/html; charset=utf-8｜7208 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+  b9a60a70099a 论文8｜HTTP 200｜text/html; charset=utf-8｜6762 字｜参考文献 6 条｜角标 6 处｜死链 0｜不参与编号一节=True｜<script=False
+
+角标开火的样本数：12 / 12（0 ⇒ 「可点击引用」这一维本轮**未验收**）
+
+选定验收对象：a3e3f3dbe496（库里 8 篇）
+C3 无死锚点：✅
+C4 无可执行标签：✅
+C5 上限截断（论文>6 时必须有不参与编号一节）：✅
+判读：线上产物端点可用，锚点闭合、无死链、无脚本。
