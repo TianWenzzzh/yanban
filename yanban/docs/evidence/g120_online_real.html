@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>综述：多智能体协作 · 研伴</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;padding:2rem 1.25rem 4rem;background:#fff;color:#1c1c1e;
+ font:16px/1.75 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:46rem;margin:0 auto}
+h1{font-size:1.6rem;line-height:1.35;margin:0 0 .35rem}
+h2{font-size:1.25rem;margin:2.2rem 0 .6rem;padding-bottom:.3rem;border-bottom:1px solid #e5e5ea}
+h3{font-size:1.05rem;margin:1.6rem 0 .4rem}
+h4{font-size:1rem;margin:1.2rem 0 .3rem;color:#3a3a3c}
+p,li{overflow-wrap:anywhere}
+.meta{color:#8e8e93;font-size:.85rem;margin:0 0 2rem}
+.check{margin:0 0 1.6rem;padding:.85rem 1.1rem;background:#f2f7ff;border-left:3px solid #0a6cff;font-size:.92rem}
+.check p{margin:.2rem 0}
+.trail{margin:.5rem 0 .1rem}
+.trail>summary{cursor:pointer;font-size:.9rem;color:#0a6cff;list-style:none}
+.trail>summary::-webkit-details-marker{display:none}
+.trail>summary::before{content:"▸ ";color:#0a6cff}
+.trail[open]>summary::before{content:"▾ "}
+.steps{margin:.5rem 0 1.6rem}
+.steps>summary{cursor:pointer;font-size:.9rem;color:#0a6cff;list-style:none}
+.steps>summary::-webkit-details-marker{display:none}
+.steps>summary::before{content:"▸ ";color:#0a6cff}
+.steps[open]>summary::before{content:"▾ "}
+ol.steps{margin:.35rem 0 0;padding-left:1.4rem}
+ol.steps li{margin:.25rem 0;font-size:.9rem}
+.when{color:#8e8e93;font-size:.82rem;margin-left:.45rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+details.ev{margin:.35rem 0;border:1px solid #dde6f7;border-radius:5px;padding:.3rem .55rem}
+details.ev>summary{cursor:pointer;font-size:.88rem;list-style:none}
+details.ev>summary::-webkit-details-marker{display:none}
+details.ev>summary::before{content:"▸ ";color:#0a6cff}
+details.ev[open]>summary::before{content:"▾ "}
+details.ev p.meta{margin:.35rem 0 .2rem}
+details.ev blockquote{margin:.2rem 0 .3rem;padding-left:.6rem;border-left:2px solid #cddcf7;font-size:.88rem}
+.note{border-top:1px solid #f0f0f2;padding-top:1.2rem;margin-top:1.2rem}
+.note>h2:first-child,.note>h3:first-child{margin-top:0}
+a{color:#0a6cff}
+.cite{text-decoration:none;font-variant-numeric:tabular-nums}
+.cite.dead{color:#8e8e93}
+.wikilink{border-bottom:1px dotted #c7c7cc}
+ol.refs{padding-left:1.4rem}
+ol.refs li{margin:.55rem 0}
+.sup{color:#8e8e93;font-size:.82rem;margin-left:.45rem;white-space:nowrap}
+.sup.zero{color:#b3261e;font-weight:600}
+.badge{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border:1px solid #d1d1d6;
+ border-radius:999px;color:#3a3a3c;margin-right:.3rem;vertical-align:.1rem}
+.honesty{margin-top:2.5rem;padding:1rem 1.1rem;background:#f7f7f9;border-left:3px solid #c7c7cc;
+ font-size:.85rem;color:#3a3a3c}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}
+ h4{color:#c7c7cc}.meta,.cite.dead{color:#98989f}.honesty{background:#2c2c2e;color:#c7c7cc;border-color:#48484a}
+ a{color:#6cb2ff}.badge{border-color:#48484a;color:#c7c7cc}.note{border-color:#2c2c2e}
+ .check{background:#20263a;border-color:#6cb2ff}
+ .wikilink{border-color:#5a5a5f}}
+@media print{body{padding:0}h2{page-break-after:avoid}.note{page-break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<h1>综述：多智能体协作</h1>
+<p class="meta">项目：我已经读了二十来篇多智能体协作的论文，想整理成一｜生成于 2026-09-24T10:50:49+00:00｜笔记 1 篇｜参考文献 6 条（另有 2 篇不参与编号）</p>
+<div class="check"><p><strong>可核对性</strong>：带出处标记（[n] 角标或《篇名》）的句子 <strong>10</strong> 句，其中 <strong>6/10</strong> 能在被引论文自己的文字里找到字面依据（60%）；2 句依据其实在别篇（挂错编号）；2 句整池查无依据；<strong>6</strong> 篇被挂过角标，其中 <strong>2</strong> 篇整篇没撑住任何一句。</p><details class="trail"><summary>逐句依据：点开看那句在论文原文里到底对上了什么。</summary><div class="evs"><details class="ev"><summary>例如，MACRec <a class="cite" href="#ref-6">[6]</a> 提出了一个基于多智能体协作的推荐框架，强调了基于大型语言模型的智能体在决策能力和处理复杂任务方面的优势。</summary><p class="meta">这句挂的编号没接住，依据其实在《Multi-Agent Collaboration: Harnessing the Power of Intelligent LLM Agents》（ref-4）｜出自该篇的「TLDR」，词面重合 <strong>2</strong> 词</p><blockquote>提出了一种利用多智能体系统增强大型语言模型能力的框架。</blockquote></details><details class="ev"><summary>此外，MechAgents <a class="cite" href="#ref-5">[5]</a> 等研究通过大型语言模型的多智能体协作，在解决力学问题、生成新数据以及整合知识方面取得了显著进展。</summary><p class="meta">这句挂的编号没接住，依据其实在《ProtAgents: protein discovery via large language model multi-agent collaborations combining physics and machine learning》（ref-3）｜出自该篇的「TLDR」，词面重合 <strong>5</strong> 词</p><blockquote>通过大型语言模型的多智能体协作，发现具有特定机械性能的蛋白质。</blockquote></details><details class="ev"><summary>1. <strong>贝叶斯推理方法</strong>：如论文 <a class="cite" href="#ref-1">[1]</a> 中提出的基于贝叶斯推理的协调多智能体协作的新方法，通过概率模型来描述智能体之间的交互和决策过程。</summary><p class="meta">依据：《Too Many Cooks: Bayesian Inference for Coordinating Multi‐Agent Collaboration》（ref-1）｜出自该篇的「TLDR」，词面重合 <strong>14</strong> 词</p><blockquote>开发了一种基于贝叶斯推理的协调多智能体协作的新方法。</blockquote></details><details class="ev"><summary>2. <strong>大型语言模型方法</strong>：如论文 <a class="cite" href="#ref-2">[2]</a> 和 <a class="cite" href="#ref-4">[4]</a> 中提到的，评估大型语言模型在多智能体协作中的表现，并与强化学习和基于规划的方法进行比较。</summary><p class="meta">依据：《Theory of Mind for Multi-Agent Collaboration via Large Language Models》（ref-2）｜出自该篇的「TLDR」，词面重合 <strong>21</strong> 词</p><blockquote>评估了大型语言模型在多智能体协作中的表现，并与强化学习和基于规划的方法进行了比较。</blockquote></details><details class="ev"><summary>3. <strong>蛋白质发现</strong>：论文 <a class="cite" href="#ref-3">[3]</a> 提出通过大型语言模型的多智能体协作，发现具有特定机械性能的蛋白质。</summary><p class="meta">依据：《ProtAgents: protein discovery via large language model multi-agent collaborations combining physics and machine learning》（ref-3）｜出自该篇的「TLDR」，词面重合 <strong>17</strong> 词</p><blockquote>通过大型语言模型的多智能体协作，发现具有特定机械性能的蛋白质。</blockquote></details><details class="ev"><summary>4. <strong>智能体系统增强</strong>：论文 <a class="cite" href="#ref-4">[4]</a> 提出利用多智能体系统增强大型语言模型能力的框架。</summary><p class="meta">依据：《Multi-Agent Collaboration: Harnessing the Power of Intelligent LLM Agents》（ref-4）｜出自该篇的「TLDR」，词面重合 <strong>13</strong> 词</p><blockquote>提出了一种利用多智能体系统增强大型语言模型能力的框架。</blockquote></details><details class="ev"><summary>5. <strong>力学问题解决</strong>：论文 <a class="cite" href="#ref-5">[5]</a> 提出大型语言模型多智能体协作可以解决力学问题、生成新数据以及整合知识。</summary><p class="meta">被引各篇的标题/摘要里<strong>找不到</strong>能回连的原文片段 —— 这句整池查无依据，请优先复核。</p></details><details class="ev"><summary>- <strong>贝叶斯推理与大型语言模型</strong>：论文 <a class="cite" href="#ref-1">[1]</a> 采用贝叶斯推理方法，而 <a class="cite" href="#ref-2">[2]</a> 和 <a class="cite" href="#ref-4">[4]</a> 则侧重于大型语言模型的应用。</summary><p class="meta">依据：《Too Many Cooks: Bayesian Inference for Coordinating Multi‐Agent Collaboration》（ref-1）｜出自该篇的「TLDR」，词面重合 <strong>3</strong> 词</p><blockquote>开发了一种基于贝叶斯推理的协调多智能体协作的新方法。</blockquote></details><details class="ev"><summary>- <strong>蛋白质发现与智能体系统增强</strong>：论文 <a class="cite" href="#ref-3">[3]</a> 关注蛋白质发现，而 <a class="cite" href="#ref-4">[4]</a> 则关注智能体系统增强。</summary><p class="meta">依据：《Multi-Agent Collaboration: Harnessing the Power of Intelligent LLM Agents》（ref-4）｜出自该篇的「TLDR」，词面重合 <strong>4</strong> 词</p><blockquote>提出了一种利用多智能体系统增强大型语言模型能力的框架。</blockquote></details><details class="ev"><summary>未来研究可以探索跨领域协作，提高智能体在不同领域的适应性和协同能力 <a class="cite" href="#ref-3">[3]</a>。</summary><p class="meta">被引各篇的标题/摘要里<strong>找不到</strong>能回连的原文片段 —— 这句整池查无依据，请优先复核。</p></details></div></details></div>
+<details class="steps"><summary>执行轨迹 <strong>8</strong> 步：产品自己在动作发生时记下的事件，不是模型转述。时间均为 UTC。</summary><ol class="steps"><li>创建研究项目 我已经读了二十来篇多智能体协作的论文，想整理成一<span class="when">2026-09-23 06:51</span></li><li>更新字段：research_stage,user_background.paper_reading_level,topic<span class="when">2026-09-23 06:51</span></li><li>DISCOVER → CLARIFY（信息不足，继续追问）<span class="when">2026-09-23 06:51</span></li><li>更新字段：publication_goal.type<span class="when">2026-09-23 06:52</span></li><li>CLARIFY → FORMULATE（把研究需求写成检索式）<span class="when">2026-09-23 06:52</span></li><li>FORMULATE → SEARCH（多源检索）<span class="when">2026-09-23 06:52</span></li><li>SEARCH → SCREEN（候选论文待筛选）<span class="when">2026-09-23 06:52</span></li><li>SCREEN → DELIVER（综述报告已交付）<span class="when">2026-09-23 06:54</span></li></ol></details>
+<section class="note">
+<h3>研究背景与问题</h3>
+<p>多智能体协作是人工智能领域的关键研究方向，旨在研究多个智能体如何协同完成复杂任务。近年来，随着人工智能技术的快速发展，多智能体协作在机器人、智能交通、推荐系统等领域展现出巨大潜力。然而，如何有效协调智能体间的协作，以及提高智能体间的沟通与决策效率，仍然是当前研究中的关键问题。例如，MACRec <a class="cite" href="#ref-6">[6]</a> 提出了一个基于多智能体协作的推荐框架，强调了基于大型语言模型的智能体在决策能力和处理复杂任务方面的优势。此外，MechAgents <a class="cite" href="#ref-5">[5]</a> 等研究通过大型语言模型的多智能体协作，在解决力学问题、生成新数据以及整合知识方面取得了显著进展。</p>
+<h3>相关工作分类</h3>
+<p>当前多智能体协作的研究工作主要分为以下几类：</p>
+<ol>
+<li><strong>贝叶斯推理方法</strong>：如论文 <a class="cite" href="#ref-1">[1]</a> 中提出的基于贝叶斯推理的协调多智能体协作的新方法，通过概率模型来描述智能体之间的交互和决策过程。</li>
+<li><strong>大型语言模型方法</strong>：如论文 <a class="cite" href="#ref-2">[2]</a> 和 <a class="cite" href="#ref-4">[4]</a> 中提到的，评估大型语言模型在多智能体协作中的表现，并与强化学习和基于规划的方法进行比较。</li>
+<li><strong>蛋白质发现</strong>：论文 <a class="cite" href="#ref-3">[3]</a> 提出通过大型语言模型的多智能体协作，发现具有特定机械性能的蛋白质。</li>
+<li><strong>智能体系统增强</strong>：论文 <a class="cite" href="#ref-4">[4]</a> 提出利用多智能体系统增强大型语言模型能力的框架。</li>
+<li><strong>力学问题解决</strong>：论文 <a class="cite" href="#ref-5">[5]</a> 提出大型语言模型多智能体协作可以解决力学问题、生成新数据以及整合知识。</li>
+</ol>
+<h3>方法对比</h3>
+<p>不同论文在多智能体协作方法上存在以下差异：</p>
+<ul>
+<li><strong>贝叶斯推理与大型语言模型</strong>：论文 <a class="cite" href="#ref-1">[1]</a> 采用贝叶斯推理方法，而 <a class="cite" href="#ref-2">[2]</a> 和 <a class="cite" href="#ref-4">[4]</a> 则侧重于大型语言模型的应用。贝叶斯推理方法更注重概率模型和推理过程，而大型语言模型则更擅长处理自然语言和复杂任务。</li>
+<li><strong>蛋白质发现与智能体系统增强</strong>：论文 <a class="cite" href="#ref-3">[3]</a> 关注蛋白质发现，而 <a class="cite" href="#ref-4">[4]</a> 则关注智能体系统增强。两者在应用场景和目标上存在差异，但都体现了多智能体协作在特定领域的应用潜力。</li>
+</ul>
+<h3>研究空白与可切入方向</h3>
+<p>尽管多智能体协作研究取得了一定的进展，但仍存在以下研究空白：跨领域协作方面，目前多智能体协作研究主要集中在特定领域，如蛋白质发现、力学问题解决等。未来研究可以探索跨领域协作，提高智能体在不同领域的适应性和协同能力 <a class="cite" href="#ref-3">[3]</a>。在动态环境下的协作方面，实际应用中，智能体往往需要在动态环境中进行协作。如何设计适应动态环境的协作策略，提高智能体在复杂环境下的协作效率，是未来研究的一个重要方向 [1, 2]。</p>
+<h3>下一步建议</h3>
+<p>针对上述研究空白，提出以下建议：</p>
+<li><strong>跨领域协作研究</strong>：借鉴不同领域的成功经验，探索跨领域协作的通用方法和策略。</li>
+<li><strong>动态环境下的协作研究</strong>：结合动态环境的特点，设计适应动态环境的协作策略，提高智能体在复杂环境下的协作效率。</li>
+<h3>引用论文</h3>
+<li><span class="wikilink">论文：Too Many Cooks: Bayesian Inference for Coordinating Multi‐Agent Collaboration</span></li>
+<li><span class="wikilink">论文：Theory of Mind for Multi-Agent Collaboration via Large Language Models</span></li>
+<li><span class="wikilink">论文：ProtAgents: protein discovery via large language model multi-agent collaborations combining physics and machine learning</span></li>
+<li><span class="wikilink">论文：Multi-Agent Collaboration: Harnessing the Power of Intelligent LLM Agents</span></li>
+<li><span class="wikilink">论文：MechAgents: Large language model multi-agent collaborations can solve mechanics problems, generate new data, and integrate knowledge</span></li>
+<li><span class="wikilink">论文：MACRec: A Multi-Agent Collaboration Framework for Recommendation</span></li>
+<li><span class="wikilink">论文：Effective and Stable Role-Based Multi-Agent Collaboration by Structural Information Principles</span></li>
+<li><span class="wikilink">论文：DesignGPT: Multi-Agent Collaboration in Design</span></li>
+</section>
+<h2 id="refs">参考文献（6）</h2>
+<ol class="refs"><li id="ref-1"><strong>Too Many Cooks: Bayesian Inference for Coordinating Multi‐Agent Collaboration</strong> — Sarah A. Wu, Rose E. Wang, James A. Evans — 2021｜Topics in Cognitive Science｜openalex<span class="sup">挂 2 次 · 撑住 2 句</span></li>
+<li id="ref-2"><strong>Theory of Mind for Multi-Agent Collaboration via Large Language Models</strong> — Huao Li, Chong Ho Alex Yu, Simon Stepputtis — 2023｜openalex<span class="sup">挂 2 次 · 撑住 1 句</span></li>
+<li id="ref-3"><strong>ProtAgents: protein discovery via large language model multi-agent collaborations combining physics and machine learning</strong> — Alireza Ghafarollahi, Markus J. Buehler — 2024｜Digital Discovery｜openalex<span class="sup">挂 3 次 · 撑住 2 句</span></li>
+<li id="ref-4"><strong>Multi-Agent Collaboration: Harnessing the Power of Intelligent LLM Agents</strong> — Yashar Talebirad, Amirhossein Nadiri — 2023｜arXiv (Cornell University)｜openalex<span class="sup">挂 4 次 · 撑住 3 句</span></li>
+<li id="ref-5"><strong>MechAgents: Large language model multi-agent collaborations can solve mechanics problems, generate new data, and integrate knowledge</strong> — Bo Ni, Markus J. Buehler — 2024｜Extreme Mechanics Letters｜openalex<span class="sup zero">挂 2 次 · 撑住 0 句</span></li>
+<li id="ref-6"><strong>MACRec: A Multi-Agent Collaboration Framework for Recommendation</strong> — Zhefan Wang, Yuanqing Yu, Wendi Zheng — 2024｜openalex<span class="sup zero">挂 1 次 · 撑住 0 句</span></li></ol>
+<h2>库里其余论文（2 篇，不参与编号）</h2>
+<p class="meta">报告只引用了下面这 6 篇之内的文献；这些是同一项目里检索到但没有被编号引用的论文。</p>
+<ul class="rest"><li>Effective and Stable Role-Based Multi-Agent Collaboration by Structural Information Principles — Xianghua Zeng, Hao Ming Peng, Angsheng Li（2023）</li><li>DesignGPT: Multi-Agent Collaboration in Design — Shiying Ding, Xinyi Chen, Yan Fang（2023）</li></ul>
+<p class="honesty">这是一个<strong>静态快照</strong>：正文里的角标链向本页的参考文献条目，而参考文献里的链接指向生成时各文献库给出的出处。可引用的编号只有前 6 篇（与生成报告时喂给模型的清单同源同序），文件本身不再联网取数，也不会随项目后续变化。顶上那个接地读数由<strong>代码</strong>逐句回连论文原文算出，不出自模型。</p>
+</main>
+</body>
+</html>
