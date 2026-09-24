@@ -62,6 +62,9 @@ def load_partners(config_path: Path) -> tuple[list[dict], str]:
     if os.environ.get("YANBAN_NET") == "compose":
         for p in partners:
             if p.get("compose_endpoint"):
+                # 覆盖之前先留一份：`/identity` 那张表要同时报「宿主机端点」与「容器网络端点」，
+                # 就地改掉 endpoint 会让两列永远相同（轮 141 看图才看见：六行两列一模一样）。
+                p["host_endpoint"] = p["endpoint"]
                 p["endpoint"] = p["compose_endpoint"]
     return partners, raw.get("leader", {}).get("aic", "yanban-leader")
 
