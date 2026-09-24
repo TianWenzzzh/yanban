@@ -134,6 +134,10 @@ PINNED = {
         "probe_gap_attribution.py":
             "5428fcd944cb145c054b4ccb4efa31c05347765a6e09d440a30052db74136fe0",
     },
+    "measure-20260924q": {
+        "probe_gap_shape.py":
+            "c9590ce0293c9a74d978b620fb4e74271a8683b94049c0df3c3860c476b9bfe3",
+    },
 }
 
 
