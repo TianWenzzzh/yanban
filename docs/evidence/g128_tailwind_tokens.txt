@@ -1,0 +1,27 @@
+轮 137 看图抓到的真缺陷：Tailwind 色板缺档，五个横条 / 焦点环 / 「正在工作」那颗点全都不显示
+
+根因：webui/tailwind.config.js 的 primary 只写了 50/100/200/500/600/700，**没有 300 和 400**；
+而 src 里 `bg-primary-300` 用 1 次（数据概览非冠军行的条）、`focus:border-primary-400` 用 7 次
+（各页输入框焦点环）、`bg-primary-400` 用 1 次（Companion.tsx:473 那颗 animate-pulse「正在工作」的点）。
+Tailwind 对不存在的档位**不报错、不生成 CSS**，类名只是个字符串 ⇒ tsc 与 vite build 全绿。
+
+同一台仪器、同一组区域（x=325..720，条行高 12px）改前/改后：
+  第 1 行（9.8，冠军，bg-primary-600）：#2563eb 97.6% —— 一直是好的，它同时是这条判据的正对照
+  第 2 行（9.2，bg-primary-300）  改前：#f3f4f6 49.6%（只有轨道，0 个填充像素）
+                              改后：#93c5fd 45.7% + 轨道 3.7% ⇒ 填充宽度 ≈92%，与 9.2/10 吻合
+图：g128_bars_before.png（五条空轨道）／g128_bars_after.png（六条按比例填充）
+
+🔴 差点误判成 P1 的仪器坑（同一条判据救回来）：`?page=data` 用常规 headless 参数截出来是**整页纯白**
+（浅色占 100.0%、深色 0.0%），看着像"这一页挂了"。但 `--dump-dom` 显示 DOM 里内容齐全
+（数据概览/任务完成率/Partner/对抗样例都在，81 个 div），`/stats/bench` 0.17s、`/stats/quality` 1.2s，
+控制台无报错，也没有 lazy/Suspense ⇒ 是**没画**，不是**没有**。
+加 `--run-all-compositor-stages-before-draw` 后同一页正常出图。
+⇒ 规则：截图判"空白"之前必须先证 DOM 有内容；否则会把渲染管线的问题记成产品缺陷。
+
+回归：tests2/test_webui_tailwind_tokens.py（4 条）——用了但配置里没有的档位一律判红，
+且解析器自己带植入用例（第一版正则把外层 `colors` 当成色板名，会让整条闸门恒真，被解析断言抓到）。
+负控：从配置里删掉 300/400 ⇒ 该测试 FAILED 并点名 primary-300、primary-400；还原 ⇒ 4 passed。
+部署：sync RC=0、/health 200、项目数 754→754、drift RC=0（Python 逐文件 + 前端产物逐份核对）。
+已知限制：那颗 animate-pulse 的点和焦点环只证明了「档位现在存在」，没有逐一目视确认
+（要抓到加载中的瞬间 / 需要真实聚焦事件）；窄视口只量了 500px 与 760px（本机 headless 下限 500px，
+低于下限未判）；`?page=data` 在 1280 宽下未测横向溢出以外的更窄档位。
