@@ -44,7 +44,10 @@ P2 现在缺的不是仪器（g92/g93 都是机械读数），是**同一台仪�
 最后看 docs/YANBAN2_V2_UPGRADE_REPORT.md
 
 ## 门
-G1 pytest=290 passed / 5 deselected ✅（61.75s，2026-09-24 05:4x 复跑，退出码判定。轮 117 只动 `输出/scripts` 的测量仪器，仓内测试数**不变**——但 `test_every_snapshot_on_disk_is_pinned` 这轮真的挡了一次事：h 目录已落盘、PINNED 还没登记的那几分钟里全量跑当场 1 failed，登记后才 3 passed，所以「冻结了但没钉」这条老路现在有机器看着了。上一份同口径读数 61.53s，04:1x；轮 118 只加量具与快照（`measure-20260924j` 两件 .py 已 pin），仓内测试数**不变**；轮 116 +1 条 = `test_every_snapshot_on_disk_is_pinned`（防「建了快照目录却忘登记哈希」）；它的两条负测当场跑过：造未登记目录 ⇒ 红在 `missing_dirs`、塞未钉 `.py` ⇒ 红在 `untracked`，清理后 3 passed 复原；第 15 号欠账已收：新增一条钉住「`too_long` 两轮用完仍超长 ⇒ 照发、不截断」；轮 115 +5 条：空卡不开火（负测）、[n]/【n】/《》三种形态都算挂上、与 `no_substance` 不互吞、两条**方向相反**的 repair 接线（该重采样的真重采样、不该重采样的一次调用都不烧）；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——**必须用仓内 `.venv`**：换 anaconda 那份 python 会在 `import leader` 处缺 `acps_sdk`，实测 5 failed + 32 errors，那是"跑的人缺依赖"不是被测物坏（轮 114 踩过，别再来一次）；LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
+G1 pytest=291 passed / 5 deselected ✅（63.80s，2026-09-24 10:4x 复跑，退出码判定。轮 128 补 +1 条 =
+`test_real_field_shapes_never_leak_python_repr`；🔴 上一份同口径读数**漏跟了一格**——它写 290 而 `ea73d49`
+已是 291，正是轮 127 记进记忆的那类「被文件自己指为『以本行为准』的那一行最容易漂」，本轮由重跑纠正。
+再往前一份 61.75s / 05:4x。轮 117 只动 `输出/scripts` 的测量仪器，仓内测试数**不变**——但 `test_every_snapshot_on_disk_is_pinned` 这轮真的挡了一次事：h 目录已落盘、PINNED 还没登记的那几分钟里全量跑当场 1 failed，登记后才 3 passed，所以「冻结了但没钉」这条老路现在有机器看着了。上一份同口径读数 61.53s，04:1x；轮 118 只加量具与快照（`measure-20260924j` 两件 .py 已 pin），仓内测试数**不变**；轮 116 +1 条 = `test_every_snapshot_on_disk_is_pinned`（防「建了快照目录却忘登记哈希」）；它的两条负测当场跑过：造未登记目录 ⇒ 红在 `missing_dirs`、塞未钉 `.py` ⇒ 红在 `untracked`，清理后 3 passed 复原；第 15 号欠账已收：新增一条钉住「`too_long` 两轮用完仍超长 ⇒ 照发、不截断」；轮 115 +5 条：空卡不开火（负测）、[n]/【n】/《》三种形态都算挂上、与 `no_substance` 不互吞、两条**方向相反**的 repair 接线（该重采样的真重采样、不该重采样的一次调用都不烧）；跑法 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q`——**必须用仓内 `.venv`**：换 anaconda 那份 python 会在 `import leader` 处缺 `acps_sdk`，实测 5 failed + 32 errors，那是"跑的人缺依赖"不是被测物坏（轮 114 踩过，别再来一次）；LLM_MOCK 现由根 conftest.py 定值，命令行不再需要，缺了它曾经是 16 failed，见轮 32 §3）
 G2 typecheck=0 ✅   G3 build=0 ✅（21.45s，2026-09-23 05:2x 复跑）
 G4/G4′ 对话质量=PASS 本地 sim 0.319 / 线上 sim 0.398（探针修正后） — UNIQUE 5/5、模板腔 0/5、承接 4/4
 G5/G5′ 流式=**已复测（轮 84 → 轮 93）**：0.55–1.08s 是 150—350 字预算下测的；轮 44 把预算抬到 450—700 后
