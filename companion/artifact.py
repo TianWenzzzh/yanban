@@ -239,6 +239,7 @@ def _checkability(g: dict, cites: list[int], citable: list[dict], n_refs: int) -
         parts.append(f'{g["true_gap"]} 句整池查无依据')
     ever = sum(1 for c in cites if c)
     fake = sum(1 for c, s in zip(cites, g["supports"]) if c and not s)
+    over = sum(1 for c, s in zip(cites, g["supports"]) if s > c)
     never = max(0, len(citable) - ever)
     if not ever:
         parts.append('「这篇该不该被引」<strong>未测</strong>：整篇没有 [n] 角标可数（只有《篇名》式提及）')
@@ -247,6 +248,11 @@ def _checkability(g: dict, cites: list[int], citable: list[dict], n_refs: int) -
                 + (f'其中 <strong>{fake}</strong> 篇整篇没撑住任何一句' if fake else '每一篇都至少撑住一句'))
         if never:
             line += f'；另有 {never} 篇列在来源里但一次都没被挂过'
+        # 「撑住 M 句」数的是这篇的原文真被用到的句子，与它自己挂了几个角标不是一回事：
+        # 线上真实产物出现过「挂 1 次 · 撑住 3 句」，不解释就像产物自己前后矛盾。
+        if over:
+            line += (f'；{over} 篇撑住的句数多于它被挂的角标数'
+                     f'（那些句子把依据挂到了别篇，就是上面「挂错编号」的另一面）')
         parts.append(line)
     trail = _trail(g["rows"], citable)
     return _kill_dead_anchors(

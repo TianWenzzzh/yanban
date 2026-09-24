@@ -238,6 +238,20 @@ def test_each_reference_carries_its_own_support_label():
         assert re.fullmatch(r"挂 \d+ 次( · 撑住 \d+ 句)?", lb), lb
 
 
+def test_more_supported_than_cited_gets_explained_not_left_contradictory():
+    """线上真实产物出现过「挂 1 次 · 撑住 3 句」：撑住数按论文原文数，与它挂了几次角标不是一回事。
+    不解释就像产物自相矛盾；没出现这种篇目时又不许塞一句废话 ⇒ 写成「该有 / 该没有」一对。
+    """
+    def block(supports, cites):
+        g = {"cited_sentences": 4, "grounded": 2, "misnumbered": 2, "true_gap": 0,
+             "supports": supports, "rows": [], "coverage": 0.5, "ungrounded_samples": []}
+        return A._checkability(g, cites, [{"title": "x"} for _ in cites], len(cites))
+    over = block([3, 1], [1, 2])
+    assert "1 篇撑住的句数多于它被挂的角标数" in over
+    assert "挂错编号" in over                                  # 指回同一件事的另一面
+    assert "撑住的句数多于" not in block([1, 1], [1, 2])
+
+
 def test_precision_untested_when_report_only_uses_book_titles():
     """整篇没有 [n] 角标 ⇒ 这一维没有分母，只能说明说「未测」，不许拿 0 篇冒充「全都撑住了」。"""
     out = _report_out("# 综述\n\n《PrismDraft decoding》提出了新的草稿接受率评估方法。\n")
