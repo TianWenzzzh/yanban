@@ -239,8 +239,8 @@ def test_each_reference_carries_its_own_support_label():
 
 
 def test_more_supported_than_cited_gets_explained_not_left_contradictory():
-    """线上真实产物出现过「挂 1 次 · 撑住 3 句」：撑住数按论文原文数，与它挂了几次角标不是一回事。
-    不解释就像产物自相矛盾；没出现这种篇目时又不许塞一句废话 ⇒ 写成「该有 / 该没有」一对。
+    """「撑住 > 挂次」是可达的构造（挂错编号的那几句把依据记到别篇头上）——但线上 12 个样本里 over=0，
+    一例都没出现 ⇒ 这条是防御性解释，测试只主张「该有／该没有」一对，不冒充观察结果。
     """
     def block(supports, cites):
         g = {"cited_sentences": 4, "grounded": 2, "misnumbered": 2, "true_gap": 0,
