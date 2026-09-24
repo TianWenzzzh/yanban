@@ -142,6 +142,13 @@ PINNED = {
         "probe_ref_precision.py":
             "927a7919f9f27b1b1ac9c4f1b5e23ded947274b6efd632557afcc21d8553e1d9",
     },
+    # 25a = 轮 138 的 #25 A/B。probe_plan_ab.py **不在这里重复存**：容器里真跑过那一份与
+    # measure-20260924o 逐字节同一份（sha 6f663e92…），同名代码放两份时最早坏掉的就是
+    # "哪一份产出了这个数"。本目录只钉这轮才第一次上传进容器的前置件 sandbox_data.py。
+    "measure-20260925a": {
+        "sandbox_data.py":
+            "7f98ff37be4361f186618e690d768629f388addc497d0b78ae2f1c8328f8b065",
+    },
 }
 
 
