@@ -4531,3 +4531,8 @@ PYTHONUTF8=1 uv run --no-project --with paramiko python 输出/scripts/run_cloud
 - 已知限制：执行轨迹的措辞来自各写入点自己写的 summary，**产品没有 schema 约束它**——将来若某处改成写
   英文 kind 或空串，这块会跟着变（空 summary 已被过滤掉，不会印空行）；轨迹只证明「做过哪几步」，
   不证明「这几步做对了」。
+- **收尾对账（同日 16:47 实测）**：本轮两次提交（`721d278` 代码 + `769fcba` 落档）已镜像进 team-repo
+  `3c1810e`，`git push` **RC=0**，`git rev-parse HEAD` 与 `git ls-remote origin main` 是同一串哈希
+  （镜像集合＝17 个文件：改 6 + 新 9 + 新快照目录，`data/yanban.db` 由镜像脚本 SKIP 且还原后不脏）。
+  这一条通道顺≠上轮那 3 次 `Connection was reset` 已被修好——下轮接手第一件事仍是先比 team-repo
+  本地与远端，不同再补 push。
