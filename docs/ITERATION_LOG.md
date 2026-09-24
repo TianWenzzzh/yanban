@@ -4633,4 +4633,11 @@ PYTHONUTF8=1 uv run --no-project --with paramiko python 输出/scripts/run_cloud
   所以「撑住 0 句」是**去核这一篇的指针**，不是「这篇是幻觉」的判定；② 383 条出自 754 个自造探针项目（轮 112），
   这些数是「这套机制在该分布上的读数」，不许外推到用户分布；③ 《篇名》式提及没有编号可数 ⇒ 那一维只能报未测。
 - **落盘**：证据 `g118_ref_precision_online.txt`（LF）+ 两张图；`measure-20260924r` 钉进
-  `tests2/test_measure_snapshot.py`（3 passed）。动了 `companion/**` ⇒ 本轮需部署。
+  `tests2/test_measure_snapshot.py`（3 passed）。
+- **部署与线上验收**（动了 `companion/**`）：`sync_cloud.py` RC=0、`/health` 200、项目数 754→754、
+  `check_cloud_drift.py` RC=0（线上就是本地这份工作树）。验收探针新增 **C10**：参考文献的标签与
+  它自己的 headline 逐项对账（每条都有标签、红色条数 == 「N 篇整篇没撑住」、「挂 0 次」条数 ==
+  「另有 K 篇一次都没被挂过」、「N 篇被挂过角标」== 条数 − 挂 0 次）。
+  🔴 **C10 接进生产路径前先量它会不会咬人**：`test_c10_offline.py` 直接 exec 探针自己那段代码，
+  两条负控制（headline 虚报篇数、抽掉一条标签）都判红；线上 12 个样本里 **10/12 真开火**
+  （例：某样本 6 条标签、零支撑 2 条）⇒ 不是「对齐但恒真」。全量判读 RC=0，证据 `g120_artifact_online_c10.txt`。
