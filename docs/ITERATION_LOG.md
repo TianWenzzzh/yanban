@@ -4401,3 +4401,17 @@ PYTHONUTF8=1 uv run --no-project --with paramiko python 输出/scripts/run_cloud
   部署 RC=0 → drift RC=0 → 线上 curl `<h1>` 与 `项目：` 逐项核对 → 截图 `g110_cover.png` 亲眼看。
 - 已知限制：报告标题本身是 `综述：{topic[:40]}`，topic 仍可能被截断；这一轮只保证"封面用报告的名字"，
   没动截断规则（那是产品对 topic 的统一约定，改它要连带改笔记文件名与双链）。
+
+## 轮 128（交付物：字段形状要以线上真数据为准）
+- 维度：正确性（呈现层）。改动：`companion/artifact.py` 新增 `_text()`，参考文献的 年/期刊/来源 三格统一走它；
+  列表用 `·` 连接，纯字符串原样，其余去空白。
+- 依据：**线上真产物的 HTML**，不是本地夹具 —— `curl` 回来的 ref-1 是
+  `… — 2026｜Tsinghua Science and Technology｜['crossref']`。根因在 `literature/engine.py:129`
+  把来源存成列表 `[source]`，而渲染层用 `str()` ⇒ Python repr 漏进交付物。
+- 度量：修后同一端点 `['` 计数 **0**、`&#x27;` 计数 **0**，ref-1 读作 `… ｜crossref`；截图 `g112_refs.png` 已亲眼看。
+  本地侧顺带量到：117 条论文记录里 101 条 `source` 为空、16 条是 `["crossref"]` ⇒
+  这个泄漏只在"带来源"的那批上发作，而线上产物恰好全是这一批。
+- 验证：G1 290 passed / 5 deselected（+2 条：列表→词、字符串只出现一次，且都断言不出现 `['` 与 `&#x27;`）；
+  部署 RC=0 → drift RC=0 → 线上 curl 复测。
+- 已知限制：没去改 `engine.py` 的存储形状（列表是它的既有约定，别处按列表读）；
+  这次只保证**呈现层不再漏 repr**。要统一存储形状得单独一轮并配数据迁移。
