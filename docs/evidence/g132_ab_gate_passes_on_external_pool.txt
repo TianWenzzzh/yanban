@@ -1,0 +1,6 @@
+沙箱已接管：DB_PATH E:\AIC智能体迁移包\code\yanban\data\yanban.db → \tmp\probe_sandbox_plan_ab\yanban.db（其余三落点一并改；SANDBOX_DB=0 退回生产库）
+用例池：去重后取 206 对（每对 A/B 各 1 条 = 412 条回复上限）｜比对键集 10 道闸门
+[!] case 1 臂 A 没走到 repair（记为失败，不进分子分母）
+[!] case 1 臂 B 没走到 repair（记为失败，不进分子分母）
+[!] case 2 臂 A 没走到 repair（记为失败，不进分子分母）
+[!] case 2 臂 B 没走到 repair（记为失败，不进分子分母）
