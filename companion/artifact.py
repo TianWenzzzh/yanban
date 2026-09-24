@@ -98,6 +98,36 @@ def _cite_cap() -> int:
     return MAX_PAPER_CANDIDATES
 
 
+def _ordered(notes: list[dict]) -> list[dict]:
+    """综述排最前：产物是给人读的文档，不是文件列表。分组依据用产品自己打的 tag。"""
+    return sorted(notes, key=lambda n: 0 if "report" in (n.get("tags") or []) else 1)
+
+
+def _checkability(report_text: str, citable: list[dict]) -> str:
+    """综述自身的接地读数：分句回连到被引论文自己的文字上，纯词面匹配、零模型调用。
+
+    为什么要放进产物：「看起来有引用」是能骗人的（实测引用痕迹本身就讨好评委），
+    所以把接得住几句与整池查无依据几句分开数出来，连同那几句原文一起交给读者自己核。
+    """
+    from companion.literature import evidence
+    g = evidence.grounding_report(report_text, citable)
+    cited, grounded = g["cited_sentences"], g["grounded"]
+    if not cited:
+        return ('<p class="check"><strong>可核对性</strong>：这份综述里<strong>没有</strong>带角标的句子，'
+                '因此「引用接得住多少」<strong>未测</strong>：没有可数的句子，这个比例不存在。</p>')
+    pct = round(100 * grounded / cited)
+    parts = [f'综述里带角标的句子 <strong>{cited}</strong> 句，其中 <strong>{grounded}/{cited}</strong>'
+             f' 能在被引论文自己的文字里找到字面依据（{pct}%）']
+    if g["misnumbered"]:
+        parts.append(f'{g["misnumbered"]} 句依据其实在别篇（挂错编号）')
+    if g["true_gap"]:
+        parts.append(f'{g["true_gap"]} 句整池查无依据')
+    samples = "".join(f"<li>{html.escape(s)}</li>" for s in g["ungrounded_samples"])
+    tail = (f'<p class="meta">下面这几句没找到依据，请优先复核：</p><ul class="gap">{samples}</ul>'
+            if samples else "")
+    return (f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{tail}</div>')
+
+
 def _kill_dead_anchors(body: str, n_refs: int) -> str:
     """角标编号超出参考文献条数 ⇒ 降级成纯文本，产物里不留死链。"""
     def sub(m: re.Match) -> str:
@@ -119,6 +149,10 @@ h3{font-size:1.05rem;margin:1.6rem 0 .4rem}
 h4{font-size:1rem;margin:1.2rem 0 .3rem;color:#3a3a3c}
 p,li{overflow-wrap:anywhere}
 .meta{color:#8e8e93;font-size:.85rem;margin:0 0 2rem}
+.check{margin:0 0 1.6rem;padding:.85rem 1.1rem;background:#f2f7ff;border-left:3px solid #0a6cff;font-size:.92rem}
+.check p{margin:.2rem 0}
+ul.gap{margin:.4rem 0 .1rem;padding-left:1.35rem;font-size:.88rem}
+ul.gap li{margin:.25rem 0}
 .note{border-top:1px solid #f0f0f2;padding-top:1.2rem;margin-top:1.2rem}
 .note>h2:first-child,.note>h3:first-child{margin-top:0}
 a{color:#0a6cff}
@@ -134,6 +168,7 @@ ol.refs li{margin:.55rem 0}
 @media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}
  h4{color:#c7c7cc}.meta,.cite.dead{color:#98989f}.honesty{background:#2c2c2e;color:#c7c7cc;border-color:#48484a}
  a{color:#6cb2ff}.badge{border-color:#48484a;color:#c7c7cc}.note{border-color:#2c2c2e}
+ .check{background:#20263a;border-color:#6cb2ff}
  .wikilink{border-color:#5a5a5f}}
 @media print{body{padding:0}h2{page-break-after:avoid}.note{page-break-inside:avoid}}
 """
@@ -141,14 +176,16 @@ ol.refs li{margin:.55rem 0}
 
 def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                     generated_at: str = "") -> str:
-    """notes: [{"note": 标题, "body": 去 front-matter 的 markdown}]；papers: 论文卡字典列表。"""
+    """notes: [{"note": 标题, "body": 去 front-matter 的 markdown, "tags": [...]}]；papers: 论文卡列表。"""
+    from companion.conversation import report
     title = html.escape(project_name or "研伴研究产物")
-    # 报告能引用的只有 `papers_block` 给到的前 N 篇（N 从 mentor 派生，不在这钉数字）。
-    # 产物要是把库里第 7、8 篇也编成 ref-7/ref-8，就等于宣称它们被引用过 —— 编号上限必须同源。
+    # 编号必须与报告同源同序：清单来自 report.citable_papers（先剔无标题），上限来自 mentor。
+    # 产物要是把库里第 7、8 篇也编成 ref-7/ref-8，就等于宣称它们被引用过。
     cap = _cite_cap()
-    citable, rest = papers[:cap], papers[cap:]
+    selected = report.citable_papers(papers)
+    citable, rest = selected[:cap], selected[cap:]
     blocks: list[str] = []
-    for n in notes:
+    for n in _ordered(notes):
         body = n.get("body") or ""
         blocks.append(f'<section class="note">\n{md_to_html(body)}\n</section>')
     body_html = "\n".join(blocks) or (
@@ -187,6 +224,8 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                      f'这些是同一项目里检索到但没有被编号引用的论文。</p>\n'
                      f'<ul class="rest">{items}</ul>\n')
     body_html = _kill_dead_anchors(body_html, len(refs))
+    report_text = "\n".join((n.get("body") or "") for n in notes if "report" in (n.get("tags") or []))
+    check_html = _checkability(report_text, citable) if report_text.strip() else ""
 
     stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"
     return (
@@ -198,12 +237,15 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         f"<h1>{title}</h1>\n"
         f"<p class=\"meta\">{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条"
         + (f"（另有 {len(rest)} 篇不参与编号）" if rest else "") + "</p>\n"
-        f"{body_html}\n"
+        + (check_html + "\n" if check_html else "")
+        + f"{body_html}\n"
         f"<h2 id=\"refs\">参考文献（{len(refs)}）</h2>\n"
         + _with_ids(refs_html) + "\n" + rest_html +
         "<p class=\"honesty\">这是一个<strong>静态快照</strong>：正文里的角标链向本页的参考文献条目，"
         f"而参考文献里的链接指向生成时各文献库给出的出处。可引用的编号只有前 {cap} 篇"
-        "（与生成报告时喂给模型的清单同源同序），文件本身不再联网取数，也不会随项目后续变化。</p>\n"
+        "（与生成报告时喂给模型的清单同源同序），文件本身不再联网取数，也不会随项目后续变化。"
+        + ("顶上那个接地读数由<strong>代码</strong>逐句回连论文原文算出，不出自模型。" if check_html else "")
+        + "</p>\n"
         "</main>\n</body>\n</html>\n")
 
 

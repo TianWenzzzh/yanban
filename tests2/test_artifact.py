@@ -132,6 +132,84 @@ def test_static_snapshot_line_present():
     assert "静态快照" in render()
 
 
+# ── 编号与报告真同源（轮 126）───────────────────────────────────────────
+def titled(n):
+    return [{"title": f"ZetaPaper {i}", "authors": ["x"], "year": 2024,
+             "abstract": f"zeta{i} studies nothing else"} for i in range(n)]
+
+
+def test_citable_papers_is_the_single_selection_expression():
+    """报告用的清单 = 先剔无标题、再截 MAX_PAPERS；这个表达式只许有一份。"""
+    from companion.conversation import report
+    papers = [{"title": ""}] + [{"title": f"T{i}"} for i in range(report.MAX_PAPERS + 3)]
+    got = report.citable_papers(papers)
+    assert [p["title"] for p in got] == [f"T{i}" for i in range(report.MAX_PAPERS)]
+
+
+def test_untitled_records_do_not_shift_the_numbering():
+    """库里只要有一条没标题，产物若不过滤就会让 ref-3 指的不是报告里的 [3]。
+
+    判据不是「看起来对」：拿产品自己的编号函数 mentor.papers_block 逐号对账。
+    """
+    from companion.conversation import mentor, report
+    papers = [{"title": "", "abstract": "ghost record body"}] + titled(3)
+    out = render(papers=papers, notes=[{"note": "n", "body": "引用 [1] 与 [2]。"}])
+    got = re.findall(r'<li id="ref-\d+"><strong>(.*?)</strong>', out)
+    # papers_block 每条论文占多行（摘要要点另起一行），只认「数字. 标题（」这一行
+    want = re.findall(r"(?m)^\d+\. (.*?)（", mentor.papers_block(report.citable_papers(papers)))
+    assert want and got[:len(want)] == want, (got, want)
+    assert "ghost record body" not in out       # 不进参考文献，也不占编号
+
+
+# ── 可核对性块（轮 126）────────────────────────────────────────────────
+GROUND = [
+    {"title": "ZephyrNet edge inference",
+     "abstract": "ZephyrNet reduces median latency by 14 percent on Jetson hardware."},
+    {"title": "GalloMerge batching",
+     "abstract": "GalloMerge studies gradient batch tradeoffs in federated settings."},
+    {"title": "PrismDraft decoding",
+     "abstract": "PrismDraft examines speculative decoding draft acceptance rates."},
+]
+# 第一句的 ZephyrNet + 14 能在被引那篇摘要里找到；第二句只有模型名重合，词面不够两个词。
+REPORT_BODY = ("# 综述\n\nZephyrNet 把中位延迟降低 14 个百分点 [1]。\n\n"
+               "GalloMerge 的收敛性与批次大小无关 [2]。\n")
+
+
+def test_checkability_block_counts_grounded_and_ungrounded_separately():
+    out = render(papers=GROUND, notes=[{"note": "综述", "body": REPORT_BODY, "tags": ["report"]}])
+    assert "可核对性" in out
+    assert "1/2" in out                                   # 接得住 / 带角标的句子
+    assert "GalloMerge 的收敛性与批次大小无关" in out      # 查无依据的那句原样列出，让人自己去核
+
+
+def test_checkability_block_absent_without_a_report_note():
+    """只有论文笔记时不出现这块：没有「报告」就没有可核对的对象，不许拿论文笔记凑数。"""
+    out = render()
+    assert "可核对性" not in out and 'class="check"' not in out
+
+
+def test_zero_cited_sentences_says_unmeasured_not_a_rate():
+    body = "# 综述\n\n这一节一个角标都没有挂。\n"
+    out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
+    assert "未测" in out
+    assert re.search(r"\d+%", out) is None, re.findall(r"\d+%", out)
+
+
+def test_ungrounded_sample_is_escaped_too():
+    body = "# 综述\n\nKleptoScribe 的收敛性无关 [2]。\n\n<script>alert(1)</script> 这句没出处。\n"
+    out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
+    assert "<script" not in out and "&lt;script&gt;" in out
+
+
+def test_report_note_renders_before_other_notes():
+    """综述提到最前；其余笔记保持进来的相对顺序（稳定排序，不按标题重排）。"""
+    notes = [{"note": "论文：乙", "body": "论文段。\n", "tags": ["paper"]},
+             {"note": "决策：丙", "body": "决策段。\n", "tags": []},
+             {"note": "综述：丁", "body": "报告段。\n", "tags": ["report"]}]
+    out = render(papers=titled(1), notes=notes)
+    assert out.index("报告段") < out.index("论文段") < out.index("决策段")
+
+
 # ── 端点（走入口，不只测纯函数）────────────────────────────────────────
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
@@ -172,3 +250,18 @@ def test_endpoint_download_disposition(client):
 
 def test_endpoint_404_for_unknown_project(client):
     assert client.get("/companion/artifact/does-not-exist").status_code == 404
+
+
+def test_endpoint_carries_tags_through_to_the_block(client):
+    """tags 是「哪篇是报告」的唯一依据，而它由 list_notes 现算——端点漏传就整块静默消失。
+
+    所以这条必须走产品入口（HTTP），不能只测纯函数。
+    """
+    conn = db_module.get_conn()
+    conn.execute("INSERT INTO projects (id,user_id,name,state,created_at,updated_at) "
+                 "VALUES ('p-tag', 'u', '边缘推理', 'DISCOVER', 'now', 'now')")
+    conn.commit()
+    paper_memory.save_many("p-tag", GROUND)
+    knowledge.upsert_note("p-tag", "综述：边缘推理", REPORT_BODY, tags=["report"])
+    body = client.get("/companion/artifact/p-tag").text
+    assert "可核对性" in body and "1/2" in body
