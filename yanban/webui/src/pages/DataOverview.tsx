@@ -168,11 +168,13 @@ export default function DataOverview() {
             </div>
           </div>
 
-          {/* 质量结构 donut：rubric 五维均分 */}
+          {/* 质量结构：rubric 五维各自 0—10 的均分（同心弧，不是份额） */}
           <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
             <div className="text-[14px] font-semibold text-gray-800">质量结构（rubric 五维均分）</div>
-            <div className="mt-1 text-[11.5px] text-gray-400">全部有效样本的五维加权评分均值（judge.py 评审器）</div>
-            <Donut dims={quality.rubric_dims} />
+            <div className="mt-1 text-[11.5px] text-gray-400">
+              全部有效样本的五维加权评分均值，每维满分 10（judge.py 评审器）
+            </div>
+            <DimensionRings dims={quality.rubric_dims} />
             <div className="mt-2 space-y-1.5">
               {quality.rubric_dims.map((d, i) => (
                 <div key={d.dim} className="flex items-center gap-2 text-[12.5px]">
@@ -248,42 +250,49 @@ export default function DataOverview() {
 }
 
 const DONUT_COLORS = ["#2563eb", "#60a5fa", "#93c5fd", "#f59e0b", "#a5b4fc"];
+const DIM_MAX = 10;
 
-function Donut({ dims }: { dims: RubricDim[] }) {
-  const total = dims.reduce((a, d) => a + d.avg, 0) || 1;
-  const R = 56;
-  const C = 2 * Math.PI * R;
-  let offset = 0;
+/** 每一维是各自 0—满分 的**独立**评分，不是同一个整体的份额。
+ *  饼图会邀请出「引用规范占 21.6%」这种根本不成立的读法，而且五片都在 6.5—8.4 之间、
+ *  角度几乎等分，差异反而看不见 ⇒ 画成同心弧：每条弧 = 该维 / 满分。 */
+function DimensionRings({ dims }: { dims: RubricDim[] }) {
+  const sum = dims.reduce((a, d) => a + d.avg, 0);
+  const mean = dims.length ? sum / dims.length : 0;
   return (
-    <div className="mt-4 flex justify-center">
-      <svg width="150" height="150" viewBox="0 0 150 150">
+    <div className="mt-4 flex flex-col items-center">
+      <svg
+        width="150"
+        height="150"
+        viewBox="0 0 150 150"
+        role="img"
+        aria-label={`五维均分（每维满分 ${DIM_MAX}）：${dims.map((d) => `${d.cn} ${d.avg.toFixed(1)}`).join("，")}`}
+      >
         {dims.map((d, i) => {
-          const frac = d.avg / total;
-          const dash = `${frac * C} ${C - frac * C}`;
-          const el = (
+          const r = 62 - i * 11;
+          const c = 2 * Math.PI * r;
+          const frac = Math.min(d.avg / DIM_MAX, 1);
+          return (
             <circle
               key={d.dim}
               cx="75"
               cy="75"
-              r={R}
+              r={r}
               fill="none"
               stroke={DONUT_COLORS[i % DONUT_COLORS.length]}
-              strokeWidth="22"
-              strokeDasharray={dash}
-              strokeDashoffset={-offset}
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray={`${frac * c} ${c - frac * c}`}
               transform="rotate(-90 75 75)"
             />
           );
-          offset += frac * C;
-          return el;
         })}
-        <text x="75" y="72" textAnchor="middle" className="fill-gray-400" fontSize="10">
-          五维均分合计
-        </text>
-        <text x="75" y="88" textAnchor="middle" className="fill-gray-700" fontSize="16" fontWeight="700">
-          {total.toFixed(1)}
+        <text x="75" y="81" textAnchor="middle" className="fill-gray-700" fontSize="17" fontWeight="700">
+          {mean.toFixed(1)}
         </text>
       </svg>
+      <div className="tnum mt-1 text-[11px] text-gray-400">
+        五维均值 {mean.toFixed(1)} / {DIM_MAX}（合计 {sum.toFixed(1)} / {DIM_MAX * dims.length}）
+      </div>
     </div>
   );
 }
