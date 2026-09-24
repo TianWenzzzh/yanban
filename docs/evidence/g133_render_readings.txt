@@ -1,7 +1,17 @@
-轮 142 看图读数（2026-09-25 05:1x/05:2x 生成，线上 47.114.38.125:8041 真截图，非本地复刻）
-截图命令：msedge --headless=new --screenshot=... --window-size=1280,1600 --user-data-dir=... 'http://47.114.38.125:8041/?page=<history|protocol|settings>[&dark=1]'
+轮 142 看图读数（线上 47.114.38.125:8041 真截图，非本地复刻；10 张 = 历史/协议/设置/数据概览/认知层 × 浅深）
+截图：msedge --headless=new --screenshot --window-size=1280,1600 --user-data-dir=<每张一个新目录> 'http://47.114.38.125:8041/?page=<route>[&dark=1]'
+🔴 取数纪律：--user-data-dir 复用会把上一张写进 localStorage 的 yanban-dark 带到下一张，
+   于是「浅色」那张其实渲成深色（本轮第一次批量取图 4 张里 3 张字节数完全相同，就是这么来的，已作废重拍）
 
-$ for f in docs/evidence/g133_*.png; do ./.venv/Scripts/python.exe tools/rendercheck/png_theme.py "$f"; done
+$ for f in docs/evidence/g133_*.png; do python tools/rendercheck/png_theme.py "$f"; done
+g133_companion_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.1%｜深色占 98.8% ⇒ 深色
+判读：1 张图
+g133_companion_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 98.9%｜深色占 0.1% ⇒ 浅色
+判读：1 张图
+g133_data_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.2%｜深色占 95.7% ⇒ 深色
+判读：1 张图
+g133_data_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 95.8%｜深色占 0.2% ⇒ 浅色
+判读：1 张图
 g133_history_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.0%｜深色占 99.5% ⇒ 深色
 判读：1 张图
 g133_history_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 99.6%｜深色占 0.1% ⇒ 浅色
@@ -15,7 +25,15 @@ g133_settings_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.1%｜
 g133_settings_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 99.0%｜深色占 0.1% ⇒ 浅色
 判读：1 张图
 
-$ for f in docs/evidence/g133_*.png; do ./.venv/Scripts/python.exe tools/rendercheck/png_right_edge.py "$f"; done
+$ for f in docs/evidence/g133_*.png; do python tools/rendercheck/png_right_edge.py "$f"; done
+g133_companion_dark.png：宽 1280px｜内容最右 x=1245｜距右边缘 34px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_companion_light.png：宽 1280px｜内容最右 x=1245｜距右边缘 34px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_data_dark.png：宽 1280px｜内容最右 x=1178｜距右边缘 101px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_data_light.png：宽 1280px｜内容最右 x=1178｜距右边缘 101px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
 g133_history_dark.png：宽 1280px｜内容最右 x=1135｜距右边缘 144px  ⇒ 未贴边
 判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
 g133_history_light.png：宽 1280px｜内容最右 x=1135｜距右边缘 144px  ⇒ 未贴边
