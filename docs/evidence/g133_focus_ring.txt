@@ -1,0 +1,31 @@
+轮 143 补：焦点环第一次拿到机器读数（本地渲的产物 bundle，不是线上）
+
+取数方式：browser-use 驱动真实浏览器打开 http://127.0.0.1:8931/?page=companion
+（serve_local_dist.py 用线上真取回的 /stats/bench、/stats/quality 两份 JSON 应答），
+对 composer 输入框执行 focus() 后读 getComputedStyle 与 matches(':focus-visible')。
+
+$ el.focus(); JSON.stringify({docHidden, activeIsEl, focusVisible, outlineWidth, outlineStyle, outlineColor, outlineOffset, placeholder})
+{"docHidden":true,"activeIsEl":true,"focusVisible":true,"outlineWidth":"2px","outlineStyle":"solid","outlineColor":"rgb(59, 130, 246)","outlineOffset":"2px","placeholder":"说说你想研究什么…"}
+
+判读：焦点环在**计算样式层**确实存在——2px solid rgb(59,130,246) 就是 tailwind.config.js 里的
+primary.500（该档确有定义），与 index.css:46-50 的声明逐字一致。轮 137 那一族
+「档位缺档 ⇒ 焦点环/加载点不显示」在这一处不成立。
+
+边界（三条都要如实读，不许把这条读数当成"看图确认过了"）：
+① 这是 computed style，不是像素。像素层仍未确认——browser-use 的截图通道当场报
+   NATIVE_BROWSER_VIEWPORT_UNAVAILABLE（viewport=0x0、visible=false、visibilityState=hidden），
+   要看焦点环的像素需要一个可见的浏览器表面。
+② focus 由程序触发（el.focus()）。Chromium 对文本输入框的 :focus-visible 启发式判 true，
+   matches(':focus-visible') 实测也是 true ⇒ CSS 选择器确实命中；但「用户按 Tab 走到按钮」
+   这一支没测（按钮只在键盘导航时才 match focus-visible）。
+   顺带：本轮第一次 Tab 之后 activeElement 仍是 BODY（页面 hidden，按键没进文档），
+   那次读数 outlineStyle:none 是**没聚焦**的读数，不能当成"焦点环不显示"的证据。
+③ 页面处于 hidden 状态，且渲的是本地 bundle——线上仍跑旧 build。
+
+同轮补的闸门：tests2/test_webui_tailwind_tokens.py 原来只认连字符类名（bg-primary-300），
+认不到 index.css 里 theme("colors.primary.500") 这种点号写法 ⇒ CSS 侧的档位引用是判据盲区，
+而轮 137 出事的焦点环正是写在 CSS 里的。补 DOTTED 抽取 + 一条植入用例。
+补完的实测：index.css 的点号引用共 13 处（primary 50/100/200/500/600/700 + gray 50/100/200/300/
+600/800/900），primary 全部有定义 ⇒ **没有新的线上缺陷**，这条闸门是给下一次改动用的。
+🔴 这条闸门自己首跑判红过一次，红因是我写的植入用例把每个点号匹配都硬标成 primary（gray.800 被
+   当成 primary.800）——**仪器自己采错了样**，不是被测物坏；改成用捕获到的色板名后 5 条全绿。
