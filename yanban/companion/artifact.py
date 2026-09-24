@@ -181,14 +181,19 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                     generated_at: str = "") -> str:
     """notes: [{"note": 标题, "body": 去 front-matter 的 markdown, "tags": [...]}]；papers: 论文卡列表。"""
     from companion.conversation import report
-    title = html.escape(project_name or "研伴研究产物")
+    ordered = _ordered(notes)
+    # 封面用综述自己的标题：项目名往往是用户那句开场白（还常被截断），当文档标题读不通。
+    first_report = next((n for n in ordered if "report" in (n.get("tags") or [])), None)
+    doc_title = ((first_report or {}).get("note") or "").strip() or project_name or "研伴研究产物"
+    title = html.escape(doc_title)
+    sub = f"项目：{html.escape(project_name)}｜" if project_name and doc_title != project_name else ""
     # 编号必须与报告同源同序：清单来自 report.citable_papers（先剔无标题），上限来自 mentor。
     # 产物要是把库里第 7、8 篇也编成 ref-7/ref-8，就等于宣称它们被引用过。
     cap = _cite_cap()
     selected = report.citable_papers(papers)
     citable, rest = selected[:cap], selected[cap:]
     blocks: list[str] = []
-    for n in _ordered(notes):
+    for n in ordered:
         body = n.get("body") or ""
         blocks.append(f'<section class="note">\n{md_to_html(body)}\n</section>')
     body_html = "\n".join(blocks) or (
@@ -238,7 +243,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         f"<title>{title} · 研伴</title>\n"
         f"<style>{_CSS}</style>\n</head>\n<body>\n<main>\n"
         f"<h1>{title}</h1>\n"
-        f"<p class=\"meta\">{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条"
+        f"<p class=\"meta\">{sub}{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条"
         + (f"（另有 {len(rest)} 篇不参与编号）" if rest else "") + "</p>\n"
         + (check_html + "\n" if check_html else "")
         + f"{body_html}\n"

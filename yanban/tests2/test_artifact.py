@@ -230,6 +230,27 @@ def test_report_note_renders_before_other_notes():
     assert out.index("报告段") < out.index("论文段") < out.index("决策段")
 
 
+# ── 封面标题（轮 127：线上截图里 h1 是用户那句被截断的开场白）──────────────
+def test_cover_title_prefers_the_report_note():
+    notes = [{"note": "综述：多智能体协作", "body": "报告段。\n", "tags": ["report"]},
+             {"note": "论文：乙", "body": "论文段。\n", "tags": ["paper"]}]
+    out = render(papers=titled(1), notes=notes)
+    assert "<h1>综述：多智能体协作</h1>" in out
+    assert "项目：钓鱼检测研究" in out       # 项目名不丢，只是退到副行
+
+
+def test_cover_title_falls_back_to_project_name_without_a_report():
+    out = render()                          # NOTES 里没有 report 标签
+    assert "<h1>钓鱼检测研究</h1>" in out
+    assert "项目：" not in out              # 与标题同名时不重复印一遍
+
+
+def test_hostile_report_title_cannot_escape_into_a_tag():
+    notes = [{"note": "综述：<script>alert(1)</script>", "body": "报告段。\n", "tags": ["report"]}]
+    out = render(papers=titled(1), notes=notes)
+    assert "<script" not in out and "&lt;script&gt;" in out
+
+
 # ── 端点（走入口，不只测纯函数）────────────────────────────────────────
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
