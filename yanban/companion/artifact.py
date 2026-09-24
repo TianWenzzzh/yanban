@@ -152,6 +152,42 @@ def _trail(rows: list[dict], citable: list[dict]) -> str:
             f'<div class="evs">{"".join(items)}</div></details>')
 
 
+_STEPS_MAX = 12   # 执行轨迹的列出上限，理由同 _TRAIL_MAX：产物是文档不是日志 dump
+_WHEN = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})")
+
+
+def _when(value: object) -> str:
+    """时间戳缩成「日期 时:分」：整串 ISO 带时区会把一行撑到换行、把日期从中间折断（看图看到的）。
+
+    时区不显示是因为块标题已声明「时间均为 UTC」；认不出的格式**原样印**，不猜、不丢。
+    """
+    raw = _text(value)
+    m = _WHEN.match(raw)
+    return f"{m.group(1)} {m.group(2)}" if m else raw
+
+
+def _steps(events: list[dict]) -> str:
+    """把项目自己的事件表按时间列进产物：读者看得见研伴做了哪几步，而不只有结论。
+
+    这些行由各处 `db.write_event` 在产品动作发生时写入，**不是模型转述**，所以步数与措辞可核。
+    步数与列出的条目同取一个 `rows`（各算各的会印出「共 13 步」却只列得出 12 步，两边都不红）。
+    """
+    rows = [{"when": _when(e.get("created_at")), "what": _text(e.get("summary"))}
+            for e in events if _text(e.get("summary"))]
+    if not rows:
+        return ""
+    shown = rows[:_STEPS_MAX]
+    items = "".join(
+        f'<li>{html.escape(r["what"])}'
+        + (f'<span class="when">{html.escape(r["when"])}</span>' if r["when"] else "")
+        + "</li>" for r in shown)
+    omitted = len(rows) - len(shown)
+    more = f"（另有 {omitted} 步未列出）" if omitted > 0 else ""
+    return (f'<details class="steps"><summary>执行轨迹 <strong>{len(rows)}</strong> 步{more}：'
+            f'产品自己在动作发生时记下的事件，不是模型转述。'
+            f'时间均为 UTC。</summary><ol class="steps">{items}</ol></details>')
+
+
 def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
     """综述自身的接地读数：分句回连到被引论文自己的文字上，纯词面匹配、零模型调用。
 
@@ -206,6 +242,14 @@ p,li{overflow-wrap:anywhere}
 .trail>summary::-webkit-details-marker{display:none}
 .trail>summary::before{content:"▸ ";color:#0a6cff}
 .trail[open]>summary::before{content:"▾ "}
+.steps{margin:.5rem 0 1.6rem}
+.steps>summary{cursor:pointer;font-size:.9rem;color:#0a6cff;list-style:none}
+.steps>summary::-webkit-details-marker{display:none}
+.steps>summary::before{content:"▸ ";color:#0a6cff}
+.steps[open]>summary::before{content:"▾ "}
+ol.steps{margin:.35rem 0 0;padding-left:1.4rem}
+ol.steps li{margin:.25rem 0;font-size:.9rem}
+.when{color:#8e8e93;font-size:.82rem;margin-left:.45rem;white-space:nowrap;font-variant-numeric:tabular-nums}
 details.ev{margin:.35rem 0;border:1px solid #dde6f7;border-radius:5px;padding:.3rem .55rem}
 details.ev>summary{cursor:pointer;font-size:.88rem;list-style:none}
 details.ev>summary::-webkit-details-marker{display:none}
@@ -235,8 +279,11 @@ ol.refs li{margin:.55rem 0}
 
 
 def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
-                    generated_at: str = "") -> str:
-    """notes: [{"note": 标题, "body": 去 front-matter 的 markdown, "tags": [...]}]；papers: 论文卡列表。"""
+                    generated_at: str = "", events: list[dict] | None = None) -> str:
+    """notes: [{"note": 标题, "body": 去 front-matter 的 markdown, "tags": [...]}]；papers: 论文卡列表。
+
+    events: 该项目的事件行（`kind`/`summary`/`created_at`），用来列「执行轨迹」；不传或为空 ⇒ 整块不出现。
+    """
     from companion.conversation import report
     ordered = _ordered(notes)
     # 封面用综述自己的标题：项目名往往是用户那句开场白（还常被截断），当文档标题读不通。
@@ -291,6 +338,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
     body_html = _kill_dead_anchors(body_html, len(refs))
     report_text = "\n".join((n.get("body") or "") for n in notes if "report" in (n.get("tags") or []))
     check_html = _checkability(report_text, citable, len(refs)) if report_text.strip() else ""
+    steps_html = _steps(events or [])
 
     stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"
     return (
@@ -303,6 +351,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         f"<p class=\"meta\">{sub}{stamp}｜笔记 {len(notes)} 篇｜参考文献 {len(refs)} 条"
         + (f"（另有 {len(rest)} 篇不参与编号）" if rest else "") + "</p>\n"
         + (check_html + "\n" if check_html else "")
+        + (steps_html + "\n" if steps_html else "")
         + f"{body_html}\n"
         f"<h2 id=\"refs\">参考文献（{len(refs)}）</h2>\n"
         + _with_ids(refs_html) + "\n" + rest_html +

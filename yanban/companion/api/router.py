@@ -540,9 +540,12 @@ def artifact_html(project_id: str, download: int = 0) -> StreamingResponse:
     notes = [{"note": m["note"], "body": knowledge.note_body(project_id, m["note"]) or "",
               "tags": m["tags"]}
              for m in knowledge.list_notes(project_id)]
+    ev = [dict(r) for r in db.get_conn().execute(
+        "SELECT kind, summary, created_at FROM events WHERE project_id=? ORDER BY id",
+        (project_id,)).fetchall()]
     html_text = artifact.render_artifact(
         row["name"], notes, paper_memory.list_papers(project_id),
-        generated_at=db.utcnow())
+        generated_at=db.utcnow(), events=ev)
     disposition = "attachment" if download else "inline"
     return StreamingResponse(
         iter([html_text.encode("utf-8")]), media_type="text/html; charset=utf-8",
