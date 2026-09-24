@@ -1,0 +1,9 @@
+轮 136 部署后线上核对（2026-09-24 20:3x）
+验收探针 probe_artifact_online.py RC=0：12 个样本，C1–C10 全绿，完整读数见 g126_online_accept_c1_c10.txt
+  角标开火 12/12｜可核对性计数分支 12/12｜precision 标签真开火 10/12
+  选定对象 a3e3f3dbe496：18/21=86%｜6 篇被挂过角标、每一篇都至少撑住一句
+本机直连线上端点取同一份产物，核对本轮唯一的产品改动是否真在跑：
+  线上产物里抠出的原文：@media print{body{padding:0}h2{page-break-after:avoid}}
+  含 page-break-inside ⇒ False｜含 h2{page-break-after:avoid} ⇒ True
+（drift RC=0 已证线上==本地，这一条是独立第二证据：直接从 8041 取渲染结果，不经过文件比对。）
+（第一版这里抄的是我预期它会有的样子，而不是从响应里抠出来的串——已改成实测值；正则当时也没匹配上：`@media print{...}` 里嵌着 `{...}`，非贪婪写法会截断。）
