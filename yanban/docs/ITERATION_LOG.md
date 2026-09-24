@@ -4988,3 +4988,29 @@ G2 `tsc --noEmit` RC=0；G3 `vite build` RC=0。
   删了减审计、留着是脚手架噪音，两种读法都成立 ⇒ 交人类判一次，本轮不替它决定。
 - 🔴 线上此刻仍跑轮 140 之前那份（轮 130 build）⇒ **本轮两张是本地产物，不是线上后效**。
   部署窗口到了要在线上重拍一张，才构成「饼图 → 同心弧」的前后对比。
+### 轮 143 补记（同日 06:1x–06:3x）：焦点环拿到机器读数，档位闸门补上 CSS 点号盲区
+
+探针仍在跑，继续做欠着的「看图」项。焦点环这一处第一次有了可出示的读数：
+`browser-use` 驱动真实浏览器打开**本地渲的产物 bundle**（`serve_local_dist.py` 用线上真取回的
+两份 `/stats` JSON 应答），对 composer 输入框 `focus()` 后读计算样式：
+`focusVisible=true`、`outline 2px solid rgb(59,130,246)`、`outline-offset 2px`——正是
+`index.css:46-50` 声明的 `theme("colors.primary.500")`，而该档在配置里确有定义。
+⇒ **轮 137 那一族「档位缺档 ⇒ 焦点环不显示」在这一处不成立**。逐字读数与三条边界在
+`docs/evidence/g133_focus_ring.txt`。
+
+🔴 三条边界必须跟着这条读数一起读：① 这是 computed style 不是像素——像素层仍未确认
+（`browser-use` 的截图通道当场报 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，viewport 0x0、
+`visibilityState=hidden`，要真眼睛看焦点环需要一个可见的浏览器表面）；② focus 由程序触发，
+按钮那一支（只在键盘导航时才 match focus-visible）没测；③ 渲的是本地 bundle，线上仍是旧 build。
+另外第一次按 Tab 之后 `activeElement` 仍是 `BODY`，那次量到 `outlineStyle:none` 是
+**没聚焦**的读数——差点被当成"焦点环不显示"的证据；同一台仪器两次以不同方式险些骗人。
+
+闸门补强：`tests2/test_webui_tailwind_tokens.py` 原来只认连字符类名（`bg-primary-300`），
+认不到 `index.css` 里 `theme("colors.primary.500")` 这种点号写法 ⇒ CSS 侧档位引用是判据盲区，
+而轮 137 出事的那一处恰恰写在 CSS 里。补 `DOTTED` 抽取 + 一条植入用例。
+🔴 这条新用例首跑判红，红因是**我自己写的植入把所有点号匹配硬标成 primary**（`gray.800` 被当成
+`primary.800`）——仪器自己采错样，不是被测物坏；改用捕获到的色板名后 5 条全绿。
+补完的实测：`index.css` 共 13 处点号引用（primary 50/100/200/500/600/700 + gray 50/100/200/300/
+600/800/900），primary 全部有定义 ⇒ **没有新的线上缺陷**，这条闸门是给下一次改动用的。
+
+G1：采集数闸门第五次咬到（文档 331 / 采集 332 = 本轮新增 1 条），改权威行后复跑全绿。

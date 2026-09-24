@@ -16,6 +16,10 @@ WEBUI = pathlib.Path(__file__).resolve().parent.parent / "webui"
 CONFIG = WEBUI / "tailwind.config.js"
 SRC = WEBUI / "src"
 
+# 同一个档位有两种写法，只认第一种就会漏掉 `index.css`——而轮 137 出事的焦点环正是写在 CSS 里的
+HYPHEN = re.compile(r"\b([a-z]+)-(\d{2,3})\b")                    # 类名 bg-primary-300
+DOTTED = re.compile(r"\bcolors\.([a-z]+)\.(\d{2,3})\b")           # theme("colors.primary.500")
+
 
 def defined_steps(text: str) -> dict[str, set[str]]:
     """从 `theme.extend.colors` 里取每个自定义色板写了哪些档位。
@@ -36,7 +40,9 @@ def defined_steps(text: str) -> dict[str, set[str]]:
 def used_tokens(files: list[pathlib.Path]) -> set[tuple[str, str]]:
     used = set()
     for f in files:
-        for name, step in re.findall(r"\b([a-z]+)-(\d{2,3})\b", f.read_text(encoding="utf-8")):
+        for name, step in HYPHEN.findall(f.read_text(encoding="utf-8")):
+            used.add((name, step))
+        for name, step in DOTTED.findall(f.read_text(encoding="utf-8")):
             used.add((name, step))
     return used
 
@@ -74,3 +80,23 @@ def test_the_parser_reads_palettes_not_the_wrapping_key():
     cfg = defined_steps('colors: { primary: {\n 500: "#3b82f6",\n 600: "#2563eb",\n}, }')
     assert cfg == {"primary": {"500", "600"}}, cfg
     assert "colors" not in cfg
+
+
+def test_dotted_theme_references_in_css_are_not_a_blind_spot():
+    """`index.css` 用 `theme("colors.primary.500")` 点号写法引用档位，类名正则抓不到它。
+
+    轮 137 那次「焦点环 / 加载点全不显示」的缺陷族正是 CSS 里的档位引用：只认连字符类名的话，
+    这条闸门对 CSS 恒绿，下一次改 `index.css` 写错档位仍然只有看图才发现。
+    植入用点号写法，必须被同一个 `missing()` 判出来；并确认真实 CSS 里确实存在这种引用
+    （否则这条只是在打空气）。
+    """
+    planted = 'outline: 2px solid theme("colors.primary.900");'
+    got = {("primary", s) for _, s in DOTTED.findall(planted)}
+    assert got == {("primary", "900")}, f"点号写法没被抓到：{got}"
+    assert missing(got, {"primary": {"500", "600"}}) == {("primary", "900")}
+    css = (SRC / "index.css").read_text(encoding="utf-8")
+    real = set(DOTTED.findall(css))
+    assert any(n == "primary" for n, _ in real), \
+        f"index.css 里没有 theme(\"colors.primary.…\") 点号引用 ⇒ 这条植入是打空气（采到 {sorted(real)}）"
+    cfg = defined_steps(CONFIG.read_text(encoding="utf-8"))
+    assert not missing(real, cfg), f"index.css 实际用了未定义档位：{sorted(missing(real, cfg))}"
