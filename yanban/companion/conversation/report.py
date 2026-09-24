@@ -32,6 +32,15 @@ def matrix_block(matrix: dict | None) -> str:
     return "\n".join(lines)
 
 
+def citable_papers(papers: list[dict]) -> list[dict]:
+    """报告可引用的清单（编号 = 这个列表的位置）。产物、流式与非流式三条路共用它。
+
+    无标题的记录必须在这里剔掉：`papers_block` 的编号是列表序号，留着它们会让
+    报告里的 [3] 与产物参考文献里的 ref-3 指向两篇不同的论文。
+    """
+    return [p for p in papers if p.get("title")][:MAX_PAPERS]
+
+
 def build_prompt(intent: Any, papers: list[dict], matrix: dict | None = None) -> str:
     head = (f"研究主题：{getattr(intent, 'topic', '') or '（未明确）'}\n"
             f"发表目标：{intent.publication_goal.type if getattr(intent, 'publication_goal', None) else '未明确'}"
@@ -328,7 +337,7 @@ def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str
     raw_note = knowledge.get_note(project_id, title)
     if raw_note is None:
         return {"ok": False, "note": f"没有找到笔记《{title}》，请先生成综述"}
-    papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
+    papers = citable_papers(papers)
     if not papers:
         return {"ok": False, "note": "本项目还没有论文，无法重写"}
 
@@ -394,7 +403,7 @@ async def stream_report(project_id: str, intent: Any, papers: list[dict],
     """
     from llm import LLM_MOCK, chat_stream
 
-    papers = [p for p in papers if p.get("title")][:MAX_PAPERS]
+    papers = citable_papers(papers)
     if not papers:
         yield ("error", {"ok": False, "note": "还没有论文，先聊到出结果再写综述"})
         return

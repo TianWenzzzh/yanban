@@ -537,7 +537,8 @@ def artifact_html(project_id: str, download: int = 0) -> StreamingResponse:
     row = db.get_conn().execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
     if not row:
         raise HTTPException(404, f"project {project_id} 不存在")
-    notes = [{"note": m["note"], "body": knowledge.note_body(project_id, m["note"]) or ""}
+    notes = [{"note": m["note"], "body": knowledge.note_body(project_id, m["note"]) or "",
+              "tags": m["tags"]}
              for m in knowledge.list_notes(project_id)]
     html_text = artifact.render_artifact(
         row["name"], notes, paper_memory.list_papers(project_id),
