@@ -4747,8 +4747,12 @@ G1 = **316 passed / 5 deselected / RC=0**（权威行由 `test_doc_g1_count.py` 
 项目数 754→754、`check_cloud_drift.py` RC=0（Python 逐文件 + 前端产物逐份核对）。
 G1 = **320 passed / 5 deselected**（`test_doc_g1_count.py` 第 7 次对账，本轮又先红了一次：文档 316 / 采集 320）。
 
-**已知限制 / 未测**：那颗 `animate-pulse` 的点与七处焦点环，只证明了「档位现在存在」，
-没有逐一目视确认（要抓到加载中的瞬间、要真实聚焦事件）；窄视口只量了 500/760px，<500px 未判；
+**已知限制 / 未测**：那颗 `animate-pulse` 的点与七处焦点环改在 **CSS 文本层**取证
+（线上 `index-jhLEvzxq.css` 里 `.bg-primary-400`、`.focus\:border-primary-400:focus` 三条规则现在都在，
+见 `g129_css_and_dark.txt`）——没有逐一目视，因为要抓加载中瞬间/真实聚焦事件；
+🔴 第一版判据拿十六进制去 CSS 里查，Tailwind 出的是 `rgb(147 197 253 / …)` ⇒ 假阴性，
+**判据的形式必须跟产物的形式一致**。深色面同区域重测：冠军 `#689fff 97.6%`、第 2 行 `#224e7f 45.7%`，
+填充占比与浅色面一致（图 `g129_bars_dark.png`）。窄视口只量了 500/760px，<500px 未判；
 `history/protocol/settings` 三页只看了整体截图，没逐段裁开细看；深色面只看了六页首屏。
 新仪器 `png_colors.py`（区域颜色占比）与上一轮三件同属本机 `输出/scripts/`，仍未入版本控制。
 
