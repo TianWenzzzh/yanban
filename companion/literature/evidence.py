@@ -191,38 +191,54 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
     return {"checked": checked, "support": support, "against": against, "hits": hits[:4]}
 
 
+def _classify(sent: str, idxs: list[int], papers: list[dict],
+              rare: set[str] | None) -> tuple[str, dict | None]:
+    """一句的三种结局之一，并带上第一个真能撑住它的片段（片段记着出自第几篇）。
+
+    判序与旧实现逐字一致：先只看被引的那几篇（接住 = grounded），接不住才扫整池
+    （别处有 = 挂错编号，可机械改指；整池没有 = 真缺证据，要补检索）。
+    把分类与取片段并成一个函数，是为了让产物里的「逐句依据」与汇总数**必然同源**：
+    两条各自实现一遍，迟早会一个说接地 18 句、另一个只列得出 15 句。
+    """
+    pool = [(i, papers[i]) for i in idxs if 0 <= i < len(papers)] or list(enumerate(papers))
+    for label, cand in (("grounded", pool), ("misnumbered", list(enumerate(papers)))):
+        for i, p in cand:
+            spans = best_spans(sent, p, rare=rare)
+            if spans:
+                return label, {**spans[0], "paper": i}
+    return "true_gap", None
+
+
 def grounding_report(text: str, papers: list[dict]) -> dict:
     """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
 
     为什么需要它：调研实测到"引用痕迹"本身就能讨好模型评委（Search Arena β_citations=+0.209，
     而"来源真的支持"与"来源无关"几乎等效），所以**不能让"看起来有引用"充当质量证据**。
     这个读数把"有引用"与"引用得住"分开计量——它是产品自己的可核对性指标，不需要评委。
+
+    `rows` 是逐句台账（句、被引编号、结局、支撑片段）；四个计数全部由它算出，
+    所以下游拿计数与拿片段对账，不可能对不上还各自绿。
     """
-    cited = grounded = misnumbered = true_gap = 0
-    missing: list[str] = []
     rare = rare_tokens(papers)
+    rows: list[dict] = []
     for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
         s = raw.strip()
         if len(s) < 8 or not (re.search(r"\[\d{1,2}\]", s) or "《" in s):
             continue
-        cited += 1
         idxs = [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]
-        pool = [papers[i] for i in idxs if 0 <= i < len(papers)] or list(papers)
-        if any(best_spans(s, p, rare=rare) for p in pool):
-            grounded += 1
-            continue
-        # 没接住的分两类：依据在池里别处（挂错篇，可机械改指）vs 整池都没有（真缺证据，要补检索）
-        # 混成一个数字就会去做错机制——线上实测 3 句"查无依据"里有 2 句其实只是挂错篇。
-        if any(best_spans(s, p, rare=rare) for p in papers):
-            misnumbered += 1
-        else:
-            true_gap += 1
-        if len(missing) < 3:
-            missing.append(s[:120])
+        status, span = _classify(s, idxs, papers, rare)
+        rows.append({"sentence": s[:120],
+                     "cited": [i + 1 for i in idxs if 0 <= i < len(papers)],
+                     "status": status, "span": span})
+    def _n(status: str) -> int:
+        return sum(1 for r in rows if r["status"] == status)
+    cited = len(rows)
+    grounded = _n("grounded")
     return {"cited_sentences": cited, "grounded": grounded,
-            "misnumbered": misnumbered, "true_gap": true_gap,
+            "misnumbered": _n("misnumbered"), "true_gap": _n("true_gap"),
             "coverage": round(grounded / cited, 3) if cited else None,
-            "ungrounded_samples": missing}
+            "ungrounded_samples": [r["sentence"] for r in rows if r["status"] != "grounded"][:3],
+            "rows": rows}
 
 
 def _score(claim: str, paper: dict, rare: set[str] | None) -> float:
