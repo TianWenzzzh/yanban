@@ -138,6 +138,10 @@ PINNED = {
         "probe_gap_shape.py":
             "c9590ce0293c9a74d978b620fb4e74271a8683b94049c0df3c3860c476b9bfe3",
     },
+    "measure-20260924r": {
+        "probe_ref_precision.py":
+            "927a7919f9f27b1b1ac9c4f1b5e23ded947274b6efd632557afcc21d8553e1d9",
+    },
 }
 
 

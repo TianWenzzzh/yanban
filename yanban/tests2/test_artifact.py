@@ -203,6 +203,60 @@ def test_zero_cited_sentences_says_unmeasured_not_a_rate():
     body = "# 综述\n\n这一节一个角标都没有挂。\n"
     out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
     assert "未测" in out
+
+
+# ── 可核对性的第二维：这篇该不该被引（轮 134，ALCE 的 recall/precision 之分）──
+def _report_out(body):
+    return render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
+
+
+def test_supports_tally_is_derived_from_the_same_rows():
+    """恒等式 `sum(supports) == grounded + misnumbered`：两边各算一遍就会印出对不上的来源数。"""
+    g = evidence.grounding_report(REPORT_BODY, GROUND)
+    assert len(g["supports"]) == len(GROUND)
+    assert sum(g["supports"]) == g["grounded"] + g["misnumbered"]
+
+
+def test_headline_names_cited_but_unsupported_papers():
+    """[1] 撑住了、[2] 挂了角标却整篇没撑住、[3] 一次都没被挂 —— 三个数必须分开说。"""
+    out = _report_out(REPORT_BODY)
+    assert "<strong>2</strong> 篇被挂过角标" in out
+    assert "其中 <strong>1</strong> 篇整篇没撑住任何一句" in out
+    assert "另有 1 篇列在来源里但一次都没被挂过" in out
+
+
+def test_each_reference_carries_its_own_support_label():
+    out = _report_out(REPORT_BODY)
+    assert "挂 1 次 · 撑住 1 句" in out                       # ref-1
+    assert "挂 1 次 · 撑住 0 句" in out                       # ref-2（假引用）
+    assert "挂 0 次" in out                                    # ref-3
+    assert out.count('class="sup zero"') == 1                 # 只标真没撑住的那一篇
+    # 三种形态同一句式（看图抓的：两长一短，长句在 white-space:nowrap 下会顶出边界）。
+    labels = re.findall(r'<span class="sup[^"]*">([^<]*)</span>', out)
+    assert len(labels) == 3
+    for lb in labels:
+        assert re.fullmatch(r"挂 \d+ 次( · 撑住 \d+ 句)?", lb), lb
+
+
+def test_precision_untested_when_report_only_uses_book_titles():
+    """整篇没有 [n] 角标 ⇒ 这一维没有分母，只能说明说「未测」，不许拿 0 篇冒充「全都撑住了」。"""
+    out = _report_out("# 综述\n\n《PrismDraft decoding》提出了新的草稿接受率评估方法。\n")
+    assert "「这篇该不该被引」<strong>未测</strong>" in out
+    assert "篇被挂过角标" not in out
+
+
+def test_all_cited_papers_unsupported_are_flagged_not_hidden():
+    """最坏情况（默认夹具：论文卡只有标题、句子词面接不住）也要照说：两篇挂了角标、两篇都没撑住。"""
+    out = render(notes=[{"note": "综述", "body": "# 综述\n\n第一条结论 [1]。\n\n第二条 [2]。\n",
+                         "tags": ["report"]}])
+    assert "其中 <strong>2</strong> 篇整篇没撑住任何一句" in out
+    assert out.count('class="sup zero"') == 2
+
+
+def test_support_labels_absent_without_a_report_note():
+    """没有报告就没有判定 ⇒ 参考文献也不许冒出「撑住 0 句」这种读数的样子。"""
+    out = render()
+    assert 'class="sup' not in out
     assert re.search(r"\d+%", out) is None, re.findall(r"\d+%", out)
 
 
