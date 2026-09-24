@@ -1,0 +1,21 @@
+# 轮 144 补记：#25 零卡的归因——读产品自己写下的检索诊断（容器内跑，零模型调用、只读 mode=ro）
+# 命令：MSYS_NO_PATHCONV=1 PYTHONUTF8=1 uv run --no-project --python 3.12 --with paramiko \
+#         python 输出/scripts/run_cloud_probe.py 输出/scripts/probe_card_drop.py
+# 下面整段是那次运行的原样输出（含末行 RC），不重排、不事后重算。
+# 对照读数：同一份外部池、同一天、同一个容器——供给体检判 单臂带卡 69/70（g134 那份的容器跑），
+#          A/B 判 140 条回复 卡 0（g135_plan_ab_final.txt）。
+库 /tmp/probe_sandbox_plan_ab/yanban.db｜intent 行 224
+2026-09-24T06（11 条）｜returned=8×9｜skipped=clarifying×2
+    该时段前 3 条抽取后的 topic：['', '', '钓鱼网站检测']
+2026-09-24T07（37 条）｜skipped=clarifying×30｜returned=8×7
+    该时段前 3 条抽取后的 topic：['多模态钓鱼网站检测', '多模态钓鱼网站检测', '多模态钓鱼网站检测']
+2026-09-24T18（28 条）｜returned=8×16｜skipped=clarifying×10｜returned=7×2
+    该时段前 3 条抽取后的 topic：['钓鱼网站检测', '钓鱼网站检测', '']
+2026-09-24T19（8 条）｜skipped=clarifying×8
+    该时段前 3 条抽取后的 topic：['异常检测', '异常检测', '']
+2026-09-24T21（74 条）｜skipped=clarifying×74
+    该时段前 3 条抽取后的 topic：['', '', '']
+2026-09-24T22（66 条）｜skipped=clarifying×66
+    该时段前 3 条抽取后的 topic：['', '', '']
+判读：D1 ⇒ 最新时段 2026-09-24T21 共 74 条：clarifying 74、returned=0 0、无诊断 0 ⇒ 零卡的直接机制是**反问轮不检索**（产品按设计反问，而 A/B 每条都是新项目首问）。P1'' 在这批料上没有分母，与规划层无关（RC=0）
+RC=0
