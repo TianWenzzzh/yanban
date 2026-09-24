@@ -110,6 +110,14 @@ PINNED = {
         "probe_citation_effect.py":
             "52de28513c9c485571633553c284bff45510d75d3c0bb6941bb940be81cf3241",
     },
+    # m = 轮 126 的产物端点验收仪器（产出 g109）。冻的是线上 12/12 那次跑完之后的字节。
+    # C6 是这台仪器的正对照：只出「未测」的池子不算这一维过了 ⇒ 零开火它自己退 4。
+    "measure-20260924m": {
+        "probe_artifact_online.py":
+            "37e53f20bc6b577a3c1ce5313cd6b86b679e7da9cfe7d91f16c493ac1211aca5",
+        "render_artifact_demo.py":
+            "d6c2524e9507f2926e07ce80aa8477a08bfec45dfd6c2b666d2bf2a68c15346f",
+    },
 }
 
 
