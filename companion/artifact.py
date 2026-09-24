@@ -188,15 +188,43 @@ def _steps(events: list[dict]) -> str:
             f'时间均为 UTC。</summary><ol class="steps">{items}</ol></details>')
 
 
-def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
+def _cite_counts(text: str, n: int) -> list[int]:
+    """参考文献里每一篇被挂了几个 `[n]` 角标。
+
+    用产物自己的 `_CITE` 来数，不另写一条正则：两边各数一遍，迟早一个算进《篇名》一个不算。
+    """
+    counts = [0] * n
+    for m in _CITE.findall(text or ""):
+        i = int(m) - 1
+        if 0 <= i < n:
+            counts[i] += 1
+    return counts
+
+
+def _support_label(n_cite: int, n_support: int) -> str:
+    """一条参考文献的 precision 读数：挂了几次、真撑住几句。
+
+    三种形态必须同一种句式（看图才发现原先两长一短，长的那句在 nowrap 下会顶出边界）：
+    含义由上面的「可核对性」块统一解释一次，这里只给数字。
+    """
+    if not n_cite:
+        return '<span class="sup">挂 0 次</span>'
+    if not n_support:
+        return f'<span class="sup zero">挂 {n_cite} 次 · 撑住 0 句</span>'
+    return f'<span class="sup">挂 {n_cite} 次 · 撑住 {n_support} 句</span>'
+
+
+def _checkability(g: dict, cites: list[int], citable: list[dict], n_refs: int) -> str:
     """综述自身的接地读数：分句回连到被引论文自己的文字上，纯词面匹配、零模型调用。
 
     为什么要放进产物：「看起来有引用」是能骗人的（实测引用痕迹本身就讨好评委），
     所以把接得住几句与整池查无依据几句分开数出来，连同那几句原文一起交给读者自己核。
     摘录走和正文同一套内联渲染（不然 `**粗体**` 会以字面量露出来），再按同一规则掐掉越界角标。
+
+    两个维度分开报（ALCE 2305.14627 的 recall/precision 之分）：句子有没有依据 = 上面那些数；
+    **来源该不该被引** = 下面那句「挂了几次 / 撑住几句」。后者只在有 `[n]` 角标可数时才报，
+    纯《篇名》式的综述没有这一维的分母 ⇒ 明说未测，不拿 0 篇冒充"全都合规"。
     """
-    from companion.literature import evidence
-    g = evidence.grounding_report(report_text, citable)
     cited, grounded = g["cited_sentences"], g["grounded"]
     if not cited:
         return ('<p class="check"><strong>可核对性</strong>：这份综述里<strong>没有</strong>带出处标记的句子，'
@@ -209,6 +237,17 @@ def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
         parts.append(f'{g["misnumbered"]} 句依据其实在别篇（挂错编号）')
     if g["true_gap"]:
         parts.append(f'{g["true_gap"]} 句整池查无依据')
+    ever = sum(1 for c in cites if c)
+    fake = sum(1 for c, s in zip(cites, g["supports"]) if c and not s)
+    never = max(0, len(citable) - ever)
+    if not ever:
+        parts.append('「这篇该不该被引」<strong>未测</strong>：整篇没有 [n] 角标可数（只有《篇名》式提及）')
+    else:
+        line = (f'<strong>{ever}</strong> 篇被挂过角标，'
+                + (f'其中 <strong>{fake}</strong> 篇整篇没撑住任何一句' if fake else '每一篇都至少撑住一句'))
+        if never:
+            line += f'；另有 {never} 篇列在来源里但一次都没被挂过'
+        parts.append(line)
     trail = _trail(g["rows"], citable)
     return _kill_dead_anchors(
         f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{trail}</div>', n_refs)
@@ -265,6 +304,8 @@ a{color:#0a6cff}
 .wikilink{border-bottom:1px dotted #c7c7cc}
 ol.refs{padding-left:1.4rem}
 ol.refs li{margin:.55rem 0}
+.sup{color:#8e8e93;font-size:.82rem;margin-left:.45rem;white-space:nowrap}
+.sup.zero{color:#b3261e;font-weight:600}
 .badge{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border:1px solid #d1d1d6;
  border-radius:999px;color:#3a3a3c;margin-right:.3rem;vertical-align:.1rem}
 .honesty{margin-top:2.5rem;padding:1rem 1.1rem;background:#f7f7f9;border-left:3px solid #c7c7cc;
@@ -305,7 +346,13 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         '再来导出这个文件。</p>')
 
     refs: list[str] = []
-    for p in citable:
+    # 可核对性的两个维度共用同一次判定：g 在这里算一次，正文台账与参考文献的「撑住几句」
+    # 都从它取——各算一遍的话，一边说「六篇来源」、另一边台账里只有五篇有依据，谁都不会红。
+    from companion.literature import evidence
+    report_text = "\n".join((n.get("body") or "") for n in notes if "report" in (n.get("tags") or []))
+    g = evidence.grounding_report(report_text, citable) if report_text.strip() else None
+    cites = _cite_counts(report_text, len(citable)) if g else []
+    for i, p in enumerate(citable):
         t = html.escape(str(p.get("title") or "未命名论文"))
         authors = ", ".join(str(a) for a in (p.get("authors") or [])[:6]) or "佚名"
         bits = [f'<strong>{t}</strong>', html.escape(authors)]
@@ -322,7 +369,9 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
         status = str(p.get("status") or "").strip()
         if status and status != "recommended":
             links.append(f'<span class="badge">{html.escape(status)}</span>')
-        refs.append(f"<li>{' — '.join(bits)}{'（' + ' · '.join(links) + '）' if links else ''}</li>")
+        sup = _support_label(cites[i], g["supports"][i]) if g else ""
+        refs.append(f"<li>{' — '.join(bits)}{'（' + ' · '.join(links) + '）' if links else ''}"
+                    f"{sup}</li>")
     refs_html = ("<ol class=\"refs\">" + "\n".join(refs) + "</ol>") if refs else \
         '<p class="meta">这个项目还没有入库论文，因此没有参考文献。</p>'
     rest_html = ""
@@ -336,8 +385,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                      f'这些是同一项目里检索到但没有被编号引用的论文。</p>\n'
                      f'<ul class="rest">{items}</ul>\n')
     body_html = _kill_dead_anchors(body_html, len(refs))
-    report_text = "\n".join((n.get("body") or "") for n in notes if "report" in (n.get("tags") or []))
-    check_html = _checkability(report_text, citable, len(refs)) if report_text.strip() else ""
+    check_html = _checkability(g, cites, citable, len(refs)) if g else ""
     steps_html = _steps(events or [])
 
     stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"

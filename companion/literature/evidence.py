@@ -234,8 +234,16 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
         return sum(1 for r in rows if r["status"] == status)
     cited = len(rows)
     grounded = _n("grounded")
+    # supports 是"这篇该不该被引"那一半的读数（ALCE 把 recall 与 precision 分开报）：
+    # 每篇真撑住了几句。它必须由同一批 rows 算出，所以恒等式 sum(supports) == grounded+misnumbered
+    # 成立——两边各算一遍就会印出「六篇来源」而台账里只有五篇有依据。
+    supports = [0] * len(papers)
+    for r in rows:
+        if r["span"] is not None:
+            supports[r["span"]["paper"]] += 1
     return {"cited_sentences": cited, "grounded": grounded,
             "misnumbered": _n("misnumbered"), "true_gap": _n("true_gap"),
+            "supports": supports,
             "coverage": round(grounded / cited, 3) if cited else None,
             "ungrounded_samples": [r["sentence"] for r in rows if r["status"] != "grounded"][:3],
             "rows": rows}
