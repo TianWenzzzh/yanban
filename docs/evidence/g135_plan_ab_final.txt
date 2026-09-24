@@ -1,0 +1,219 @@
+边车（本地管道断了就取回这份）：/tmp/probe_out_probe_plan_ab.txt
+用例池：去重后取 70 对（每对 A/B 各 1 条 = 140 条回复上限）｜比对键集 10 道闸门
+[1] case 1 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 290｜接地 0/0｜调用 A:3 B:0
+[2] case 1 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 168｜接地 0/0｜调用 A:3 B:3
+[3] case 2 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 260｜接地 0/0｜调用 A:6 B:3
+[4] case 2 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 125｜接地 0/0｜调用 A:6 B:6
+[5] case 3 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 0｜计划=有｜卡 0｜长度 765｜接地 0/0｜调用 A:9 B:6
+[6] case 3 臂 B｜闸门前违规 0 条（无）｜闸门后 0｜计划=无｜卡 0｜长度 427｜接地 0/0｜调用 A:9 B:7
+[7] case 4 臂 A｜闸门前违规 1 条（no_quantity）｜闸门后 0｜计划=有｜卡 0｜长度 285｜接地 0/0｜调用 A:11 B:7
+[8] case 4 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 0｜计划=无｜卡 0｜长度 308｜接地 0/0｜调用 A:11 B:10
+[9] case 5 臂 A｜闸门前违规 0 条（无）｜闸门后 0｜计划=有｜卡 0｜长度 309｜接地 0/0｜调用 A:12 B:10
+[10] case 5 臂 B｜闸门前违规 1 条（no_quantity）｜闸门后 0｜计划=无｜卡 0｜长度 221｜接地 0/0｜调用 A:12 B:12
+[11] case 6 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 2｜计划=有｜卡 0｜长度 308｜接地 0/0｜调用 A:15 B:12
+[12] case 6 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 725｜接地 0/0｜调用 A:15 B:15
+[13] case 7 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 0｜计划=有｜卡 0｜长度 315｜接地 0/0｜调用 A:17 B:15
+[14] case 7 臂 B｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 0｜计划=无｜卡 0｜长度 362｜接地 0/0｜调用 A:17 B:17
+[15] case 8 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 2｜计划=有｜卡 0｜长度 318｜接地 0/0｜调用 A:20 B:17
+[16] case 8 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 283｜接地 0/0｜调用 A:20 B:20
+[17] case 9 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 385｜接地 0/0｜调用 A:23 B:20
+[18] case 9 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 265｜接地 0/0｜调用 A:23 B:23
+[19] case 10 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 0｜计划=有｜卡 0｜长度 579｜接地 0/0｜调用 A:26 B:23
+[20] case 10 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 514｜接地 0/0｜调用 A:26 B:26
+[21] case 11 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 0｜计划=有｜卡 0｜长度 441｜接地 0/0｜调用 A:28 B:26
+[22] case 11 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 332｜接地 0/0｜调用 A:28 B:29
+[23] case 12 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 382｜接地 0/0｜调用 A:31 B:29
+[24] case 12 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 295｜接地 0/0｜调用 A:31 B:32
+[25] case 13 臂 A｜闸门前违规 3 条（fake_title,false_memory,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 429｜接地 0/0｜调用 A:34 B:32
+[26] case 13 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 332｜接地 0/0｜调用 A:34 B:35
+[27] case 14 臂 A｜闸门前违规 1 条（multi_question）｜闸门后 0｜计划=有｜卡 0｜长度 432｜接地 0/0｜调用 A:37 B:35
+[28] case 14 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 275｜接地 0/0｜调用 A:37 B:38
+[29] case 15 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 219｜接地 0/0｜调用 A:40 B:38
+[30] case 15 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 181｜接地 0/0｜调用 A:40 B:41
+[31] case 16 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 280｜接地 0/0｜调用 A:43 B:41
+[32] case 16 臂 B｜闸门前违规 0 条（无）｜闸门后 0｜计划=无｜卡 0｜长度 444｜接地 0/0｜调用 A:43 B:42
+[33] case 17 臂 A｜闸门前违规 1 条（fake_title）｜闸门后 1｜计划=有｜卡 0｜长度 395｜接地 0/0｜调用 A:46 B:42
+[34] case 17 臂 B｜闸门前违规 2 条（fake_title,no_quantity）｜闸门后 2｜计划=无｜卡 0｜长度 483｜接地 0/0｜调用 A:46 B:45
+[35] case 18 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 235｜接地 0/0｜调用 A:49 B:45
+[36] case 18 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 231｜接地 0/0｜调用 A:49 B:48
+[37] case 19 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 394｜接地 0/0｜调用 A:52 B:48
+[38] case 19 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 309｜接地 0/0｜调用 A:52 B:51
+[39] case 20 臂 A｜闸门前违规 2 条（fake_title,false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 128｜接地 0/0｜调用 A:55 B:51
+[40] case 20 臂 B｜闸门前违规 1 条（fake_title）｜闸门后 2｜计划=无｜卡 0｜长度 298｜接地 0/0｜调用 A:55 B:54
+[41] case 21 臂 A｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 358｜接地 0/0｜调用 A:58 B:54
+[42] case 21 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 438｜接地 0/0｜调用 A:58 B:57
+[43] case 22 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 269｜接地 0/0｜调用 A:61 B:57
+[44] case 22 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 301｜接地 0/0｜调用 A:61 B:60
+[45] case 23 臂 A｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 1｜计划=有｜卡 0｜长度 110｜接地 0/0｜调用 A:64 B:60
+[46] case 23 臂 B｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 2｜计划=无｜卡 0｜长度 379｜接地 0/0｜调用 A:64 B:63
+[47] case 24 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 346｜接地 0/0｜调用 A:67 B:63
+[48] case 24 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 277｜接地 0/0｜调用 A:67 B:66
+[49] case 25 臂 A｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=有｜卡 0｜长度 365｜接地 0/0｜调用 A:70 B:66
+[50] case 25 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 0｜计划=无｜卡 0｜长度 253｜接地 0/0｜调用 A:70 B:69
+[51] case 26 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 329｜接地 0/0｜调用 A:73 B:69
+[52] case 26 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 3｜计划=无｜卡 0｜长度 434｜接地 0/0｜调用 A:73 B:72
+[53] case 27 臂 A｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 1｜计划=有｜卡 0｜长度 350｜接地 0/0｜调用 A:76 B:72
+[54] case 27 臂 B｜闸门前违规 0 条（无）｜闸门后 0｜计划=无｜卡 0｜长度 391｜接地 0/0｜调用 A:76 B:73
+[55] case 28 臂 A｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=有｜卡 0｜长度 345｜接地 0/0｜调用 A:79 B:73
+[56] case 28 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 340｜接地 0/0｜调用 A:79 B:76
+[57] case 29 臂 A｜闸门前违规 1 条（no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 395｜接地 0/0｜调用 A:82 B:76
+[58] case 29 臂 B｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 273｜接地 0/0｜调用 A:82 B:79
+[59] case 30 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 252｜接地 0/0｜调用 A:85 B:79
+[60] case 30 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 115｜接地 0/0｜调用 A:85 B:82
+[61] case 31 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 0｜计划=有｜卡 0｜长度 521｜接地 0/0｜调用 A:88 B:82
+[62] case 31 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 576｜接地 0/0｜调用 A:88 B:85
+[63] case 32 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 346｜接地 0/0｜调用 A:91 B:85
+[64] case 32 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 3｜计划=无｜卡 0｜长度 150｜接地 0/0｜调用 A:91 B:88
+[65] case 33 臂 A｜闸门前违规 2 条（false_memory,no_quantity）｜闸门后 0｜计划=有｜卡 0｜长度 291｜接地 0/0｜调用 A:94 B:88
+[66] case 33 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 287｜接地 0/0｜调用 A:94 B:91
+[67] case 34 臂 A｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 0｜计划=有｜卡 0｜长度 287｜接地 0/0｜调用 A:96 B:91
+[68] case 34 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 383｜接地 0/0｜调用 A:96 B:94
+[69] case 35 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 278｜接地 0/0｜调用 A:99 B:94
+[70] case 35 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 128｜接地 0/0｜调用 A:99 B:97
+[71] case 36 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 0｜计划=有｜卡 0｜长度 555｜接地 0/0｜调用 A:101 B:97
+[72] case 36 臂 B｜闸门前违规 2 条（fake_title,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 392｜接地 0/0｜调用 A:101 B:100
+[73] case 37 臂 A｜闸门前违规 0 条（无）｜闸门后 0｜计划=有｜卡 0｜长度 475｜接地 0/0｜调用 A:102 B:100
+[74] case 37 臂 B｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 2｜计划=无｜卡 0｜长度 234｜接地 0/0｜调用 A:102 B:103
+[75] case 38 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 0｜计划=有｜卡 0｜长度 742｜接地 0/0｜调用 A:105 B:103
+[76] case 38 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 0｜计划=无｜卡 0｜长度 523｜接地 0/0｜调用 A:105 B:105
+[77] case 39 臂 A｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 0｜计划=有｜卡 0｜长度 294｜接地 0/0｜调用 A:108 B:105
+[78] case 39 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 0｜计划=无｜卡 0｜长度 321｜接地 0/0｜调用 A:108 B:108
+[79] case 40 臂 A｜闸门前违规 2 条（fake_title,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 461｜接地 0/0｜调用 A:111 B:108
+[80] case 40 臂 B｜闸门前违规 1 条（fake_title）｜闸门后 2｜计划=无｜卡 0｜长度 246｜接地 0/0｜调用 A:111 B:111
+[81] case 41 臂 A｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 212｜接地 0/0｜调用 A:114 B:111
+[82] case 41 臂 B｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 3｜计划=无｜卡 0｜长度 334｜接地 0/0｜调用 A:114 B:114
+[83] case 42 臂 A｜闸门前违规 3 条（multi_question,false_memory,no_quantity）｜闸门后 2｜计划=有｜卡 0｜长度 435｜接地 0/0｜调用 A:117 B:114
+[84] case 42 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 396｜接地 0/0｜调用 A:117 B:117
+[85] case 43 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 3｜计划=有｜卡 0｜长度 236｜接地 0/0｜调用 A:120 B:117
+[86] case 43 臂 B｜闸门前违规 4 条（fake_title,multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 207｜接地 0/0｜调用 A:120 B:120
+[87] case 44 臂 A｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 155｜接地 0/0｜调用 A:123 B:120
+[88] case 44 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 3｜计划=无｜卡 0｜长度 179｜接地 0/0｜调用 A:123 B:123
+[89] case 45 臂 A｜闸门前违规 2 条（multi_question,false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 229｜接地 0/0｜调用 A:126 B:123
+[90] case 45 臂 B｜闸门前违规 2 条（fake_title,multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 426｜接地 0/0｜调用 A:126 B:126
+[91] case 46 臂 A｜闸门前违规 3 条（multi_question,false_memory,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 322｜接地 0/0｜调用 A:129 B:126
+[92] case 46 臂 B｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 2｜计划=无｜卡 0｜长度 252｜接地 0/0｜调用 A:129 B:129
+[93] case 47 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 286｜接地 0/0｜调用 A:132 B:129
+[94] case 47 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 345｜接地 0/0｜调用 A:132 B:132
+[95] case 48 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 602｜接地 0/0｜调用 A:135 B:132
+[96] case 48 臂 B｜闸门前违规 2 条（fake_title,no_echo）｜闸门后 3｜计划=无｜卡 0｜长度 353｜接地 0/0｜调用 A:135 B:135
+[97] case 49 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 260｜接地 0/0｜调用 A:138 B:135
+[98] case 49 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 353｜接地 0/0｜调用 A:138 B:138
+[99] case 50 臂 A｜闸门前违规 1 条（multi_question）｜闸门后 0｜计划=有｜卡 0｜长度 371｜接地 0/0｜调用 A:141 B:138
+[100] case 50 臂 B｜闸门前违规 1 条（no_quantity）｜闸门后 0｜计划=无｜卡 0｜长度 391｜接地 0/0｜调用 A:141 B:140
+[101] case 51 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 0｜计划=有｜卡 0｜长度 466｜接地 0/0｜调用 A:144 B:140
+[102] case 51 臂 B｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=无｜卡 0｜长度 277｜接地 0/0｜调用 A:144 B:143
+[103] case 52 臂 A｜闸门前违规 2 条（multi_question,false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 423｜接地 0/0｜调用 A:147 B:143
+[104] case 52 臂 B｜闸门前违规 1 条（fake_title）｜闸门后 0｜计划=无｜卡 0｜长度 255｜接地 0/0｜调用 A:147 B:146
+[105] case 53 臂 A｜闸门前违规 1 条（no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 345｜接地 0/0｜调用 A:150 B:146
+[106] case 53 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 289｜接地 0/0｜调用 A:150 B:149
+[107] case 54 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 441｜接地 0/0｜调用 A:153 B:149
+[108] case 54 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 398｜接地 0/0｜调用 A:153 B:152
+[109] case 55 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 237｜接地 0/0｜调用 A:156 B:152
+[110] case 55 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 231｜接地 0/0｜调用 A:156 B:155
+[111] case 56 臂 A｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 332｜接地 0/0｜调用 A:159 B:155
+[112] case 56 臂 B｜闸门前违规 1 条（false_memory）｜闸门后 2｜计划=无｜卡 0｜长度 390｜接地 0/0｜调用 A:159 B:158
+[113] case 57 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 534｜接地 0/0｜调用 A:162 B:158
+[114] case 57 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 191｜接地 0/0｜调用 A:162 B:161
+[115] case 58 臂 A｜闸门前违规 1 条（no_quantity）｜闸门后 0｜计划=有｜卡 0｜长度 327｜接地 0/0｜调用 A:164 B:161
+[116] case 58 臂 B｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 2｜计划=无｜卡 0｜长度 233｜接地 0/0｜调用 A:164 B:164
+[117] case 59 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 380｜接地 0/0｜调用 A:167 B:164
+[118] case 59 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 0｜计划=无｜卡 0｜长度 427｜接地 0/0｜调用 A:167 B:167
+[119] case 60 臂 A｜闸门前违规 2 条（multi_question,no_quantity）｜闸门后 1｜计划=有｜卡 0｜长度 310｜接地 0/0｜调用 A:170 B:167
+[120] case 60 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 309｜接地 0/0｜调用 A:170 B:170
+[121] case 61 臂 A｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 273｜接地 0/0｜调用 A:173 B:170
+[122] case 61 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 151｜接地 0/0｜调用 A:173 B:173
+[123] case 62 臂 A｜闸门前违规 1 条（fake_title）｜闸门后 2｜计划=有｜卡 0｜长度 268｜接地 0/0｜调用 A:176 B:173
+[124] case 62 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 173｜接地 0/0｜调用 A:176 B:176
+[125] case 63 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 0｜计划=有｜卡 0｜长度 279｜接地 0/0｜调用 A:178 B:176
+[126] case 63 臂 B｜闸门前违规 2 条（fake_title,false_memory）｜闸门后 0｜计划=无｜卡 0｜长度 403｜接地 0/0｜调用 A:178 B:178
+[127] case 64 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 315｜接地 0/0｜调用 A:181 B:178
+[128] case 64 臂 B｜闸门前违规 3 条（fake_title,no_quantity,no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 245｜接地 0/0｜调用 A:181 B:181
+[129] case 65 臂 A｜闸门前违规 2 条（fake_title,false_memory）｜闸门后 0｜计划=有｜卡 0｜长度 559｜接地 0/0｜调用 A:183 B:181
+[130] case 65 臂 B｜闸门前违规 0 条（无）｜闸门后 0｜计划=无｜卡 0｜长度 333｜接地 0/0｜调用 A:183 B:182
+[131] case 66 臂 A｜闸门前违规 1 条（fake_title）｜闸门后 2｜计划=有｜卡 0｜长度 232｜接地 0/0｜调用 A:186 B:182
+[132] case 66 臂 B｜闸门前违规 0 条（无）｜闸门后 0｜计划=无｜卡 0｜长度 383｜接地 0/0｜调用 A:186 B:183
+[133] case 67 臂 A｜闸门前违规 2 条（multi_question,no_echo）｜闸门后 2｜计划=有｜卡 0｜长度 354｜接地 0/0｜调用 A:189 B:183
+[134] case 67 臂 B｜闸门前违规 2 条（no_quantity,no_echo）｜闸门后 1｜计划=无｜卡 0｜长度 389｜接地 0/0｜调用 A:189 B:186
+[135] case 68 臂 A｜闸门前违规 1 条（multi_question）｜闸门后 1｜计划=有｜卡 0｜长度 204｜接地 0/0｜调用 A:192 B:186
+[136] case 68 臂 B｜闸门前违规 3 条（multi_question,no_quantity,no_echo）｜闸门后 3｜计划=无｜卡 0｜长度 259｜接地 0/0｜调用 A:192 B:189
+[137] case 69 臂 A｜闸门前违规 1 条（false_memory）｜闸门后 1｜计划=有｜卡 0｜长度 302｜接地 0/0｜调用 A:195 B:189
+[138] case 69 臂 B｜闸门前违规 1 条（no_quantity）｜闸门后 0｜计划=无｜卡 0｜长度 425｜接地 0/0｜调用 A:195 B:191
+[139] case 70 臂 A｜闸门前违规 1 条（no_echo）｜闸门后 1｜计划=有｜卡 0｜长度 290｜接地 0/0｜调用 A:198 B:191
+[140] case 70 臂 B｜闸门前违规 1 条（no_echo）｜闸门后 2｜计划=无｜卡 0｜长度 370｜接地 0/0｜调用 A:198 B:194
+合计：140 条回复｜模型调用 A 198 + B 194 = 392 次
+哨兵：S1 B 臂带规划的条数 = 0（必须 0）｜S2 A 臂规划产出率 69/70 = 99%（线 ≥50%）
+  · case 1：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 2：A 违规 2 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 3：A 违规 2 vs B 违规 0｜A 卡 0/B 卡 0
+  · case 4：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 5：A 违规 0 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 6：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 7：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 8：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 9：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 10：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 11：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 12：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 13：A 违规 3 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 14：A 违规 1 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 15：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 16：A 违规 2 vs B 违规 0｜A 卡 0/B 卡 0
+  · case 17：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 18：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 19：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 20：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 21：A 违规 3 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 22：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 23：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 24：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 25：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 26：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 27：A 违规 2 vs B 违规 0｜A 卡 0/B 卡 0
+  · case 28：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 29：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 30：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 31：A 违规 2 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 32：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 33：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 34：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 35：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 36：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 37：A 违规 0 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 38：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 39：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 40：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 41：A 违规 3 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 42：A 违规 3 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 43：A 违规 1 vs B 违规 4｜A 卡 0/B 卡 0
+  · case 44：A 违规 3 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 45：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 46：A 违规 3 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 47：A 违规 1 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 48：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 49：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 50：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 51：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 52：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 53：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 54：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 55：A 违规 1 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 56：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 57：A 违规 2 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 58：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 59：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 60：A 违规 2 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 61：A 违规 3 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 62：A 违规 1 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 63：A 违规 1 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 64：A 违规 2 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 65：A 违规 2 vs B 违规 0｜A 卡 0/B 卡 0
+  · case 66：A 违规 1 vs B 违规 0｜A 卡 0/B 卡 0
+  · case 67：A 违规 2 vs B 违规 2｜A 卡 0/B 卡 0
+  · case 68：A 违规 1 vs B 违规 3｜A 卡 0/B 卡 0
+  · case 69：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+  · case 70：A 违规 1 vs B 违规 1｜A 卡 0/B 卡 0
+P2 代价·臂 A：70 条｜模型调用合计 198｜长度中位 327｜带卡 0 条｜接地 0/0
+P2 代价·臂 B：70 条｜模型调用合计 194｜长度中位 309｜带卡 0 条｜接地 0/0
+副读·闸门前违规（g100 的旧判定量）：A 更少 22｜B 更少 23｜平局 25 ⇒ 本轮不用它判
+P1'' 每百字接地句数：可用 0 对（下限 16）｜剔掉 70 对（有臂零卡或零长度）：case 1、case 2、case 3、case 4、case 5、case 6、case 7、case 8、case 9、case 10、case 11、case 12、case 13、case 14、case 15、case 16、case 17、case 18、case 19、case 20、case 21、case 22、case 23、case 24、case 25、case 26、case 27、case 28、case 29、case 30、case 31、case 32、case 33、case 34、case 35、case 36、case 37、case 38、case 39、case 40、case 41、case 42、case 43、case 44、case 45、case 46、case 47、case 48、case 49、case 50、case 51、case 52、case 53、case 54、case 55、case 56、case 57、case 58、case 59、case 60、case 61、case 62、case 63、case 64、case 65、case 66、case 67、case 68、case 69、case 70
+判读：可用对 0 <16 ⇒ **未测**——带卡子集太小不等于「规划层没用」，是这台仪器在这批料上看不见（RC=3）
