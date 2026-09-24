@@ -269,6 +269,11 @@ def _kill_dead_anchors(body: str, n_refs: int) -> str:
     return re.sub(r'<a class="cite" href="#ref-(\d{1,2})">\[\d{1,2}\]</a>', sub, body)
 
 
+# 打印面别再给 `.note` 加 page-break-inside:avoid：一份综述整块就是一个 .note，
+# 浏览器会把正文全部推到下一页（线上真产物实测 4 页、第 1 页版面只占 33%；去掉后 3 页、95%，
+# 读数与图见 docs/evidence/g125_print_readings.txt）。
+# 这段说明只能写在 Python 侧：CSS 是随产物发出去的，注释里的"可核对性"和百分比数字
+# 会一起进文档，把「没有报告就不许出现这块 / 不许冒出 %」那两条断言带红（本轮真踩到）。
 _CSS = """
 :root{color-scheme:light dark}
 body{margin:0;padding:2rem 1.25rem 4rem;background:#fff;color:#1c1c1e;
@@ -321,7 +326,7 @@ ol.refs li{margin:.55rem 0}
  a{color:#6cb2ff}.badge{border-color:#48484a;color:#c7c7cc}.note{border-color:#2c2c2e}
  .check{background:#20263a;border-color:#6cb2ff}
  .wikilink{border-color:#5a5a5f}}
-@media print{body{padding:0}h2{page-break-after:avoid}.note{page-break-inside:avoid}}
+@media print{body{padding:0}h2{page-break-after:avoid}}
 """
 
 

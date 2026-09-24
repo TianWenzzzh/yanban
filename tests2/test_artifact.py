@@ -528,3 +528,16 @@ def test_endpoint_emits_steps_from_written_events(client):
     db_module.write_event(db_module.get_conn(), pid, "decision", "生成综述报告并挂上引用")
     body = client.get(f"/companion/artifact/{pid}").text
     assert "执行轨迹" in body and "生成综述报告并挂上引用" in body
+
+
+def test_print_css_keeps_headings_paired_but_not_the_whole_review():
+    """打印面（轮 136 实测）：`.note{page-break-inside:avoid}` 会把整份综述推到下一页。
+
+    线上真产物打印出来第 1 页只剩标题与可核对性块（版面占用 33%、共 4 页），去掉这条后 3 页、
+    第 1 页占 95%（读数与图在 docs/evidence/g125_*）。pytest 量不到浏览器排版，它钉的是
+    "别被顺手加回来"；`h2{page-break-after:avoid}` 是该留的那半（标题不许孤零零掉在页尾）。
+    注释里写着这条规则的名字，所以判据先剥掉 CSS 注释再比。
+    """
+    css = re.sub(r"/\*.*?\*/", "", A._CSS, flags=re.S)
+    assert "page-break-inside" not in css
+    assert "h2{page-break-after:avoid}" in css
