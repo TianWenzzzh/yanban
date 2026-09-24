@@ -103,11 +103,12 @@ def _ordered(notes: list[dict]) -> list[dict]:
     return sorted(notes, key=lambda n: 0 if "report" in (n.get("tags") or []) else 1)
 
 
-def _checkability(report_text: str, citable: list[dict]) -> str:
+def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
     """综述自身的接地读数：分句回连到被引论文自己的文字上，纯词面匹配、零模型调用。
 
     为什么要放进产物：「看起来有引用」是能骗人的（实测引用痕迹本身就讨好评委），
     所以把接得住几句与整池查无依据几句分开数出来，连同那几句原文一起交给读者自己核。
+    摘录走和正文同一套内联渲染（不然 `**粗体**` 会以字面量露出来），再按同一规则掐掉越界角标。
     """
     from companion.literature import evidence
     g = evidence.grounding_report(report_text, citable)
@@ -123,10 +124,11 @@ def _checkability(report_text: str, citable: list[dict]) -> str:
         parts.append(f'{g["misnumbered"]} 句依据其实在别篇（挂错编号）')
     if g["true_gap"]:
         parts.append(f'{g["true_gap"]} 句整池查无依据')
-    samples = "".join(f"<li>{html.escape(s)}</li>" for s in g["ungrounded_samples"])
+    samples = "".join(f"<li>{inline(html.escape(s))}</li>" for s in g["ungrounded_samples"])
     tail = (f'<p class="meta">下面这几句没找到依据，请优先复核：</p><ul class="gap">{samples}</ul>'
             if samples else "")
-    return (f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{tail}</div>')
+    return _kill_dead_anchors(
+        f'<div class="check"><p><strong>可核对性</strong>：{"；".join(parts)}。</p>{tail}</div>', n_refs)
 
 
 def _kill_dead_anchors(body: str, n_refs: int) -> str:
@@ -226,7 +228,7 @@ def render_artifact(project_name: str, notes: list[dict], papers: list[dict],
                      f'<ul class="rest">{items}</ul>\n')
     body_html = _kill_dead_anchors(body_html, len(refs))
     report_text = "\n".join((n.get("body") or "") for n in notes if "report" in (n.get("tags") or []))
-    check_html = _checkability(report_text, citable) if report_text.strip() else ""
+    check_html = _checkability(report_text, citable, len(refs)) if report_text.strip() else ""
 
     stamp = f"生成于 {html.escape(generated_at)}" if generated_at else "生成时间未记录"
     return (

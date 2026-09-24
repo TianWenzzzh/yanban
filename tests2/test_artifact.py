@@ -210,6 +210,17 @@ def test_ungrounded_sample_is_escaped_too():
     assert "<script" not in out and "&lt;script&gt;" in out
 
 
+def test_sample_markup_renders_and_keeps_no_dead_anchor():
+    """摘录要和正文走同一套内联渲染（线上截图里 `**粗体**` 以字面量露出来了），
+    但同一套死锚点规则也必须管到块里 —— 转成链接却指向不存在的位置更糟。"""
+    body = ("# 综述\n\n**GalloMerge 的结论** 在批次上无关 [9]。\n\n"
+            "ZephyrNet 把中位延迟降低 14 个百分点 [1]。\n")
+    out = render(papers=GROUND, notes=[{"note": "综述", "body": body, "tags": ["report"]}])
+    assert "<strong>GalloMerge 的结论</strong>" in out and "**" not in out
+    assert 'href="#ref-9"' not in out
+    assert 'class="cite dead">[9]</span>' in out
+
+
 def test_report_note_renders_before_other_notes():
     """综述提到最前；其余笔记保持进来的相对顺序（稳定排序，不按标题重排）。"""
     notes = [{"note": "论文：乙", "body": "论文段。\n", "tags": ["paper"]},
