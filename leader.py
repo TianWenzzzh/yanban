@@ -243,7 +243,11 @@ async def identity() -> dict:
         "identity_mode": identity_mode.identity_mode(),
         "binding_enabled": identity_mode.identity_binding_enabled(),
         "leader_aic": orch.leader_aic if orch else None,
-        "partners": [{"name": p["name"], "endpoint": p["endpoint"], "compose_endpoint": p.get("compose_endpoint")}
+        # endpoint 报的是**宿主机那份**（load_partners 在容器网络模式下会改写 endpoint 用于路由，
+        # 覆盖前留了 host_endpoint）。两列一样 = 这一行抄了被改写后的值，见轮 141 看图的发现。
+        "partners": [{"name": p["name"],
+                      "endpoint": p.get("host_endpoint") or p["endpoint"],
+                      "compose_endpoint": p.get("compose_endpoint")}
                      for p in orch.partners] if orch else [],
         "source": "identity_mode.py + partners.toml（经 Leader 只读端点返回）",
     }

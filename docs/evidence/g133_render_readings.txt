@@ -1,0 +1,30 @@
+轮 142 看图读数（2026-09-25 05:1x/05:2x 生成，线上 47.114.38.125:8041 真截图，非本地复刻）
+截图命令：msedge --headless=new --screenshot=... --window-size=1280,1600 --user-data-dir=... 'http://47.114.38.125:8041/?page=<history|protocol|settings>[&dark=1]'
+
+$ for f in docs/evidence/g133_*.png; do ./.venv/Scripts/python.exe tools/rendercheck/png_theme.py "$f"; done
+g133_history_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.0%｜深色占 99.5% ⇒ 深色
+判读：1 张图
+g133_history_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 99.6%｜深色占 0.1% ⇒ 浅色
+判读：1 张图
+g133_protocol_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.1%｜深色占 98.4% ⇒ 深色
+判读：1 张图
+g133_protocol_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 98.5%｜深色占 0.1% ⇒ 浅色
+判读：1 张图
+g133_settings_dark.png：1280x1600｜左上 RGB (15, 15, 15)｜浅色占 0.1%｜深色占 98.9% ⇒ 深色
+判读：1 张图
+g133_settings_light.png：1280x1600｜左上 RGB (255, 255, 255)｜浅色占 99.0%｜深色占 0.1% ⇒ 浅色
+判读：1 张图
+
+$ for f in docs/evidence/g133_*.png; do ./.venv/Scripts/python.exe tools/rendercheck/png_right_edge.py "$f"; done
+g133_history_dark.png：宽 1280px｜内容最右 x=1135｜距右边缘 144px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_history_light.png：宽 1280px｜内容最右 x=1135｜距右边缘 144px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_protocol_dark.png：宽 1280px｜内容最右 x=1199｜距右边缘 80px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_protocol_light.png：宽 1280px｜内容最右 x=1199｜距右边缘 80px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_settings_dark.png：宽 1280px｜内容最右 x=1100｜距右边缘 179px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
+g133_settings_light.png：宽 1280px｜内容最右 x=1100｜距右边缘 179px  ⇒ 未贴边
+判读：1 张可靠读数都没贴边 ⇒ 没测到横向溢出（这不等于『任意宽度都不会溢出』——低于下限的区间本仪器看不见）
