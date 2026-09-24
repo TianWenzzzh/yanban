@@ -146,8 +146,10 @@ def _trail(rows: list[dict], citable: list[dict]) -> str:
             f'<blockquote>{quote}</blockquote></details>')
     omitted = len(rows) - len(items)
     more = f"（另有 {omitted} 句未列出）" if omitted > 0 else ""
-    return (f'<p class="meta">逐句依据{more}：点开看那句在论文原文里到底对上了什么。</p>'
-            f'<div class="trail">{"".join(items)}</div>')
+    # 整条台账默认折起来：线上真产物截图实测，12 行摊开会把综述正文推到两三屏之后，
+    # 「可核对」反而挡住了要读的东西。折叠不影响可得性，点开就在。
+    return (f'<details class="trail"><summary>逐句依据{more}：点开看那句在论文原文里到底对上了什么。</summary>'
+            f'<div class="evs">{"".join(items)}</div></details>')
 
 
 def _checkability(report_text: str, citable: list[dict], n_refs: int) -> str:
@@ -200,6 +202,10 @@ p,li{overflow-wrap:anywhere}
 .check{margin:0 0 1.6rem;padding:.85rem 1.1rem;background:#f2f7ff;border-left:3px solid #0a6cff;font-size:.92rem}
 .check p{margin:.2rem 0}
 .trail{margin:.5rem 0 .1rem}
+.trail>summary{cursor:pointer;font-size:.9rem;color:#0a6cff;list-style:none}
+.trail>summary::-webkit-details-marker{display:none}
+.trail>summary::before{content:"▸ ";color:#0a6cff}
+.trail[open]>summary::before{content:"▾ "}
 details.ev{margin:.35rem 0;border:1px solid #dde6f7;border-radius:5px;padding:.3rem .55rem}
 details.ev>summary{cursor:pointer;font-size:.88rem;list-style:none}
 details.ev>summary::-webkit-details-marker{display:none}

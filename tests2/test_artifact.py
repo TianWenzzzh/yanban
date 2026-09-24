@@ -272,6 +272,15 @@ def test_trail_details_carry_no_js_and_survive_escaping():
     assert "<onerror=" not in out and "onclick=" not in out
 
 
+def test_trail_is_collapsed_by_default_so_the_report_stays_readable():
+    """线上真产物截图实测出来的：12 行台账摊开会把综述正文推到两三屏之后，
+    「可核对」反而挡住了要读的东西 ⇒ 默认折叠，点开就在。
+    这条测的是**真实状态**：外层不得带 open，开合标签还得配平（配不平就是坏 HTML）。"""
+    out = render(papers=GROUND, notes=[_report_note(REPORT_BODY)])
+    assert '<details class="trail"><summary>' in out
+    assert out.count("<details") == out.count("</details>") == 3     # 外层 1 + 两句各 1
+
+
 def test_report_note_renders_before_other_notes():
     """综述提到最前；其余笔记保持进来的相对顺序（稳定排序，不按标题重排）。"""
     notes = [{"note": "论文：乙", "body": "论文段。\n", "tags": ["paper"]},
