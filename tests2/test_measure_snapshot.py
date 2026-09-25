@@ -262,6 +262,11 @@ PINNED = {
         "select_ab_cases.py":
             "34167646d3a8254983f1f6f7878d0ef31d8a7c3d40e5e17945d53fe9c14695a5",
     },
+    # 轮 155 事项一：容器份与工作副本逐字节相同（freeze 时打印过 两份一致=True）
+    "measure-20260926e": {
+        "probe_renumber_replay.py":
+            "544a26dbd1232e8c155b6b3204c75ceac3108119e23e2b082e205bbc8c29c07d",
+    },
 }
 
 
