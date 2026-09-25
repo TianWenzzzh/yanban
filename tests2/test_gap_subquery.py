@@ -129,6 +129,18 @@ async def test_cap_shrinks_when_constant_shrinks(monkeypatch):
     assert len([p for p in out if p["doi"].startswith("10.2/sub")]) <= 2
 
 
+def test_the_registered_caps_are_not_quietly_raised():
+    """上一条与上一条**都抓不到"把常量抬大"**：断言读的就是那个常量，抬多高都恒真。
+
+    本轮实测过：把 `MAX_SUBQUERY_PAPERS` 从 4 改成 999，那两条测试照旧 7/7 绿——
+    闸门只挡"没接线"，不挡"接了根粗管子"。所以契约值本身必须有一处钉住并写明**为什么是这个数**：
+    4 = 9 对可用对的 A/B 里一次补进 4 篇已经开始摊薄 recall（`g157_gap_subquery_ab.txt`），
+    1 = 每轮最多补一次；抬它要新的实测，不是顺手改数。
+    """
+    assert engine.MAX_SUBQUERY_ROUNDS == 1, "每轮补检索次数契约被改：需要新的实测理由（见轮 154 A/B）"
+    assert engine.MAX_SUBQUERY_PAPERS == 4, "每次补进篇数契约被改：需要新的实测理由（见轮 154 A/B）"
+
+
 @pytest.mark.asyncio
 async def test_relevance_bar_is_not_lowered_by_the_extra_round(monkeypatch):
     """补检索带回落后的离题文献 ⇒ 必须被**主轮同一把尺子**滤掉。
