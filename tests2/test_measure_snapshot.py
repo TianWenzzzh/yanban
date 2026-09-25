@@ -180,6 +180,23 @@ PINNED = {
         "probe_wants_results.py":
             "362b58a471e369e50f83e64bce2c1473ee1dc54702546626ebe23c8128b382b4",
     },
+    # 25g/25h = 轮 146 那对**云端**仪器（通道活性 + 模型原始返回）；字节从容器 /tmp 取回，
+    # 与工作副本当场比过一致。25h 自己印的 R 分类不可信（校验复刻不全），它的价值只有「通道活着」
+    # 与「模型原文」两条，权威成因改由 25i 给。
+    # 25i = 轮 146 的本机零模型重放（逐道调用产品的 _topic_is_shell / _TOPIC_FILLER），
+    # 是「英语 topic 结构性进不了检索」这句话的唯一出处。
+    "measure-20260925g": {
+        "probe_topic_channel.py":
+            "81fde81fa6974acb9230ba9927e47f53adc440c48e0151a54ed1dce557972302",
+    },
+    "measure-20260925h": {
+        "probe_topic_reject_reason.py":
+            "39c959c9ff911ef5cb77e75b49b72ffacadca041a741ae05e2119946531db7b4",
+    },
+    "measure-20260925i": {
+        "explain_topic_reject_local.py":
+            "b74a61499ffdf5cd7a5cf6439bb9d616cf4639be62895e3fa93742a7cf64c012",
+    },
 }
 
 
