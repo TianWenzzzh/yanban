@@ -120,7 +120,13 @@ def _topic_is_shell(topic: str) -> bool:
     core = _TOPIC_SHELL.sub("", topic).strip(" ，,的")
     cjk = re.findall(r"[一-鿿]", core)
     latin = re.findall(r"[a-zA-Z]+", core)
-    return len(cjk) < 2 or (not cjk and latin and all(w.lower() in _BOILER_LATIN for w in latin))
+    if cjk:
+        return len(cjk) < 2
+    # 一个汉字都没有：只有「拉丁词全是水词」或「什么都没剩下」才算壳。
+    # 原来这里直接写 `len(cjk) < 2`，于是 GNN/CRISPR 这类真术语被整条判掉，
+    # 而它下面那半句 `_BOILER_LATIN` 判定永远轮不到（轮 147 的 ast 变异体实测：
+    # 只留前半句与原函数 0 处不同、只留后半句有 2 处不同）。
+    return not latin or all(w.lower() in _BOILER_LATIN for w in latin)
 
 
 def capture_topic(text: str) -> str:
