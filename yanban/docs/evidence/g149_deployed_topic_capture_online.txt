@@ -1,0 +1,50 @@
+# 轮 152 补记：部署后的线上行为复量（把仓里那份句集喂进线上那份 capture_topic；零模型调用、零落库）
+# 为什么还要这一场：部署 RC=0 + check_cloud_drift 逐文件一致只证明字节搬上去了，不证明跑起来的行为
+#   （轮 144 的 P0 就是两份闸门互相印证了一件没发生的事）。
+# 命令（本机）：cd /e/AIC智能体迁移包 && MSYS_NO_PATHCONV=1 PYTHONUTF8=1 uv run --no-project --python 3.12 \
+#   --with paramiko python E:/AIC智能体迁移包/输出/scripts/run_cloud_probe.py \
+#   E:/AIC智能体迁移包/输出/scripts/probe_deployed_topic_capture.py \
+#   E:/AIC智能体迁移包/code/yanban/tests2/fixtures_topic_corpus.py \
+#   --expect-sha fe6e48e2b48122e935eb89297c0546e2a84d35da22cd187988015fd4f3760349 \
+#   --expect-fixture-sha de06ee965ef4ef8eb1cc617324c88269ab247df7d11612e2ba51a730fe6f6d56
+#   （植入场同一条命令末尾加 --plant-trip）
+# 本机份对应提交：yanban HEAD d69007f0；上线前 sync_cloud.py RC=0、check_cloud_drift.py RC=0（逐文件一致）
+# 句集来自仓内 tests2/fixtures_topic_corpus.py（sha 在 F 行当场对账），线上没有第二套句子
+#
+# 方法账（当场抓到的一次仪器自身缺陷）：V4 首跑判 ❌，但它的 detail 印着「非空 0 条」——
+#   表达式写成 `not [g for _, g in ceil]`，空串是假值，于是这条判据**恒红**（假红，与假绿同罪）。
+#   改成 `not [(t, g) for ... if g]` 后才与 detail 同源。若不读 detail 只看勾叉，这条会被顺手「调成绿」。
+
+===== ① 正常场（RC=0）=====
+上传 probe_deployed_topic_capture.py（7135 字节）
+上传 fixtures_topic_corpus.py（6090 字节）
+    ✅ E 线上 extractor.py 与本机提交份一致｜sha=fe6e48e2b48122e9…
+    ✅ F 句集与仓内那份同源（未另抄）｜sha=de06ee965ef4ef8e…
+    ✅ V1 覆盖：非天花板正例全抽出含关键词的形状合格 topic｜14/14
+    ✅ V2 纯度：负例全部为空｜误捕 0/24
+    ✅ V3 形状：抽出的 topic 不带壳/句读｜带壳 0 条
+    ✅ V4 天花板：申报的 2 条在规则通道仍为空｜非空 0 条
+    ✅ V5a 轮 147 口径：拉丁术语不判壳
+    ✅ V5b 轮 147 口径：『方向』仍判壳
+    ✅ V5c 轮 147 口径：无主题句仍抽不出 topic
+    ✅ R 线上库只读自证：mtime+size 前后逐位相同｜取到
+    ✅ Z 零模型调用：雷计数为 0｜触发 0 次
+判读：线上那份 capture_topic 与本机同一份句集上口径一致（覆盖 14/14、误捕 0/24、带壳 0、天花板 2 条仍空、零模型调用）⇒ 修复真上线了（RC=0）
+
+===== ② 植入负控制 --plant-trip（期望红在 Z，RC=2）=====
+上传 probe_deployed_topic_capture.py（7135 字节）
+上传 fixtures_topic_corpus.py（6090 字节）
+    ✅ E 线上 extractor.py 与本机提交份一致｜sha=fe6e48e2b48122e9…
+    ✅ F 句集与仓内那份同源（未另抄）｜sha=de06ee965ef4ef8e…
+    （植入）故意发一次模型调用，期望红在 Z
+    雷开了火：Z 破：调了 llm.chat_json
+    ✅ V1 覆盖：非天花板正例全抽出含关键词的形状合格 topic｜14/14
+    ✅ V2 纯度：负例全部为空｜误捕 0/24
+    ✅ V3 形状：抽出的 topic 不带壳/句读｜带壳 0 条
+    ✅ V4 天花板：申报的 2 条在规则通道仍为空｜非空 0 条
+    ✅ V5a 轮 147 口径：拉丁术语不判壳
+    ✅ V5b 轮 147 口径：『方向』仍判壳
+    ✅ V5c 轮 147 口径：无主题句仍抽不出 topic
+    ✅ R 线上库只读自证：mtime+size 前后逐位相同｜取到
+    ❌ Z 零模型调用：雷计数为 0｜触发 1 次
+判读：Z 破 ⇒ 这场不是零模型调用（RC=2）
