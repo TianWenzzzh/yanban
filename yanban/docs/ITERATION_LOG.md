@@ -5756,3 +5756,18 @@ DOM 命中测试读数：`产物出口：1 个链接｜在表头=true｜看得�
   现读用 `git -C code/yanban log --oneline -1`、`git -C code/team-repo rev-parse HEAD`、
   `git -C code/team-repo ls-remote origin main`，后两行**逐位相同**才算推上去。
   本轮第一次推送是 `efb01b8 → 2f7fbb3`（核对逐位相同），补记之后又镜像并推送了一次。
+
+### 收尾追加：闸门"会不会咬人"当场验，结果抓到两件我自己的东西
+
+1. 🔴 **我第一版的植入脚本自己把 `engine.py` 整份翻了行尾**：用了 `read_text/write_text`
+   （Windows 上 `write_text` 把每个 `\n` 写成 `\r\n`），植入+还原后 **sha 与还原前不一致**、
+   `git diff --numstat` 报 **466 增 / 466 删**（整份文件），而内容其实一字未变。
+   抓它的就是那句"还原后比 sha"——**没有这句自检，这次事故会带着 466 行伪 diff 直接进下一次提交与推送**。
+   修法：`git restore --source=HEAD --worktree -- <file>` 逐字节还原（还原后 `git diff` 为空、CR 计数 0），
+   植入脚本改 `read_bytes/write_bytes`（ASCII 模式串，不碰行尾）。
+2. 🔴 **植入本身第一次什么都没测到**：把 `MAX_SUBQUERY_PAPERS` 从 4 抬到 999，
+   那 7 条测试**照旧全绿**——因为"上限会咬人"的两条断言读的就是那个常量本身
+   （`len(added) <= engine.MAX_SUBQUERY_PAPERS`），抬多高都恒真。
+   ⇒ 补一条契约钉 `test_the_registered_caps_are_not_quietly_raised`（钉 1 与 4 两个数并写明为什么是这个数：
+   9 对的 A/B 里一次补 4 篇已开始摊薄 recall）。复跑植入：新那条 **FAILED**、其余 7 条绿；
+   还原后 sha 逐字节一致、8/8 绿。**闸门会咬人这件事现在有了当场证据，不是声明。**
