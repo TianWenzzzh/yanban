@@ -1,0 +1,36 @@
+# 轮 145：外部提问池里有多少条**首问就能进检索轮**——本机跑，零模型调用、零网络（这一条现在由 W0/W0b 盯着）
+# 判定逐字复刻 dialogue_manager.prepare_context：
+#   still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
+# 命令：cd code/yanban && PYTHONUTF8=1 ./.venv/Scripts/python.exe ../../输出/scripts/probe_wants_results.py
+#   （仪器自己把 LLM_MOCK 设成 1：`extractor.py:227` 的 `capture_topic(text) or llm_topic(text)`
+#     在不设 mock 时会真发请求，本机实测单次 1.32s、返回空串）
+#
+# 🔴 v1 那份读数作废在本文件里更正（同一批 206 条、同一个 0，但口径不同）：
+#   v1 文件头写着「零模型调用、零网络」，而那一句**没有任何东西盯着**。实测它是假的——
+#   每条提问都走进 llm_topic 的网络分支（本机 llm.API_KEY 为空 ⇒ 请求发不出去、异常被吞、
+#   topic 留空），v1 那一场因此发了约 208 次失败的网络尝试、单场耗时从 0.46s 变成分钟级。
+#   所以 v1 的 0/206 只是「规则通道单独放行几条」，**不是**「产品真实路径（线上 llm_topic 可用）会怎么判」。
+#   v2 把这句话变成机制：W0 断言 mock 生效、W0b 要求「进入兜底通道的次数 = 规则通道漏掉的条数」，
+#   并配 PROBE_PLANT_UNWIRE=1 的植入负控制（摘掉计数桩必须红在 W0b）。下方三段是当场捕获的 stdout。
+
+===== ① 仪器自检（--selftest，RC=0）=====
+S1 植入 1 次调用 ⇒ 计数 +1（必须 =1，=0 说明桩没接上，本仪器的 W0 是装饰）
+S2 mock 下 llm_topic 返回 ''（必须 '' ：mock 生效时这条通道直接返回空、不联网）
+判读：W0 桩与 mock 都自证过 ⇒ 本读数的「零网络」是机制，不是一句话
+
+===== ② 正常场（RC=3）=====
+池子去重后 206 条｜判定复刻自 prepare_context（含 extract_update 规则通道）
+W0 模式：llm.LLM_MOCK=True｜全场进入 llm_topic 兜底通道 206 次（mock 分支直接返回空，不发网络请求）
+W0b 一致性：兜底进入次数必须 = 规则通道漏掉的条数 206 ⇒ 成立
+W1 首问就直接进检索：0 条｜W1b 仍被反问：206 条
+W1c 规则通道抽出非空 topic：0 条｜其中首问就放行的：0 条
+     （这一分解与线上 D1「140/140 抽取后 topic 为空串」同轴：这里量的是规则通道单独能抽出几条）
+W2 正对照（g98 里轮 139 拿到卡的中文情景）直接进检索=True｜负对照（英语求助句）被反问=True
+    正对照原文：我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的
+判读：只有 0 条 < POOL_MIN=46 ⇒ 外部池上「带料的 A/B」凑不出分母；要么按预登记改判据（换验收分母/换测量层），要么如实记这一维未测——不要代写第二回合再把它读成真实分布（RC=3）
+
+===== ③ 植入负控制 PROBE_PLANT_UNWIRE=1（期望红在 W0b，RC=2）=====
+池子去重后 206 条｜判定复刻自 prepare_context（含 extract_update 规则通道）
+W0 模式：llm.LLM_MOCK=True｜🔴 植入：计数桩未接线（本场是负控制）｜全场进入 llm_topic 兜底通道 0 次（mock 分支直接返回空，不发网络请求）
+W0b 一致性：兜底进入次数必须 = 规则通道漏掉的条数 206 ⇒ 不成立
+判读：W0b 不成立 ⇒ 计数桩与规则通道对不上账，本场读数不作数（RC=2）
