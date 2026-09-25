@@ -233,6 +233,11 @@ PINNED = {
         "probe_deployed_topic_capture.py":
             "8611e6fa4cbb259f455094d027e88541737d9ff12846f481f11965e526692c92",
     },
+    # 25q = 轮 152 追加的端到端量具（这场**真发模型调用**，计数桩方向相反：必须 ≥1），容器 /tmp 取回
+    "measure-20260925q": {
+        "probe_deployed_ceiling_e2e.py":
+            "2187969800baa608238ac2456da867e3cff422b81f4c7e476fd685c8d08cdcb4",
+    },
 }
 
 
