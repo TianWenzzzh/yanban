@@ -1,0 +1,93 @@
+# 轮 148：轮 146 那句「纯英文 topic 永远进不了检索是代码级必然」还在吗——两版产品源码各重放一遍（零模型调用）
+# 旧版从 `git show 9f30425^:companion/intent/extractor.py` 取字节 exec（不重写公式），
+#   模型返回取自 g141/g140 当场记录，案例文本取自 g132 外部池（现读、不手抄）。
+# 命令：cd code/yanban && PYTHONUTF8=1 ./.venv/Scripts/python.exe ../../输出/scripts/probe_latin_topic_replay.py
+# 三段＝正常场／PROBE_PLANT_UNSTUB=1／PROBE_PLANT_NET=1（后两段是植入负控制，期望 RC=2 且红在 K4）
+
+===== ① 正常场（RC=0）=====
+—— K1 尺子：中文正对照（线上轮 139 真拿到过卡的那句）——
+    旧版 topic='钓鱼网站检测'｜新版 topic='钓鱼网站检测'｜两版同判且非空=True
+
+—— 逐案例：g141 当场记下的模型原始返回，喂进两版 llm_topic ——
+    模型把英语译成中文（撞逐字校验）
+      原话：How should I deal with becoming discouraged as a graduate student?
+      模型返回='研究生挫败感处理'｜旧版 topic=''｜新版 topic=''
+    模型给了纯拉丁 topic
+      原话：I don&#39;t want to kill any more mice, but my advisor insists that I must
+      模型返回='mice killing'｜旧版 topic=''｜新版 topic='mice killing'
+
+K2 决策量：旧空→新非空 = 1 例｜K3 反向控制：两版都空 = 1 例
+
+—— 同一批候选串，两版 _topic_is_shell 各判一次（g142 那行印的是旧版口径）——
+      'mice killing'             旧版判壳=True  新版判壳=False
+      'graph neural networks'    旧版判壳=True  新版判壳=False
+      'machine learning'         旧版判壳=True  新版判壳=False
+
+—— K5 装载保真：exec 装的现役份 vs import 进来的产品模块 ——
+    比对 7 串｜不一致=0
+
+—— K6 下游：新版拿到 topic 之后，产品自己的 ready_for_search 放行吗 ——
+    模型给了纯拉丁 topic｜extract_update={'topic': 'mice killing'}｜confidence=0.231｜ready_for_search=False
+    （ready_for_search 为假就是「访谈还在问」⇒ topic 有了 ≠ #25 有分母）
+
+K4 零网络自证：httpx post 触发=0（必须 0）｜桩排队=7｜被消费=7｜剩余=0
+
+判读：轮 146 那句「纯英文 topic 永远进不了检索是代码级必然」**已被轮 147 的修复否证**：模型返回的 'mice killing' 这类纯拉丁 topic 现在出得来 llm_topic；K1 尺子／K3 反向／K5 装载／K4 零网络四道自证全过（RC=0）
+
+===== ② 植入：计数桩未接线（RC=2）=====
+—— K1 尺子：中文正对照（线上轮 139 真拿到过卡的那句）——
+    旧版 topic='钓鱼网站检测'｜新版 topic='钓鱼网站检测'｜两版同判且非空=True
+
+—— 逐案例：g141 当场记下的模型原始返回，喂进两版 llm_topic ——
+    模型把英语译成中文（撞逐字校验）
+      原话：How should I deal with becoming discouraged as a graduate student?
+      模型返回='研究生挫败感处理'｜旧版 topic=''｜新版 topic=''
+    模型给了纯拉丁 topic
+      原话：I don&#39;t want to kill any more mice, but my advisor insists that I must
+      模型返回='mice killing'｜旧版 topic=''｜新版 topic='mice killing'
+
+K2 决策量：旧空→新非空 = 1 例｜K3 反向控制：两版都空 = 1 例
+
+—— 同一批候选串，两版 _topic_is_shell 各判一次（g142 那行印的是旧版口径）——
+      'mice killing'             旧版判壳=True  新版判壳=False
+      'graph neural networks'    旧版判壳=True  新版判壳=False
+      'machine learning'         旧版判壳=True  新版判壳=False
+
+—— K5 装载保真：exec 装的现役份 vs import 进来的产品模块 ——
+    比对 7 串｜不一致=0
+
+—— K6 下游：新版拿到 topic 之后，产品自己的 ready_for_search 放行吗 ——
+    模型给了纯拉丁 topic｜extract_update={'topic': 'mice killing'}｜confidence=0.231｜ready_for_search=False
+    （ready_for_search 为假就是「访谈还在问」⇒ topic 有了 ≠ #25 有分母）
+
+K4 零网络自证：httpx post 触发=0（必须 0）｜桩排队=7｜被消费=0｜剩余=0｜🔴 植入：计数桩未接线（本场是负控制）
+判读：K4 不成立 ⇒ 桩与网络对不上账，本场读数不作数（RC=2）
+
+===== ③ 植入：主动发一次真请求（点雷）（RC=2）=====
+—— K1 尺子：中文正对照（线上轮 139 真拿到过卡的那句）——
+    旧版 topic='钓鱼网站检测'｜新版 topic='钓鱼网站检测'｜两版同判且非空=True
+
+—— 逐案例：g141 当场记下的模型原始返回，喂进两版 llm_topic ——
+    模型把英语译成中文（撞逐字校验）
+      原话：How should I deal with becoming discouraged as a graduate student?
+      模型返回='研究生挫败感处理'｜旧版 topic=''｜新版 topic=''
+    模型给了纯拉丁 topic
+      原话：I don&#39;t want to kill any more mice, but my advisor insists that I must
+      模型返回='mice killing'｜旧版 topic=''｜新版 topic='mice killing'
+
+K2 决策量：旧空→新非空 = 1 例｜K3 反向控制：两版都空 = 1 例
+
+—— 同一批候选串，两版 _topic_is_shell 各判一次（g142 那行印的是旧版口径）——
+      'mice killing'             旧版判壳=True  新版判壳=False
+      'graph neural networks'    旧版判壳=True  新版判壳=False
+      'machine learning'         旧版判壳=True  新版判壳=False
+
+—— K5 装载保真：exec 装的现役份 vs import 进来的产品模块 ——
+    比对 7 串｜不一致=0
+
+—— K6 下游：新版拿到 topic 之后，产品自己的 ready_for_search 放行吗 ——
+    模型给了纯拉丁 topic｜extract_update={'topic': 'mice killing'}｜confidence=0.231｜ready_for_search=False
+    （ready_for_search 为假就是「访谈还在问」⇒ topic 有了 ≠ #25 有分母）
+
+K4 零网络自证：httpx post 触发=7（必须 0）｜桩排队=7｜被消费=7｜剩余=0｜🔴 植入：主动发了一次网络请求（本场是负控制）
+判读：K4 不成立 ⇒ 桩与网络对不上账，本场读数不作数（RC=2）

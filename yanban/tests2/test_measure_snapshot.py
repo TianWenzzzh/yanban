@@ -207,6 +207,11 @@ PINNED = {
         "probe_deployed_shell_guard.py":
             "f5daaed1d2ac9abd98c7c963295c878abe2df55979ed380ee545394a3f33a26c",
     },
+    # 25l = 轮 148 的修复前后重放（旧版走 git 字节 exec），本机零模型调用。
+    "measure-20260925l": {
+        "probe_latin_topic_replay.py":
+            "ab52d3e9604ec1763e43a18a4ded51af0296bd8312336538d7b328703397157c",
+    },
 }
 
 
