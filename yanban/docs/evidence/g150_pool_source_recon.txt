@@ -115,3 +115,31 @@
 
 小结（第二面）：科学网不满足"多位用户提问"这一维（结构判定，不依赖那条坏读数）；
 ModelScope 正文抽样卡在鉴权上，未证。g150 的总结论不变：公网这条路目前没有同时满足 A/B/C 的料源。
+
+# F. 第三面（17:4x）：换通道再试——GitHub 文件通道、GitHub issue 正文、科学网评论
+命令：PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe 输出/_scratch/{recon_mirror_endpoints,recon_github_discover,recon_github_issues,recon_sciencenet_comments}.py
+
+  可达性有一条新事实：`raw.githubusercontent.com` 本机**可达**且支持 Range（HTTP=206），
+  `huggingface.co` 与其镜像 `hf-mirror.com` 的 resolve 路径 404/超时，`modelscope.cn` 的 repo 文件接口 405。
+  （上一场我只测了 GitHub 的 issue 搜索就下结论，文件通道当时没测——这条补上。）
+
+  1) GitHub 仓库搜索（4 次中文关键词）：回来的全是 0~2 星的应用型仓库（agent 服务、QQ 机器人、
+     RSS 推送、awesome 列表），**没有一个**是"真实中文用户提问语料"。搜索能返回结果不等于返回对的东西。
+  2) GitHub issue 正文（3 次搜索 ×40 条，排 PR）：120 条有 ≥30 汉字正文，我的处境词"命中"69 条。
+     🔴 目视：这些几乎全是 **RSS 机器人自动转发的安全新闻标题**（chainreactors/picker、MM0x02/RSS-Push、
+     Minkinx/sec-picker 这类仓，正文形如 `- [ ] [融合谱特征与激活聚类…](https://paper.seebug.org/…)`），
+     外加一篇政治评论搬运和一条"提案人 · 导师：@yuanlehome"的项目机器人 issue。
+     **真正第一人称的学生提问：目视 0 条。** 所以"69 条命中"是关键词判据自造的数，不是料。
+     ⇒ GitHub 这条通道关掉：它既拿不到真人研究处境语句，关键词又抓不出可登记的料。
+  3) 科学网博客：先修两处读数管道才敢下结论——
+     ① 文章页 URL 我写成三段式 `blog-\d+-\d+-\d+`（科学网是两段式），提到 0 个 URL；
+     ② 我第一版把页面按 `decode("utf-8","replace")` 解，而科学网是 **GBK**，中文全变 U+FFFD，
+        于是"41KB 页面 0 个汉字句"看着像站点没内容、其实是我把字读没了。
+     修好之后：3 篇文章页各提到 11–21 个含 ≥10 汉字的句子，**第一人称研究处境 0 条**，
+     句子内容是博文标题与转载声明一类（"汉口江滩观夜景 - 姚卫建的博文"、"转载本文请联系原作者获取授权"）；
+     页面里那个"评论"字样在偏移 ~8500 处，展开是**导航菜单项**（`评论</a>` → weibo.sciencenet.cn），
+     ⇒ 评论正文不在静态 HTML 里（要 JS 或登录），科学网这条也拿不到逐字用户提问。
+
+  两次防空转下限已写进脚本（都在取到 0 时 RC=2）：文章 URL 数为 0、或 >20KB 页面提不出一个汉字句。
+  本场我一共造出 4 个"假 0"（连续汉字分段、GitHub 中文串、三段式 URL、GBK 按 utf-8 解）——
+  每一个都被"读 detail / 看原始输出"抓住，没有被当成结论写进任何权威文档；教训是**取不到东西时先怀疑管道**。
