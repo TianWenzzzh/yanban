@@ -5750,3 +5750,7 @@ DOM 命中测试读数：`产物出口：1 个链接｜在表头=true｜看得�
   8. **真人料池不进公开仓**：`mirror_team_repo.py` 的 SKIP 已加这三个文件
      （`g154_bili_pool.json`、`g156_ab_cases.json`、`g158_ab_cases_first.json`）——
      原话不外发是池子自己 `meta.license` 写下的承诺，推到 GitHub 私有仓也算外发。
+- 落档与推送：yanban HEAD `ff9c7e95`（63 files，+9810/−14，`data/yanban.db` 未入暂存、跑完仍只有它脏）；
+  team-repo `2f7fbb3`（efb01b8 → 2f7fbb3 已 push），
+  `git ls-remote origin main` 与本地 HEAD **逐位相同**：`2f7fbb3128d7721ac5087f333e1d74238baedd67`。
+  镜像 690 个文件（新拷 60），三个真人原话文件被 SKIP 挡住、`git status` 复核镜像里没有它们。
