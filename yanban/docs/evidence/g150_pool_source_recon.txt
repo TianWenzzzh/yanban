@@ -1,0 +1,101 @@
+# 轮 152 追加勘察（2026-09-25 17:0x）：#26 的「逐字中文来源」到底有没有可达的路——四场面全负/半负
+# 口径：A 用户自己的完整原话（非转述摘要）、B 稳定 URL 可注明出处、C 中文且带研究处境。
+# 这一场不入库、不建夹具：结论是「公网这条路暂时走不通」，负结果落档即可。
+# 命令：PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe 输出/_scratch/r152_pool_recon_all.py
+#
+# A. 可达性（urllib 匿名 GET，只取状态与正文字节数；不解析、不落盘）
+
+  V2EX 学术那些事儿                            HTTP=不可达｜URLError: [WinError 10060] 由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。
+  水木社区 研究生版                              HTTP=200｜7222 字节
+  科学网博客                                  HTTP=200｜79358 字节
+  CSDN 问答                                HTTP=200｜323255 字节
+  百度贴吧 研究生吧                              HTTP=403｜HTTPError: Forbidden
+  知乎 话题                                  HTTP=403｜HTTPError: Forbidden
+  小木虫 论文版                                HTTP=200｜9695 字节
+  HuggingFace datasets-server(WildChat)  HTTP=不可达｜URLError: [WinError 10060] 由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。
+  ModelScope 数据集检索                       HTTP=200｜5256 字节
+  GitHub Search API                      HTTP=200｜427 字节
+
+# B. 站点真实结构（为什么「HTTP 200 且几 KB」仍然拿不到逐字原话）
+
+== 小木虫｜HTTP=200｜9441 字符｜title=小木虫论坛-学术科研互动平台
+   href 共 34 个｜top 形状: /bbs/×2, /?f=bbs&amp;w=footer_v×2, /data/emuch_bbs_images/favicon.ico×1, /data/emuch_bbs_images/css/qing/css/gl×1, //m.muchong.com/?f=bbs&w=nav×1, /kaoyan/muchong/answer×1
+   带中文锚点 14 个，前 8：
+     · 客户端APP下载
+       //m.muchong.com/?f=bbs&w=nav
+     · 论文辅导
+       https://activity.qz100.com/kaoyan/muchong/answer
+     · 申博辅导
+       https://mp.weixin.qq.com/s/Vag4K037uM6bS549nnBOMQ
+     · 调剂小程序
+       https://mp.weixin.qq.com/s/4BQlt5iGlZGiVmQPUNxLAg
+     · 大咖讲堂
+       https://image.kmf.com/yunying-image/0f/db/0fdb87ba6eb50b08d9d8407091909e28.jpg
+     · 小木虫论坛-学术科研互动平台
+       index.php
+     · 如果您的浏览器没有自动跳转，请点击这里
+       logging.php?action=login
+     · 切换到手机版
+       //mob.muchong.com/bbs/index.php?pc=no
+   内嵌 JSON 挂载点 0 个（>0 说明正文靠 JS 渲染，静态抓不到）
+
+== CSDN问答｜HTTP=200｜318814 字符｜title=程序员问答社区_开发者在线问题解答-CSDN问答
+   href 共 14 个｜top 形状: /forums/ask?category={n}&amp;typeId={n×2, /static/logo/favicon{n}.ico×1, /release/ask_fe/public/ca{n}e{n}f.js×1, /release/ask_fe/public/c{n}fec.js×1, /release/ask_fe/public/{n}e{n}.js×1, /release/ask_fe/public/b{n}f{n}c.js×1
+   带中文锚点 4 个，前 8：
+     · 付费问答（悬赏）服务下线公告
+       https://bbs.csdn.net/topics/619536853
+     · ◇ 用户帮助中心
+       https://bbs.csdn.net/forums/ask?category=0&amp;typeId=1173
+     · ◇ 新手如何提问
+        https://sandtower.blog.csdn.net/article/details/125808850
+     · ◇ 奖惩公告
+       https://bbs.csdn.net/forums/ask?category=0&amp;typeId=1141
+   内嵌 JSON 挂载点 1 个（>0 说明正文靠 JS 渲染，静态抓不到）
+
+== 水木研究生版｜HTTP=200｜6994 字符｜title=水木社区-错误信息
+   href 共 22 个｜top 形状: /nForum#×3, /nForum/mainpage×3, //static.mysmth.net/nForum/favicon.ico×1, //static.mysmth.net/nForum/css/pack_a{×1, /nForum/flink×1, /nForum/user/query×1
+   带中文锚点 14 个，前 8：
+     · 合作交流
+       /nForum#
+     · 论坛帮助
+       /nForum#
+     · 友情链接
+       /nForum/flink
+     · 意见建议
+       /nForum#
+     · 全部讨论区
+       javascript:void(0);
+     · 频道推荐
+       javascript:void(0);
+     · 控制面板
+       javascript:void(0)
+     · 查询用户
+       /nForum/user/query
+   内嵌 JSON 挂载点 0 个（>0 说明正文靠 JS 渲染，静态抓不到）
+
+# C. 两条替代路的产量：GitHub issue 搜索 + HF 镜像
+
+== 研究处境词全库搜 issue｜q=q=("我的导师" OR "开题" OR "毕设" OR "组会")
+   R HTTP=200｜total_count=8376979｜本页 30 条
+   V 有 ≥20 汉字完整正文的 5 条｜Y 其中含研究处境线索 3 条
+     ◾ 扩展 AI 面试资料库：4,546 条索引、70 个公司标签、42 个来源
+       https://github.com/canyuchen/ai-engineering-interview-questions-company-wise/pull/1
+       ## 本次扩展结果  保留原 README、署名与许可证，新增可检索、可追溯的扩展目录。全部修改位于 `expand/ai-interviews-20260920`；本 PR 尚未合并，main 保持原提交。  | 指标 | 最终快照 | 
+     ◾ Generate a polished, incremental defense
+       https://github.com/tomlzk/graduate/pull/1
+       The issue was that the defense PPT either wasn’t updated or remained too minimal, and did not reliably satisfy the reque
+     ◾ 修订开题报告：视频扩散条件化的质量感知流匹配
+       https://github.com/Zhu-Qianyu/fyuwor/pull/2
+       <!-- CURSOR_AGENT_PR_BODY_BEGIN --> 按开题审核意见重写研究计划，全文见 `docs/开题报告.md`。  主要改动： - 收成一条可证伪主假设（AdaLN 注入视频扩散激活）和零假设（ViDiHand 姿
+
+== 国产框架 issue（对照：没有处境词）｜q=repo:PaddlePaddle/Paddle (label:"Type:Bug")
+   R HTTP=200｜total_count=0｜本页 0 条
+   V 有 ≥20 汉字完整正文的 0 条｜Y 其中含研究处境线索 0 条
+
+== 中文团队的应用仓库｜q=repo:langgenius/dify "知识库" OR "论文"
+   R HTTP=200｜total_count=256｜本页 30 条
+   V 有 ≥20 汉字完整正文的 16 条｜Y 其中含研究处境线索 0 条
+
+# D. 正对照（同一套判据，跑仓内已知中文池 g114）
+   70 条｜≥6 汉字 70 条｜含研究处境线索 46 条
+   ⇒ 判据是活的：各站点 0 命中是**站点没有这类文本**，不是我这套正则恒不命中
