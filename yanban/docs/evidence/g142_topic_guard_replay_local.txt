@@ -1,0 +1,12 @@
+# 轮 146：把云端记录下来的两个「模型原始 topic」按产品自己的校验链逐道重放（零模型调用，本机）
+# 命令：cd code/yanban && PYTHONUTF8=1 ./.venv/Scripts/python.exe ../../输出/scripts/explain_topic_reject_local.py
+# 判据：三例的「第一道开火」必须与产品实判一致（任一不一致 RC=2）。
+topic='研究生挫败感处理'｜产品实判=''｜第一道开火=第三道：填充词前缀 _TOPIC_FILLER（extractor.py:103，会吃掉开头的「研究/做/关于…」）｜与产品实判一致=True
+topic='mice killing'｜产品实判=''｜第一道开火=第二道：壳词 _topic_is_shell（extractor.py:119-123，要求 core 里 CJK ≥2 字）｜与产品实判一致=True
+topic='钓鱼网站检测'｜产品实判='钓鱼网站检测'｜第一道开火=全通过 ⇒ 产品应放行｜与产品实判一致=True
+—— _topic_is_shell 对各形态的判定（这一行是给「英语永远进不了检索」这句话当证据的）：
+    'mice killing'               壳词判定=True
+    'graph neural networks'      壳词判定=True
+    'machine learning'           壳词判定=True
+    '钓鱼网站检测'                     壳词判定=False
+判读：以上全部零模型调用（只重放产品的纯函数），任一 agreement=False 就 RC=2

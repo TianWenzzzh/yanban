@@ -1,0 +1,12 @@
+# 轮 146：线上真路径下主题兜底通道活着吗？英语提问能不能拿到 topic（容器内，零落库，模型调用上限 4）
+# 起跑：cd 迁移包根 && MSYS_NO_PATHCONV=1 PYTHONUTF8=1 uv run --no-project --python 3.12 --with paramiko \
+#         输出/scripts/run_cloud_probe.py 输出/scripts/probe_topic_channel.py <g132 池的绝对路径>
+# （run_cloud_probe 自己打印的「上传 …」两行不属于读数，已剥掉）
+C1 环境：LLM_MOCK=False｜GLM_API_KEY 非空=True｜GLM_MODEL=glm-4-flash｜base=https:
+C2 正对照（中文，线上轮 139 真拿到过卡的那句）⇒ topic='钓鱼网站检测'｜通道活=True
+C3 英语样本 topic=''｜How should I deal with becoming discouraged as a graduat
+C3 英语样本 topic=''｜I don&#39;t want to kill any more mice, but my advisor i
+C3 英语样本 topic=''｜How to know that your machine learning problem is hopele
+C1b 本场产品自己数到的真实调用数 REAL_CALLS 增量=4（上限 4）｜包装层看到 4 次 run_async｜异常 0 条
+C4 线上库只读自证：mtime/size 跑前=(1790208135581568072, 11321344) 跑后=(1790208135581568072, 11321344) 未变=True
+判读：**V3** 通道活着、但这批英语提问 0/3 抽出 topic ⇒ #25 的外部单轮池在真路径下也是 0 分母，该换料/换测量层，不是再跑一场（RC=0）
