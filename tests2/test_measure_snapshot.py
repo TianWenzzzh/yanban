@@ -217,6 +217,11 @@ PINNED = {
         "probe_pool_readiness_local.py":
             "b8150f15f066b688951ec0b130b68644005cfd1f09c41b7a76c875baf7b9d32d",
     },
+    # 25n = 轮 150 的线上库只读盘点，字节从容器 /tmp 取回（跑完之后工作副本又改过就是事故）。
+    "measure-20260925n": {
+        "probe_online_user_msgs.py":
+            "5dccf7a7c513c29e59e7d6f542f7659317bea3372a3d6d0b20358dd26a08c2d5",
+    },
 }
 
 
