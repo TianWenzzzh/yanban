@@ -1,0 +1,36 @@
+# 轮 149：外部提问池 206 条逐条普查——#25 的堵点到底在闸门还是槽位（零模型调用、零网络）
+# 命令：cd code/yanban && PYTHONUTF8=1 ./.venv/Scripts/python.exe ../../输出/scripts/probe_pool_readiness_local.py
+#   第二段＝PROBE_PLANT_TRIP=1 的植入负控制（主动撞一次 httpx 雷，期望红在 Z0b、RC=2）
+# 判定不重写：逐条走产品自己的 extract_update → apply_update → compose_interview_reply/wants_results，
+#   合取形状由 Z0 认路哨兵比对 `prepare_context` 源码；放行阈值由 `ready_for_search` 默认参数现读。
+
+===== ① 正常场（RC=3）=====
+Z0 认路哨兵：合取逐字在 prepare_context 里 1 处｜Z0b 模式：llm.LLM_MOCK=True
+池子：原始 206 条｜去重后 206 条（与轮 145 同一份 g132、同一口径）
+
+Z1 放行（首问就进检索轮）：0 / 206 条｜长跑门槛 POOL_MIN=46（现读）
+Z2 `ready_for_search` 为真：0 条｜放行阈值 0.52 由 `ready_for_search` 的默认参数现读｜confidence 直方图：<0.25=7｜一个槽位都没填上=199
+    缺得最多的槽位（Top5）：topic×206、research_stage×206、user_goal×206、paper_preferences.year_from×206、user_background.dl_level×206
+    （口径：规则通道单独走一遍，`llm_topic` 在 mock 下恒空 ⇒ topic 这一维是**下界**）
+Z3 正对照（g98 里轮 139 真拿到过卡的中文情景）放行=True｜confidence=0.615｜ready=True
+    正对照原文：我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的
+    负对照（明显该被反问的中文）放行=False｜confidence=0.192
+
+Z0b 零网络自证：httpx post 触发=0（必须 0）
+
+判读：只有 0 条 < POOL_MIN=46 ⇒ #25 在这份外部池上**仍然没有分母**；成因已定位到「整排槽位是空的」（见 Z2 直方图），不是壳词闸门——换料要换的是「带着研究处境说话」的中文原话，不是再跑一场（RC=3）
+
+===== ② 植入：主动撞一次真请求（RC=2）=====
+Z0 认路哨兵：合取逐字在 prepare_context 里 1 处｜Z0b 模式：llm.LLM_MOCK=True
+池子：原始 206 条｜去重后 206 条（与轮 145 同一份 g132、同一口径）
+
+Z1 放行（首问就进检索轮）：0 / 206 条｜长跑门槛 POOL_MIN=46（现读）
+Z2 `ready_for_search` 为真：0 条｜放行阈值 0.52 由 `ready_for_search` 的默认参数现读｜confidence 直方图：<0.25=7｜一个槽位都没填上=199
+    缺得最多的槽位（Top5）：topic×206、research_stage×206、user_goal×206、paper_preferences.year_from×206、user_background.dl_level×206
+    （口径：规则通道单独走一遍，`llm_topic` 在 mock 下恒空 ⇒ topic 这一维是**下界**）
+Z3 正对照（g98 里轮 139 真拿到过卡的中文情景）放行=True｜confidence=0.615｜ready=True
+    正对照原文：我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的
+    负对照（明显该被反问的中文）放行=False｜confidence=0.192
+
+Z0b 零网络自证：httpx post 触发=1（必须 0）｜🔴 植入：主动撞了一次雷（本场是负控制）
+判读：Z0b 不成立 ⇒ 读数不作数（RC=2）

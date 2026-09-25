@@ -5271,3 +5271,24 @@ exec（K5 用现役文件走同一套装载机制与 import 进来的产品模�
 新增 2 条（正向放行 + 反向仍拒，水词样本从 `_BOILER_LATIN` 现取），夹具用的是事故原句。
 G1 计数门第八次开火（文档 336／采集 338）⇒ 现 338 passed / 5 deselected。
 证据 `g145_latin_topic_replay_local.txt`，仪器冻进 `measure-20260925l`。
+
+## 轮 149（2026-09-25 10:1x–10:3x）：#25 的堵点从"闸门"改判为"池子里根本没有槽位"——206 条逐条普查，零模型调用
+
+轮 148 只有一例做证据（`mice killing` 拿到 topic 之后 `ready_for_search` 仍是 False）。一例不是率，
+所以这一轮把整池量完：每条走**产品自己的** `extract_update` → `apply_update` → `compose_interview_reply`
+/`wants_results`，一道判定都没重写；Z0 认路哨兵要求那句合取在 `prepare_context` 里逐字在且只在一处。
+
+读数（`g146_pool_readiness_census_local.txt`，RC=3）：首问就放行的 **0 / 206** 条（门槛 POOL_MIN=46
+从长跑源码现读）；`ready_for_search` 为真 **0** 条；confidence 直方图 **199 条一个槽位都没填上**、
+7 条 <0.25；缺得最多的五个槽位一律是 206/206——topic、research_stage、user_goal、year_from、dl_level。
+对照：g98 里线上真拿到过卡的那句中文放行=True（confidence 0.615），负对照"我刚入门，不知道做什么方向"
+放行=False，方向相反 ⇒ 尺子分得开。
+阈值 0.52 由 `ready_for_search` 的默认参数**现读**，不钉字面量（轮 46 那次改 0.62→0.52 已经证明它会动）。
+
+**这一条把 #25 的"要不要起跑"改成了"起跑前先换料"**：结合轮 148 的 K6，模型通道就算把 topic 全补上，
+confidence 也只到 0.231，离放行线还差一整排槽位 ⇒ 英语论坛求助句这个来源在**产品设计上**就不是它的输入分布。
+#26（换掉自家提问）由此从"改进项"变成 #25 的前置条件，且换料方向明确：**带着研究处境说话的中文原话**。
+
+仪器自证：`LLM_MOCK` 必须为真 + 给 `httpx.AsyncClient.post` 装雷（正常场触发 0）；
+`PROBE_PLANT_TRIP=1` 主动撞一次雷 ⇒ 触发 1、红在 Z0b、RC=2。本轮零产品代码改动 ⇒ 不需要部署。
+G1 338 passed / 5 deselected / RC=0（本轮零用例增减）。

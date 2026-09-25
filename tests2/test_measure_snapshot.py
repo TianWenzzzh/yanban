@@ -212,6 +212,11 @@ PINNED = {
         "probe_latin_topic_replay.py":
             "ab52d3e9604ec1763e43a18a4ded51af0296bd8312336538d7b328703397157c",
     },
+    # 25m = 轮 149 的外部池普查（本机跑，判据全部现读产品函数/参数）。
+    "measure-20260925m": {
+        "probe_pool_readiness_local.py":
+            "b8150f15f066b688951ec0b130b68644005cfd1f09c41b7a76c875baf7b9d32d",
+    },
 }
 
 
