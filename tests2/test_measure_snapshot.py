@@ -228,6 +228,11 @@ PINNED = {
         "probe_topic_capture_corpus.py":
             "5d1b793c7ce0c3ddf9d848935ee9be77bc4bfe241bbb1bf2eb262f9ca7f0d3ca",
     },
+    # 25p = 轮 152 补记的线上复量，字节从容器 /tmp 取回（与本机工作副本当场对过，两份一致）
+    "measure-20260925p": {
+        "probe_deployed_topic_capture.py":
+            "8611e6fa4cbb259f455094d027e88541737d9ff12846f481f11965e526692c92",
+    },
 }
 
 

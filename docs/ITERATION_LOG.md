@@ -5358,3 +5358,27 @@ G1 338 passed / 5 deselected / RC=0（本轮零用例增减）。
 证据 `docs/evidence/g148_topic_capture_corpus_local.txt`；仪器字节冻进 `tools/snapshots/measure-20260925o`。
 本轮动 `companion/**` ⇒ 部署与线上句集复量另记补记。
 
+## 轮 152 补记（2026-09-25 16:5x–17:0x）：部署上线 + 线上句集复量——"这版行为真在线上"是量出来的
+
+本轮动了 `companion/**`，按红线走完部署三段：`sync_cloud.py`（RC=0，探活 200，项目数 754→754，
+容器内两处自检命中）→ `check_cloud_drift.py`（RC=0，45 个 .py 逐文件一致）→ **线上行为复量**
+（新仪器 `probe_deployed_topic_capture.py`，走 `run_cloud_probe`）。
+
+第三段是本批的关键，因为轮 144 的 P0 就是"部署回执 + 逐文件一致"一起替一份没上线的修复背过书。
+这台仪器不抄第二套句子：把仓内 `tests2/fixtures_topic_corpus.py` 当数据文件上传，先对 sha
+（F 行，de06ee96…）再直接调线上那份 `capture_topic`；E 行同时钉住线上 `extractor.py` 的 sha
+（fe6e48e2…）与本机提交份逐字节同。**线上读数**：覆盖 14/14（分母派生自夹具 `len(POSITIVE)-len(LLM_ONLY)`）、
+负例误捕 0/24、带壳 0、天花板 2 条仍为空、轮 147 的三条旧期望（拉丁术语不判壳／『方向』判壳／
+无主题句抽不出 topic）原样在；DB 的 mtime+size 在任何产品函数被调用之前取、跑完再取逐位相同；
+`llm.chat_json/chat` 装雷计数 0。植入 `--plant-trip`（走 argv，轮 150 的教训：本地环境变量不跟进
+`docker exec`）那场红在 Z、RC=2。证据 `docs/evidence/g149_deployed_topic_capture_online.txt`，
+容器里真跑过那份字节冻进 `tools/snapshots/measure-20260925p`。
+
+一处当场抓到的仪器自身缺陷（假红，与假绿同罪）：V4 首跑判 ❌，而它自己 detail 印的是「非空 0 条」——
+表达式写成 `not [g for _, g in ceil]`，空串是假值，于是这条判据**恒红**，正确版本永远过不了。
+改成 `not [(t, g) for t, g in ceil if g]` 之后才与 detail 同源。如果当时只看勾叉、不读那行 detail，
+下一步动作就会是"把判据调绿"——那正好把一条恒真的判据装进闸门。
+
+已知限制不变的那两条：天花板 2 句在线上仍依赖 `llm_topic`；句集是构造夹具不是真实分布。
+本场量的是"部署前后的行为一致"，不是"线上真实用户覆盖率"。
+
