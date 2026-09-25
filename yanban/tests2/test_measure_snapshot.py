@@ -197,6 +197,16 @@ PINNED = {
         "explain_topic_reject_local.py":
             "b74a61499ffdf5cd7a5cf6439bb9d616cf4639be62895e3fa93742a7cf64c012",
     },
+    # 25j = 轮 147 的壳词闸门对照量具（修复前／修复后两段在同一份证据文件里）。
+    "measure-20260925j": {
+        "probe_topic_guard_shapes.py":
+            "70b1f31a9cfc3496f6e94a1f0b9193ebc12d63d0652561a08987aae31edc4c10",
+    },
+    # 25k = 轮 147 的线上行为复量（既比字节也调线上函数），字节从容器 /tmp 取回。
+    "measure-20260925k": {
+        "probe_deployed_shell_guard.py":
+            "f5daaed1d2ac9abd98c7c963295c878abe2df55979ed380ee545394a3f33a26c",
+    },
 }
 
 

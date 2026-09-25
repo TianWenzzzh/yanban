@@ -147,3 +147,46 @@ def test_conversation_reaches_search_when_ready(isolated_db, monkeypatch):
     r2 = dialogue_manager.handle_message("开放获取优先，没有 GPU 做大实验", pid)
     assert r2["state"] in (State.SCREEN.value, State.DELIVER.value, State.SEARCH.value, State.CLARIFY.value)
     assert r2["reply"]
+
+
+# ---------------------------------------------------------------- 轮 147：主题壳词闸门的语言形状
+
+def test_latin_term_is_content_not_shell():
+    """`_BOILER_LATIN` 想拦的是**拉丁水词**，可它前面那句 `len(cjk) < 2` 把所有纯拉丁主题一起拦了。
+
+    死支不是推测：`输出/scripts/probe_topic_guard_shapes.py` 用 ast 造了两个变异体，
+    「只留第一句」与原函数在全语料上判定 0 处不同、「只留第二句」有 2 处不同 ⇒ 第二句从不改变判定。
+    """
+    assert not extractor._topic_is_shell("GNN")
+    assert not extractor._topic_is_shell("CRISPR")
+
+
+def test_boilerplate_latin_still_shell():
+    """放宽的边界：拉丁水词表里的词逐条仍须判壳，否则「IEEE 的方向」那类线上事故会回来。
+
+    样本从产品自己的 `_BOILER_LATIN` 现取（表一改就跟着动，不钉字面量）。
+    """
+    assert extractor._BOILER_LATIN, "水词表空了 ⇒ 这条测试失去对象"
+    for w in sorted(extractor._BOILER_LATIN):
+        assert extractor._topic_is_shell(w), f"拉丁水词 {w} 不该被当实义主题放过"
+    assert extractor._topic_is_shell("IEEE 的方向")
+
+
+def test_capture_topic_keeps_mixed_language_title():
+    """用户可见后果：中文句里嵌英文术语、术语后面不跟「的」时，整条主题此前会丢光。
+
+    丢光不是"抽得不准"而是**空**——空 topic 让 `ready_for_search` 恒假，学生被无限反问。
+    """
+    t1 = extractor.capture_topic("题目是 CRISPR 脱靶检测的深度学习模型")
+    t2 = extractor.capture_topic("我的课题是 PINN 求解偏微分方程")
+    assert "CRISPR" in t1, t1
+    assert "PINN" in t2, t2
+
+
+def test_loosened_guard_still_rejects_no_topic_input():
+    """旧期望原样保留：没主题就别硬查（放宽只放宽「拉丁水词 vs 拉丁术语」这一维）。"""
+    assert extractor.capture_topic("我刚入门，不知道做什么方向") == ""
+    assert extractor._topic_is_shell("方向")
+    it = ResearchIntent(project_id="t-shell")
+    it.apply_update(extractor.extract_update("我刚入门，不知道做什么方向", it))
+    assert it.topic == "" and not clarification.ready_for_search(it)[0]
