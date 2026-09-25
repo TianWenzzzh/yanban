@@ -262,6 +262,25 @@ PINNED = {
         "select_ab_cases.py":
             "34167646d3a8254983f1f6f7878d0ef31d8a7c3d40e5e17945d53fe9c14695a5",
     },
+    # 轮 155 事项一：容器份与工作副本逐字节相同（freeze 时打印过 两份一致=True）
+    "measure-20260926e": {
+        "probe_renumber_replay.py":
+            "544a26dbd1232e8c155b6b3204c75ceac3108119e23e2b082e205bbc8c29c07d",
+    },
+    # 轮 155 补充：接地尺的轮转判别力（同一批现场与 g160 对上账：148/174 逐位相同）
+    "measure-20260926f": {
+        "probe_anchor_order_check.py":
+            "7def9545bd013fe1ac4fdce122678ab13d075d5338c3eb5fec5bb951581128fb",
+    },
+    # 轮 155 事项二：A/B 第二场（新预登记）与起跑前供给体检
+    "measure-20260926g": {
+        "probe_gap_subquery_ab_v2.py":
+            "aa1ca405cdb9fabf54420baa1b1efa2ccfdb03e5db0c629626e9f683d148a29e",
+    },
+    "measure-20260926h": {
+        "probe_provider_supply.py":
+            "7976965c4237670bbdbf50dea0e79afc479dd71937bae6fd5ad1e16d82e3091c",
+    },
 }
 
 

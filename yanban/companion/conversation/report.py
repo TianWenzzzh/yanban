@@ -54,9 +54,25 @@ def build_prompt(intent: Any, papers: list[dict], matrix: dict | None = None) ->
     return head + (block + "\n\n" if block else "") + mentor.papers_block(papers) + tail
 
 
+def clean_report_with_ledger(text: str, papers: list[dict]) -> tuple[str, int]:
+    """报告生成文本的唯一清洗入口，返回 (正文, 被改指的角标数)。
+
+    四道闸门按"先删后改"的顺序排，因为后一步只处理前一步留下的东西：
+    标题级幻觉与越界角标交给 mentor 的硬闸门（papers 已截到 MAX_PAPERS），
+    最后才是 `renumber_citations`——**篇是真的、编号挂错了**是模型最常见的引用错误
+    （`g158` 线上 12 份报告实测：26 句未接地里 12 句的依据本来就在同一批论文集里）。
+    放在最后有两个好处：被删掉的句子不会白计一笔，而它只会在"编号超出范围已被剪光"的
+    文本上动手，不会把幻觉编号洗白成合法编号。
+    """
+    from companion.literature import evidence
+
+    stripped = mentor.strip_dangling_citations(
+        mentor.clean(mentor.strip_unverified(text, papers)), papers)
+    return evidence.renumber_citations(stripped, papers)
+
+
 def clean_report(text: str, papers: list[dict]) -> str:
-    """标题级幻觉与越界角标都交给 mentor 的既有硬闸门（papers 已截到 MAX_PAPERS）。"""
-    return mentor.strip_dangling_citations(mentor.clean(mentor.strip_unverified(text, papers)), papers)
+    return clean_report_with_ledger(text, papers)[0]
 
 
 def normalize_sections(body: str) -> tuple[str, list[str]]:
@@ -376,11 +392,13 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
     cited_fixed: list[str] = []
     counter_fixed: list[str] = []
     counter_note: list[str] = []
+    renumbered = 0
     if degraded:
         body = mentor.DEGRADE_PREFIX + "\n\n" + "\n\n".join(
             f"## {s}\n（降级骨架，未调用 LLM）" for s in SECTIONS)
     else:
-        body, missing = normalize_sections(clean_report(raw, papers))
+        body, renumbered = clean_report_with_ledger(raw, papers)
+        body, missing = normalize_sections(body)
         body, cited_fixed = _cite_missing_sections(intent, papers, body)
         body, counter_fixed, counter_note = _counter_evidence(intent, papers, body)
     removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
@@ -392,7 +410,10 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
             "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
             "degraded": degraded, "used_matrix": used_matrix,
             "sections_cited": cited_fixed, "sections_counterev": counter_fixed,
-            "counterev_note": counter_note}
+            "counterev_note": counter_note,
+            # 只记整篇那一次清洗挪动的角标数；逐节补引用与反证注入各自在
+            # sections_cited / sections_counterev 里记账，混进来会让这个数变成多因子
+            "citations_renumbered": renumbered}
 
 
 async def stream_report(project_id: str, intent: Any, papers: list[dict],

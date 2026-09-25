@@ -1,5 +1,28 @@
 # 交接日志（HANDOFF）
 
+## 2026-09-26（06:4x）· AI-S · 轮 155：报告生成路径接上「角标改指」，P3 第二场判「未测」并把成因量成数
+
+- **易变数一律现读**：当前 G1 用例数看 `yanban/docs/RUNTIME_STATE.md` 顶部那条 `^G1 pytest=` 权威行；
+  线上跑的是哪个 build 看同文件 `clock:` 那一段 + 现跑 `输出/scripts/check_cloud_drift.py`（RC=0 = 一致）。
+  本轮不把这些数抄进本文件（抄第二份是等值对账的永久盲区）。
+- 事项一（已上线，产品代码）：`report.clean_report_with_ledger()` 成为报告文本唯一清洗入口，
+  `evidence.renumber_citations` 排在三道删除闸门**之后**；`_finalize` 记账 `citations_renumbered`。
+  前后数是**量出来的**：线上 12 份真报告回放，174 带角标句，接地 148→160、错号 12→0，
+  机检通过率 85.1%→92.0%（+6.9pp，预登记线 ≥5pp、无一份变差，`yanban/docs/evidence/g160_*.txt`）；
+  关掉改指的负控场 +0.0pp（RC=2）；`g164` 另用「把依据池顺序轮转一格」证明这把尺真有判别力（9.25 倍）。
+- 事项二（测量层，产品代码零改动）：P3 缺口→子查询 A/B 换抽样框另开新预登记（`g161` 的交叉表是依据），
+  结果 **可用对 10 < 下限 13 ⇒ 按预登记记「未测」**（`g163`）。统计口径同时改掉一处上一场的错：
+  旧读数把逐对比率乘 1000 相加当「合计」，新仪器改成合并池率 + 配对 bootstrap 95% CI。
+- 🔴 下一轮接手时最该知道的两件事（都写在 `yanban/docs/METHOD_BACKLOG.md` 末节 N1/N2）：
+  ① **可用对分母是文献源供给的函数**，不是料的函数——任何要真检索的长跑，
+     起跑前先跑 `输出/scripts/probe_provider_supply.py`，活的源 ≥2 才许跑（RC=3 = 窗口不健康，别硬跑）；
+  ② 一次失败的 `search()` 对 429 的源**实发 3 包**（`providers/base.py` 的 HTTP 层重试在烧日额度）——
+     已量到、未治，治之前要按老规矩配前后数与一条「5xx 仍重试」的负向用例。
+- 仪器与快照：本轮新增 4 台（`probe_renumber_replay`、`probe_anchor_order_check`、
+  `probe_gap_subquery_ab_v2`、`probe_provider_supply`），全部冻进
+  `yanban/tools/snapshots/measure-20260926{e,f,g,h}` 并由 `tests2/test_measure_snapshot.py` 钉 sha256。
+
+
 ## 2026-09-24（07:4x）· AI-S · 轮 125：**交付物形态**补上了——自包含 HTML 产物（对标 WorkBuddy 差距②）
 
 - 差距来源是 `yanban/docs/METHOD_BACKLOG.md`：WorkBuddy 三条可操作差距里，①多步执行透明度已有、③上下文接入超出边界，只剩 **②「可点击的产物」**；我们此前所有出口（zip / RIS / 分享 JSON）**都是数据包，要接收方自带工具**。
