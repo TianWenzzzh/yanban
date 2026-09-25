@@ -1,0 +1,64 @@
+# 轮 152 追加：两条「判给 llm_topic」的天花板句，端到端进不进得了检索轮（云端容器跑，**真发模型调用**）
+# 为什么跑这一场：夹具与迭代日志里都写了「留给模型兜底」，但轮 148 量到模型给出 topic 后 confidence 只 0.231、
+#   ready_for_search 仍 False ⇒ 那句「判给兜底」只是把球传出去，没证明有人接。这一场把「未证」换成数。
+# 命令（本机）：cd /e/AIC智能体迁移包 && MSYS_NO_PATHCONV=1 PYTHONUTF8=1 uv run --no-project --python 3.12 \
+#   --with paramiko python E:/AIC智能体迁移包/输出/scripts/run_cloud_probe.py \
+#   E:/AIC智能体迁移包/输出/scripts/probe_deployed_ceiling_e2e.py \
+#   E:/AIC智能体迁移包/code/yanban/tests2/fixtures_topic_corpus.py \
+#   E:/AIC智能体迁移包/code/yanban/docs/evidence/g98_cite_pool.json \
+#   --expect-sha fe6e48e2b48122e935eb89297c0546e2a84d35da22cd187988015fd4f3760349 \
+#   --expect-fixture-sha de06ee965ef4ef8eb1cc617324c88269ab247df7d11612e2ba51a730fe6f6d56
+#   （植入场同一条命令末尾加 --plant-mock）
+# GLM 真实调用：本场 3 次（两条天花板句 + 负对照那句都走了兜底通道）；连同本文件落档前的首跑共 6 次。
+#   放行阈值 0.52 是仪器从 `ready_for_search` 的默认参数**现读**的，不是写死的。
+#
+
+===== ① 正常场（RC=0）=====
+上传 probe_deployed_ceiling_e2e.py（7287 字节）
+上传 fixtures_topic_corpus.py（6090 字节）
+上传 g98_cite_pool.json（6356 字节）
+    ✅ E 线上 extractor.py 与本机提交份一致｜sha=fe6e48e2b481…
+    ✅ F 句集与仓内那份同源｜sha=de06ee965ef4…
+Z0 认路哨兵：合取逐字在 prepare_context 里 1 处
+    ✅ M1 LLM_MOCK 为假（这场要真调用）｜LLM_MOCK=False
+
+C 天花板句端到端（阈值 0.52 现读自 `ready_for_search` 默认参数）
+  · 我们组在做三维重建，我想发个会议
+      topic='三维重建'（兜底 llm_topic）｜confidence=0.346｜ready_for_search=False｜首问放行=False｜缺槽位=['research_stage', 'user_goal', 'paper_preferences.year_from', 'user_background.dl_level', 'user_background.llm_level', 'paper_preferences.open_access_preferred', 'research_constraints.compute']
+  · 老板让我先熟悉一下图拉普拉斯算子
+      topic='图拉普拉斯算子'（兜底 llm_topic）｜confidence=0.385｜ready_for_search=False｜首问放行=False｜缺槽位=['research_stage', 'publication_goal.type', 'paper_preferences.year_from', 'user_background.dl_level', 'user_background.llm_level', 'paper_preferences.open_access_preferred', 'research_constraints.compute']
+
+P 正对照（规则通道就该命中）：topic='钓鱼网站检测'｜conf=0.615｜放行=True
+    原文：我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的
+    ✅ P 正对照 topic 非空且放行
+N 负对照：topic=''｜conf=0.192｜放行=False（必须 False）
+    ✅ N 负对照放行必须为 False
+    ✅ R 线上库只读自证：mtime+size 逐位未变
+    ✅ M2 真实模型调用计数 ≥1（兜底通道真的被走到）｜计数=3
+
+判读：两条天花板句里 llm_topic 给出 topic 2/2 条、ready_for_search 为真 0/2 条（RC=0）｜真实调用 3 次
+
+===== ② 植入负控制 --plant-mock（期望红在 M2，RC=2）=====
+上传 probe_deployed_ceiling_e2e.py（7287 字节）
+上传 fixtures_topic_corpus.py（6090 字节）
+上传 g98_cite_pool.json（6356 字节）
+    ✅ E 线上 extractor.py 与本机提交份一致｜sha=fe6e48e2b481…
+    ✅ F 句集与仓内那份同源｜sha=de06ee965ef4…
+    （植入）把兜底通道摘成不计数，期望红在 M2
+Z0 认路哨兵：合取逐字在 prepare_context 里 1 处
+    ✅ M1 LLM_MOCK 为假（这场要真调用）｜LLM_MOCK=False
+
+C 天花板句端到端（阈值 0.52 现读自 `ready_for_search` 默认参数）
+  · 我们组在做三维重建，我想发个会议
+      topic=''（两条都没给）｜confidence=0.115｜ready_for_search=False｜首问放行=False｜缺槽位=['topic', 'research_stage', 'user_goal', 'paper_preferences.year_from', 'user_background.dl_level', 'user_background.llm_level', 'paper_preferences.open_access_preferred', 'research_constraints.compute']
+  · 老板让我先熟悉一下图拉普拉斯算子
+      topic=''（两条都没给）｜confidence=0.154｜ready_for_search=False｜首问放行=False｜缺槽位=['topic', 'research_stage', 'publication_goal.type', 'paper_preferences.year_from', 'user_background.dl_level', 'user_background.llm_level', 'paper_preferences.open_access_preferred', 'research_constraints.compute']
+
+P 正对照（规则通道就该命中）：topic='钓鱼网站检测'｜conf=0.615｜放行=True
+    原文：我想研究钓鱼网站检测，第一次做科研，目标发一篇SCI，看近两年的
+    ✅ P 正对照 topic 非空且放行
+N 负对照：topic=''｜conf=0.192｜放行=False（必须 False）
+    ✅ N 负对照放行必须为 False
+    ✅ R 线上库只读自证：mtime+size 逐位未变
+    ❌ M2 真实模型调用计数 ≥1（兜底通道真的被走到）｜计数=0
+判读：1 条不过：['M2 真实模型调用计数 ≥1（兜底通道真的被走到）']（RC=2）
