@@ -267,6 +267,11 @@ PINNED = {
         "probe_renumber_replay.py":
             "544a26dbd1232e8c155b6b3204c75ceac3108119e23e2b082e205bbc8c29c07d",
     },
+    # 轮 155 补充：接地尺的轮转判别力（同一批现场与 g160 对上账：148/174 逐位相同）
+    "measure-20260926f": {
+        "probe_anchor_order_check.py":
+            "7def9545bd013fe1ac4fdce122678ab13d075d5338c3eb5fec5bb951581128fb",
+    },
 }
 
 
