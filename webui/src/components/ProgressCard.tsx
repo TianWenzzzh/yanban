@@ -2,10 +2,10 @@
 //
 // 为什么要有它：四个面板在过去只有一行灰字可看（"聊到信息足够时…"），
 // 而"到底还差什么才会去检索"这个信息后端每轮都算好了（gaps / 放行线 / 八态机），只是没地方显示。
-// 于是新用户看到的不是一句承诺，而是缺 3 项、理解度 42%、线在 52%——补哪一项由他自己决定。
+// 于是新用户看到的不是一句承诺，而是缺 3 项、理解度多少、线画在哪——补哪一项由他自己决定。
 //
 // 纪律：这张卡不定义任何产品常量。八步的名字由调用方传（FLOW 只有一份），
-// 放行线由 meta.ready_threshold 给（前端不出现 0.52），缺口文案由 meta.gap_labels 给。
+// 放行线由 meta.ready_threshold 给（前端连注释都不抄那个数），缺口文案由 meta.gap_labels 给。
 export type GapLabel = { field: string; label: string };
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -22,6 +22,11 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
 }) {
   const started = confidence !== null;
   const at = steps.findIndex(([k]) => k === flow);
+  // 已过线还说"就去查"是轮 153 看图抓到的：卡上同时印着理解度七成、状态已是最后一步，
+  // 右边那句未来时只会读成"还没查"。线由 meta 给，这里只比大小，不抄数字。
+  const past = threshold !== null && confidence !== null && confidence >= threshold;
+  const lineState = threshold === null ? "信息够了，直接开检索"
+    : past ? `已过 ${pct(threshold)} 的线` : `到 ${pct(threshold)} 就去查`;
   return (
     <div className="rounded-xl bg-white p-3 shadow-sm">
       <div className="flex items-baseline justify-between">
@@ -43,7 +48,7 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
         <>
           <div className="mt-2.5 flex items-center justify-between text-[11.5px]">
             <span className="text-gray-500">理解度 <b className="text-gray-800">{pct(confidence as number)}</b></span>
-            <span className="text-gray-400">{threshold === null ? "信息够了，直接开检索" : `到 ${pct(threshold as number)} 就去查`}</span>
+            <span className="text-gray-400">{lineState}</span>
           </div>
           <div className="relative mt-1 h-2 rounded-full bg-gray-100">
             <div className="h-2 rounded-full bg-primary-600 transition-all" style={{ width: pct(confidence as number) }} />
@@ -54,7 +59,7 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
         </>
       ) : (
         <div className="mt-2.5 text-[11.5px] leading-5 text-gray-500">
-          说一句你想研究的东西，哪怕很模糊。研伴一边接话一边把下面这几格填上，凑够了就去查论文。
+          说一句你想研究的东西，哪怕很模糊。研伴一边接话一边把研究处境补齐，凑够了就去查论文。
         </div>
       )}
 

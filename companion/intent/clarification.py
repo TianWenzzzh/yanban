@@ -9,6 +9,9 @@ from .model import ResearchIntent
 # 字段 → (权重, 自然问题模板)。权重=该信息对检索策略的影响程度。
 FIELD_QUESTIONS: list[tuple[str, float, str]] = [
     ("research_stage", 2.5, "你现在处于哪个阶段：刚想了解这个领域，还是已经准备定题、做实验，或者开始写论文了？"),
+    # user_goal 占置信度权重 2.0、也是 enough_facts 的十项之一，却从没进过这张表
+    # ⇒ 反问永远不问它，只能靠规则通道碰巧接住（轮 153 看图那轮量到的副产品）。
+    ("user_goal", 2.0, "这次研究你最想先拿到什么：定一个做得动的方向、完成毕业论文、投出去一篇，还是参加比赛？"),
     ("publication_goal.type", 2.0, "你的目标大概是什么类型？比如发 SCI、投会议、毕业论文，或者参加比赛？"),
     ("paper_preferences.year_from", 1.6, "文献有年限偏好吗？比如近两年、近五年的论文？"),
     ("user_background.dl_level", 1.5, "深度学习这块你什么水平？跑过模型吗，还是刚开始学？"),

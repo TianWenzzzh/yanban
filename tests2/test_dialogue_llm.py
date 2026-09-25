@@ -716,6 +716,24 @@ async def test_query_fallback_is_marked_when_translation_unavailable(monkeypatch
     assert not it2.extra.get("query_fallback")      # 英文主题本就不需要翻译
 
 
+def _off_script_queries(seen: list[str], main: str) -> list[str]:
+    """送进英文库的式子清单里，哪些**不属于**「英译主式」或「主式 + 词表体裁词」。
+
+    轮 34 立这条的原始事故是「中文原词与英译式一起送库」；轮 154 的 P3 补检索又加了一种
+    合法的扩展式（主式 + 一个受控体裁词）。这里把"合法"写成谓词而不是写成 `set(seen) == {main}`，
+    是为了让**原事故仍然会被抓住**（见 test_planted_chinese_original_is_still_caught）——
+    直接把旧断言删掉就等于把守卫一起删了。
+    """
+    bad = []
+    for q in seen:
+        if q == main:
+            continue
+        tail = q[len(main) + 1:] if q.startswith(main + " ") else None
+        if tail is None or tail not in engine.FACET_VOCAB or q.count(" ") != main.count(" ") + 1:
+            bad.append(q)
+    return bad
+
+
 async def test_only_translated_query_is_sent_when_translation_works(monkeypatch):
     """线上实测缺陷：中文原词与英译式一起送库会混进「变电站接地网」这类无关文献。"""
     seen = []
@@ -734,8 +752,19 @@ async def test_only_translated_query_is_sent_when_translation_works(monkeypatch)
         monkeypatch.setattr(cls, "safe_search", record)
     it = ResearchIntent(project_id="t-mix", topic="钓鱼网站检测")
     await engine.search_for_intent_async(it, limit=3)
-    assert seen and set(seen) == {"phishing site detection"}
+    main = "phishing site detection"
+    assert seen and main in seen, f"连英译主式都没送：{seen}"
+    assert not _off_script_queries(seen, main), f"送库的式子超出「主式 / 主式+体裁词」两种合法形状"
     assert not it.extra.get("query_fallback")
+
+
+async def test_planted_chinese_original_is_still_caught():
+    """负对照：把轮 34 那次事故原样喂进同一个谓词，必须判它违规（否则上一条测试是装饰）。"""
+    accident = ["phishing site detection", "钓鱼网站检测"]
+    bad = _off_script_queries(accident, "phishing site detection")
+    assert bad == ["钓鱼网站检测"], f"中文原词裸送没被抓到：{bad}"
+    # 词表外的"偏好词"也不许混进来（"近两年"英译成 recent 就是已实测的污染源）
+    assert _off_script_queries(["phishing site detection recent"], "phishing site detection")
 
 
 async def test_english_query_uses_text_and_rejects_chinese_echo(monkeypatch):

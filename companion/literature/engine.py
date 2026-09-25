@@ -17,6 +17,40 @@ log = logging.getLogger("yanban.companion.literature")
 # 一条查询只覆盖主题一个面；下面这些变体都只从学生自己给过的字段里取词。
 MAX_QUERY_VARIANTS = 3
 
+# 缺口 → 受控子查询（FAIR-RAG 那类"只为显式缺口发子查询"的做法，词表只此一份、模型不参与选词）。
+# 为什么不用学生的偏好原词：`_query_from_intent` 的 docstring 记着线上实测——把"近两年/开放获取/
+# 只学过一点"拼进检索式，英译会产出 recent / open / access / deep / learning 这类跨领域通用词，
+# 相关性判定从此分不出钓鱼检测与生态学综述。所以这里只在**已经成立的英文式**后面挂一个库侧体裁词，
+# 并且补检索回来的论文仍用**主轮的 tokens** 判相关性（门槛绝不因为多打了一轮而放松）。
+FACET_VOCAB = frozenset({"survey", "tutorial", "benchmark"})
+GAP_FACETS: dict[str, str] = {
+    "research_stage": "survey",                    # 不知道走到哪一步 ⇒ 先看综述最不容易走偏
+    "user_background.dl_level": "tutorial",        # 不知道深浅 ⇒ 带教程性质的材料
+    "publication_goal.type": "benchmark",          # 不知道要交什么 ⇒ 可复现的基准类工作
+    "user_background.paper_reading_level": "survey",
+}
+MAX_SUBQUERY_ROUNDS = 1        # 每轮对话最多补一次检索
+MAX_SUBQUERY_PAPERS = 4        # 这一次最多带进来几篇（超出的一律不入库）
+
+
+def gap_subqueries(gaps, queries: list[str]) -> list[tuple[str, str]]:
+    """把显式缺口翻成受控子查询：只认词表里的字段，每轮最多一条。"""
+    base = queries[0] if queries else ""
+    if not base:
+        return []
+    out: list[tuple[str, str]] = []
+    for field in gaps:
+        term = GAP_FACETS.get(field)
+        if not term:
+            continue
+        q = f"{base} {term}"
+        if q in queries:
+            continue
+        out.append((field, q))
+        if len(out) >= MAX_SUBQUERY_ROUNDS:
+            break
+    return out
+
 
 def variant_queries(intent, main_query: str) -> list[str]:
     """主查询之外，再用「主题 + 学生接受的方向」「主题 + 他自己的说法」各拼一条。
@@ -374,6 +408,20 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
         intent.extra["query_backfilled"] = True
     intent.extra["query_variants"] = len(queries)
     intent.extra["low_relevance"] = bool(papers) and not kept
+    # 补检索：只为**词表里的显式缺口**发一次；回来的论文过的是**主轮那把尺子**（tokens 不重算），
+    # 超出 MAX_SUBQUERY_PAPERS 的一律不要。买到了什么必须落进 extra（会持久化），
+    # 否则"这一轮多花的四次源调用换来了几篇"就只有当时在场的人知道。
+    from companion.intent.clarification import clarification_gaps
+    for field, sub_q in gap_subqueries(list(clarification_gaps(intent)), queries):
+        before = len(kept)
+        fetched = _dedup(await _collect([sub_q]))
+        have = {p["id"] for p in kept}
+        fresh = [p for p in filter_relevant(fetched, tokens) if p["id"] not in have]
+        added = fresh[:MAX_SUBQUERY_PAPERS]
+        kept += added
+        intent.extra["subquery"] = {"gap": field, "q": sub_q, "fetched": len(fetched),
+                                    "before": before, "after": len(kept), "added": len(added)}
+        break
     # 「源挂了」与「查无相关」必须分开：provider 的 429/406 在 safe_search 里被咽成空列表，
     # 不这样捞回来的话，产品会在毫无证据时照常推荐，用户看到的是一句自信的断言。
     # 并发检索会共享这份名单（只影响诊断字段，最多把别人的失败算进来），不值得为它加锁。

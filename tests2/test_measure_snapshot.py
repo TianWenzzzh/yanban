@@ -244,6 +244,24 @@ PINNED = {
         "probe_deployed_meta.py":
             "44fbe69b1c7c31029fc87b1b73b76cb8877b42a2c46c4812a589d5e28cdd8aa8",
     },
+    # 轮 154：这四台都是**本机跑**的仪器（抓取/普查/截图/选料），容器里没有它们的字节，
+    # 所以用 `freeze_instruments.py --local` 钉工作副本——README 里逐台写明了这一点。
+    "measure-20260926a": {
+        "harvest_bili_pool.py":
+            "2ec31ab8aec06abe4ac1bbe0c15c4051cd7eeb06f99ef8c00efbc5f9b1a18be0",
+    },
+    "measure-20260926b": {
+        "probe_pool_readiness_local.py":
+            "380de0a81b960848635c8b3280fa824912a9cc13c4e530e05bb0393f44f388e3",
+    },
+    "measure-20260926c": {
+        "shot_companion_states.mjs":
+            "b39ffd1a0f0fab5147e51b65e0f7ccfecab188b8861cc4d39ea38efa40c9f591",
+    },
+    "measure-20260926d": {
+        "select_ab_cases.py":
+            "34167646d3a8254983f1f6f7878d0ef31d8a7c3d40e5e17945d53fe9c14695a5",
+    },
 }
 
 
