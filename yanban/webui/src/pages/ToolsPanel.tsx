@@ -6,7 +6,8 @@ type Tab = "search" | "translate" | "mindmap";
 const API = "/companion";
 
 export default function ToolsPanel({ projectId }: { projectId: string | null }) {
-  const [tab, setTab] = useState<Tab>("search");
+  // 没有项目时落在翻译上：检索和导图查的都是"这次研究里的东西"，默认停在那儿就是一个点了没反应的按钮
+  const [tab, setTab] = useState<Tab>(projectId ? "search" : "translate");
   const [q, setQ] = useState("");
   const [searchOut, setSearchOut] = useState<{ papers: { title: string }[]; notes: { note: string }[]; memories: unknown[] } | null>(null);
   const [trIn, setTrIn] = useState("");
@@ -56,12 +57,16 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
 
   useEffect(() => { if (tab === "mindmap" && projectId) void loadMindmap(); }, [tab, projectId, loadMindmap]);
 
-  const tabBtn = (t: Tab, label: string) => (
-    <button onClick={() => setTab(t)}
-      className={`rounded-lg px-2.5 py-1 text-[11.5px] ${tab === t ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
-      {label}
-    </button>
-  );
+  const tabBtn = (t: Tab, label: string) => {
+    const off = t !== "translate" && !projectId;
+    return (
+      <button onClick={() => !off && setTab(t)} disabled={off} title={off ? "先聊一句，这两个工具查的是这次研究里的东西" : undefined}
+        className={`rounded-lg px-2.5 py-1 text-[11.5px] ${
+          tab === t && !off ? "bg-primary-600 text-white" : off ? "bg-gray-50 text-gray-300" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+        {label}
+      </button>
+    );
+  };
 
   return (
     <div className="rounded-xl bg-white p-3 shadow-sm">

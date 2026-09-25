@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import re
 
-from companion.intent.clarification import clarification_gaps, next_questions, ready_for_search
+from companion.intent.clarification import (FIELD_QUESTIONS, clarification_gaps, next_questions,
+                                            ready_for_search)
 from companion.intent.model import ResearchIntent
 
 
@@ -112,6 +113,21 @@ def next_chips(intent: ResearchIntent, max_groups: int = 1) -> list[dict]:
                     "options": [{"label": t, "say": s} for t, s in opts]})
         if len(out) >= max_groups:
             break
+    return out
+
+
+def gap_labels(field_names: list[str]) -> list[dict[str, str]]:
+    """把缺口字段名翻成中文标签，供右栏「研究进度」卡显示。
+
+    chip 一次只给一组，卡片要列的是当前全部缺口，所以标签必须从**已有的两张表**派生：
+    chip 文案（短，适合列表）优先，没有 chip 的字段退回 FIELD_QUESTIONS 的问句。
+    前端另抄一份中文映射的话，后端改字段名时卡片会安静地显示出 `paper_preferences.year_from`。
+    """
+    q_by_field = {f: q for f, _w, q in FIELD_QUESTIONS}
+    out: list[dict[str, str]] = []
+    for f in field_names:
+        entry = CHIP_OPTIONS.get(f)
+        out.append({"field": f, "label": entry[0] if entry else q_by_field.get(f, f)})
     return out
 
 

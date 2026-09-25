@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
+import ProgressCard, { type GapLabel } from "../components/ProgressCard";
 import ReportView from "../components/ReportView";
 import MemoryPanel from "./MemoryPanel";
 import ToolsPanel from "./ToolsPanel";
@@ -10,6 +11,8 @@ interface Intent {
   research_stage: string;
   confidence: number;
   user_goal: string;
+  // 后端 meta 事件带的是 ResearchIntent.model_dump()，extra 一直在里面（provider_outage / search_error 都挂这）
+  extra?: Record<string, unknown>;
 }
 interface Paper {
   id?: string;
@@ -56,6 +59,11 @@ const FLOW: [string, string][] = [
   ["SCREEN", "筛选"], ["READ", "精读"], ["REFINE", "收敛"], ["DELIVER", "交付"],
 ];
 
+/** 阶段中文名取自 model.RESEARCH_STAGES（经 meta.stage_labels 带上），这里不另建一份表。
+ *  unknown 不在那张表里（它是「还没定」而不是一个真阶段），所以在这里给一句人话。 */
+const stageLabel = (s: string, labels: Record<string, string>) =>
+  labels[s] || (s === "unknown" ? "还没定" : s);
+
 export default function Companion() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -90,6 +98,13 @@ export default function Companion() {
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [flow, setFlow] = useState("DISCOVER");
+  // 右栏进度卡要的三样，全部来自 meta 事件（后端派生，前端不定义常量）
+  const [gapLabels, setGapLabels] = useState<GapLabel[]>([]);
+  const [readyThreshold, setReadyThreshold] = useState<number | null>(null);
+  const [stageLabels, setStageLabels] = useState<Record<string, string>>({});
+  // null = 还没读到（面板没打开过）；0 = 读到了、确实是空的。两者在 tab 上必须长得不一样。
+  const [noteCount, setNoteCount] = useState<number | null>(null);
+  const [memCount, setMemCount] = useState<number | null>(null);
   const [fbEffects, setFbEffects] = useState<string[]>([]);
   const [showMatrix, setShowMatrix] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);   // 窄屏时右栏默认收起，否则会压住输入框
@@ -186,7 +201,11 @@ export default function Companion() {
   // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
   const searchErrRef = useRef<string>("");
 
-  const absorb = useCallback((d: { project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean; low_relevance?: boolean; off_topic_dropped?: number; state?: string }) => {
+  const absorb = useCallback((d: {
+    project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
+    low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
+    gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
+  }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
@@ -194,6 +213,10 @@ export default function Companion() {
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
     if (d.search_error !== undefined) searchErrRef.current = String(d.search_error || "");
     if (d.state) setFlow(d.state);
+    // 放行那一轮后端给的是空缺口：这里必须跟着清空，否则进度卡会一直挂着上一轮的「还差 3 项」
+    if (d.gap_labels) setGapLabels(d.gap_labels);
+    if (d.ready_threshold !== undefined) setReadyThreshold(d.ready_threshold);
+    if (d.stage_labels) setStageLabels(d.stage_labels);
   }, []);
 
   const takeSearchNote = useCallback(() => {
@@ -404,6 +427,12 @@ export default function Companion() {
       .catch(() => setCiteEvidence({ i: n, claim, spans: [], note: "依据查询失败，不影响跳转" }));
   };
 
+  // 四个面板共用的进度卡：谁空就给谁垫一张，说的都是这一轮真算出来的数
+  const progress = (
+    <ProgressCard steps={FLOW} flow={flow} confidence={intent ? intent.confidence : null}
+      threshold={readyThreshold} gaps={gapLabels} topic={intent?.topic || ""} />
+  );
+
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
       {/* 主对话区 */}
@@ -413,7 +442,7 @@ export default function Companion() {
           <div className="text-[15px] font-semibold text-gray-800">研伴 · 认知层</div>
           {intent ? (
             <div className="text-[11.5px] text-gray-400">
-              主题：{intent.topic || "待明确"} · 阶段：{intent.research_stage} · 理解度 {(intent.confidence * 100).toFixed(0)}%
+              主题：{intent.topic || "待明确"} · 阶段：{stageLabel(intent.research_stage, stageLabels)} · 理解度 {(intent.confidence * 100).toFixed(0)}%
             </div>
           ) : (
             <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
@@ -596,11 +625,17 @@ export default function Companion() {
       {/* 右栏：Tab 化（论文 / 知识库 / 导图与工具） */}
       <div className={`${panelOpen ? "flex" : "hidden"} fixed inset-y-0 right-0 z-30 w-[min(460px,100vw)] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50 shadow-2xl lg:static lg:flex lg:bg-gray-50/60 lg:shadow-none`}>
         <div className="flex gap-1 border-b border-gray-100 px-3 py-2">
-          {([["papers", "论文"], ["knowledge", "知识库"], ["memory", "记忆"], ["map", "导图·工具"]] as const).map(([k, label]) => (
+          {([
+            ["papers", "论文", intent ? papers.length : null],
+            ["knowledge", "知识库", projectId ? noteCount : null],
+            ["memory", "记忆", projectId ? memCount : (usedMem.length || null)],
+            ["map", "导图·工具", null],
+          ] as const).map(([k, label, n]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`rounded-lg px-3 py-1 text-[12.5px] ${
                 tab === k ? "bg-primary-600 text-white" : "text-gray-500 hover:bg-gray-100"}`}>
-              {label}{k === "papers" && papers.length ? ` ${papers.length}` : ""}
+              {/* 计数只在真读到的时候出现：没数字＝还没开始/还没读到，0＝读到了确实是空的 */}
+              {label}{n === null ? "" : ` ${n}`}
             </button>
           ))}
         </div>
@@ -814,19 +849,52 @@ export default function Companion() {
                 </div>
               ))}
               {papers.length === 0 && (
-                <div className="px-1 text-[12px] text-gray-400">聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。</div>
+                <>
+                  {progress}
+                  <div className="px-1 text-[12px] text-gray-400">
+                    聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。
+                  </div>
+                </>
               )}
             </div>
           )}
 
-          {tab === "knowledge" && projectId && <KnowledgePanel projectId={projectId} />}
+          {tab === "knowledge" && projectId && <KnowledgePanel projectId={projectId} onCount={setNoteCount} />}
           {tab === "knowledge" && !projectId && (
-            <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
+            <div className="space-y-2.5">
+              {progress}
+              <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
+            </div>
           )}
 
-          {tab === "memory" && projectId && <MemoryPanel projectId={projectId} />}
+          {tab === "memory" && projectId && <MemoryPanel projectId={projectId} onCount={setMemCount} />}
           {tab === "memory" && !projectId && (
-            <div className="px-1 text-[12px] text-gray-400">聊几句之后，这里会列出研伴记得关于你的每件事，可以逐条屏蔽或删掉自己写的笔记。</div>
+            <div className="space-y-2.5">
+              {progress}
+              {/* 本轮真正参考过的记忆在第一条回复就有（不依赖 projectId），过去被一刀切闸门挡在灰字后面 */}
+              {usedMem.length > 0 && (
+                <div className="rounded-xl bg-white p-3 shadow-sm">
+                  <div className="label-caps text-[11px] text-gray-400">刚才这句话参考了 {usedMem.length} 条</div>
+                  <ul className="mt-1 space-y-1">
+                    {usedMem.map((m, i) => (
+                      <li key={i} className="text-[11.5px] leading-5 text-gray-600">
+                        <span className="text-gray-400">{m.source}：</span>{m.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="px-1 text-[12px] text-gray-400">
+                聊几句之后，这里会列出研伴记得关于你的每件事，可以逐条屏蔽或删掉自己写的笔记。
+              </div>
+            </div>
+          )}
+          {tab === "map" && !projectId && (
+            <div className="space-y-2.5">
+              {progress}
+              {/* 翻译工具本来就不需要项目，过去跟着整个 tab 一起被挡掉了 */}
+              <ToolsPanel projectId={null} />
+            </div>
           )}
           {tab === "map" && projectId && (
             <div onClickCapture={e => {
@@ -845,9 +913,6 @@ export default function Companion() {
               <ToolsPanel projectId={projectId} />
               <div className="mt-2 text-[11px] text-gray-400">点导图上的论文节点可直接跳到右栏对应卡片。</div>
             </div>
-          )}
-          {tab === "map" && !projectId && (
-            <div className="px-1 text-[12px] text-gray-400">先聊几句，导图会随研究长出来。</div>
           )}
         </div>
       </div>
@@ -901,15 +966,18 @@ export default function Companion() {
   );
 }
 
-function KnowledgePanel({ projectId }: { projectId: string }) {
+function KnowledgePanel({ projectId, onCount }: { projectId: string; onCount?: (n: number | null) => void }) {
   const [notes, setNotes] = useState<NoteMeta[]>([]);
+  const [loadErr, setLoadErr] = useState(false);
   const [open, setOpen] = useState<{ title: string; body: string; backlinks: string[] } | null>(null);
   const [q, setQ] = useState("");
 
   useEffect(() => {
     void fetch(`${API}/knowledge/${projectId}`).then(r => r.json())
-      .then(d => setNotes(d.notes || [])).catch(() => setNotes([]));
-  }, [projectId, open?.title]);
+      .then(d => { const ns: NoteMeta[] = d.notes || []; setNotes(ns); setLoadErr(false); onCount?.(ns.length); })
+      // 读不到不等于"没有笔记"：计数报 null，空态文案也得换，否则一次网络抖动就长成"还没开始"的样子
+      .catch(() => { setNotes([]); setLoadErr(true); onCount?.(null); });
+  }, [projectId, open?.title, onCount]);
 
   const openNote = useCallback((title: string) => {
     void fetch(`${API}/knowledge/${projectId}/note?title=${encodeURIComponent(title)}`)
@@ -971,7 +1039,9 @@ function KnowledgePanel({ projectId }: { projectId: string }) {
             </button>
           ))}
           {notes.length === 0 && (
-            <div className="px-1 text-[12px] text-gray-400">还没有笔记。收藏或排除论文时，研伴会自动写下第一条。</div>
+            <div className="px-1 text-[12px] text-gray-400">
+              {loadErr ? "笔记清单没读到（刷新或再问一句会重试）" : "还没有笔记。收藏或排除论文时，研伴会自动写下第一条。"}
+            </div>
           )}
         </div>
       )}
