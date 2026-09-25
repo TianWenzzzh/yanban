@@ -12,12 +12,25 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from companion.intent import extractor
-from fixtures_topic_corpus import BAD_PREFIX, BAD_SUFFIX, NEGATIVE, POSITIVE, shape_ok
+from fixtures_topic_corpus import BAD_PREFIX, BAD_SUFFIX, LLM_ONLY, NEGATIVE, POSITIVE, shape_ok
 
 import pytest  # noqa: E402
 
 
-@pytest.mark.parametrize("text,want", POSITIVE, ids=[t[:14] for t, _ in POSITIVE])
+def _positive_params() -> list[pytest.ParameterSet]:
+    """正例逐条参数化；`LLM_ONLY` 名单里的标 xfail(strict)。
+
+    名单来自夹具（句子只有一份），这里不重抄句子；strict 的意义是**双向**的：
+    规则通道哪天接住了会 XPASS 判红，逼人来把这条从名单里移走。
+    """
+    out = []
+    for text, want in POSITIVE:
+        marks = [pytest.mark.xfail(strict=True, reason=LLM_ONLY[text])] if text in LLM_ONLY else []
+        out.append(pytest.param(text, want, id=text[:14], marks=marks))
+    return out
+
+
+@pytest.mark.parametrize("text,want", _positive_params())
 def test_corpus_positive_topic_is_captured(text: str, want: str):
     """真实中文说法里点到了研究主题，就必须抽出**含该关键词、且不带连接词壳**的 topic。
 
@@ -48,3 +61,14 @@ def test_corpus_shape_bans_are_not_dead_rules():
     for suffix in BAD_SUFFIX[:2]:
         assert not shape_ok("推荐系统冷启动" + suffix), f"后缀壳 {suffix} 没被形状判据拦住"
     assert shape_ok("联邦学习中的隐私保护")
+
+
+def test_llm_only_list_is_not_stale():
+    """xfail 名单不能悬空：名单里的句子必须仍在正例集中。
+
+    否则夹具一改句子，xfail 就失去作用对象——"接住了要判红"的那半边护栏等于没装。
+    """
+    texts = {t for t, _ in POSITIVE}
+    orphan = set(LLM_ONLY) - texts
+    assert LLM_ONLY, "名单空了就直接删掉标记，别留着"
+    assert not orphan, f"LLM_ONLY 里有 {len(orphan)} 条已不在正例集中：{orphan}"

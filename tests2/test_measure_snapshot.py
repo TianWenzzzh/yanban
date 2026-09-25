@@ -222,6 +222,12 @@ PINNED = {
         "probe_online_user_msgs.py":
             "5dccf7a7c513c29e59e7d6f542f7659317bea3372a3d6d0b20358dd26a08c2d5",
     },
+    # 25o = 轮 152 的模板量具（本机跑，Z0 计数桩 + --plant-net 植入场自证零模型调用），
+    # sha 取 land_r152_freeze.py 冻结当场打印的那一行，不是凭记忆写的
+    "measure-20260925o": {
+        "probe_topic_capture_corpus.py":
+            "5d1b793c7ce0c3ddf9d848935ee9be77bc4bfe241bbb1bf2eb262f9ca7f0d3ca",
+    },
 }
 
 
