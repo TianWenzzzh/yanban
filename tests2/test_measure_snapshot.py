@@ -272,6 +272,15 @@ PINNED = {
         "probe_anchor_order_check.py":
             "7def9545bd013fe1ac4fdce122678ab13d075d5338c3eb5fec5bb951581128fb",
     },
+    # 轮 155 事项二：A/B 第二场（新预登记）与起跑前供给体检
+    "measure-20260926g": {
+        "probe_gap_subquery_ab_v2.py":
+            "aa1ca405cdb9fabf54420baa1b1efa2ccfdb03e5db0c629626e9f683d148a29e",
+    },
+    "measure-20260926h": {
+        "probe_provider_supply.py":
+            "7976965c4237670bbdbf50dea0e79afc479dd71937bae6fd5ad1e16d82e3091c",
+    },
 }
 
 
