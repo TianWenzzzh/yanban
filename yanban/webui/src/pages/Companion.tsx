@@ -459,6 +459,14 @@ export default function Companion() {
             <span className="ml-1 text-gray-300">第 {Math.max(1, FLOW.findIndex(f => f[0] === flow) + 1)}/8 步</span>
           </div>
           </div>
+          {/* 交付面的发现性：单文件报告此前只躺在第四个 tab 里（功能在，入口不显眼）。
+              一旦有项目，表头就该给一个不依赖切 tab、不依赖右栏展开的出口。 */}
+          {projectId && (
+            <a href={`${API}/artifact/${projectId}`} target="_blank" rel="noreferrer"
+              className="mt-0.5 shrink-0 rounded-lg border border-primary-200 px-2.5 py-1 text-[12px] text-primary-700 hover:bg-primary-50">
+              报告产物 ↗
+            </a>
+          )}
           <button onClick={() => setPanelOpen(v => !v)}
             className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50 lg:hidden">
             {panelOpen ? "收起面板" : "论文·知识库"}

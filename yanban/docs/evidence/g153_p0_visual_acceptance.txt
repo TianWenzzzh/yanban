@@ -1,0 +1,125 @@
+P0 视觉验收（轮 154）：当场捕获的 stdout，不是事后敲的字
+命令 1（本机 7 态，vite 8090 + LLM_MOCK=1 后端 8041）：
+  node 输出/scripts/shot_companion_states.mjs --base http://127.0.0.1:8090 --outdir code/yanban/docs/evidence --prefix g153
+-----
+
+[A_before_light] 1280x1500 light｜无需回复
+  文案: 研究进度 还没开始 了解 追问 组织检索 检索 筛选 精读 收敛 交付 说一句你想研究的东西，哪怕很模糊。研伴一边接话一边把下面这几格填上，凑够了就去查论文。
+  缺项条数=0｜刻度读数=undefined
+
+[A_before_dark] 1280x1500 dark｜无需回复
+  文案: 研究进度 还没开始 了解 追问 组织检索 检索 筛选 精读 收敛 交付 说一句你想研究的东西，哪怕很模糊。研伴一边接话一边把下面这几格填上，凑够了就去查论文。
+  缺项条数=0｜刻度读数=undefined
+
+[B_clarify_light] 1280x1500 light｜理解度已出现
+  文案: 研究进度 第 2 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 42% 到 52% 就去查 还差 3 项 目标是什么类型 想看多新的文献 深度学习什么水平 目前听到的主题：多模态钓鱼网站检测
+  缺项条数=3｜刻度读数={"w":403,"fillPct":42,"tickPct":52,"tickInside":true}
+
+[B_clarify_dark] 1280x1500 dark｜理解度已出现
+  文案: 研究进度 第 2 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 42% 到 52% 就去查 还差 3 项 目标是什么类型 想看多新的文献 深度学习什么水平 目前听到的主题：多模态钓鱼网站检测
+  缺项条数=3｜刻度读数={"w":403,"fillPct":42,"tickPct":52,"tickInside":true}
+
+[C_rich_light] 1280x1500 light｜理解度已出现
+  文案: 研究进度 第 8 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 71% 到 52% 就去查 目前听到的主题：多模态钓鱼网站检测
+  缺项条数=0｜刻度读数={"w":403,"fillPct":71,"tickPct":52,"tickInside":true}
+
+[D_narrow_closed] 780x1200 light｜理解度已出现
+  文案: 研究进度第 2 / 8 步了解追问组织检索检索筛选精读收敛交付理解度 42%到 52% 就去查还差 3 项目标是什么类型想看多新的文献深度学习什么水平目前听到的主题：多模态钓鱼网站检测
+  缺项条数=3｜刻度读数={"w":0,"fillPct":null,"tickPct":null,"tickInside":null}
+
+[E_narrow_open] 780x1200 light｜理解度已出现
+  文案: 研究进度 第 2 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 42% 到 52% 就去查 还差 3 项 目标是什么类型 想看多新的文献 深度学习什么水平 目前听到的主题：多模态钓鱼网站检测
+  缺项条数=3｜刻度读数={"w":403,"fillPct":42,"tickPct":52,"tickInside":true}
+（临时 profile 没删掉：EPERM, Permission denied: \\?\C:\Users\ÌìÎÊ\AppData\Local\Te，不影响读数）
+
+场景｜卡｜横向溢出｜刻度
+  A_before_light | 卡可见 | light | 无溢出 | 无进度条 | 无需回复
+  A_before_light_crop | 裁切 |  |  |  | 
+  A_before_dark | 卡可见 | dark | 无溢出 | 无进度条 | 无需回复
+  A_before_dark_crop | 裁切 |  |  |  | 
+  B_clarify_light | 卡可见 | light | 无溢出 | 填充42% 刻度52% 在线内 | 理解度已出现
+  B_clarify_light_crop | 裁切 |  |  |  | 
+  B_clarify_dark | 卡可见 | dark | 无溢出 | 填充42% 刻度52% 在线内 | 理解度已出现
+  B_clarify_dark_crop | 裁切 |  |  |  | 
+  C_rich_light | 卡可见 | light | 无溢出 | 填充71% 刻度52% 在线内 | 理解度已出现
+  C_rich_light_crop | 裁切 |  |  |  | 
+  D_narrow_closed | 卡收起(预期) | light | 无溢出 | 填充null% 刻度null% 出线 | 理解度已出现
+  E_narrow_open | 卡可见 | light | 无溢出 | 填充42% 刻度52% 在线内 | 理解度已出现
+  E_narrow_open_crop | 裁切 |  |  |  | 
+
+出图 7/7 场｜重复字节组 0
+判读：P0 出图完成（像素目视仍需人看图，本行只证明「图存在且互不相同」）
+
+命令 2（线上 47.114.38.125:8041，真实模型 1 条回复）：
+  node 输出/scripts/shot_companion_states.mjs --base http://47.114.38.125:8041 --outdir code/yanban/docs/evidence --prefix g153_online --scenarios A_before_light,B_clarify_light
+-----
+
+[A_before_light] 1280x1500 light｜无需回复
+  文案: 研究进度 还没开始 了解 追问 组织检索 检索 筛选 精读 收敛 交付 说一句你想研究的东西，哪怕很模糊。研伴一边接话一边把下面这几格填上，凑够了就去查论文。
+  缺项条数=0｜刻度读数=undefined
+
+[B_clarify_light] 1280x1500 light｜理解度已出现
+  文案: 研究进度 第 2 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 42% 到 52% 就去查 还差 3 项 目标是什么类型 想看多新的文献 深度学习什么水平 目前听到的主题：多模态钓鱼网站检测
+  缺项条数=3｜刻度读数={"w":403,"fillPct":42,"tickPct":52,"tickInside":true}
+（临时 profile 没删掉：EPERM, Permission denied: \\?\C:\Users\ÌìÎÊ\AppData\Local\Te，不影响读数）
+
+场景｜卡｜横向溢出｜刻度
+  A_before_light | 卡可见 | light | 无溢出 | 无进度条 | 无需回复
+  A_before_light_crop | 裁切 |  |  |  | 
+  B_clarify_light | 卡可见 | light | 无溢出 | 填充42% 刻度52% 在线内 | 理解度已出现
+  B_clarify_light_crop | 裁切 |  |  |  | 
+
+出图 2/2 场｜重复字节组 0
+判读：P0 出图完成（像素目视仍需人看图，本行只证明「图存在且互不相同」）
+
+命令 3（改后复拍「已过线」那一态：本机后端临时挂死代理让检索回 0 篇，好让论文 tab 垫出进度卡）：
+  LLM_MOCK=1 HTTP_PROXY=http://127.0.0.1:59999 … uvicorn leader:app --port 8041
+  node 输出/scripts/shot_companion_states.mjs --base http://127.0.0.1:8090 --outdir code/yanban/docs/evidence --prefix g153fix --scenarios F_pastline_light
+-----
+
+[F_pastline_light] 1280x1500 light｜理解度已出现
+  文案: 研究进度 第 8 / 8 步 了解 追问 组织检索 检索 筛选 精读 收敛 交付 理解度 71% 已过 52% 的线 目前听到的主题：一套基于量子占星术的推荐
+  缺项条数=0｜刻度读数={"w":403,"fillPct":71,"tickPct":52,"tickInside":true}
+（临时 profile 没删掉：EPERM, Permission denied: \\?\C:\Users\ÌìÎÊ\AppData\Local\Te，不影响读数）
+
+场景｜卡｜横向溢出｜刻度
+  F_pastline_light | 卡可见 | light | 无溢出 | 填充71% 刻度52% 在线内 | 理解度已出现｜卡所在 tab=论文
+  F_pastline_light_crop | 裁切 |  |  |  | 
+
+出图 1/1 场｜重复字节组 0
+判读：P0 出图完成（像素目视仍需人看图，本行只证明「图存在且互不相同」）
+
+图与 sha256（改前 g153_ / 线上 g153_online_ / 改后 g153fix_）：
+7f4a65a6d07772825a3c3f46f5799dd8bedcbcce9c32119ed7dc12efff7aa886 *code/yanban/docs/evidence/g153_progress_A_before_dark.png
+9d565233270ec9350cfadad377ca37fdde0464ac059f355c5a26bf5a02520e23 *code/yanban/docs/evidence/g153_progress_A_before_dark_crop.png
+afab293cfd7c3fa1fa28b921c110f0f5aa4fa4f00c1997b14f96b50cc758b31b *code/yanban/docs/evidence/g153_progress_A_before_light.png
+0bc98a82ded2abc1edfc4427022ccbaabb0afa1497b0b42659c3b99a3edb60ec *code/yanban/docs/evidence/g153_progress_A_before_light_crop.png
+fdc4c0e55416b3b1ffefcb47c7a8feadeda28623c73010160028941158281cc9 *code/yanban/docs/evidence/g153_progress_B_clarify_dark.png
+ec89f5a3a5b09f31053271b967138d39539be6640c20413206b49e7c52821d7d *code/yanban/docs/evidence/g153_progress_B_clarify_dark_crop.png
+bc490ba3e104b986191754bc7977f21b63c9777278897ce1bcb8ec067ae0d78e *code/yanban/docs/evidence/g153_progress_B_clarify_light.png
+c92068d98b73f5910030101a76cb13990af52cb1e8f94cdb70cb4ef5520a2246 *code/yanban/docs/evidence/g153_progress_B_clarify_light_crop.png
+1311d9f8f07a5cf2e5490ad15c2ddd2d94ac0f683f201ff38d0d38020a9310c7 *code/yanban/docs/evidence/g153_progress_C_rich_light.png
+ccbccfbc4229c61cf1627100c62294b7d850cda1e52f7d2cc9d2a24a12b7025b *code/yanban/docs/evidence/g153_progress_C_rich_light_crop.png
+ecba2abdae4eda6f0dafded5dcb4b7c8c3c5890b8bd200e0f536fbea8b6a72fb *code/yanban/docs/evidence/g153_progress_D_narrow_closed.png
+8c10df03b911a5e47cdc963bd6aa6a2a8e4486900d3075dc4fd76933ddc0f038 *code/yanban/docs/evidence/g153_progress_E_narrow_open.png
+fdb26cd2c592383d9cecd57d4fcde8a7c0ebce516a561f865e8fb3dd3c1b1e80 *code/yanban/docs/evidence/g153_progress_E_narrow_open_crop.png
+afab293cfd7c3fa1fa28b921c110f0f5aa4fa4f00c1997b14f96b50cc758b31b *code/yanban/docs/evidence/g153_online_progress_A_before_light.png
+0bc98a82ded2abc1edfc4427022ccbaabb0afa1497b0b42659c3b99a3edb60ec *code/yanban/docs/evidence/g153_online_progress_A_before_light_crop.png
+eb4d657113d65b87a4a5b999c5ad9f957d878f5030a74f6da8f9d89414021c06 *code/yanban/docs/evidence/g153_online_progress_B_clarify_light.png
+c92068d98b73f5910030101a76cb13990af52cb1e8f94cdb70cb4ef5520a2246 *code/yanban/docs/evidence/g153_online_progress_B_clarify_light_crop.png
+73e53d909e7fe7e6f12fc37e6fe8f2e3320b030969ce1c0be9d839bd4d949720 *code/yanban/docs/evidence/g153fix_progress_A_before_dark.png
+059cfe60170a9d118faf363c2287a34f8ab450b28ef7c841e853ed125ac708dc *code/yanban/docs/evidence/g153fix_progress_A_before_dark_crop.png
+258a67603c46d5768cb8e2b00a74e8371f87ef50ca91dced92567d2fe1ce3275 *code/yanban/docs/evidence/g153fix_progress_A_before_light.png
+fb274606da6b45c2b3e13ca3a9fd3561061c0c84fd5b72ab64d4eb01bc4c2b29 *code/yanban/docs/evidence/g153fix_progress_A_before_light_crop.png
+a6adb42c88df14b57cfabda47e3cb36fe75b0803d724f4b8fce28c5b5e1b8a36 *code/yanban/docs/evidence/g153fix_progress_C_rich_light.png
+91b041395976487ed99b4c23ce958a2caed00cb1b577bda8da6176bb5d8b4c5f *code/yanban/docs/evidence/g153fix_progress_F_pastline_light.png
+10682debfbffc14189c79191b438bd8a270d40bfd1cf616e7584e917dba31833 *code/yanban/docs/evidence/g153fix_progress_F_pastline_light_crop.png
+
+== 这条读数为什么算「线上那一态」（不是本机换了个 URL）==
+1) 整页字节不同：本机 g153_progress_B_clarify_light.png=bc490ba3…，线上 g153_online_progress_B_clarify_light.png=eb4d6571…
+2) 本机后端跑在 LLM_MOCK=1 下，助手气泡正文以「[MOCK-LLM] system=…」开头（见 g153_progress_D_narrow_closed.png 目视）；
+   线上那张气泡位是「研伴在想…」＋执行轨迹两行（✓ 读你这句话，顺便翻相关记忆 / ○ 组织回复），无 MOCK 标记 ⇒ 走的是真实模型通道
+3) 进度卡裁切图字节与本机一致（c92068d9…）：卡上四个数（理解度 42%／线 52%／缺 3 项／主题）两边同值，
+   这是「同一份产品代码在两处渲出同一个卡」的正向对账，不是没打到的证据
+4) 线上那一张截在**流式中**（等待条件「body 含『理解度』」被表头先满足了）——记为仪器口径限制：
+   该图证明的是「meta 先到、卡先填」，不证明回复落地后的样子
