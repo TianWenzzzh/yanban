@@ -5229,3 +5229,18 @@ A1=0 处不同、A2=2 处不同（`GNN`、`BERT`：按第二句的口径它们�
 **动了 `companion/**` ⇒ 本轮要部署**：`sync_cloud.py` → `check_cloud_drift.py`（RC=0 才算线上一致），
 云端再用一条零模型调用的复量确认**部署后的那份字节**真的按新口径判（`_topic_is_shell('GNN')` 为 False、
 水词为 True）——不看这个就别说"线上已修"。
+
+## 轮 147 补记（2026-09-25 09:2x–09:3x）：部署上线 + 线上零模型复量——「线上跑的就是这一版行为」这次是量出来的
+
+本轮动的是 `companion/**` ⇒ 必须走部署，而且**不能只看部署回执**。轮 144 的教训摆在那儿：
+`sync_cloud` RC=0 + drift 逐文件一致，两份闸门一起为一份根本没上线的修复背书（仓根 `leader.py`/
+`orchestrator.py` 不在打包清单里）。所以这一场加的是**行为复量**：把线上那份 `extractor.py` 的 sha256
+与本机提交份对账（一致才继续，否则 RC=2「后面的判定是给旧版做的」），再**直接调用线上那份函数**看判定：
+`GNN`/`CRISPR` 不再判壳、`_BOILER_LATIN` 里 11 个水词逐条仍判壳、
+「题目是 CRISPR 脱靶检测的深度学习模型」在线上抽出 `topic=CRISPR`、无主题句照旧不硬查。
+六条全过 RC=0（`g144_deploy_verify_online.txt`）。零模型调用、零落库——DB 的 mtime+size 取在**任何产品函数
+被调用之前**，跑完再取一次，逐位相同。
+
+链路读数：`sync_cloud.py` RC=0（`/health` 200、项目数 754→754）、`check_cloud_drift.py` RC=0（45 个 .py
+逐文件一致）。仪器字节从容器 `/tmp` 取回冻进 `measure-20260925k`（容器份与工作副本 sha 双向核过）。
+G1 仍是 336 passed / 5 deselected / RC=0（本轮零用例增减）。
