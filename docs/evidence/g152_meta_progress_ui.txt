@@ -1,0 +1,94 @@
+# 轮 153：右栏进度卡要的字段在线上那份函数里成立——本机零模型调用、线上零模型调用、零写库
+# 为什么线上还要再量一遍：本机 pytest 全绿只证明工作树的逻辑对；卡片显示的是**容器里那份代码**发回来的字段。
+#   轮 144 的教训：部署回执 + 逐文件一致曾一起为一份没上线的修复背书 ⇒ 先比 sha，再直接调线上那份函数。
+# 命令（三条，逐字）：
+#   L1 E:\AIC智能体迁移包\code\yanban\.venv\Scripts\python.exe E:\AIC智能体迁移包\输出\scripts\negctl_progress_meta.py
+#   L2 uv run --no-project --python 3.12 --with paramiko E:\AIC智能体迁移包\输出\scripts\run_cloud_probe.py E:\AIC智能体迁移包\输出\scripts\probe_deployed_meta.py --expect-sha-dm 372b39f53511ae92a64212d47846dd9dd7877c74bec74428fee4f92f95eb73b2 --expect-sha-clar a391670db346b5f1c89d91dc85fb7a29bacdd60bca963414323948d6e5d56db4 --expect-sha-ia 7f9dfde00a056a8f7c5188f0fe55cc57498208601379b68394ae1881fb1a27be
+#   L3 同 L2 末尾加 --plant-net（植入开关必须走 argv：轮 150 实测本地环境变量不跟进 docker exec，那次是假绿）
+#
+# 🔴 本轮当场修掉的仪器缺陷（记在这里，别只留在注释里）：负控脚本首跑的正对照**什么都没测**——
+#   它把 `SEARCH_THRESHOLD = 0.52` 换成 `0.47`，字节长度一模一样，`.pyc` 的校验键是（源文件 mtime 秒, 长度），
+#   同一秒内植入与还原都不足以让它失效。症状后来在运行时暴露：文件里写着 0.52、`cl.SEARCH_THRESHOLD` 读出 0.47，
+#   连本机 SSE 读数都被带偏（那句 0.546 的置信度被判成放行并给出 2 篇，实际线上放行线是 0.57、不放行）。
+#   修法：每次植入/还原后删 `companion/**/*.pyc`，并在正对照里先断言运行时读到的就是被改过的值（L1 里那行
+#   「运行时读到的常量: 0.47」）。P1/P2 是多行替换、长度变了，所以那两场从头到尾都是真的。
+#
+
+===== ① 本机负控（期望两条植入各红在正确测试、正对照全绿，RC=0）=====
+=== P1 把放行线抄第二遍（硬编码 0.52/0.05）⇒ 期望红 ===
+  RC=1 红在：['test_threshold_override_flows_through_both_doors']
+
+=== P2 meta 的线钉成字面量 ⇒ 期望红 ===
+  RC=1 红在：['test_meta_event_carries_line_and_labels']
+
+=== C1 正对照：只改常量 0.52→0.47 ⇒ 期望全绿（证明没抄第二份）===
+  运行时读到的常量: 0.47（要 0.47，否则这场什么都没测）
+  RC=0 红在：[]
+
+=== 还原核对 ===
+  clarification.py 现字节 == 植入前字节：True
+  dialogue_manager.py 现字节 == 植入前字节：True
+  clarification.py 现字节 == 植入前字节：True
+判读：两条植入各红在正确的测试上、正对照全绿、文件已逐字节还原（RC=0）
+
+===== ② 线上正常场（期望 13 条判定全过、零模型调用、DB 未变，RC=0）=====
+上传 probe_deployed_meta.py（7030 字节）
+DB 起始自证：存在 mtime_ns=1790347896611951684 size=11325440
+
+E 认路（先比字节，再谈读数）：
+    ✅ E dialogue_manager.py 与本机提交份一致｜sha=372b39f53511ae92…
+    ✅ E clarification.py 与本机提交份一致｜sha=a391670db346b5f1…
+    ✅ E interview_agent.py 与本机提交份一致｜sha=7f9dfde00a056a8f…
+
+M1 放行线（期望值全部从容器里的签名/常量取）：
+    ✅ M1a 阶段已知 ⇒ 线 == 参数默认值｜线=0.52 默认=0.52
+    ✅ M1b 阶段未知 ⇒ 线 == 默认值 + 抬档｜线=0.5700000000000001 抬档=0.05
+    ✅ M1c 未知阶段那条线确实更高（不是两条恒等的装饰）
+
+M2 缺口中文标签：
+    ✅ M2a 条数与 gaps 对齐｜标签 3 / gaps 3
+    ✅ M2b 每条标签都含汉字｜你现在在哪一步、目标是什么类型、想看多新的文献
+    ✅ M2n 判据自证：表外字段的标签必须没有汉字（否则 M2b 恒绿）｜实得='__no_such_field__'
+
+M3/M4 正对照与表头同源：
+    ✅ M3 放行那份意图的标签必须是空列表｜实得=[]
+    ✅ M4 stage_labels 与容器里的 RESEARCH_STAGES 逐键相同｜6 键
+
+Z/R 自证：
+    ✅ Z 零模型调用（雷计数 == 0）｜计数=0
+    ✅ R DB mtime+size 逐位未变（全程只读）｜前=(1790347896611951684, 11325440) 后=(1790347896611951684, 11325440)
+
+判读：线上那份函数给出的线/标签/表头与本机一致，零模型调用、DB 未变（13 条判定全过，RC=0）
+
+===== ③ 线上植入场 PROBE --plant-net（期望红在 Z、RC=2）=====
+上传 probe_deployed_meta.py（7030 字节）
+DB 起始自证：存在 mtime_ns=1790347896611951684 size=11325440
+
+E 认路（先比字节，再谈读数）：
+    ✅ E dialogue_manager.py 与本机提交份一致｜sha=372b39f53511ae92…
+    ✅ E clarification.py 与本机提交份一致｜sha=a391670db346b5f1…
+    ✅ E interview_agent.py 与本机提交份一致｜sha=7f9dfde00a056a8f…
+
+M1 放行线（期望值全部从容器里的签名/常量取）：
+    ✅ M1a 阶段已知 ⇒ 线 == 参数默认值｜线=0.52 默认=0.52
+    ✅ M1b 阶段未知 ⇒ 线 == 默认值 + 抬档｜线=0.5700000000000001 抬档=0.05
+    ✅ M1c 未知阶段那条线确实更高（不是两条恒等的装饰）
+
+M2 缺口中文标签：
+    ✅ M2a 条数与 gaps 对齐｜标签 3 / gaps 3
+    ✅ M2b 每条标签都含汉字｜你现在在哪一步、目标是什么类型、想看多新的文献
+    ✅ M2n 判据自证：表外字段的标签必须没有汉字（否则 M2b 恒绿）｜实得='__no_such_field__'
+
+M3/M4 正对照与表头同源：
+    ✅ M3 放行那份意图的标签必须是空列表｜实得=[]
+    ✅ M4 stage_labels 与容器里的 RESEARCH_STAGES 逐键相同｜6 键
+
+Z/R 自证：
+    ❌ Z 零模型调用（雷计数 == 0）｜计数=1
+    ✅ R DB mtime+size 逐位未变（全程只读）｜前=(1790347896611951684, 11325440) 后=(1790347896611951684, 11325440)
+
+判读：1 条不成立 ⇒ ['Z 零模型调用（雷计数 == 0）']（RC=2）
+
+[stderr] [stderr] /tmp/probe_deployed_meta.py:116: RuntimeWarning: coroutine 'chat_json' was never awaited
+  llm.chat_json("plant")
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback

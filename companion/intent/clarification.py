@@ -62,7 +62,24 @@ def enough_facts(intent) -> bool:
     return sum(1 for f in facts if f) >= 6
 
 
-def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[bool, float]:
+# 放行线的唯一出处：字面量只许出现在这里，右栏仪表要显示这条线也只能取它（经 meta 事件），
+# 前端再抄一份 0.52 就是下一次「文档说 0.52、代码是别的数」的事故形状。
+SEARCH_THRESHOLD = 0.52
+STAGE_UNKNOWN_PENALTY = 0.05
+
+
+def search_threshold(intent: ResearchIntent, base: float = SEARCH_THRESHOLD) -> float | None:
+    """这份意图**当前**实际适用的放行线；None = 事实已经够了，不看线。
+
+    分三档不是设计洁癖：没提阶段时要把线抬高一档（下面 ready_for_search 的注释记着实测原因），
+    而事实够 6 项时根本不该拿线拦人。仪表若只画一条固定线，就会在「够了」的情况下画出一条假门槛。
+    """
+    if enough_facts(intent):
+        return None
+    return base + (STAGE_UNKNOWN_PENALTY if intent.research_stage == "unknown" else 0.0)
+
+
+def ready_for_search(intent: ResearchIntent, threshold: float = SEARCH_THRESHOLD) -> tuple[bool, float]:
     """信息是否足够进入 FORMULATE/SEARCH。
 
     阈值 0.62→0.52：实测五轮真实输入下置信度只到 0.538，用户会被困在反问里出不来内容
@@ -74,8 +91,7 @@ def ready_for_search(intent: ResearchIntent, threshold: float = 0.52) -> tuple[b
     # 那是「查户口」而非导师行为；信息已经够多时先给一轮结果，阶段留给 chip 补。
     if not intent.topic:
         return False, c
-    if enough_facts(intent):
+    line = search_threshold(intent, threshold)
+    if line is None:
         return True, c
-    if intent.research_stage == "unknown":
-        return c >= threshold + 0.05, c
-    return c >= threshold, c
+    return c >= line, c

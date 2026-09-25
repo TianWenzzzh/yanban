@@ -238,6 +238,12 @@ PINNED = {
         "probe_deployed_ceiling_e2e.py":
             "2187969800baa608238ac2456da867e3cff422b81f4c7e476fd685c8d08cdcb4",
     },
+    # 25r = 轮 153 的线上复量：右栏进度卡那三个字段必须在容器那份函数上成立（零模型调用、零写库）。
+    # 容器 /tmp 取回，与工作副本当场对过一致；README 另记了同轮抓到的「同长度植入骗过 .pyc」这条仪器缺陷。
+    "measure-20260925r": {
+        "probe_deployed_meta.py":
+            "44fbe69b1c7c31029fc87b1b73b76cb8877b42a2c46c4812a589d5e28cdd8aa8",
+    },
 }
 
 

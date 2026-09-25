@@ -10,12 +10,12 @@ from typing import Any
 
 from companion import db
 from companion.conversation import mentor
-from companion.conversation.interview_agent import (compose_interview_reply, next_chips,
+from companion.conversation.interview_agent import (compose_interview_reply, gap_labels, next_chips,
                                                    suggestions_for, wants_results)
 from companion.conversation.state_machine import State, can_transition
-from companion.intent.clarification import clarification_gaps
+from companion.intent.clarification import clarification_gaps, search_threshold
 from companion.intent.extractor import extract_update
-from companion.intent.model import ResearchIntent
+from companion.intent.model import RESEARCH_STAGES, ResearchIntent
 from companion.memory import retriever
 
 
@@ -348,12 +348,18 @@ def handle_message(user_text: str, project_id: str | None = None) -> dict[str, A
 
 
 def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
+    it = turn["intent"]
     return {"project_id": turn["project_id"], "state": turn["state"],
-            "intent": turn["intent"].model_dump(), "gaps": turn["gaps"],
+            "intent": it.model_dump(), "gaps": turn["gaps"],
+            # 右栏「研究进度」卡要画的那条放行线：随阶段/事实数变，所以给**当前适用的值**而不是常量；
+            # null = 事实已经够 6 项，本来就不该拿线拦人。前端只显示，不自己定数。
+            "ready_threshold": search_threshold(it), "gap_labels": gap_labels(turn["gaps"]),
+            # 阶段中文名也在后端有一张表（model.RESEARCH_STAGES）；前端自己抄一份就是第二个出处。
+            "stage_labels": RESEARCH_STAGES,
             "papers": turn["papers"], "still_clarifying": turn["still_clarifying"],
             "used_memory": _used_memory(turn),
-            "chips": next_chips(turn["intent"]),
-            "suggestions": suggestions_for(turn["intent"], searched=bool(turn["papers"]))}
+            "chips": next_chips(it),
+            "suggestions": suggestions_for(it, searched=bool(turn["papers"]))}
 
 
 async def stream_reply(turn: dict[str, Any], user_text: str):

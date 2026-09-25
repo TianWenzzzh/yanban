@@ -10,7 +10,9 @@ const KIND_LABEL: Record<string, string> = {
 type Mem = { id: number; kind: string; text: string; created_at: string; blocked: boolean; deletable: boolean };
 
 /** 记忆抽屉：系统记得什么、哪些被「不再引用」、显式补写一条、删掉自己写的笔记。 */
-export default function MemoryPanel({ projectId }: { projectId: string }) {
+export default function MemoryPanel({ projectId, onCount }: {
+  projectId: string; onCount?: (n: number | null) => void;
+}) {
   const [items, setItems] = useState<Mem[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [text, setText] = useState("");
@@ -21,9 +23,11 @@ export default function MemoryPanel({ projectId }: { projectId: string }) {
     const r = await fetch(`${API}/memory/${projectId}/all`);
     if (r.ok) {
       const d = await r.json();
-      setItems(d.memories || []); setBlocked(d.blocked || []);
-    } else setMsg("记忆清单没读到");
-  }, [projectId]);
+      const ms: Mem[] = d.memories || [];
+      setItems(ms); setBlocked(d.blocked || []);
+      onCount?.(ms.length);
+    } else { setMsg("记忆清单没读到"); onCount?.(null); }   // 读不到 ≠ 没记忆，计数不许报 0
+  }, [projectId, onCount]);
   useEffect(() => { void load(); }, [load]);
 
   const run = async (fn: () => Promise<void>, ok: string) => {
