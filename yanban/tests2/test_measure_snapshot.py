@@ -173,6 +173,13 @@ PINNED = {
         "probe_card_drop.py":
             "b83fd1f1acccb64c69c35e039229fea1789f8030cdbbad0f5a23e23f8e4fed3b",
     },
+    # 25f = 轮 145 的前置量具（外部池 206 条里首问能进检索轮的条数）。这台是**本机**跑的仪器，
+    # 没有容器份可比，所以「这份字节真产出过这个读数」由 land_r145_freeze.py 当场跑三场
+    # （自检 / 正常 / 植入负控制）并逐场核对退出码来保证，证据正文是当场捕获的 stdout。
+    "measure-20260925f": {
+        "probe_wants_results.py":
+            "362b58a471e369e50f83e64bce2c1473ee1dc54702546626ebe23c8128b382b4",
+    },
 }
 
 
