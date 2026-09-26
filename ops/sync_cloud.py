@@ -1,0 +1,128 @@
+"""把本地 2.0 改动注入云端 leader 容器（不重建镜像、不动 compose/端口/冻结链路）。
+
+口令只从环境变量 DEPLOY_PW 取；未设置时从任务书文件里就地读（不打印、不落盘）。
+步骤：发现容器 -> 备份线上 SQLite 并记录项目数 -> 打包 llm.py/companion/webui-dist
+     -> SFTP 上传 -> 远端解包 -> docker cp 注入 -> 重启 leader -> 探活 -> 项目数对账
+"""
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import time
+
+import paramiko
+
+HOST = "47.114.38.125"
+# 部署哪个工作树：默认现在的 code/yanban。做 A/B 时要"部署上一个已测快照、同时在主树继续写"，
+# 就用 YANBAN_ROOT 指到 git worktree 快照目录，避免把未测量的改动一起推上线。
+LOCAL_ROOT = os.environ.get("YANBAN_ROOT") or r"E:\AIC智能体迁移包\code\yanban"
+TASK_DIR = r"E:\AIC智能体迁移包\输出"
+
+
+def _head(root: str) -> str:
+    """把"这次上线的是哪个 commit"打在开头——部署错过 snapshot 会比不改更难发现。"""
+    try:
+        out = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=20)
+        return out.stdout.strip() or "?"
+    except Exception:  # noqa: BLE001 — 快照目录可能不是 git 工作树（worktree 快照是），拿不到就照常部署
+        return "?"
+
+
+print(f"[sync] 部署源 = {LOCAL_ROOT} @ {_head(LOCAL_ROOT)}")
+
+
+
+
+def password():
+    pw = os.environ.get("DEPLOY_PW", "")
+    if pw:
+        return pw
+    for name in os.listdir(TASK_DIR):
+        if "任务书" in name and name.endswith(".md"):
+            t = open(os.path.join(TASK_DIR, name), encoding="utf-8").read()
+            tick = chr(96)
+            m = re.search(r"root 密码 " + tick + r"([^" + tick + r"]+)" + tick, t)
+            if m:
+                return m.group(1).rstrip(chr(96)).rstrip("*")
+    raise SystemExit("没有 DEPLOY_PW 环境变量，也没在任务书里找到口令")
+
+
+ssh = paramiko.SSHClient()
+ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+ssh.connect(HOST, username="root", password=password(), timeout=40, banner_timeout=60)
+
+
+def run(cmd, timeout=300, label=""):
+    print("  $ " + (label or cmd[:90]))
+    _, out, err = ssh.exec_command(cmd, timeout=timeout)
+    o = out.read().decode("utf-8", "replace").strip()
+    ec = out.channel.recv_exit_status()
+    e = err.read().decode("utf-8", "replace").strip()
+    if o:
+        print("    " + o.replace("\n", "\n    ")[:1500])
+    if ec != 0 and e:
+        print("    [stderr] " + e[:600])
+    return ec, o
+
+
+TS = time.strftime("%Y%m%d_%H%M%S")
+_, cname = run("docker ps --format '{{.Names}}'", label="发现 leader 容器")
+leader = [n for n in cname.split() if "leader" in n]
+if not leader:
+    raise SystemExit("没找到 leader 容器，放弃（不改云端）")
+leader = leader[0]
+print("目标容器:", leader)
+
+# 1) 备份线上库 + 记录项目数（未挂卷，重建即丢，必须先备份）
+run("mkdir -p /root/backup && for f in yanban.db yanban.db-wal yanban.db-shm; do docker cp %s:/app/data/$f /root/backup/$f.%s 2>/dev/null; done; ls -l /root/backup | tail -4" % (leader, TS),
+    label="备份线上 SQLite（含 WAL）")
+cnt_sql = "python3 -c \"import sqlite3;print(sqlite3.connect('/app/data/yanban.db').execute('select count(*) from projects').fetchone()[0])\""
+_, before = run("docker exec %s %s" % (leader, cnt_sql), label="改造前项目数")
+
+# 2) 打包本地改动
+tar_path = os.path.join(os.environ.get("TEMP", "/tmp"), "yanban_sync_%s.tgz" % TS)
+with tarfile.open(tar_path, "w:gz") as tf:
+    tf.add(os.path.join(LOCAL_ROOT, "llm.py"), arcname="sync/llm.py")
+    # sources.py 是 Crossref/arXiv 的取数层（`companion/literature/providers` 依赖它）。
+    # 它曾在打包清单外，导致"检索层已修、线上还在跑镜像里的旧版"（轮 103 抓到）。
+    tf.add(os.path.join(LOCAL_ROOT, "sources.py"), arcname="sync/sources.py")
+    # 🔴 leader.py / orchestrator.py 曾在清单外：`/identity` 那张表的修复（轮 142）改的就是这两个
+    #    文件，部署"RC=0 + drift 逐文件一致"却仍然把旧版留在云上——因为 drift 的比对清单是**从本
+    #    脚本的 tf.add 行现读**的，清单里没有的文件它永远看不见（轮 103 的 sources.py 同一类事故）。
+    tf.add(os.path.join(LOCAL_ROOT, "leader.py"), arcname="sync/leader.py")
+    tf.add(os.path.join(LOCAL_ROOT, "orchestrator.py"), arcname="sync/orchestrator.py")
+    tf.add(os.path.join(LOCAL_ROOT, "companion"), arcname="sync/companion",
+           filter=lambda i: None if ("__pycache__" in i.name or os.sep + "data" + os.sep in i.name) else i)
+    tf.add(os.path.join(LOCAL_ROOT, "webui", "dist"), arcname="sync/dist")
+print("本地包:", tar_path, os.path.getsize(tar_path), "bytes")
+ssh.open_sftp().put(tar_path, "/root/yanban_sync.tgz")
+
+# 3) 远端解包 + 注入 + 重启（只动 leader）
+run("rm -rf /opt/yanban/sync && mkdir -p /opt/yanban/sync && tar xzf /root/yanban_sync.tgz -C /opt/yanban/sync && ls /opt/yanban/sync/sync",
+    label="解包")
+CP_SINGLE = [("llm.py", "/app/llm.py"), ("sources.py", "/app/sources.py"),
+             ("leader.py", "/app/leader.py"), ("orchestrator.py", "/app/orchestrator.py")]
+cp = " && ".join("docker cp /opt/yanban/sync/sync/%s %s:%s" % (n, leader, p) for n, p in CP_SINGLE)
+cp += (" && docker cp /opt/yanban/sync/sync/companion/. %s:/app/companion/"
+       " && docker cp /opt/yanban/sync/sync/dist/. %s:/app/webui/dist/" % (leader, leader))
+run(cp, label="docker cp 注入")
+run("docker restart %s" % leader, label="重启 leader", timeout=180)
+ok = False
+for i in range(45):
+    ec, o = run("curl -s -m 5 http://127.0.0.1:8041/health || true", label="探活 %ss" % i)
+    if ec == 0 and '"ok"' in o:
+        ok = True
+        break
+    time.sleep(4)
+print("健康:", "OK" if ok else "FAILED")
+# 部署后的自检：新代码真的在容器里吗？（sources.py 曾被整个漏打包，线上一跑就回到旧行为）
+for probe, why in (("grep -c ABSTRACT_FILTERS /app/sources.py", "Crossref 摘要阶梯"),
+                   ("grep -c _cite_missing_sections /app/companion/conversation/report.py", "综述引用闸门")):
+    ec2, o2 = run("docker exec %s %s" % (leader, probe), label="自检：" + why)
+    print(f"自检 {why}: {'命中 ' + o2.strip() if o2.strip() not in ('0', '') else '❌ 容器里没有这段代码'}")
+_, after = run("docker exec %s %s" % (leader, cnt_sql), label="改造后项目数")
+_, logtail = run("docker logs --tail 12 %s 2>&1" % leader, label="容器日志")
+print("项目数对账: %s -> %s" % (before, after))
+ssh.close()
