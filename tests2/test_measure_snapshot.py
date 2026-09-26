@@ -281,6 +281,18 @@ PINNED = {
         "probe_provider_supply.py":
             "7976965c4237670bbdbf50dea0e79afc479dd71937bae6fd5ad1e16d82e3091c",
     },
+    # 轮 155 追加四：B 的挂角标负担普查（g167）
+    "measure-20260926i": {
+        "probe_reference_fidelity.py":
+            "7461ab926615db1006fd374557ac5ffc07369dc0dfdfaca6f1583372b689e1fc",
+    },
+    # 轮 155 追加四：供给体检的第二版（退出码拆成 0/3/5）。
+    # 🔴 与上面 20260926h **同名不同字节**是故意的：h 是产出 `g165` 的那一份，
+    #    j 是产出 `g166` 后半段的那一份。快照按"谁产出的数"分代钉，不按文件名覆盖。
+    "measure-20260926j": {
+        "probe_provider_supply.py":
+            "546cc23ee3a4958c428346833c1f1b8e868921ecd57f4b3f871cc47c4009f175",
+    },
 }
 
 
