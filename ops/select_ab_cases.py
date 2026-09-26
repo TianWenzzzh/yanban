@@ -47,6 +47,10 @@ if _only_raw and _only_raw not in _KIND:
 ONLY = _KIND.get(_only_raw, "")
 if "--out" in sys.argv:
     OUT = pathlib.Path(sys.argv[sys.argv.index("--out") + 1])
+# 🔴 N1 的前置体检要拿「候选池」跑一遍，但母体不许换（g154 是两场 A/B 的抽样框出处）。
+#    所以池子中也可选，默认仍是 g154；指到 _scratch 里的合并池只为数对数，不产正式用例文件。
+if "--pool" in sys.argv:
+    POOL = pathlib.Path(sys.argv[sys.argv.index("--pool") + 1])
 
 
 class Trip:
