@@ -1,0 +1,64 @@
+A：起跑前供给体检的多次读数（零模型调用，每源一次检索）
+轮 155 追加四，2026-09-26；仪器 `probe_provider_supply.py`：
+  · 第 2、3 段跑的是 `tools/snapshots/measure-20260926h` 那份字节（旧退出码语义）；
+  · 第 4、5 段跑的是 `measure-20260926j`（退出码拆成 0/3/5 之后的版本，理由见该目录 README）。
+为什么量多次：事项二那场 A/B 判「未测」的成因是供给（当时只剩 Crossref 活着，`g165` 就是那一场），
+  而供给随时间抖 ⇒ 单次读数不足以支撑「现在可以重跑」这句话。
+判据跑前写死在仪器文件头：P2「活」= 拿到 ≥1 条（0 条与不可用分开记）；P3 外发包数在 httpx 传输层数；P4 活的源 ≥2 才许起跑。
+
+========================================================================
+【第 1 段（本会话第 2 次读数）· 活的源 3、外发 4 包 ⇒ 每源只敲一包，允许起跑】
+上传 probe_provider_supply.py（5048 字节）
+  crossref           1847ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           1637ms 回 3 条 ⇒ 活
+  semantic_scholar   2945ms 回 3 条 ⇒ 活
+
+P3 httpx 传输层实数外发 4 包（判据 ≤4）：https://api.crossref.org/works、https://export.arxiv.org/api/query、https://api.openalex.org/works、https://api.semanticscholar.org/graph/v1/paper/search
+   对照：产品自己的 `provider_stats()` 在这里报 {'calls': 0, 'cache_hits': 0} —— 它数不到探针走的这条路，所以本判据不拿它当证据（首版拿了，于是那条线恒真）
+P2/P4 活的源 3 个｜起跑下限 2 个
+判读：窗口健康（3 源可用）⇒ 允许起跑 A/B（RC=0）
+
+========================================================================
+【第 2 段（第 3 次读数）· 活的源 2、外发 6 包 ⇒ 旧版判 RC=2「仪器在刷配额」，这条归因是错的（多出来的包由产品对 429 的重试发出）⇒ 催生 20260926j 的语义更正】
+上传 probe_provider_supply.py（5048 字节）
+  crossref           2753ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           2091ms 回 3 条 ⇒ 活
+  semantic_scholar   抛 ProviderUnavailable：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429 ⇒ 不可用
+
+P3 httpx 传输层实数外发 6 包（判据 ≤4）：https://api.crossref.org/works、https://export.arxiv.org/api/query、https://api.openalex.org/works、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search
+   对照：产品自己的 `provider_stats()` 在这里报 {'calls': 0, 'cache_hits': 0} —— 它数不到探针走的这条路，所以本判据不拿它当证据（首版拿了，于是那条线恒真）
+判读：一台体检发超过 4 包（多半是内部重试）⇒ 它自己在刷配额，读数作废（RC=2）
+
+========================================================================
+【第 3 段（第 4 次读数）· 换代后：活的源 3、外发 6 包 ⇒ RC=5「可以起跑，但 N2 在场」】
+上传 probe_provider_supply.py（6055 字节）
+  crossref           1473ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           1992ms 回 3 条 ⇒ 活
+  semantic_scholar   7600ms 回 3 条 ⇒ 活
+
+P3 httpx 传输层实数外发 6 包（四源各一次的上限是 4）：https://api.crossref.org/works、https://export.arxiv.org/api/query、https://api.openalex.org/works、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search
+   对照：产品自己的 `provider_stats()` 在这里报 {'calls': 0, 'cache_hits': 0} —— 它数不到探针走的这条路，所以本判据不拿它当证据（首版拿了，于是那条线恒真）
+P2/P4 活的源 3 个｜起跑下限 2 个
+   🔴 包数超 4 = 未治项 N2 在场：`providers/base.py` 的 HTTP 层对 429 重试，**每撞一次限流的源要多敲 3 包**。这不是体检在刷配额（体检只发了 4 次检索），所以不许判成「读数作废」——见下方退出码语义。
+判读：窗口够用（3 源可用）可以起跑，但 N2 的重试放大在场（6 包）⇒ 单独退出码 5：允许跑，不许把这条读成仪器坏了，也不许据此说「包数没问题」（RC=5）
+
+========================================================================
+【第 4 段（第 5 次读数）· 活的源 2、外发 6 包 ⇒ RC=5（同上）】
+上传 probe_provider_supply.py（6055 字节）
+  crossref           2019ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           2228ms 回 3 条 ⇒ 活
+  semantic_scholar   抛 ProviderUnavailable：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429 ⇒ 不可用
+
+P3 httpx 传输层实数外发 6 包（四源各一次的上限是 4）：https://api.crossref.org/works、https://export.arxiv.org/api/query、https://api.openalex.org/works、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search、https://api.semanticscholar.org/graph/v1/paper/search
+   对照：产品自己的 `provider_stats()` 在这里报 {'calls': 0, 'cache_hits': 0} —— 它数不到探针走的这条路，所以本判据不拿它当证据（首版拿了，于是那条线恒真）
+P2/P4 活的源 2 个｜起跑下限 2 个
+   🔴 包数超 4 = 未治项 N2 在场：`providers/base.py` 的 HTTP 层对 429 重试，**每撞一次限流的源要多敲 3 包**。这不是体检在刷配额（体检只发了 4 次检索），所以不许判成「读数作废」——见下方退出码语义。
+判读：窗口够用（2 源可用）可以起跑，但 N2 的重试放大在场（6 包）⇒ 单独退出码 5：允许跑，不许把这条读成仪器坏了，也不许据此说「包数没问题」（RC=5）
+
+========================================================================
+结论：活的源在 2↔3 之间来回（arXiv 每次都是 406 = 这台出口 IP 被恒定拒绝），按 P4 线**现在具备重跑事项二的供给条件**；
+  但 5 次读数（含 `g165` 那次只剩 1 源）里 4 次外发 >4 包 ⇒ 未治项 N2（429 的 HTTP 层重试，每撞一次限流多敲两包）稳定复现，不是偶发。
