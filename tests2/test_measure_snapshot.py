@@ -300,6 +300,15 @@ PINNED = {
         "probe_gap_subquery_ab_v2.py":
             "e23a8d70f492c058499ac149430cc706e4dd81dfd38b42523ea3b72f937120e9",
     },
+    # 轮 157：N2（429 退出 HTTP 层重试）的前后数由这一对产出。
+    # supply_gate.py 是第一次冻（g168 那次跑过但按规矩没冻）；probe_provider_supply.py
+    # 与 measure-20260926j 那份字节已不同（j=546cc2…，本代=b7b701…），按"谁产出的数"分代钉。
+    "measure-20260927b": {
+        "probe_provider_supply.py":
+            "b7b701bad302fafdba8148cc42fd6888825c204a06286384580076d9bf16f3ce",
+        "supply_gate.py":
+            "d19ac1fbba86da21c66297ddf60d196ad14e5c5c96990c04212c9acd9b59150b",
+    },
 }
 
 

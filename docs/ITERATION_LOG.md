@@ -6003,3 +6003,47 @@ sha `544a26db…`，由 `test_measure_snapshot.py` 钉住）。三处设计上�
   教训：**改这两份受闸门守护的长文档不许直接用编辑器落盘**，走字节级脚本；判据是 `git diff --numstat` 与
   `git diff --ignore-cr-at-eol --numstat` 两个数必须一致。
 - 未部署，理由=本轮无产品改动；线上 build 仍是 yanban `e4df2495`（未跑 sync_cloud / check_cloud_drift，不假装三连）。
+
+## 轮 157（2026-09-27 01:5x–02:3x，N2：429 不再在 HTTP 层连敲三包）
+- 维度：供给耐久性（未治项 N2 收口）。上一场轮 156 的起跑前置又一次量到「每撞一次限流多敲两包」，
+  本轮按任务书 §5 排序的第一条去治它。
+- 改动：
+  1. `companion/literature/providers/base.py`——把两件事从一组常量里拆开：「HTTP 层要不要再敲一包」
+     只由 `RETRY_STATUS`（5xx）与网络错决定；「失败算挤还是算被拒」由 `THROTTLE_STATUS`（429）与
+     `PERMANENT_STATUS`（403/406）决定；`BREAKER_STATUS` = 三段并起来，成员集合与改前逐值相同。
+  2. `companion/literature/providers/crossref_arxiv.py`——`permanent=` 从 `not in RETRY_STATUS`
+     改成 `in PERMANENT_STATUS`。旧写法是拿「是否重试」当「是否被拒」的代理：429 一移出重试集合，
+     arXiv 的 429 就会被判成永久档（3600s），把「分档不变」悄悄打掉。
+  3. `tests2/test_provider_retry_budget.py` 新增 7 条（先写判据、看着两条红，再动产品码）。
+  4. `tests2/test_phase_ef_flow.py`：四处 `Provider.safe_search = 桩` 的裸赋值改成
+     `monkeypatch.setattr`（原写法不还原，污染同一次全量跑里后面的用例）。
+  5. `输出/scripts/freeze_instruments.py`：快照 README 的 sha 表改为按目录内现有 .py 重建
+     （原写法冻第二份会把第一份的哈希行抹掉，`test_measure_snapshot` 的 README 判据当场报红）。
+- 度量（前后数，同一把尺 = httpx 传输层 `send` 计数，与云端体检同一个必经点）：
+  | 场景 | 改前 | 改后 |
+  | --- | --- | --- |
+  | 一次 429（`get_json` 默认 retries=2） | 3 包 / 4.89s | **1 包 / 0.08s** |
+  | 一次 503 | 3 包 / 4.73s | 3 包 / 4.74s（没治多） |
+  | 网络错（retries=1） | 2 包 | 2 包 |
+  | 熔断覆盖面 | {403,406,429,500,502,503,504} | 逐值相同 |
+  | 撞 429 时的 `permanent` | False | False（分档不变） |
+  | 线上四源体检（活的源 2、arXiv 406、S2 429） | 6 包 ⇒ 闸门 RC=5（`g168` S0 段） | **4 包 ⇒ RC=0**（`g169` 正文 B） |
+  旧字节一侧不是回忆：直接把 `git HEAD` 那份 `base.py` 加载进同一台尺重放（`g169` 正文 A）。
+- 验证：
+  1. 判据先红后绿：改前 `2 failed, 5 passed`（红的正是「429 只发一包」「撞限流立刻进冷却」），
+     改后 `7 passed`。
+  2. 植入证明四条对照组真的会咬人（每条只改产品字节、跑完按基线逐字节还原并自证一致）：
+     `permanent=` 退回旧写法 → 1 条红（`test_429_stays_on_strike_cooldown_not_permanent`）；
+     `RETRY_STATUS=()` → 2 条红（5xx 与覆盖面）；429 顺手退出熔断集合 → 4 条红；
+     连击翻倍改平铺 → 1 条红（`test_cooldown_tiers_unchanged`）。干净树复跑 7 绿。
+  3. 三连：`sync_cloud` RC=0（重启 + `/health` 200 + 项目数对账 757→757）→
+     `check_cloud_drift` RC=0（47 个 .py 逐文件一致）→ 线上行为复量 = `g169` 正文 B。
+  4. 全量回归：跑次读数以 `RUNTIME_STATE.md` 的 `^G1 pytest=` 行为准（那条由
+     `tests2/test_doc_g1_count.py` 拿采集真值比对）；本轮采集 443 = 441 passed + 2 xfailed。
+  5. 行尾：本轮改的三份受闸门守护文档都走 `read_bytes`/`write_bytes` 并复用邻域行尾，
+     `git diff --numstat` 与 `--ignore-cr-at-eol --numstat` 两口径必须一致（轮 156 那次事故的自检）。
+- 未决项：① 分钟级 429 那一侧的代价没量（本轮只有「同一次调用不再连敲」这一层证据）；
+  ② 1.0 路径 `sources.arxiv_search_raw` 对 429 仍 10/20/30s 退避（同类放大，现役 2.0 不走它）；
+  ③ P3 补检索的判定仍是轮 156 的「未证明」，要判 3—8pp 方向得走 N1（扩母体 + 新预登记）。
+- 部署：**已部署**（动了 `companion/**`）——三连见上面验证 3；线上 build 即本轮提交的 .py 字节，
+  以 `check_cloud_drift` RC=0 为证。探针仍在生产库里建项目，未清理（等人工点头）。

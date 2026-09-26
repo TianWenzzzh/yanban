@@ -1,0 +1,43 @@
+事项：N2 落地——429 退出 HTTP 层重试（交给熔断），并配同一把尺的前后数
+判据线（跑前写死，未改）：
+  ① 撞一次限流的源，实发包数必须降到「每源一次」；
+  ② 5xx 的重试行为与熔断覆盖面必须逐值不变（少一档 = 把该重试的也治没了）。
+产品改动落点（两处）：
+  companion/literature/providers/base.py  RETRY_STATUS 只留 5xx；新增 THROTTLE_STATUS=(429,)；
+    BREAKER_STATUS 改由三段并起来（成员集合不变）
+  companion/literature/providers/crossref_arxiv.py  permanent 判据从「not in RETRY_STATUS」
+    改为「in PERMANENT_STATUS」——旧写法把 429 移出重试集合时会顺手把 429 推上 3600s 永久档
+本轮提交号不写在这里（写进来就是抄第二遍）：见 docs/ITERATION_LOG.md 轮 157 那节
+用例：tests2/test_provider_retry_budget.py（7 条，其中 2 条在改前红、改后绿；
+  另 5 条是「不许被顺手治掉」的对照组：5xx 仍重试 / 网络错仍重试 / 429 与 406 分档 /
+  冷却档位数值 / 熔断覆盖面）
+改前的云端读数不在本文件重述：见 docs/evidence/g168_gap_subquery_ab_v2_third.txt 的 S0 段
+  （同一台仪器、同一条闸门，那次是 6 包 ⇒ RC=5；本轮 RC 判读见正文 B）
+三连：sync_cloud RC=0（容器重启、GET /health 200、项目数对账 757→757）
+  → check_cloud_drift RC=0（47 个 .py 逐文件一致）→ 线上复量 = 正文 B
+======================================================================
+【A】本地配对重放：新旧 base.py 字节各喂一次同一状态码
+     尺子 = httpx 传输层 send 计数（与云端体检同一个必经点）；旧字节取自 git HEAD
+命令：PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe 输出/_scratch/replay_429_cost.py
+
+====== 以上为出处与判据线，以下为逐字读数 ======
+
+【A】
+旧字节 6743 B｜新字节 7095 B
+改前 HTTP 429 ⇒ 实发 3 包｜挂钟 4.89s｜ProviderUnavailable: permanent=False
+改前 HTTP 503 ⇒ 实发 3 包｜挂钟 4.73s｜ProviderUnavailable: permanent=False
+改后 HTTP 429 ⇒ 实发 1 包｜挂钟 0.08s｜ProviderUnavailable: permanent=False
+改后 HTTP 503 ⇒ 实发 3 包｜挂钟 4.74s｜ProviderUnavailable: permanent=False
+熔断覆盖面逐值相同：[403, 406, 429, 500, 502, 503, 504]
+RC=0
+
+【B】线上复量：容器内驱动产品 provider.search，四源真发
+命令：MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/run_cloud_probe.py 输出/scripts/probe_provider_supply.py 输出/scripts/supply_gate.py
+  crossref           2254ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           1319ms 回 3 条 ⇒ 活
+  semantic_scholar   抛 ProviderUnavailable：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429 ⇒ 不可用
+
+P3 httpx 传输层实数外发 4 包（四源各一次的上限是 4）
+P2/P4 活的源 2 个（crossref、openalex）｜起跑下限 2 个
+判读：窗口健康（2 源可用、4 包 = 每源一次）⇒ 允许起跑 A/B（RC=0）

@@ -13,11 +13,12 @@ log = logging.getLogger("yanban.companion.providers")
 
 UA = {"User-Agent": "yanban-companion/2.0 (research assistant; contact: team@yanban.local)"}
 
-RETRY_STATUS = (429, 500, 502, 503, 504)
-BREAKER_STATUS = RETRY_STATUS + (406, 403)
+RETRY_STATUS = (500, 502, 503, 504)   # HTTP 层只替服务端抖动再敲包
+THROTTLE_STATUS = (429,)              # 429 的 Retry-After 是日额度级：连敲只会更早被关在门外
+PERMANENT_STATUS = (403, 406)
 # 403/406 是「这台出口 IP 被这个源拒了」，不是「现在太挤」：实测 arXiv 五组 headers 全 406、空响应体。
 # 和 429 共用 120s 平铺冷却 = 每轮检索都白等一次必然失败的往返，所以分档。
-PERMANENT_STATUS = (403, 406)
+BREAKER_STATUS = RETRY_STATUS + THROTTLE_STATUS + PERMANENT_STATUS
 COOLDOWN = 120.0
 MAX_COOLDOWN = 900.0        # 限流类连击后的冷却上限
 LONG_COOLDOWN = 3600.0      # 永久拒绝类：一小时内别再碰它
@@ -130,10 +131,12 @@ def _client(timeout: float = 30.0) -> httpx.AsyncClient:
 
 async def get_json(url: str, *, params: dict | None = None, timeout: float = 30.0,
                    retries: int = 2, name: str = "") -> dict:
-    """带 UA 的 GET + JSON 解析；429/5xx 与网络抖动指数退避重试。
+    """带 UA 的 GET + JSON 解析；只有 5xx 与网络抖动做指数退避重试。
 
-    OpenAlex / Semantic Scholar 对无 Key 的共享出口 IP 限流很凶，一次 429 就放弃等于白丢两个源。
-    明确的状态码失败抛 ProviderUnavailable 触发熔断；其余异常交 safe_search 降级。
+    429 不在这里重试：无 Key 的共享出口 IP 拿到的 Retry-After 是日额度级的，退避三次
+    并不会放行，只会把当天的额度更早烧完（`g166`/`g168` 实测每撞一次限流实发 3 包）。
+    「这个源暂时别碰」交给熔断：明确的状态码失败抛 ProviderUnavailable，由 safe_search
+    按档冷却；其余异常交 safe_search 降级。
     """
     last = ""
     r = None

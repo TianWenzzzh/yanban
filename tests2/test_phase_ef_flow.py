@@ -61,7 +61,7 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
     from companion.literature.providers.openalex import OpenAlexProvider
     from companion.literature.providers.crossref_arxiv import ArxivProvider, CrossrefProvider
     from companion.literature.providers.semantic_scholar import SemanticScholarProvider
-    OpenAlexProvider.safe_search = fake_search
+    monkeypatch.setattr(OpenAlexProvider, "safe_search", fake_search)
 
     async def fake_crossref(self, q, limit=10):
         return list(corpus["crossref"])
@@ -69,9 +69,9 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
     async def fake_empty(self, q, limit=10):
         return []
 
-    CrossrefProvider.safe_search = fake_crossref
-    ArxivProvider.safe_search = fake_empty
-    SemanticScholarProvider.safe_search = fake_empty
+    monkeypatch.setattr(CrossrefProvider, "safe_search", fake_crossref)
+    monkeypatch.setattr(ArxivProvider, "safe_search", fake_empty)
+    monkeypatch.setattr(SemanticScholarProvider, "safe_search", fake_empty)
 
     # ① 小白第一句 → 必须反问而非搜索
     r = client.post("/companion/chat", json={"user_text": "我想研究钓鱼网站检测，第一次做科研"}).json()
