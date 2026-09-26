@@ -23,6 +23,10 @@
   S5 样本量定性：>12 对才许写"预登记检验"；本场 13—15 对 ⇒ 分辨力有限，CI 含 0 就记「未证明」，
      不许把"点估计 B 更高"读成有效。
   S6 教学维度只报数、不做判据（`teaching.student_next_step`）——它不是这条改动的靶子。
+  S0 起跑前置（供给闸门，`--selfcheck` 的 C8 三分支测它会不会拒绝）：先过与体检共用的
+     `supply_gate.supply_now()`，读数印在启动行；活的源 < `probe_provider_supply.LIVE_MIN`
+     ⇒ **不开跑**（RC=3，窗口结论）。上一场 5/15 对就是死在供给上，一小时模型调用换一个注定未测的数。
+     🔴 阈值从体检模块**现读**，长跑里不许再赋一次（C8d 就是钉这个）。
   S7 通过线（三条同时成立才算"留下"）：
      ① recall（接地句/带角标句）合并差值 B−A 的 95% CI 下界 > 0；
      ② 两档 precision（挂过/列出、撑住/挂过）合并差值的 CI 上界都 ≥ −2.0pp（不显著摊薄）；
@@ -33,12 +37,21 @@
      并把"通过/不留下"这两类结论降级成 RC=4（薄样本拒绝充当那场预登记结果，轮 106 的规矩）；
      可用对 < 13 直接 RC=3（未测）。
 
-跑法（容器里才有 GLM 密钥与文献源；detached + waiter，约 15 对 × 两臂 ≈ 1 小时）：
+跑法（容器里才有 GLM 密钥与文献源；detached + waiter，约 15 对 × 两臂 ≈ 1 小时；
+🔴 `supply_gate.py` 与 `probe_provider_supply.py` 必须一起传，起跑前置从它们现读阈值）：
   MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/run_cloud_probe.py \\
-     <本文件绝对路径> <g161_ab_cases_first.json 绝对路径> --cases /tmp/g161_ab_cases_first.json 15 --detach
+     E:/AIC智能体迁移包/输出/scripts/probe_gap_subquery_ab_v2.py \\
+     E:/AIC智能体迁移包/code/yanban/docs/evidence/g162_ab_cases_first.json \\
+     E:/AIC智能体迁移包/输出/scripts/supply_gate.py \\
+     E:/AIC智能体迁移包/输出/scripts/probe_provider_supply.py \\
+     E:/AIC智能体迁移包/输出/scripts/sandbox_data.py \\
+     --cases /tmp/g162_ab_cases_first.json --detach
+  自检（不烧模型、不起长跑，只验判据会不会咬人）：把上面命令末尾的 `--detach` 换成 `--selfcheck`
+  （母体那一路参数可省，自检不读用例文件）
 """
 from __future__ import annotations
 
+import ast
 import inspect
 import json
 import math
@@ -255,6 +268,24 @@ def dim(pairs: list[tuple[dict, dict]], name: str, num: str, den: str) -> dict:
             "hi": None if hi is None else 100 * hi}
 
 
+def supply_verdict(live: int, packets: int, live_min: int, cap: int) -> tuple[int, str]:
+    """S0 起跑前置的判读做成纯函数：长跑**不许**在没有它的情况下开跑。
+
+    上一场 5/15 对损耗全是「走到检索轮但两臂都 0 卡」，成因是当天只剩一个源活着
+    ⇒ 一小时模型调用换一个注定「未测」的数。阈值与判读从体检模块现读（`LIVE_MIN` 只一处定义）。
+    返回 (要直接返回给操作系统的退出码, 印出去的话)；0 = 放行。
+    """
+    if live < live_min:
+        return 3, (f"判读：只有 {live} 源可用（下限 {live_min}）⇒ 可用对会被供给判死"
+                   "（上一场就是这么丢的），拒绝开跑（RC=3）。"
+                   "这是窗口结论不是产品结论：等窗口，或先治 N2。")
+    if packets > cap:
+        print(f"   ⚠️ 未治项 N2 在场（{packets} 包 > 每源一次的 {cap} 包）：可以跑，"
+              "但每撞一次限流产品会多敲两包，中途供给塌掉的风险由这一条预先声明")
+    return 0, (f"S0 判读：活的源 {live} ≥{live_min} ⇒ 放行"
+               + (f"（注意 N2：{packets} 包 > {cap}）" if packets > cap else ""))
+
+
 def decide(n_pairs: int, attempted: int, r_rec: dict, r_pre: dict, r_sup: dict) -> tuple[int, str]:
     """S7 通过线做成纯函数，好让 `--selfcheck` 能在起跑前证明它真的会分方向。"""
     dims = (r_rec, r_pre, r_sup)
@@ -339,6 +370,29 @@ def main() -> int:
         print(f"判读：本场预登记的抽样框是「{PLANNED} 对 · 首问即放行」，拿到 {len(cases)} 对 {kinds}"
               "⇒ 这不是那一场，拒绝出数（换框就是换母体，RC=2）")
         return 2
+
+    # S0 起跑前置（供给闸门）：上一场 5/15 对损耗全是「走到检索轮但两臂都 0 卡」，
+    # 成因是当天只剩一个源活着 ⇒ 一小时的模型调用换来一个注定「未测」的数。
+    # 阈值与判读**从体检模块现读**（`LIVE_MIN` 只在一处定义），测量走共用 `supply_gate`；
+    # 读数印在启动行里 ⇒ 事后再问"当时窗口什么状态"不必靠猜。
+    try:
+        from probe_provider_supply import LIVE_MIN, PACKET_CAP
+        from supply_gate import supply_now
+    except ImportError as exc:
+        print(f"判读：取不到供给闸门（{exc}）⇒ 没有起跑前置就不许开跑，"
+              "也不许退回自己写一遍阈值（RC=2）")
+        return 2
+    s_lines, s_live, s_packets, s_names = supply_now()
+    print("S0 起跑前置读数（与 `probe_provider_supply` 同一把尺）：")
+    for text in s_lines:
+        print("  " + text)
+    print(f"   活的源 {s_live}/{len(s_lines)}（下限 {LIVE_MIN}）｜真发 {s_packets} 包"
+          f"（每源一次的上限 {PACKET_CAP}）｜{'、'.join(s_names) or '无'}", flush=True)
+    rc, text = supply_verdict(s_live, s_packets, LIVE_MIN, PACKET_CAP)
+    print(text, flush=True)
+    if rc:
+        return rc
+
     from companion.conversation import dialogue_manager as dm
 
     for i, c in enumerate(cases, 1):
@@ -500,6 +554,23 @@ def selfcheck() -> int:
 
     # C7：同一份数据两次必须逐位相同（bootstrap 有种子；否则一切 CI 都是噪声表演）
     chk("C7 bootstrap 可复现", dim(pairs, "x", "grounded", "cited")["lo"] == d1["lo"])
+    # C8：S0 起跑前置三个分支都要对号（上一场就是死在供给上，这条不放行就不许烧模型调用）
+    from probe_provider_supply import LIVE_MIN, PACKET_CAP
+    rc1, t1 = supply_verdict(LIVE_MIN - 1, PACKET_CAP, LIVE_MIN, PACKET_CAP)
+    rc2, t2 = supply_verdict(LIVE_MIN, PACKET_CAP, LIVE_MIN, PACKET_CAP)
+    rc3, t3 = supply_verdict(LIVE_MIN + 1, PACKET_CAP + 2, LIVE_MIN, PACKET_CAP)
+    chk("C8a 活的源不足 ⇒ 拒绝开跑（RC=3）", rc1 == 3 and "拒绝开跑" in t1, f"实得 {rc1}")
+    chk("C8b 源够且每源一包 ⇒ 放行（RC=0）", rc2 == 0 and "放行" in t2, f"实得 {rc2}")
+    chk("C8c 源够但 N2 在场 ⇒ 放行并预先声明", rc3 == 0 and "N2" in t3, f"实得 {rc3}")
+    # 用 AST 找**顶层赋值**，不用"字符串是否出现"——首版拿 `"LIVE_MIN = "` 子串判，
+    # 结果把自己那条报错信息里的字面量数了进去，判成"有第二份阈值"（仪器自己骗自己）。
+    mine = ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"), filename=__file__)
+    names = {"LIVE_MIN", "PACKET_CAP"}
+    reassigned = sorted(t.id for node in mine.body if isinstance(node, ast.Assign)
+                        for t in node.targets
+                        if isinstance(t, ast.Name) and t.id in names)
+    chk("C8d 阈值只有一处定义（长跑从体检现读，不许再赋一次）", not reassigned,
+        f"长跑里出现的第二份赋值：{reassigned or '无'}")
     print(f"自检 {ok}/{ok + bad} 通过" + ("" if not bad else f" ⇒ 🔴 仪器自己坏了，不许起跑（RC=2）"))
     return 0 if not bad else 2
 
