@@ -21,6 +21,7 @@
 - 仪器与快照：本轮新增 4 台（`probe_renumber_replay`、`probe_anchor_order_check`、
   `probe_gap_subquery_ab_v2`、`probe_provider_supply`），全部冻进
   `yanban/tools/snapshots/measure-20260926{e,f,g,h}` 并由 `tests2/test_measure_snapshot.py` 钉 sha256。
+- ⚠️ 一次外发失误与它的收口（详见 `yanban/docs/ITERATION_LOG.md` 轮 155 追加二）：`g162_ab_cases_first.json`（15 条 B 站评论原话）曾随轮 155 的镜像被推上来，因为`mirror_team_repo.py` 的 SKIP 是**硬编码文件名**、派生文件换了名字。现已从 tip 撤下（`git grep -l rpid origin/main -- "*.json"` 零命中），并把保护改成**内容判据**（json 里带 `"rpid"` ⇒ RC=2 拒绝放行）+ 命名规则 + `.gitignore` 三层。**人工决定：只撤 tip、不清历史**（本仓 PRIVATE）。源文件始终只在本地 yanban 仓，审计面是每条自带的 bvid/rpid/url。
 
 
 ## 2026-09-24（07:4x）· AI-S · 轮 125：**交付物形态**补上了——自包含 HTML 产物（对标 WorkBuddy 差距②）

@@ -11,3 +11,7 @@ health.json
 _req.json
 _task.json
 gen-acs.json
+# 真人料池与由它派生的用例文件：里面是别人写的原话（meta.license 只许本地离线评测）——
+# 出处面是 bvid/rpid/url，原话不搬出本地 yanban 仓。判据在 输出/scripts/mirror_team_repo.py（licensed_offenders）
+yanban/docs/evidence/*_pool.json
+yanban/docs/evidence/*_cases*.json
