@@ -7,7 +7,8 @@
     BREAKER_STATUS 改由三段并起来（成员集合不变）
   companion/literature/providers/crossref_arxiv.py  permanent 判据从「not in RETRY_STATUS」
     改为「in PERMANENT_STATUS」——旧写法把 429 移出重试集合时会顺手把 429 推上 3600s 永久档
-本轮提交号不写在这里（写进来就是抄第二遍）：见 docs/ITERATION_LOG.md 轮 157 那节
+本轮提交号取法（不抄哈希，抄了下次就漂）：
+  git -C code/yanban log --oneline -1 -- docs/evidence/g169_n2_retry_paired_before_after.txt
 用例：tests2/test_provider_retry_budget.py（7 条，其中 2 条在改前红、改后绿；
   另 5 条是「不许被顺手治掉」的对照组：5xx 仍重试 / 网络错仍重试 / 429 与 406 分档 /
   冷却档位数值 / 熔断覆盖面）

@@ -6042,6 +6042,7 @@ sha `544a26db…`，由 `test_measure_snapshot.py` 钉住）。三处设计上�
      `tests2/test_doc_g1_count.py` 拿采集真值比对）；本轮采集 443 = 441 passed + 2 xfailed。
   5. 行尾：本轮改的三份受闸门守护文档都走 `read_bytes`/`write_bytes` 并复用邻域行尾，
      `git diff --numstat` 与 `--ignore-cr-at-eol --numstat` 两口径必须一致（轮 156 那次事故的自检）。
+  6. 本轮提交号不自抄在这里（抄了下次就漂）：取法 `git -C code/yanban log --oneline -1 -- docs/evidence/g169_n2_retry_paired_before_after.txt`；镜像后的 team-repo 那一行相等判据取法 `git -C code/team-repo rev-parse HEAD` 与 `git -C code/team-repo ls-remote origin main`。
 - 未决项：① 分钟级 429 那一侧的代价没量（本轮只有「同一次调用不再连敲」这一层证据）；
   ② 1.0 路径 `sources.arxiv_search_raw` 对 429 仍 10/20/30s 退避（同类放大，现役 2.0 不走它）；
   ③ P3 补检索的判定仍是轮 156 的「未证明」，要判 3—8pp 方向得走 N1（扩母体 + 新预登记）。
