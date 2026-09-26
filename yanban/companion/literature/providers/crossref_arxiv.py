@@ -17,7 +17,8 @@ import httpx
 
 from sources import crossref_search
 
-from .base import BREAKER_STATUS, RETRY_STATUS, UA, PaperProvider, ProviderUnavailable
+from .base import (BREAKER_STATUS, PERMANENT_STATUS, RETRY_STATUS, UA, PaperProvider,
+                   ProviderUnavailable)
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 
@@ -51,9 +52,10 @@ class ArxivProvider(PaperProvider):
                     if r.status_code in BREAKER_STATUS:
                         # 406/403 不是「太挤」而是「这台出口 IP 被拒」，必须走永久档：
                         # 少了 permanent，arXiv 实测只拿到 120/240s 连击档，每轮仍白等一次必然失败的往返。
+                        # 分档只看 PERMANENT_STATUS——过去写成 not in RETRY_STATUS，把 429 移出重试集合时会误判成永久档。
                         raise ProviderUnavailable(
                             self.name, f"arXiv 不可用：{last}",
-                            permanent=r.status_code not in RETRY_STATUS)
+                            permanent=r.status_code in PERMANENT_STATUS)
                     if r.status_code not in RETRY_STATUS:
                         break
                 except (httpx.TimeoutException, httpx.TransportError) as exc:

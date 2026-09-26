@@ -74,7 +74,11 @@ def main() -> int:
     print(f"工作副本 sha={sha(local)}｜两份一致={same}")
     warn = "" if same else "\n⚠️ 容器份与工作副本**不一致**：钉的是容器那份（它才是产出这份读数的字节）。\n"
     body = pathlib.Path(a.notes).read_text(encoding="utf-8").rstrip()
-    readme = body + warn + f"\n\n| 文件 | sha256 |\n| --- | --- |\n| `{a.name}` | `{sha(remote)}` |\n"
+    # sha 表按目录里现有的 .py 重建：只写 --name 那一行，会把同一快照目录里
+    # 前一份的哈希行抹掉（`test_measure_snapshot` 的 README 判据正是查这个）。
+    rows = "\n".join(f"| `{p.name}` | `{sha(p.read_bytes())}` |"
+                     for p in sorted(snap.glob("*.py")))
+    readme = body + warn + f"\n\n| 文件 | sha256 |\n| --- | --- |\n{rows}\n"
     (snap / "README.md").write_bytes(readme.encode("utf-8"))
     print(f"冻结目录: {snap.name}｜文件: {sorted(p.name for p in snap.iterdir())}｜证据: {a.evidence}")
     return 0
