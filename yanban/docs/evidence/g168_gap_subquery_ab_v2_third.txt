@@ -1,0 +1,82 @@
+事项：P3 缺口→子查询补检索 A/B 第三场（沿用 measure-20260926g 那份预登记 S1—S8，判据一字未改）
+母体 = 15 对「首问即放行」真人料（g162_ab_cases_first.json，与上一场同一份，未换框、未换条数）
+仪器 = 输出/scripts/probe_gap_subquery_ab_v2.py（本场跑的就是这份字节；字节本身冻进下一条所列快照，
+  sha 表由 tools/snapshots/<snap>/README.md 给出、由 tests2/test_measure_snapshot.py 钉住，本文件不抄数值）
+与上一代快照 measure-20260926g 的差异只有两处，且都不碰判据（复核命令：
+  diff code/yanban/tools/snapshots/measure-20260926g/probe_gap_subquery_ab_v2.py 输出/scripts/probe_gap_subquery_ab_v2.py）：
+  ① 新增 S0 起跑前置（supply_verdict + 从 probe_provider_supply 现读 LIVE_MIN/PACKET_CAP、从 supply_gate 现读 supply_now）；
+  ② --selfcheck 加 C8a/b/c/d 四条测这条前置会不会拒绝开跑。
+  六个判据常量（MIN_USABLE_PAIRS / PLANNED / BOOT_ITERS / SEED / PREC_FLOOR_PP / EXPLORE_MAX）逐字比对为 same=YES。
+起跑前置（§2 唯一入口，两道都过关才算起跑）：
+  体检通道 probe_provider_supply + supply_gate ⇒ RC=5（活的源 2/4：crossref、openalex；真发 6 包 > 每源一次的 4 包 ⇒ 未治项 N2 在场，允许起跑但须预先声明）
+  长跑进程自己的 S0 启动行 ⇒ 同一把尺同一条读数，判读「活的源 2 ≥2 ⇒ 放行（注意 N2：6 包 > 4）」
+起跑时间：2026-09-27 00:29（北京时间，容器 yanban-leader-1 内 /tmp/probe_gap_subquery_ab_v2.py）
+起跑命令：MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/run_cloud_probe.py
+  E:/AIC智能体迁移包/输出/scripts/probe_gap_subquery_ab_v2.py
+  E:/AIC智能体迁移包/code/yanban/docs/evidence/g162_ab_cases_first.json
+  E:/AIC智能体迁移包/输出/scripts/supply_gate.py
+  E:/AIC智能体迁移包/输出/scripts/probe_provider_supply.py
+  E:/AIC智能体迁移包/输出/scripts/sandbox_data.py
+  --cases /tmp/g162_ab_cases_first.json --detach
+起跑前自检：--selfcheck 18/18 通过（RC=0），含 C8 三分支与「阈值只有一处定义」
+权威副本 = 容器边车 /tmp/probe_out_probe_gap_subquery_ab_v2.txt
+  fetch_probe_output.py 判「末 3 行含收尾行 ⇒ 读数完整」RC=0，57 行（30 条逐对读数齐）
+读数逐字收在下面这条分隔线之后，本头部不抄读数。
+======================================================================
+边车（本地管道断了就取回这份）：/tmp/probe_out_probe_gap_subquery_ab_v2.txt
+用例：15 对｜来源 g154_bili_pool.json｜两臂各 1 条回复 ⇒ 上限 30 条
+抽样框哨兵：15 对｜kind 集合 ['首问即放行']
+S0 起跑前置读数（与 `probe_provider_supply` 同一把尺）：
+  crossref           2308ms 回 3 条 ⇒ 活
+  arxiv              抛 ProviderUnavailable：arXiv 不可用：HTTP 406 ⇒ 不可用
+  openalex           2763ms 回 3 条 ⇒ 活
+  semantic_scholar   抛 ProviderUnavailable：https://api.semanticscholar.org/graph/v1/paper/search 不可用：HTTP 429 ⇒ 不可用
+   活的源 2/4（下限 2）｜真发 6 包（每源一次的上限 4）｜crossref、openalex
+   ⚠️ 未治项 N2 在场（6 包 > 每源一次的 4 包）：可以跑，但每撞一次限流产品会多敲两包，中途供给塌掉的风险由这一条预先声明
+S0 判读：活的源 2 ≥2 ⇒ 放行（注意 N2：6 包 > 4）
+[1] case 1 臂 A｜卡 8｜带角标句 3｜接地 3｜挂过 0/8 篇｜撑住 0｜补检索=无(+0 篇 )｜学生下一步=有｜长度 1128｜调用 A:1 B:0
+[2] case 1 臂 B｜卡 8｜带角标句 2｜接地 2｜挂过 2/8 篇｜撑住 2｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=有｜长度 747｜调用 A:1 B:3
+[3] case 2 臂 A｜卡 8｜带角标句 4｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=有｜长度 1038｜调用 A:2 B:3
+[4] case 2 臂 B｜卡 8｜带角标句 2｜接地 0｜挂过 2/8 篇｜撑住 0｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=无｜长度 586｜调用 A:2 B:6
+[5] case 3 臂 A｜卡 6｜带角标句 2｜接地 2｜挂过 2/6 篇｜撑住 2｜补检索=无(+0 篇 )｜学生下一步=有｜长度 1062｜调用 A:3 B:6
+[6] case 3 臂 B｜卡 8｜带角标句 1｜接地 1｜挂过 1/8 篇｜撑住 1｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=有｜长度 785｜调用 A:3 B:7
+[7] case 4 臂 A｜卡 5｜带角标句 2｜接地 2｜挂过 2/5 篇｜撑住 2｜补检索=无(+0 篇 )｜学生下一步=无｜长度 371｜调用 A:6 B:7
+[8] case 4 臂 B｜卡 8｜带角标句 1｜接地 1｜挂过 0/8 篇｜撑住 0｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=有｜长度 605｜调用 A:6 B:10
+[9] case 5 臂 A｜卡 8｜带角标句 4｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=有｜长度 813｜调用 A:7 B:10
+[10] case 5 臂 B｜卡 8｜带角标句 6｜接地 4｜挂过 3/8 篇｜撑住 3｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=无｜长度 872｜调用 A:7 B:13
+[11] case 6 臂 A｜卡 8｜带角标句 3｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=无｜长度 747｜调用 A:10 B:13
+[12] case 6 臂 B｜卡 8｜带角标句 0｜接地 0｜挂过 0/8 篇｜撑住 0｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=无｜长度 990｜调用 A:10 B:16
+[13] case 7 臂 A｜卡 5｜带角标句 0｜接地 0｜挂过 0/5 篇｜撑住 0｜补检索=无(+0 篇 )｜学生下一步=有｜长度 173｜调用 A:13 B:16
+[14] case 7 臂 B｜卡 8｜带角标句 3｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=有｜长度 1025｜调用 A:13 B:19
+[15] case 8 臂 A｜卡 1｜带角标句 1｜接地 1｜挂过 1/1 篇｜撑住 1｜补检索=无(+0 篇 )｜学生下一步=有｜长度 787｜调用 A:14 B:19
+[16] case 8 臂 B｜卡 1｜带角标句 1｜接地 1｜挂过 0/1 篇｜撑住 0｜补检索=有(+1 篇 user_background.dl_level)｜学生下一步=有｜长度 766｜调用 A:14 B:20
+[17] case 9 臂 A｜卡 1｜带角标句 1｜接地 1｜挂过 1/1 篇｜撑住 1｜补检索=无(+0 篇 )｜学生下一步=有｜长度 898｜调用 A:17 B:20
+[18] case 9 臂 B｜卡 2｜带角标句 0｜接地 0｜挂过 0/2 篇｜撑住 0｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=有｜长度 737｜调用 A:17 B:21
+[19] case 10 臂 A｜卡 5｜带角标句 0｜接地 0｜挂过 0/5 篇｜撑住 0｜补检索=无(+0 篇 )｜学生下一步=有｜长度 653｜调用 A:20 B:21
+[20] case 10 臂 B｜卡 8｜带角标句 1｜接地 0｜挂过 0/8 篇｜撑住 0｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=无｜长度 177｜调用 A:20 B:24
+[21] case 11 臂 A｜卡 5｜带角标句 2｜接地 1｜挂过 2/5 篇｜撑住 1｜补检索=无(+0 篇 )｜学生下一步=有｜长度 783｜调用 A:22 B:24
+[22] case 11 臂 B｜卡 8｜带角标句 3｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=有｜长度 1123｜调用 A:22 B:27
+[23] case 12 臂 A｜卡 8｜带角标句 4｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=有｜长度 823｜调用 A:25 B:27
+[24] case 12 臂 B｜卡 8｜带角标句 4｜接地 4｜挂过 0/8 篇｜撑住 0｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=有｜长度 781｜调用 A:25 B:29
+[25] case 13 臂 A｜卡 8｜带角标句 3｜接地 3｜挂过 0/8 篇｜撑住 0｜补检索=无(+0 篇 )｜学生下一步=有｜长度 919｜调用 A:26 B:29
+[26] case 13 臂 B｜卡 8｜带角标句 5｜接地 5｜挂过 4/8 篇｜撑住 4｜补检索=有(+4 篇 user_background.dl_level)｜学生下一步=有｜长度 1029｜调用 A:26 B:30
+[27] case 14 臂 A｜卡 8｜带角标句 3｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=有｜长度 991｜调用 A:29 B:30
+[28] case 14 臂 B｜卡 8｜带角标句 4｜接地 4｜挂过 3/8 篇｜撑住 3｜补检索=有(+4 篇 publication_goal.type)｜学生下一步=有｜长度 710｜调用 A:29 B:33
+[29] case 15 臂 A｜卡 8｜带角标句 3｜接地 3｜挂过 3/8 篇｜撑住 3｜补检索=无(+0 篇 )｜学生下一步=有｜长度 1001｜调用 A:31 B:33
+[30] case 15 臂 B｜卡 8｜带角标句 3｜接地 3｜挂过 0/8 篇｜撑住 0｜补检索=有(+4 篇 research_stage)｜学生下一步=有｜长度 763｜调用 A:31 B:35
+
+合计 30 条回复（A 15 / B 15）｜跳过 0 条 []｜模型调用 A 31 + B 35 = 66 次
+S4 延迟（整串对话，秒）：A 中位 85.7｜B 中位 103.4｜A 最大 123.8｜B 最大 134.1
+S1 操纵自证：臂 A 带 subquery 的检索轮 0 次（必须 0）｜臂 B 带 subquery 的检索轮 15 次（必须 >0）
+
+S2 可用对（两臂都带卡）：15 对｜本场尝试 15 对｜下限 13
+
+S3 分开报（ALCE 的两半；合并池率 + 配对 bootstrap 2000 次、种子 20260926）：
+  recall 接地/带角标句         A 88.6%（31/35）｜B 86.1%（31/36）｜差 -2.5pp [-16.3,+10.0]｜逐对 B更好 2｜A更好 2｜平 7｜符号检验 p=1.0000
+  precision 挂过/列出        A 28.3%（26/92）｜B 19.6%（21/107）｜差 -8.6pp [-24.4,+6.8]｜逐对 B更好 3｜A更好 9｜平 3｜符号检验 p=0.1460
+  precision 撑住/挂过        A 96.2%（25/26）｜B 90.5%（19/21）｜差 -5.7pp [-30.8,+11.5]｜逐对 B更好 1｜A更好 1｜平 3｜符号检验 p=1.0000
+  （呈现层，不做判据）相关篇数合计 A 92｜B 107；带角标句合计 A 35｜B 36
+  S6 学生下一步（只报数，不做判据）：A 13/15｜B 11/15
+
+样本量定性：15 对 ⇒ **预登记检验**｜通过线 S7 = recall CI 下界 >0 且两档 precision CI 上界 ≥−2.0pp 且 S1 绿
+判读：CI 含 0（recall -16.3→+10.0pp）⇒ **未证明**（RC=5）。这既不是「补检索有用」也不是「补检索有害」，下一轮别拿点估计替它说话
