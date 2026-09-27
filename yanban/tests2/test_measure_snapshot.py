@@ -327,6 +327,14 @@ PINNED = {
         "probe_wal_who_touches.py":
             "73d510a83f941d5853be1b4ba966d2c264817e25155d942e1a38da6fca92c407",
     },
+    # 轮 161：①「改检索词面」的立项前提被这台仪器自己否掉（六条确定性候选式子最优的一条与现状打平，
+    # 11 vs 11 句，判线要 ≥+2），所以它钉的是一次**没改产品码**的证据。
+    # 同一轮里它还提供了一条反例：整表口径救 0 句的那行，小并集反而救 1 句 ⇒
+    # `supplement_value` 对候选集不单调，"天花板"不是上界（行为由 test_supplement_value 的 V6 钉住）。
+    "measure-20260927e": {
+        "probe_legit_ceiling.py":
+            "0143071453370a8fe7582ec8ef93cb248acf37eb59d4a857431d035dc74c6290",
+    },
 }
 
 

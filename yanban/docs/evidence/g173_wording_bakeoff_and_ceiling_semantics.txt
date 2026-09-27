@@ -1,0 +1,145 @@
+事项：轮 161 · ①「改检索词面」的立项前提被读数否掉；顺带查出两件事——
+      (a)「天花板/上限」这个词从轮 159 起就用错了，(b) 主导项是**供给**而不是词面
+为什么先量这个：轮 160 的账写着「机制救回 11 句 / 天花板 25 句 ⇒ 掉的 14 句在词面 + 相关门槛那一级」。
+  ① 就是照这句话立的项。但动手改产品码之前有三件事必须先量：
+  (a) 那个"天花板"是不是机制**本来就该够得到**的东西——全仓读 `papers` 都带 `WHERE project_id=?`
+      （`companion/memory/paper_memory.py:63`、`companion/conversation/dialogue_manager.py:124`，
+      本轮逐条 grep 过，没有任何跨项目检索路径），那"整张表"里属于兄弟项目的部分按设计不可达；
+  (b) 换一条词面真能多买回几句吗——不能的话，改产品码就是白改；
+  (c) 这个读数稳不稳——一台仪器同一份字节跑三遍，如果数自己在动，那任何一次都不许当结论。
+判据线（跑前写死，条文与阈值都在仪器文件头，本文件不抄第二份）：
+  · 仪器：`输出/scripts/probe_legit_ceiling.py` 的 Q0—Q5（R-a…R-g 接线自检、内容级只读自证、
+    N2 不回归、两侧分母 + 主题数下限、恒等式、ΔMIN=2 句 + 留一主题法三折）
+  · 阈值来源：ΔMIN=2 由轮 160 那句"机制 3.0pp / 天花板 6.8pp"与分母 27 句派生（少于此就是在读噪声）
+  · 量具：`companion/literature/evidence.py` 的 `supplement_value`（判据用例 `tests2/test_supplement_value.py`）
+复跑命令（真读数只能在容器里：本机没有 /app/data，也发不出真检索；本机只验接线）：
+  MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/run_cloud_probe.py \
+    E:/AIC智能体迁移包/输出/scripts/probe_legit_ceiling.py 24 --detach
+  MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/wait_probe_done.py \
+    --side /tmp/probe_run_probe_legit_ceiling.log 40
+  MSYS_NO_PATHCONV=1 PYTHONUTF8=1 /d/anaconda/python.exe 输出/scripts/fetch_probe_output.py \
+    <本地落点> /tmp/probe_run_probe_legit_ceiling.log
+  PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe 输出/scripts/probe_legit_ceiling.py --selfcheck
+  PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe 输出/_scratch/mutcheck_n5.py
+仪器与判据字节：快照目录名与哈希见 `tests2/test_measure_snapshot.py` 的 PINNED 与
+  `tools/snapshots/<快照>/README.md`（本文件不抄哈希）；产品码字节以 git 提交为准。
+已知边界（写在这里，免得下一场误用）：
+  · 读数打在**报告产物**口径（与轮 159 同源可比），不是**对话回复**口径；拿它当 A/B 的效应上限是外推。
+  · 中文主题走的是产品的**不翻译分支**（`_english_query` 在 LLM_MOCK 下原样返回，模型入口被雷埋住），
+    线上真跑时是翻译过的 ⇒ 各变体的"带回"对这几行都是下界。
+  · 独立子查询只有 3 条（24 份报告 = 3 主题 × 8 份同题产物）⇒ 分折也只有三折，
+    留一法只能挡"在同一批主题上挑最好看"这一种自欺，挡不了"这三个主题本来就特例"。
+  · 🔴 本文件的【A】表里"救回 N 句"这一列**随文献源供给大幅移动**（见【C】），
+    所以任何一次读数都必须连着"当时几个源活着"一起引用，单独引用一个数就是错的。
+======================================================================
+
+【A】① 的判决：不换式子（两份留档读数，同一份仪器字节）
+两份日志：`输出/_scratch/legit_ceiling_raw.log`（部署前那遍）与 `输出/_scratch/probe_run3.log`
+（部署后复量那遍）。分母两份相同：带角标句 366｜真缺证据 27（7.4pp）｜主题 3 个｜六条式子去重后共发 24 条。
+  变体（全部零模型调用、确定性构造）        部署前那遍    部署后那遍     式子样例
+  V0 现状式 `<query> <facet>`                   11           20      光伏功率预测 benchmark
+  V1 裸式   `<query>`                           11           15      光伏功率预测
+  V2 英文体裁 `<query> review`                  11           21      光伏功率预测 review
+  V3 中文体裁 `<query> 综述`                    10           13      光伏功率预测 综述
+  V4 池内判别词 + 体裁                           0            1      applications artificial neural benchmark
+  V5 主题 + 池内判别词                           0            1      applications artificial benchmark
+  并集口径（六条带回的并集）                     24           27
+  整表口径（papers 全表）                        24           24
+  最优变体 − V0                                  0 句          1 句     （预登记判线 ΔMIN = 2 句）
+两份读数的判读行（仪器自己打印，原样引用）：
+  部署前：「最优变体比 V0 只多 0 句（<2）⇒ **词面这一级没有可买的**，① 到此为止：不改产品码」
+  部署后：「最优变体比 V0 只多 1 句（<2）⇒ **词面这一级没有可买的**，① 到此为止：不改产品码」
+⇒ 两次都是 RC=1 ⇒ ① 不做了，**产品行为码一字未改**（`companion/literature/evidence.py` 只改了
+   docstring，见【E】）。
+⇒ 顺带否掉两个具体设想：体裁词挂不挂、挂英文还是中文，都没有可判的增益（差 0—1 句）；
+   从项目自己池子的篇名抽英文判别词来扩写（V4/V5）在两遍里分别是 0 与 1 句，**净负或净零**——
+   这几个主题的池内篇名是中文，抽出来的是 `applications artificial neural` 这类碎词。
+   这同时说明"不翻译分支"不是本轮瓶颈：问题不在中文式子内不内行，而在**没有可用的英文判别词来源**
+   （要有，得让模型翻译，那是另一次授权）。
+
+【B】🔴 主导项是供给，不是词面（这条比 ① 的判决更有用）
+把【A】两列并排看就清楚了：
+  · 同一份式子（V0）在两遍之间从 **11 句变成 20 句**（+9 句，+82%）；
+  · 而"换一条式子"能买到的最好结果是 **+1 句**。
+差别出在供给上，两份日志的 stderr 就是证据：
+  部署前那遍：`arXiv 406`、`Semantic Scholar 429`、`OpenAlex 429` ⇒ 只有 crossref 活着
+  部署后那遍：`arXiv 406`、`Semantic Scholar 429`（连击 120s→240s）**没有 OpenAlex 的 429** ⇒ 两个源活着
+⇒ 一个源活过来，绝对数就整体抬一档：并集口径从 24 句涨到 **27 句 = 当期全部真缺证据**，
+   而 reach(并集分母) 从 46% 跳到 74%。
+结论的层级因此要重排：**"这一轮补检索能救回几句"主要是"当时有几个源活着"的函数**，
+这与轮 155/156 在 A/B 上量到的"分母是供给的函数"是同一件事，只是这次量在补检索侧。
+⇒ 排给下一场的顺序：先解决/固定供给（N1、N5：arXiv 对本出口 IP 恒 406、S2/OpenAlex 日额度 429），
+   再谈式子与上限；在供给没固定之前，任何 reach 数字（轮 160 的 44%、本轮的 46%/74%）
+   都只能当"某一次供给条件下的读数"引用，不许当产品属性引用。
+
+【C】一条口径纠正：`supplement_value` 对候选集**不单调**，所以"天花板/上限"一直是错的
+线索就在【A】里：部署前那遍 `b99bc2d465` 行整表口径读 0 句，而一份小得多的并集读 1 句——
+   候选集更大反而救得更少。合成复现（`输出/_scratch/monotone_probe.py`，纯产品函数、离线）：
+  底座（不给候选）      缺证据 1 句，救回 0 句
+  单给 A                救回 1 句（want 命中 6 个词）
+  给 A+B                救回 1 句（df=2 还没到套话档）
+  给 A+B+C              救回 **0** 句（want 命中 0）
+根因在尺子自己的设计里：`rare = rare_tokens(pool + extra)` 按**合并语料**重算（不合并的话
+补充论文独有的词永远不在表里、上限恒 0，那是尺子的错——轮 159 就是为此才改成合并的）。
+合并带来一个反直觉推论：多给几篇**共用同一串判别词**的候选，会把这串词的文档频率推过
+`BOILER_MIN_DOCS=3` 与 `RARE_DF_RATIO=0.34` 两道线，于是被判成方法学套话滤掉，
+那句话的 want 变空 ⇒ 从"救回"掉成"不计"。
+后果与处置：
+  · 行为**不改**（改它就作废轮 159/160 与本轮三份读数），改的是措辞：`supplement_value` 的 docstring
+    从"补检索的上限贡献 / 它是上限"改成"这一份给定候选集上的可救数，不是上界，且对候选集不单调"。
+  · 加一条用例钉住：`tests2/test_supplement_value.py::test_v6_rescuable_is_NOT_monotone_in_the_candidate_set`
+    （采集数 +1 ⇒ `RUNTIME_STATE.md` 的 `^G1 pytest=` 同步改口为 455）。
+  · 两条植入证明它会红（`输出/_scratch/mutcheck_n6.py`）：词频集退回只按主池算 ⇒ V6 红；
+    `BOILER_MIN_DOCS` 抬到永不触发 ⇒ V6 红。两条"以后有人想把它修成单调"的路径都被拦。
+  ⇒ 以后引用这个数必须写清候选集来源；两个不同候选集的读数**不许比大小**。
+    本文件【A】里"并集 27 vs 整表 24"因此只并列印，不许读成"并集比整表强 3 句"。
+
+【D】跨项目不可达：一条结构事实，不是读数
+全仓 `FROM papers` 一共 6 处，每一处都带 `project_id=?`（或按 id 单查）：
+  `companion/memory/paper_memory.py:21,40,63,68`、`companion/conversation/dialogue_manager.py:124`
+⇒ 没有任何跨项目检索路径。线上库里"整张 papers 表"含 3 个主题 × 8 个项目的复制品，
+  所以"把整张表当机制该够到的材料"这个口径**在产品语义下不成立**；
+  轮 159/160 用它是当作"无所不知的检索器"的抽象上界，本轮起写明：那是**另一个候选集上的读数**。
+这条同时给出一个此前没登记的口子：如果将来要允许跨项目共享文献（学校级文献池），
+那是一个产品决策 + 一个隐私决策，不是"把天花板算大一点"的技术改动。
+
+【E】`evidence.py` 改了 docstring ⇒ 自证"只改注释"，并且自证那条自证会开火
+  · `输出/_scratch/prove_comment_only.py`：HEAD 版与工作版各自编译，逐函数比
+    `co_code` + `co_names` + **去掉 docstring 后的常量表**（嵌套函数递归）⇒
+    30 个函数（含 `<module>`）全部一致，只有 `supplement_value` 的 docstring 变了 ⇒ RC=0。
+  · `输出/_scratch/mutcheck_n7.py`：把两个真常量各改一次（`BOILER_MIN_DOCS` 3→4、
+    `RARE_DF_RATIO` 0.34→0.44）⇒ 都判 RC=2 并点名 `<module>`；结束时工作文件逐字节还原。
+  这台自证仪器自己犯过两个错，都是植入逼出来的：
+    ① 首版把常量表整个 `!=` 比较，而常量表里嵌着代码对象——代码对象按 identity 比，
+      两份分别编译的模块永远不相等，于是它点名了 `_score`/`renumber_citations` 这些**没被碰过**的
+      函数（真实差异只是行号从 319 挪到 323）；
+    ② 只比函数、不比模块那份 code ⇒ 模块级阈值常量的改动会漏检（① 修完才被植入逼出来）。
+
+【F】接线、只读与并发闸门
+Q0 全绿（自检项 R-a…R-g 共 7 条，其中 5 条走 checks 汇总、R-e 与 R-g 各单独印一行）：
+  R-a 真摘录全救回／R-b 错配材料救 0／R-c 拿主池自己当补充材料救 0／
+  R-d 判据件全部来自 companion.*（且本文件无同名本地定义）／R-e 三个模型入口的雷会响／
+  R-f 两个词面构造器整段不摸正文／R-g 六条式子齐全互不相同。
+  R-f 是这轮**为这次特有的作弊风险**现写的护栏：候选词面只许从 `intent` 与该项目自己的池子推，
+  看报告正文就等于把答案抄进查询式。四条植入跑证（`mutcheck_n5.py`）全部 RC=2 且红在预期条目：
+  本文件重写 filter_relevant／把雷拆哑／在 `pool_terms` 里捞一份 body／拿掉一条候选式子。
+Q2 N2 没回归：空手回来的源一律 ≤1 包（两份读数都无违例）。
+Q1 只读自证：`papers`/`research_intents`/`projects`/`messages` 四张表的行数 + max(rowid) + 逐行
+  sha256 跑前跑后逐项相同，`mode=ro` 连接试写被拒（`attempt to write a readonly database`），
+  KB *.md 计数相同；表名先查 `sqlite_master`，缺表直接 RC=2。文件时间戳只印不判。
+容器空闲闸门（`check_container_idle.py`）本轮自己红过一次真错：首版用 `docker exec ... ps`，
+  而这台镜像里**没有 ps** ⇒ 把"没看见 python 行"读成"空闲"，假报了一次 RC=0。
+  现在走 `docker top`（从宿主机看）并要求"必须真的认出常驻服务，否则 RC=2"；
+  真并发下实测判 RC=1（认到服务 1 个、疑似探针 2 个）。
+部署三连：`sync_cloud` RC=0（`/health` 200、项目数 757→757）→ `check_cloud_drift` RC=0
+  （47 个 .py 逐文件一致）→ 线上行为复量 = 【A】里"部署后那遍"读数本身。
+  字节自证：工作副本与 `tools/snapshots/measure-20260927e/probe_legit_ceiling.py` 逐字节相同，
+  这份字节产出了【A】的两遍读数（部署前后各一遍）。
+
+【G】我自己的记录纪律犯的一次错，留在这里
+本文件第一版是照"部署前那遍"写的，并断言"同一份字节两遍跑逐项相同 ⇒ 可复现"。当时那两遍
+（起跑前与改标签后各一遍）确实逐项相同，但**两遍都在同一个供给条件下**（只有 crossref 活着），
+那次"复现"只证明了同一供给内的确定性，没证明结论的稳定性——部署后第三遍就动了 9 句。
+另外：第一遍的日志被第二遍的取回**覆盖在同一个路径**（`legit_ceiling_raw.log`），
+所以本文件只引用留得住的两份日志，第一遍不作为证据引用。
+⇒ 改法：以后"复现"要么显式写成"同一供给条件下确定"，要么真的换一个供给窗口再跑一遍。

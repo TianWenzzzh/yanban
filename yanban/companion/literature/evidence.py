@@ -261,7 +261,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
 
 
 def supplement_value(text: str, papers: list[dict], extra: list[dict]) -> dict:
-    """补检索的**上限贡献**：整池都接不住的那些句子，有多少能被另给的一批论文接住。
+    """补检索的**可救数**：整池都接不住的那些句子，有多少能被**这一份给定候选集**接住。
 
     为什么要另起一把尺：接地率（grounded/cited）在真实读数上已经饱和——g168 的 15 对里有 11 对
     分子等于分母，"补检索有没有用"在那把尺上**没有可表达的空间**（轮 158 实测，
@@ -269,7 +269,11 @@ def supplement_value(text: str, papers: list[dict], extra: list[dict]) -> dict:
     是 `true_gap`：挂了编号、把整池扫一遍也接不住的句子。这里量的就是这批句子的可救比例。
 
     三条口径写死在这儿，免得被读歪：
-      · 它是**上限**（材料在不在），不是效果（模型有没有把它写进正文）——后者要靠配对 A/B；
+      · 它回答"材料在不在"，不回答效果（模型有没有把它写进正文）——后者要靠配对 A/B；
+        而且它**不是上界**：对候选集不单调。多给几篇会把它们共用的判别词挤进套话档
+        （df 越过 BOILER_MIN_DOCS 与 RARE_DF_RATIO），那句话的 want 变空 ⇒ 救回数可能**变小**
+        （用例 `tests2/test_supplement_value.py::test_v6_...` 钉住，两条植入都会让它红）。
+        ⇒ 换一份候选集就不许与另一份比大小；引用这个数必须同时写清候选集是怎么来的；
       · 判据与 `grounding_report` 同源：同一份 `_cited` 分句、同一个 `rare_tokens`、同一个 `MIN_TOKENS`；
         但词频集必须按**合并后的语料**重算——拿主池的 rare 去量补充论文，
         补充论文独有的词压根不在主池词表里，上限会恒等于 0（那是尺子的错，不是改动没用）；
