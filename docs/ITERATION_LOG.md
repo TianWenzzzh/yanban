@@ -6221,3 +6221,46 @@ sha `544a26db…`，由 `test_measure_snapshot.py` 钉住）。三处设计上�
   ③ 对话回复口径的作用面；④ N6；⑤ P3 仍是「未证明」。
 - 部署：**已部署**（动了受部署文件 `companion/literature/evidence.py`，仅注释）——
   三连见 RUNTIME_STATE 轮 161 的⑦；线上行为复量就是 `g173` 那份读数本身。
+
+## 轮 162（2026-09-27 14:1x–15:2x，① 转向供给：三个源的病分开诊断，改完的配对前后数判"收益未证实"）
+- 维度：可修的根因 vs 环境项。承轮 161——"换一个源活着能买 +9 句、换一条式子最多 +1 句"，
+  所以 ① 剩下的价值全在供给上；但"供给"不能当一个愿望，三条挂掉的源得先分清哪条是我们自己在过度惩罚。
+- 改动：
+  1. `companion/literature/providers/base.py`：`ProviderUnavailable` 新增 `retry_after`；
+     新增 `retry_seconds()`（只认整数秒）；`trip_for()` 非永久且有秒数 ⇒ 照秒数冷却（夹在 1~900s，不翻倍），
+     没秒数 ⇒ 保留 120→240→480→900 阶梯；永久档不变。`get_json` 的 docstring 与 406/403 那段注释改口
+     （旧句「Retry-After 是日额度级的」被实测否掉；406 的应答方是 CDN 不是"这个源"）。
+  2. `companion/literature/providers/crossref_arxiv.py`：自己抛 `ProviderUnavailable` 的那处也带上秒数
+     （同一个改动落在两个抛出点，不是顺手改两处）。
+  3. `tests2/test_provider_retry_after.py` 8 条（A1…A5，先红后绿）。
+  4. 四台一次性仪器：`probe_supply_failure_causes` / `probe_arxiv_who_answers` /
+     `probe_retry_after_window` / `probe_cooldown_policy_paired`（字节冻进 `measure-20260927f`）；
+     另加常驻工装 `check_container_idle.py`（轮 161 那台是它的反面教材，见本轮验证 6）。
+- 度量（四台仪器一台一步、全部零模型调用、零写库、每步带正对照；逐字读数见 `g174`）：
+  | 量 | 值 |
+  | --- | --- |
+  | arXiv | 十种形状全 406（含**不带参数的裸 URL**）、响应体 0 字、`via: 1.1 varnish` ⇒ CDN 在拒，代码无解 |
+  | OpenAlex | `retry-after: 30~37` 秒；等 17s 后 200 ⇒ 临时限流，非日额度 |
+  | Semantic Scholar | 无该头；盲等 22s ×4 仍 429 ⇒ 要 Key |
+  | 配对重放（10 轮同一份应答） | 可出结果轮数 openalex 新 6 / 旧 5 ⇒ **+1**；s2 +0；arxiv +0；crossref 10/10 两侧相等 |
+  | 判线 | 预登记要 ≥2 轮 ⇒ **收益未证实**（RC=1），改动留着但不许写进效果口径 |
+- 验证：
+  1. 新用例改前 5 红 3 绿（红在缺字段、阶梯不让位、锁表按 120s 锁），改后 8 绿；轮 157 那 7 条照旧绿。
+  2. `mutcheck_n8.py` 五条植入各断一环，全部红在期望用例上；其中三条各带一条**「不该红的必须照旧绿」**
+     反向断言（否则查不出这些用例是否其实在测同一件事）；每条植入后按字节还原 `base.py` 并自证一致。
+  3. 配对那台的关键设计：采集阶段**每轮必打、不查任何锁**——否则轨迹是新策略 produced 的，
+     再拿它跟旧策略比就是自我确认。这条用 `assert_no_breaker_in_collect()` 在源码上钉了一次。
+  4. 偏置如实报：那种采集比任何真实策略都莽，429 偏多 ⇒ **偏向高估**新策略；在此偏置下仍只有 +1 轮。
+  5. 三连：`sync_cloud` RC=0（`/health` 200、项目数 757→757）→ `check_cloud_drift` RC=0
+     → 线上行为复量 = 上面那份配对读数（它调的就是产品自己的 `retry_seconds`/`trip_for`）。
+  6. 采集数闸门第十九次派上用场：加完 8 条用例后全量跑当场 1 failed，红的正是「文档 455／采集 463」。
+  7. `check_container_idle.py` 本轮抓到自己的假绿：首版用 `docker exec ... ps`，这台镜像里**没有 ps**，
+     于是"没看见 python 行"被读成"空闲"并报了 RC=0。改成 `docker top` + "必须真的认出常驻服务"之后，
+     同一条判据在真并发下判 RC=1。**恒真型闸门的又一例：判据看不见目标时不许把"没看见"当"没有"。**
+- 判线纪律：本轮没有任何一处是看完数再定的——ΔMIN=2 轮、"有头照头/没头保留阶梯"、正对照必须两侧相等，
+  都写在各自文件头；`g174` 正文 D 里那句"收益未证实"就是仪器自己打印的判读行。
+- 越界与退回：无。没有把 429 的 HTTP 层重试加回来（A4 钉着），没有替 OpenAlex 的 `mailto` 换成真实
+  邮箱（那是要人给的身份信息），没有替 S2 注册 Key（凭据与注册归人决定）。
+- 未决项：① 按真实轮次节奏重放配对（同一台仪器改 GAP/ROUNDS）；② S2 Key 与 OpenAlex 邮箱两项决策；
+  ③ 对话回复口径的作用面；④ N6；⑤ P3 仍是「未证明」。
+- 部署：**已部署**（动了 `companion/**`）——三连见 RUNTIME_STATE 轮 162 的⑧。
