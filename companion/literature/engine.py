@@ -419,8 +419,14 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
         fresh = [p for p in filter_relevant(fetched, tokens) if p["id"] not in have]
         added = fresh[:MAX_SUBQUERY_PAPERS]
         kept += added
+        # 身份必须进账：只记数量的话，「带回来的那几篇到底撑住了哪一句」事后无从核对
+        # （轮 158 的 N1 前置体检就卡在这里：台账里只有六个数字，没有任何一篇的名字）。
+        # 🔴 去重条件沿用 `p["id"]`（每轮新铸 ⇒ 跨轮同一篇会重复入库）——那是**已登记的 N6**，
+        #    本轮按人的决定只登记不修；`added_ids` 记的是"这一轮带回来的那个对象"，不代表跨轮唯一。
         intent.extra["subquery"] = {"gap": field, "q": sub_q, "fetched": len(fetched),
-                                    "before": before, "after": len(kept), "added": len(added)}
+                                    "before": before, "after": len(kept), "added": len(added),
+                                    "added_ids": [p.get("id", "") for p in added],
+                                    "added_titles": [p.get("title", "") for p in added]}
         break
     # 「源挂了」与「查无相关」必须分开：provider 的 429/406 在 safe_search 里被咽成空列表，
     # 不这样捞回来的话，产品会在毫无证据时照常推荐，用户看到的是一句自信的断言。

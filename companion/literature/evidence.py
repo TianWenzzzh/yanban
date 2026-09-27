@@ -209,6 +209,21 @@ def _classify(sent: str, idxs: list[int], papers: list[dict],
     return "true_gap", None
 
 
+def _cited(text: str) -> list[tuple[str, list[int]]]:
+    """带角标（或《篇名》）的句子，连着它引用的编号（0 基）。**分句与筛选口径只这一处。**
+
+    `grounding_report` 与「补检索可救上限」都从这里取句子：两边各自 split 一遍，
+    迟早一个说 18 句、另一个只列得出 15 句——那种对账错是最难发现的，因为两个数各自都"看着合理"。
+    """
+    out: list[tuple[str, list[int]]] = []
+    for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
+        s = raw.strip()
+        if len(s) < 8 or not (re.search(r"\[\d{1,2}\]", s) or "《" in s):
+            continue
+        out.append((s, [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]))
+    return out
+
+
 def grounding_report(text: str, papers: list[dict]) -> dict:
     """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
 
@@ -221,11 +236,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     """
     rare = rare_tokens(papers)
     rows: list[dict] = []
-    for raw in re.split(r"(?<=[。！？!?\n])", text or ""):
-        s = raw.strip()
-        if len(s) < 8 or not (re.search(r"\[\d{1,2}\]", s) or "《" in s):
-            continue
-        idxs = [int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", s)]
+    for s, idxs in _cited(text):
         status, span = _classify(s, idxs, papers, rare)
         rows.append({"sentence": s[:120],
                      "cited": [i + 1 for i in idxs if 0 <= i < len(papers)],
@@ -247,6 +258,60 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
             "coverage": round(grounded / cited, 3) if cited else None,
             "ungrounded_samples": [r["sentence"] for r in rows if r["status"] != "grounded"][:3],
             "rows": rows}
+
+
+def supplement_value(text: str, papers: list[dict], extra: list[dict]) -> dict:
+    """补检索的**上限贡献**：整池都接不住的那些句子，有多少能被另给的一批论文接住。
+
+    为什么要另起一把尺：接地率（grounded/cited）在真实读数上已经饱和——g168 的 15 对里有 11 对
+    分子等于分母，"补检索有没有用"在那把尺上**没有可表达的空间**（轮 158 实测，
+    docs/evidence/g170_n1_channel_and_power_projection.txt 正文 D）。补检索唯一能发挥作用的地方
+    是 `true_gap`：挂了编号、把整池扫一遍也接不住的句子。这里量的就是这批句子的可救比例。
+
+    三条口径写死在这儿，免得被读歪：
+      · 它是**上限**（材料在不在），不是效果（模型有没有把它写进正文）——后者要靠配对 A/B；
+      · 判据与 `grounding_report` 同源：同一份 `_cited` 分句、同一个 `rare_tokens`、同一个 `MIN_TOKENS`；
+        但词频集必须按**合并后的语料**重算——拿主池的 rare 去量补充论文，
+        补充论文独有的词压根不在主池词表里，上限会恒等于 0（那是尺子的错，不是改动没用）；
+      · 已 grounded / misnumbered 的句子一律不进分子：那是主轮本来就该做的活，不是补检索的功劳。
+    `rescued` 是逐句台账（含救回它的那篇在 extra 里的下标与片段），所有计数都由它派生。
+    """
+    g = grounding_report(text, papers)
+    rows = g["rows"]
+    rare = rare_tokens([*(papers or []), *(extra or [])])
+    # 粗筛：`best_spans` 要求**同一句原文**里凑够 MIN_TOKENS 个 want 词，
+    # 所以整篇的词集与 want 相交不足 MIN_TOKENS 时必然为空 —— 删掉它们是必要条件过滤，
+    # 不是第二把尺（对账用例：`tests2/test_supplement_value.py` 里那条
+    # 「brute-force 扫必须与粗筛同数」，把这条过滤改成恒假/恒真都会红或暴露依赖）。
+    want_of = {}
+    have_of = []
+    for p in (extra or []):
+        have = set()
+        for _label, body in sources(p):
+            have |= _tokens(body)
+        have_of.append(have)
+    rescued = []
+    for n, (full, _idxs) in enumerate(_cited(text)):
+        if n >= len(rows) or rows[n]["status"] != "true_gap":
+            continue
+        want = _tokens(full) & rare if rare is not None else _tokens(full)
+        if len(want) < MIN_TOKENS:
+            continue
+        for j, p in enumerate(extra or []):
+            if len(want & have_of[j]) < MIN_TOKENS:
+                continue
+            spans = best_spans(full, p, rare=rare)
+            if spans:
+                rescued.append({"sentence": full[:120], "extra": j,
+                                "paper": (p or {}).get("title", ""), "span": spans[0]})
+                break
+    gap = len([r for r in rows if r["status"] == "true_gap"])
+    return {"cited_sentences": g["cited_sentences"], "grounded": g["grounded"],
+            "misnumbered": g["misnumbered"], "true_gap": gap,
+            "rescuable": len(rescued), "rescued": rescued, "extra_n": len(extra or []),
+            "rescue_rate_of_gap": round(len(rescued) / gap, 3) if gap else None,
+            "rescue_rate_of_cited": (round(len(rescued) / g["cited_sentences"], 3)
+                                     if g["cited_sentences"] else None)}
 
 
 def _score(claim: str, paper: dict, rare: set[str] | None) -> float:
