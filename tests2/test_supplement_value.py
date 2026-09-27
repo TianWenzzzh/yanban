@@ -181,3 +181,36 @@ def test_v5_headline_numbers_come_from_the_same_rows_as_grounding_report():
     for key in ("cited_sentences", "grounded", "misnumbered", "true_gap"):
         assert s[key] == g[key], f"{key} 两边不一致：{s[key]} vs {g[key]} ⇒ 分句逻辑分叉了"
     assert sum(g["supports"]) == g["grounded"] + g["misnumbered"]
+
+
+def test_v6_rescuable_is_NOT_monotone_in_the_candidate_set():
+    """**多给论文会让救回数从 1 掉到 0** —— 这条不是 bug，是把"天花板"这个词的边界钉住。
+
+    `supplement_value` 的 `rare_tokens` 按**合并语料**重算（不合并的话补充论文独有的词永远不在
+    表里，上限恒 0，那是尺子的错）。合并带来一个反直觉后果：三篇候选**共用同一串判别词**时，
+    这串词的文档频率会越过 `BOILER_MIN_DOCS` 与 `RARE_DF_RATIO` 两道线，被判成方法学套话滤掉，
+    于是那句话的 want 集合变空 ⇒ 从"救回"掉成"不计"。
+
+    为什么值得单独一条用例：轮 159/160 把这台量具的读数称作「上限/天花板」，并据此在仪器里写了
+    「并集是超集 ⇒ 天花板 ≥ 每个变体」这种**当定理用**的判据。轮 161 实测到线上读数里就有反例
+    （`b99bc2d465` 那行：整张表那份候选救回 0 句，而一份小得多的并集救回 1 句）⇒
+    「上限」只能读成**该场候选集上的可救回数**，不是所有候选集的上界，两侧候选集不同就不许对比。
+    行为一字不改（改它会作废轮 159/160 的读数），改的是措辞与这条钉住它的用例。
+    """
+    carrier = "quorum drift exposes storefront ledger gaps"
+    pool = [_paper(f"Pool topic {i}", f"pool topic {i} studies widget {i} behaviour. {BOILER}")
+            for i in range(4)]
+    one = _paper("Eps quorum drift", f"{carrier} near the 0.41 quartile.")
+    two = _paper("Zeta quorum drift", f"{carrier} beyond the 0.62 decile.")
+    three = _paper("Eta quorum drift", f"{carrier} inside the 3.5 window.")
+    txt = "综述。\n\n" + carrier + "[1]\n"
+
+    base = supplement_value(txt, pool, [])
+    assert base["true_gap"] == 1 and base["rescuable"] == 0, "夹具失效：这句本来就该接不住"
+    assert supplement_value(txt, pool, [one])["rescuable"] == 1, "夹具失效：单给一篇要能接住"
+    assert supplement_value(txt, pool, [one, two])["rescuable"] == 1, \
+        "两篇还不够套话档（df 未达 BOILER_MIN_DOCS）⇒ 夹具与常量脱钩了"
+    got = supplement_value(txt, pool, [one, two, three])
+    assert got["rescuable"] == 0 < 1, (
+        f"给到三篇反而丢了救回才是这条要钉的行为（现在读出 {got['rescuable']}）⇒ "
+        "要么 rare 阈值常量变了，要么有人把合并语料改回主池——两种都让「天花板」的口径重新漂移")
