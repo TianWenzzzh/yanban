@@ -173,3 +173,49 @@ async def test_subquery_ledger_agrees_with_the_numbers(monkeypatch):
     assert led["gap"] in engine.GAP_FACETS
     assert led["added"] == led["after"] - led["before"], f"账不平：{led}"
     assert led["added"] <= engine.MAX_SUBQUERY_PAPERS
+
+
+@pytest.mark.asyncio
+async def test_subquery_ledger_records_which_papers_arrived(monkeypatch):
+    """轮 159：账上必须写清**带回来了哪几篇**，否则「这几篇撑住了哪句」永远核对不了。
+
+    为什么要单独钉：`added` 只是个数量。轮 158 判 P3 判不动的那件事（补检索到底有没有材料）
+    需要逐句对账，而当时的台账里只有六个数字、没有任何身份 ⇒ 事后无法重建"哪几篇是补的"。
+    """
+    facet = engine.GAP_FACETS["research_stage"]
+    many = [_paper(f"phishing site detection {facet} study {i}", doi=f"10.4/sub{i}") for i in range(4)]
+    _stub(monkeypatch, [_paper("phishing site detection baseline", doi="10.4/main")], many, facet=facet)
+    it = _intent()
+    out = await engine.search_for_intent_async(it, limit=20)
+    led = it.extra["subquery"]
+    ids, titles = led["added_ids"], led["added_titles"]
+    assert len(ids) == led["added"] == len(titles), f"身份数与 counted 不符：{led['added']} vs {ids}"
+    assert len(set(ids)) == len(ids), f"同一篇记了两次：{ids}"
+    by_id = {p["id"]: p for p in out}
+    assert all(i in by_id for i in ids), "记的身份在返回的池子里找不到 ⇒ 账是编的"
+    assert [by_id[i]["title"] for i in ids] == titles, "titles 必须与 ids 同序同源（配对不能错行）"
+
+
+@pytest.mark.asyncio
+async def test_frozen_n6_cross_round_duplicate_enters_the_pool_twice(monkeypatch):
+    """现状冻结（缺陷 N6，本轮按人的决定**只登记不修**）：跨轮去重拿每轮新铸的 id 比，恒不命中。
+
+    这条钉的是"症状长什么样"，不是"应该这样"：同一篇被主轮和补检索都取到时，它会重复进池、
+    `added` 把重复的那份也算成新增。谁去修那段，这条会红——必须连同本条与
+    `docs/METHOD_BACKLOG.md` 的 N6 一起改口，而不是悄悄把期望从「重复」换成「不重复」。
+    """
+    facet = engine.GAP_FACETS["research_stage"]
+    shared = _paper(f"phishing site detection {facet} study shared", doi="10.4/dup")
+    # 主轮给满 4 篇：少于 4 会触发 `_backfill_query` 那一轮，那条路会先按篇名去重，
+    # 就测不到「补检索这一轮带回来一篇主轮已经有的」这个现场了。
+    main = [shared] + [_paper(f"phishing site detection baseline {i}", doi=f"10.4/main{i}")
+                       for i in range(3)]
+    _stub(monkeypatch, main, [shared], facet=facet)
+    it = _intent()
+    out = await engine.search_for_intent_async(it, limit=20)
+    dup = [p for p in out if p["title"] == shared["title"]]
+    led = it.extra["subquery"]
+    assert len(dup) == 2 and led["added"] == 1, (
+        f"症状变了：重复入库这条现状不再成立（dup={len(dup)} added={led['added']}）"
+        "⇒ N6 已修，请连同本条与方法论队列里的 N6 一起改口")
+    assert len(set(led["added_ids"])) == len(led["added_ids"]) == 1
