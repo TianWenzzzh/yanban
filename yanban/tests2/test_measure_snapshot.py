@@ -335,6 +335,22 @@ PINNED = {
         "probe_legit_ceiling.py":
             "0143071453370a8fe7582ec8ef93cb248acf37eb59d4a857431d035dc74c6290",
     },
+    # 轮 162：① 转向"供给"之后的四台根因仪器。它们各自否掉了一句旧断言：
+    #   base.py 的「429 的 Retry-After 是日额度级」（实测 32—37 秒，等够就 200）、
+    #   以及「arXiv 406 是出口 IP 被拒」（应答方是 varnish/CDN 边缘，且**不带任何参数**的裸 URL 也 406
+    #   ⇒ 形状修不动，这条旧结论方向没错但归因写错了对象）。
+    # 配对那台（cooldown_policy_paired）的结论是**收益未证实**（+1 轮 < 判线 2 轮），
+    # 冻它是为了让下一场能原样重放这份轨迹，不是给一次成功背书。
+    "measure-20260927f": {
+        "probe_supply_failure_causes.py":
+            "20fdfa239cbc4d4c926260c07d3a69fb4853bceb5ab5f1f9ff11385e7cd5e041",
+        "probe_arxiv_who_answers.py":
+            "265fef4398ed28c73d49d801c47b9404090c9b4603459d351efb32d43341089e",
+        "probe_retry_after_window.py":
+            "a8388d5a2a9a8db2ccebadbc55456baad2490a9ddcda4b1d2748bfb5458ee61b",
+        "probe_cooldown_policy_paired.py":
+            "df28cb8d15cc6634c2abeb746e0f01220b67a480ffb5f30a556c556aa1fabb23",
+    },
 }
 
 

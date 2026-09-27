@@ -18,7 +18,7 @@ import httpx
 from sources import crossref_search
 
 from .base import (BREAKER_STATUS, PERMANENT_STATUS, RETRY_STATUS, UA, PaperProvider,
-                   ProviderUnavailable)
+                   ProviderUnavailable, retry_seconds)
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 
@@ -55,7 +55,8 @@ class ArxivProvider(PaperProvider):
                         # 分档只看 PERMANENT_STATUS——过去写成 not in RETRY_STATUS，把 429 移出重试集合时会误判成永久档。
                         raise ProviderUnavailable(
                             self.name, f"arXiv 不可用：{last}",
-                            permanent=r.status_code in PERMANENT_STATUS)
+                            permanent=r.status_code in PERMANENT_STATUS,
+                            retry_after=retry_seconds(r.headers))
                     if r.status_code not in RETRY_STATUS:
                         break
                 except (httpx.TimeoutException, httpx.TransportError) as exc:

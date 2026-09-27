@@ -14,12 +14,15 @@ log = logging.getLogger("yanban.companion.providers")
 UA = {"User-Agent": "yanban-companion/2.0 (research assistant; contact: team@yanban.local)"}
 
 RETRY_STATUS = (500, 502, 503, 504)   # HTTP 层只替服务端抖动再敲包
-THROTTLE_STATUS = (429,)              # 429 的 Retry-After 是日额度级：连敲只会更早被关在门外
+THROTTLE_STATUS = (429,)              # 429 的处置见 `trip_for`：冷却时长按服务端的 Retry-After 给
 PERMANENT_STATUS = (403, 406)
-# 403/406 是「这台出口 IP 被这个源拒了」，不是「现在太挤」：实测 arXiv 五组 headers 全 406、空响应体。
+# 403/406 是「这台出口被这个源（准确地说是它前面的 CDN）拒了」，不是「现在太挤」：
+# 实测 arXiv 六种请求形状（含**不带任何参数**的裸 URL）全 406、响应体为空、应答方是 varnish 边缘节点，
+# 换 UA/Accept/方案都一样 ⇒ 换请求形状修不动，只能走永久档。
 # 和 429 共用 120s 平铺冷却 = 每轮检索都白等一次必然失败的往返，所以分档。
 BREAKER_STATUS = RETRY_STATUS + THROTTLE_STATUS + PERMANENT_STATUS
 COOLDOWN = 120.0
+MIN_RETRY_AFTER = 1.0         # 服务端要 0 秒也别立刻回头再打
 MAX_COOLDOWN = 900.0        # 限流类连击后的冷却上限
 LONG_COOLDOWN = 3600.0      # 永久拒绝类：一小时内别再碰它
 RESULT_TTL = 6 * 3600.0     # 同一查询的文献结果一天内基本不变，缓存掉重复外呼
@@ -40,12 +43,29 @@ def take_outage() -> list[str]:
 
 
 class ProviderUnavailable(RuntimeError):
-    """源明确不可用（限流/拒绝），值得熔断一段时间，别每次检索都白等它。"""
+    """源明确不可用（限流/拒绝），值得熔断一段时间，别每次检索都白等它。
 
-    def __init__(self, name: str, detail: str, permanent: bool = False):
+    `retry_after` 是服务端在 `Retry-After` 头里**自己要求**的秒数。带着它，是因为不带的话
+    `trip_for` 只能按固定阶梯冷却，而阶梯对 OpenAlex 那类"15 秒后就放行"的临时限流是过度惩罚
+    （实测见 `输出/scripts/probe_retry_after_window.py`）。没有这个头时它是 None，
+    那种源（Semantic Scholar：四次 429、盲等 22s 仍 429）继续走阶梯。
+    """
+
+    def __init__(self, name: str, detail: str, permanent: bool = False,
+                 retry_after: float | None = None):
         super().__init__(detail)
         self.name = name
         self.permanent = permanent
+        self.retry_after = retry_after
+
+
+def retry_seconds(headers) -> float | None:
+    """只认整数秒的 `Retry-After`；HTTP-日期形态本轮不猜（真遇到再说，宁可不 honored）。"""
+    raw = headers.get("retry-after") if headers is not None else None
+    if not raw:
+        return None
+    m = re.search(r"\d+", str(raw))
+    return float(m.group()) if m else None
 
 
 def breaker_open(name: str) -> bool:
@@ -57,10 +77,19 @@ def trip(name: str, seconds: float = COOLDOWN) -> None:
 
 
 def trip_for(name: str, exc: ProviderUnavailable) -> float:
-    """按失败性质决定冷却多久：永久拒绝一步到位，限流按连击翻倍（封顶 MAX_COOLDOWN）。"""
+    """冷却多久：先听服务端自己说，其次按失败性质分档。
+
+    有 `Retry-After` 的临时限流 ⇒ 就冷却它要求的秒数（夹在 MIN/MAX 之间）。
+    阶梯（120→240→480→900）留给**没给秒数**的限流：那种源的等待窗口服务端不肯承诺（S2 实测），
+    翻倍是对日额度的保护。永久拒绝类一步到位。
+    """
     if exc.permanent:
         trip(name, LONG_COOLDOWN)
         return LONG_COOLDOWN
+    if exc.retry_after is not None:
+        seconds = min(max(exc.retry_after, MIN_RETRY_AFTER), MAX_COOLDOWN)
+        trip(name, seconds)
+        return seconds
     _STRIKES[name] = _STRIKES.get(name, 0) + 1
     seconds = min(COOLDOWN * (2 ** (_STRIKES[name] - 1)), MAX_COOLDOWN)
     trip(name, seconds)
@@ -133,10 +162,14 @@ async def get_json(url: str, *, params: dict | None = None, timeout: float = 30.
                    retries: int = 2, name: str = "") -> dict:
     """带 UA 的 GET + JSON 解析；只有 5xx 与网络抖动做指数退避重试。
 
-    429 不在这里重试：无 Key 的共享出口 IP 拿到的 Retry-After 是日额度级的，退避三次
-    并不会放行，只会把当天的额度更早烧完（`g166`/`g168` 实测每撞一次限流实发 3 包）。
-    「这个源暂时别碰」交给熔断：明确的状态码失败抛 ProviderUnavailable，由 safe_search
-    按档冷却；其余异常交 safe_search 降级。
+    429 **不在这里重试**，但要把服务端的 `Retry-After` 原样交给熔断（`trip_for` 会照它冷却）。
+    两件事分开看，别再混成一句话：
+      · 「同一轮里退避再敲三次」是错的——`g166`/`g168` 实测每撞一次限流实发 3 包，且旧退避是
+        秒级间隔，等于无视服务端的要求继续撞（轮 157 就是这么治掉的，包数 3→1）。
+      · 「429 之后该锁多久」则要听服务端的：轮 162 实测 OpenAlex 给的是 `retry-after: 15~37`（**秒**）
+        并且等够就 200；而 Semantic Scholar 不给这个头、盲等 22s 四次仍 429。
+        ⇒ 有头就照它的秒数冷却，没头才回到 120s 起步翻倍的阶梯。
+        （旧注释在这里写过一句"Retry-After 是日额度级的"，那句话被本轮实测否掉了。）
     """
     last = ""
     r = None
@@ -160,5 +193,6 @@ async def get_json(url: str, *, params: dict | None = None, timeout: float = 30.
         await asyncio.sleep(1.5 * (2 ** attempt))
     if r is not None and r.status_code in BREAKER_STATUS:
         raise ProviderUnavailable(name or url, f"{url} 不可用：HTTP {r.status_code}",
-                                  permanent=r.status_code in PERMANENT_STATUS)
+                                  permanent=r.status_code in PERMANENT_STATUS,
+                                  retry_after=retry_seconds(r.headers))
     raise RuntimeError(f"{url} 不可用：{last}")
