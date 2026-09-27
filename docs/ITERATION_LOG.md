@@ -6167,7 +6167,7 @@ sha `544a26db…`，由 `test_measure_snapshot.py` 钉住）。三处设计上�
   2. 云端 `check_cloud_drift` RC=0 之起跑（读数必须打在"线上跑的就是这份码"上）。
   3. Q1 只读自证：四张表内容指纹 + KB 计数跑前跑后逐项相同、`mode=ro` 试写被拒；
      表名现查 `sqlite_master`（缺表直接 RC=2）。
-  4. 全量 `pytest -q`：452 passed / 5 deselected / 2 xfailed（52.55s）；采集数不变，
+  4. 全量跑 `PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest -q` ⇒ RC=0（耗时两次不同、随机器负载变，不是判据，故不抄数值进来）；**采集数与通过数本轮都没变**，
      所以 `^G1 pytest=` 那行本轮不需要改口（这条采集数闸门第十七次核对——这次是"没涨也要确认"）。
   5. 快照三判据（`test_measure_snapshot` 3 条）绿：字节逐字一致、目录里没未钉的、README 哈希对得上。
 - 判线改口（自记，两处都在看到读数之后，方向都是收紧）：见 RUNTIME_STATE 轮 160 的⑥与 `g172` 正文 C。
