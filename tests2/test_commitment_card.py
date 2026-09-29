@@ -100,3 +100,46 @@ def test_api_roundtrip_updates_the_ledger(client):
     body = r.json()
     assert body["open"] == 1 and body["commitments"]["items"][1]["status"] == "done"
     assert body["commitments"]["artifact"] == "一张对比表"      # 覆写不许把交付物抹掉
+
+
+def test_assumption_endpoint_records_the_click(client):
+    pid = client.post("/companion/project", json={"name": "假设测试"}).json()["project_id"]
+    r = client.post(f"/companion/commitments/{pid}/assumption",
+                    json={"agree": False, "text": "其实我是本科生"})
+    assert r.status_code == 200 and r.json()["agree"] is False
+    row = db_module.get_conn().execute(
+        "SELECT summary, detail_json FROM events WHERE id=?", (r.json()["recorded"],)).fetchone()
+    assert "纠正" in row["summary"] and "本科生" in row["detail_json"]
+
+
+# ── 流式改写的呈现方式（append-only）──────────────────────────────────
+def test_gate_rewrite_keeps_the_old_version_instead_of_overwriting_it():
+    """闸门改写时旧版折叠留档，不原地覆盖：学生可能已经读到了那一版。"""
+    assert "superseded = got" in COMPANION_TSX
+    assert "{m.superseded && (" in COMPANION_TSX
+    assert COMPANION_TSX.count("amendNote(data)") == 2          # amend 与 done 两条路都归因
+
+
+def test_message_list_declares_log_semantics():
+    """role=log + aria-atomic=false：读屏只播新增，替换会把正在读的那句打断。"""
+    assert 'role="log"' in COMPANION_TSX
+    assert 'aria-live="polite"' in COMPANION_TSX and 'aria-atomic="false"' in COMPANION_TSX
+
+
+def test_rewrite_reason_comes_from_the_amend_payload_not_a_frontend_count():
+    """原因里的数字必须从 amend 载荷取。
+
+    🔴 首版只断言 `"d.removed_titles.length" in COMPANION_TSX`，而全文件有两处这个表达式
+    （报告面板也用它），植入把 amendNote 里那处换成"删了几处"仍然绿——扫到别处去了。
+    现在把 amendNote 的函数体单独抠出来判。
+    """
+    at = COMPANION_TSX.index("const amendNote = (")
+    body = COMPANION_TSX[at:COMPANION_TSX.index("};", at)]
+    assert "d.removed_titles.length" in body
+    assert "上一版" in COMPANION_TSX
+
+
+def test_assumption_block_is_rendered_from_backend_situation():
+    assert "ledger.situation" in CARD_TSX and "它这么理解你" in CARD_TSX
+    assert COMPANION_TSX.count("onAssumption={onAssumption}") == 1
+    assert "/assumption`" in COMPANION_TSX

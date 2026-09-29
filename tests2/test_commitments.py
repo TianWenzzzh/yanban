@@ -221,3 +221,58 @@ def test_finalize_and_meta_both_expose_the_ledger(monkeypatch, isolated_db):
     assert out["commitments"]["open"] == 3 and out["commitments"]["total"] == 3
     turn = dialogue_manager.prepare_turn("再说说投稿的事", pid)
     assert dialogue_manager.meta_event(turn)["commitments"]["open"] == 3
+
+
+# ── 台账里除 items 外的每个字段都必须在"整份覆写"后活着 ─────────────────
+def test_record_stores_the_situation_verbatim(isolated_db):
+    with_situation = dict(PLAN, situation="三个月内开题，只有 12k 条 URL，DL 只学过一点")
+    _record("p1", with_situation)
+    st = commitments.stats("p1")
+    assert st["situation"] == "三个月内开题，只有 12k 条 URL，DL 只学过一点"
+
+
+@pytest.mark.parametrize("field", ("artifact", "situation"))
+def test_status_write_keeps_every_declared_ledger_field(isolated_db, field):
+    """改状态是把 detail_json 整份重写：漏带任何一个非 items 字段就会静默丢数据。
+
+    🔴 参数表用**字面清单**而不是 `commitments.LEDGER_FIELDS`：首版拿注册表当参数，
+    植入"从清单里删掉 situation"时 pytest 只是少收一条用例、照旧全绿（体检当场抓到）。
+    """
+    assert field in commitments.LEDGER_FIELDS, f"{field} 没登记进 LEDGER_FIELDS，覆写就会丢它"
+    plan = dict(PLAN, situation="三个月内开题")
+    _record("p1", plan)
+    before = commitments.stats("p1")[field]
+    assert before
+    commitments.set_status("p1", 0, "done")
+    assert commitments.stats("p1")[field] == before
+    commitments.apply_student_report("p1", "上次那几条都做完了")
+    assert commitments.stats("p1")[field] == before
+
+
+def test_ledger_registry_matches_the_stored_row(isolated_db):
+    """detail_json 里除 items 外的键，必须**恰好**等于 LEDGER_FIELDS——两个方向都要对账。
+
+    少一个：写了但没登记 ⇒ 下次覆写就丢；多一个：登记了但没写 ⇒ 覆写时凭空造一个空字段。
+    """
+    import json as _json
+    _record("p1", dict(PLAN, situation="三个月内开题"))
+    led = commitments.latest("p1")
+    row = db_module.get_conn().execute("SELECT detail_json FROM events WHERE id=?",
+                                       (led["id"],)).fetchone()
+    keys = {k for k in _json.loads(row["detail_json"]) if k != "items"}
+    assert keys == set(commitments.LEDGER_FIELDS)
+    for field in commitments.LEDGER_FIELDS:
+        assert field in led and field in commitments.stats("p1")
+
+
+def test_note_assumption_records_the_click_and_leaves_the_ledger_alone(isolated_db):
+    _record()
+    eid = commitments.note_assumption("p1", False, "其实我是本科生，没有 GPU")
+    assert eid > 0
+    row = db_module.get_conn().execute(
+        "SELECT kind, summary, detail_json FROM events WHERE id=?", (eid,)).fetchone()
+    assert row["kind"] == "assumption_feedback" and "纠正" in row["summary"]
+    import json as _json
+    assert _json.loads(row["detail_json"])["agree"] is False
+    led = commitments.stats("p1")
+    assert led["open"] == 3                      # 点「不对」不等于某件事做完了

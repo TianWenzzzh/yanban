@@ -32,6 +32,9 @@ interface Paper {
 interface Msg {
   role: string;
   text: string;
+  /** 闸门改写前的那一版：append-only 地留着，不原地覆盖（学生可能已经读到了旧版） */
+  superseded?: string;
+  supersedeNote?: string;
   degraded?: boolean;
   searchNote?: string;
   error?: boolean;
@@ -223,6 +226,14 @@ export default function Companion() {
     if (d.stage_labels) setStageLabels(d.stage_labels);
   }, []);
 
+  // 闸门改写的原因，由 amend 事件里的真实计数派生（前端不自己数一遍）
+  const amendNote = (d: { removed_titles?: string[]; question_count?: number }) => {
+    const bits: string[] = [];
+    if (d.removed_titles?.length) bits.push(`删了 ${d.removed_titles.length} 处查无依据的论文名`);
+    if (typeof d.question_count === "number" && d.question_count > 1) bits.push("合并了多余的问题");
+    return bits.join("、") || "按核对结果改写过";
+  };
+
   const takeSearchNote = useCallback(() => {
     const v = searchErrRef.current;
     searchErrRef.current = "";
@@ -245,6 +256,8 @@ export default function Companion() {
     setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
     setChips([]); setSuggests([]); setUsedMem([]); setFbEffects([]);
     let got = "";
+    let superseded = "";
+    let supersedeNote = "";
     let stopped = false;
     const ac = new AbortController();
     abortRef.current = ac;
@@ -269,7 +282,10 @@ export default function Companion() {
           else if (line.startsWith("data:")) {
             const data = JSON.parse(line.slice(5).trim());
             if (evt === "delta") { got += data.text || ""; pushAssistant(got); }
-            else if (evt === "amend") { got = data.reply || got; }
+            else if (evt === "amend") {
+              if (data.reply && data.reply !== got) { superseded = got; supersedeNote = amendNote(data); }
+              got = data.reply || got;
+            }
             else if (evt === "step") {
               setSteps(prev => {
                 const rest = prev.filter(s => s.id !== data.id);
@@ -278,7 +294,11 @@ export default function Companion() {
             }
             else if (evt === "meta" || evt === "done") {
               absorb(data);
-              if (data.reply) got = data.reply;
+              if (data.reply && data.reply !== got) {
+                superseded = superseded || got;
+                supersedeNote = supersedeNote || amendNote(data);
+                got = data.reply;
+              }
               if (data.chips) setChips(data.chips);
               if (data.suggestions) setSuggests(data.suggestions.filter((s: { say: string }) => s.say));
               if (data.used_memory) setUsedMem(data.used_memory);
@@ -288,7 +308,8 @@ export default function Companion() {
         }
       }
       pushAssistant(got || "（这次没答上来，你再说一遍？）",
-        { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false });
+        { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false,
+          superseded, supersedeNote });
     } catch (err) {
       if (ac.signal.aborted) {
         stopped = true;
@@ -447,7 +468,16 @@ export default function Companion() {
       .then((d: { commitments?: Ledger }) => setLedger(d.commitments || null))
       .catch(() => {});
   };
-  const followup = <CommitmentCard ledger={ledger} onReport={reportCommitment} />;
+  // 「它这么理解我」：先把假设摆出来，让学生能一眼同意或纠正（认知强制函数要有可点的动作）
+  const onAssumption = (agree: boolean) => {
+    if (!projectId) return;
+    fetch(`${API}/commitments/${projectId}/assumption`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agree, text: agree ? "" : input }),
+    }).catch(() => {});
+    if (!agree) setInput("不是这样的，我想补一句：");
+  };
+  const followup = <CommitmentCard ledger={ledger} onReport={reportCommitment} onAssumption={onAssumption} />;
 
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
@@ -489,7 +519,8 @@ export default function Companion() {
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
+          role="log" aria-live="polite" aria-atomic="false">
           {messages.length === 0 && !busy && (
             <div className="mx-auto mt-10 max-w-xl">
               <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
@@ -517,6 +548,16 @@ export default function Companion() {
                 </div>
               ) : (
                 <div className="min-w-0 max-w-[88%]" onClickCapture={e => onCiteClick(e, m.text)}>
+                  {m.superseded && (
+                    <details className="mb-1 rounded-lg bg-gray-100/70 px-2.5 py-1.5">
+                      <summary className="cursor-pointer text-[11px] text-gray-500">
+                        上一版{m.supersedeNote ? `（${m.supersedeNote}）` : ""}，点开对照
+                      </summary>
+                      <div className="mt-1 whitespace-pre-wrap text-[11.5px] leading-5 text-gray-400">
+                        {m.superseded}
+                      </div>
+                    </details>
+                  )}
                   <div className={`rounded-2xl px-4 py-2.5 text-[14px] leading-6 shadow-sm ${
                     m.error ? "bg-red-50 text-red-700" : "bg-white text-gray-800"}`}>
                     {m.text ? (

@@ -9,6 +9,7 @@
 export type CommitmentItem = { do: string; check: string; status: string };
 
 export type Ledger = {
+  situation: string;
   age_phrase: string;
   age_hours: number;
   artifact: string;
@@ -20,9 +21,11 @@ export type Ledger = {
 
 const MARK: Record<string, string> = { done: "✓", blocked: "!", dropped: "—", open: "○" };
 
-export default function CommitmentCard({ ledger, onReport }: {
+export default function CommitmentCard({ ledger, onReport, onAssumption }: {
   ledger: Ledger | null;
   onReport: (index: number, status: string) => void;
+  /** 学生对「它这么理解我」表态：同意或纠正。认知强制函数要有可点的东西，不然只是解释。 */
+  onAssumption: (agree: boolean) => void;
 }) {
   if (!ledger || !ledger.items.length) return null;
   return (
@@ -31,6 +34,22 @@ export default function CommitmentCard({ ledger, onReport }: {
         <span className="text-[12.5px] font-medium text-gray-700">上次交代的事</span>
         <span className="text-[11px] text-gray-400">{ledger.age_phrase} · {ledger.total - ledger.open}/{ledger.total} 已结</span>
       </div>
+      {ledger.situation && (
+        <div className="mt-1.5 rounded-lg bg-gray-50 px-2 py-1.5">
+          <div className="label-caps text-[11px] text-gray-400">它这么理解你</div>
+          <div className="text-[11.5px] leading-5 text-gray-600">{ledger.situation}</div>
+          <div className="mt-1 flex gap-1">
+            <button type="button" onClick={() => onAssumption(true)}
+              className="rounded-md border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-500 hover:bg-white">
+              理解对了
+            </button>
+            <button type="button" onClick={() => onAssumption(false)}
+              className="rounded-md border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-500 hover:bg-white">
+              不太对，我补一句
+            </button>
+          </div>
+        </div>
+      )}
       <ul className="mt-1.5 space-y-1.5">
         {ledger.items.map((it, i) => {
           const label = ledger.labels[it.status] || it.status;

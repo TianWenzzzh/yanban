@@ -20,6 +20,8 @@ from typing import Any
 from companion import db
 
 KIND = "commitment"
+# 台账里除 items 之外还带哪些字段：写进这份清单就等于写进覆写逻辑
+LEDGER_FIELDS = ("artifact", "situation")
 STATUSES = ("open", "done", "blocked", "dropped")
 # 状态文案只在这里有一份：前端进度卡上那几个字必须由后端带过去（与 RESEARCH_STAGES 同规矩），
 # 否则界面抄一份、代码改一份，两处迟早说的是不同的话。
@@ -90,7 +92,8 @@ def record(project_id: str, plan: dict | None) -> int | None:
         return None       # 同一份清单重复入库会让"待跟进"看起来在累积
     conn = db.get_conn()
     summary = "行动清单：" + "；".join(i["do"] for i in items[:3])
-    detail = {"items": items, "artifact": str((plan or {}).get("artifact") or "")[:60]}
+    detail = {"items": items, "artifact": str((plan or {}).get("artifact") or "")[:60],
+              "situation": str((plan or {}).get("situation") or "")[:80]}
     eid = db.write_event(conn, project_id, KIND, summary, detail)
     conn.commit()
     return eid
@@ -106,8 +109,8 @@ def latest(project_id: str) -> dict | None:
     detail = _loads(row["detail_json"])
     items = detail.get("items") or []
     return {"id": int(row["id"]), "summary": row["summary"], "items": items,
-            "artifact": detail.get("artifact") or "", "created_at": row["created_at"],
-            "age_hours": _age_hours(row["created_at"])}
+            "artifact": detail.get("artifact") or "", "situation": detail.get("situation") or "",
+            "created_at": row["created_at"], "age_hours": _age_hours(row["created_at"])}
 
 
 def _loads(text: str) -> dict:
@@ -128,10 +131,18 @@ def _age_hours(created_at: str) -> float:
     return max(0.0, round((datetime.now(timezone.utc) - then).total_seconds() / 3600.0, 1))
 
 
-def _save_ledger(eid: int, items: list[dict[str, Any]], artifact: str) -> None:
+def _save_ledger(led: dict, items: list[dict[str, Any]]) -> None:
+    """整份覆写 detail_json：除 items 外的每个字段都必须从旧台账带过来。
+
+    🔴 这是「覆写丢字段」那一类缺陷（artifact 先漏过一次，situation 是第二个）。
+    字段清单只在 LEDGER_FIELDS 出现一次，加第三个字段而忘了让它进 latest/stats，
+    用例 test_status_write_keeps_every_declared_ledger_field 会红。
+    """
     conn = db.get_conn()
+    detail = {"items": items}
+    detail.update({k: led.get(k) or "" for k in LEDGER_FIELDS})
     conn.execute("UPDATE events SET detail_json=? WHERE id=? AND kind=?",
-                 (json.dumps({"items": items, "artifact": artifact}, ensure_ascii=False), eid, KIND))
+                 (json.dumps(detail, ensure_ascii=False), led["id"], KIND))
     conn.commit()
 
 
@@ -147,7 +158,7 @@ def set_status(project_id: str, index: int, status: str) -> dict | None:
     items = [dict(i) for i in led["items"]]
     items[index]["status"] = status
     items[index]["updated_at"] = _now()
-    _save_ledger(led["id"], items, led["artifact"])
+    _save_ledger(led, items)
     return {"index": index, "status": status, "open": open_count({"items": items})}
 
 
@@ -194,7 +205,7 @@ def apply_student_report(project_id: str, user_text: str) -> list[dict[str, Any]
                 changed.append({"index": i, "status": status})
                 break       # 一次只认一条：学生说"那个跑通了"通常只指一件事
     if changed:
-        _save_ledger(led["id"], items, led["artifact"])
+        _save_ledger(led, items)
     return changed
 
 
@@ -226,12 +237,26 @@ def _age_phrase(hours: float) -> str:
     return f"{int(round(hours / 24))} 天前"
 
 
+def note_assumption(project_id: str, agree: bool, text: str = "") -> int:
+    """学生点了「对/不对」：记下这次点击，界面才有的可统计，产品才知道理解偏在哪。
+
+    记的是**点击**这个事实，不推断动机；「不对」时把学生补的话一起存下来（可为空）。
+    """
+    conn = db.get_conn()
+    eid = db.write_event(conn, project_id, "assumption_feedback",
+                         ("确认了研伴的理解" if agree else "纠正了研伴的理解"),
+                         {"agree": bool(agree), "text": (text or "")[:200]})
+    conn.commit()
+    return eid
+
+
 def stats(project_id: str) -> dict[str, Any] | None:
     """界面用的台账摘要（无台账返回 None，前端据此整块不渲染）。"""
     led = latest(project_id)
     if not led:
         return None
     return {"age_hours": led["age_hours"], "age_phrase": _age_phrase(led["age_hours"]),
+            "situation": led["situation"],
             "artifact": led["artifact"], "open": open_count(led),
             "total": len(led["items"]), "labels": dict(STATUS_LABELS),
             "items": [{"do": i.get("do", ""), "check": i.get("check", ""),

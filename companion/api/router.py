@@ -125,6 +125,15 @@ def set_commitment_status(project_id: str, body: dict | None = None) -> dict:
     return {**out, "commitments": commitments.stats(project_id)}
 
 
+@router.post("/commitments/{project_id}/assumption")
+def note_commitment_assumption(project_id: str, body: dict | None = None) -> dict:
+    """学生对「研伴这么理解我」点同意或纠正。"""
+    from companion.conversation import commitments
+    agree = bool((body or {}).get("agree"))
+    eid = commitments.note_assumption(project_id, agree, str((body or {}).get("text") or ""))
+    return {"recorded": eid, "agree": agree}
+
+
 @router.post("/search")
 def run_search(body: SearchBody) -> dict:
     intent = dialogue_manager.load_intent(body.project_id)
