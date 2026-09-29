@@ -361,6 +361,13 @@ _DIST = Path(__file__).parent / "webui" / "dist"
 if _DIST.is_dir():
     from fastapi.staticfiles import StaticFiles
 
+    # Windows 的 mimetypes 走注册表，那里常把 .js 记成 text/plain；StaticFiles 照它发头，
+    # 浏览器对 module script 强制 MIME 检查 ⇒ 本机起服务整页白屏（云端 Linux 不受影响，所以从没被发现）。
+    import mimetypes
+
+    for _ext, _mt in ((".js", "application/javascript"), (".mjs", "application/javascript"),
+                      (".css", "text/css"), (".json", "application/json"), (".svg", "image/svg+xml")):
+        mimetypes.add_type(_mt, _ext)
     app.mount("/", StaticFiles(directory=_DIST, html=True), name="webui")
 
 

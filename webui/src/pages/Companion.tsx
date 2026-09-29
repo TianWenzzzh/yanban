@@ -478,6 +478,9 @@ export default function Companion() {
     if (!agree) setInput("不是这样的，我想补一句：");
   };
   const followup = <CommitmentCard ledger={ledger} onReport={reportCommitment} onAssumption={onAssumption} />;
+  // 窄屏时右栏是收着的：跟进卡与假设块必须在对话流里也出现一次，否则手机上永远看不到
+  const followupInline = <CommitmentCard ledger={ledger} onReport={reportCommitment}
+    onAssumption={onAssumption} variant="inline" />;
 
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
@@ -578,6 +581,7 @@ export default function Companion() {
               )}
             </div>
           ))}
+          {followupInline}
           {busy && steps.length > 0 && (
             <div className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
               {steps.map(s => (

@@ -21,15 +21,20 @@ export type Ledger = {
 
 const MARK: Record<string, string> = { done: "✓", blocked: "!", dropped: "—", open: "○" };
 
-export default function CommitmentCard({ ledger, onReport, onAssumption }: {
+export default function CommitmentCard({ ledger, onReport, onAssumption, variant = "panel" }: {
   ledger: Ledger | null;
   onReport: (index: number, status: string) => void;
   /** 学生对「它这么理解我」表态：同意或纠正。认知强制函数要有可点的东西，不然只是解释。 */
   onAssumption: (agree: boolean) => void;
+  /** panel = 右栏（宽屏）；inline = 对话流末尾（窄屏）。同一份状态、同一个组件，只是摆位不同。
+      390px 实测右栏收起后这张卡完全不可见——跟进是这条改动的全部意义，看不见等于没有。 */
+  variant?: "panel" | "inline";
 }) {
   if (!ledger || !ledger.items.length) return null;
+  const shell = variant === "inline" ? "lg:hidden" : "hidden lg:block";
   return (
-    <div className="rounded-xl bg-white p-3 shadow-sm" data-testid="commitment-card">
+    <div className={`rounded-xl bg-white p-3 shadow-sm ${shell}`} data-testid="commitment-card"
+      data-variant={variant}>
       <div className="flex items-baseline justify-between">
         <span className="text-[12.5px] font-medium text-gray-700">上次交代的事</span>
         <span className="text-[11px] text-gray-400">{ledger.age_phrase} · {ledger.total - ledger.open}/{ledger.total} 已结</span>

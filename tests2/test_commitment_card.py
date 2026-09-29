@@ -141,5 +141,7 @@ def test_rewrite_reason_comes_from_the_amend_payload_not_a_frontend_count():
 
 def test_assumption_block_is_rendered_from_backend_situation():
     assert "ledger.situation" in CARD_TSX and "它这么理解你" in CARD_TSX
-    assert COMPANION_TSX.count("onAssumption={onAssumption}") == 1
+    assert "onAssumption={onAssumption}" in COMPANION_TSX
+    # 摆位与份数由 test_commitment_inline.py 管（宽屏侧栏 + 窄屏内联各一份）；
+    # 两处各写一份计数迟早互相打脸——轮 167 就是这么撞上的，所以判据只留一个家。
     assert "/assumption`" in COMPANION_TSX
