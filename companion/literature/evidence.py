@@ -16,6 +16,74 @@ RARE_DF_RATIO = 0.34    # 一个词出现在超过 1/3 的候选里，它就是�
 BOILER_MIN_DOCS = 3     # 但至少要三篇都用过：三篇里两篇共有的是"共同主题"，不是套话
 
 
+GLOSS_SYSTEM = "只输出 JSON。把中文学术句子转成 2—8 个英文词（术语、方法名、数据集名、数字保留），不解释不成句。"
+GLOSS_MIN_WORDS, GLOSS_MAX_WORDS = 2, 8
+GLOSS_OK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ,;\-]{1,90}$")
+CJK_RE = re.compile(r"[一-鿿]")
+CITED_TRACE_RE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
+
+
+def gloss_key(sent: str) -> str:
+    """同一句话在台账与桥表里的身份：去角标、去空白。带角标的句子改指后还要认得出。"""
+    return re.sub(r"\s+|\[\d{1,2}\]|【\d{1,2}】", "", sent or "")[:120]
+
+
+def needs_gloss(text: str) -> bool:
+    """只有"中文为主 + 带引用痕迹"的产物才需要跨语言桥。
+
+    英文产物一律走原路：这样所有已发布的历史读数（g68 的 7/13、g92 的 77%、g160 的 85.1%→92.0%）
+    不必重算也不会被这条改动动到含义。
+    """
+    body = text or ""
+    return len(CJK_RE.findall(body)) >= 20 and bool(CITED_TRACE_RE.search(body))
+
+
+def english_gloss(sentences: list[str]) -> dict[str, str]:
+    """一次批量调用，把中文句转成英文可核对词面。MOCK、失败、格式不合 ⇒ 返回 {}。
+
+    为什么要有这一步：`_tokens` 对中文取的是三字组，对英文摘要取的是词面，**两侧永远不相交**
+    （轮 154 实测：中文回复对英文摘要恒不接地）。也就是说整套"引用诚实性"闸门在产品的母语上是瞎的：
+    中文句永远落进 true_gap，改指救不了它，补检索也是照着瞎尺子发的。
+    依据：Multilingual FACTScore（arXiv:2406.19415，参考语料的语言覆盖是主因）、
+    Poly-FEVER（2503.16541）——公开做法就是"先转成与证据同语言的词面再判"。
+
+    🔴 桥只用来**找重合**，不用来下结论：翻出来的词若在原文里找不到，结局照旧是没依据。
+    所以这一步不会把"没依据"洗成"有依据"，只会让"本来有依据却因语言看不见"露出来。
+    """
+    todo = [s for s in sentences if (s or "").strip()]
+    if not todo:
+        return {}
+    from llm import LLM_MOCK, chat_json, run_async
+    if LLM_MOCK:
+        return {}
+    numbered = "\n".join(f"{i}. {s[:160]}" for i, s in enumerate(todo))
+    prompt = (f"把下面每一句转成 {GLOSS_MIN_WORDS}—{GLOSS_MAX_WORDS} 个英文关键词"
+              "（方法名、数据集、指标、数字要原样保留；不要造句、不要解释）。\n"
+              '只输出 JSON：{"items": [{"i": 编号, "k": "english words"}]}\n' + numbered)
+    try:
+        data = run_async(chat_json(prompt, system=GLOSS_SYSTEM, temperature=0.0,
+                                   max_tokens=420, retries=1, timeout=40.0))
+    except Exception:  # noqa: BLE001 — 桥取不到就照旧判，不许把降级读成"没依据"
+        return {}
+    items = data.get("items") if isinstance(data, dict) else None
+    got: dict[str, str] = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            idx = int(it.get("i"))          # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        words = str(it.get("k") or "").strip()
+        if not (0 <= idx < len(todo)) or not GLOSS_OK_RE.match(words):
+            continue                          # 非 ASCII、带解释、越界编号：一律丢
+        n = len([w for w in words.replace(";", " ").split() if w])
+        if not (GLOSS_MIN_WORDS <= n <= GLOSS_MAX_WORDS):
+            continue
+        got[gloss_key(todo[idx])] = words
+    return got
+
+
 def _tokens(text: str) -> set[str]:
     out = {t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", text or "")}
     out |= {t for t in re.findall(r"\d+(?:\.\d+)?%?", text or "")}
@@ -75,13 +143,14 @@ def sources(paper: dict, pdf_sections: Iterable[tuple[str, str]] = ()) -> list[t
 
 
 def best_spans(claim: str, paper: dict, *, pdf_sections: Iterable[tuple[str, str]] = (),
-               limit: int = 2, rare: set[str] | None = None) -> list[dict[str, Any]]:
+               limit: int = 2, rare: set[str] | None = None,
+               gloss: str = "") -> list[dict[str, Any]]:
     """返回最能支撑 claim 的原文片段（带来源与重合度），没有就返回空列表。
 
     rare 给了就只认"少数几篇才有"的词：不给依据的句子会被套话判成有依据，
     那比判成没依据更糟——UI 会拿它当"这句查过了"。
     """
-    want = _tokens(claim)
+    want = _tokens(claim) | _tokens(gloss)
     if rare is not None:
         want &= rare
     if not want:
@@ -153,13 +222,13 @@ NEGATION_RE = re.compile(r"然而|但与|并不|未能|不支持|反驳|质疑|�
                          r"no\s+significant|underperform", re.I)
 
 
-def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
+def survey(claim: str, papers: list[dict], *, limit: int = 12, gloss: str = "") -> dict:
     """在项目论文库里数一遍：有几篇的原文真的支持这句、有几篇出现相反说法。
 
     "反对"只算**同时满足**"与这句话词面重合"且"重合处附近有否定/局限标记"的句子，
     否则宁可不显示这个数字——把关键词匹配说成结论判定，是产品最容易骗人的地方。
     """
-    want = _tokens(claim)
+    want = _tokens(claim) | _tokens(gloss)
     rare = rare_tokens(papers)
     if rare is not None:
         want &= rare
@@ -191,8 +260,8 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12) -> dict:
     return {"checked": checked, "support": support, "against": against, "hits": hits[:4]}
 
 
-def _classify(sent: str, idxs: list[int], papers: list[dict],
-              rare: set[str] | None) -> tuple[str, dict | None]:
+def _classify(sent: str, idxs: list[int], papers: list[dict], rare: set[str] | None,
+              gloss_map: dict[str, str] | None = None) -> tuple[str, dict | None]:
     """一句的三种结局之一，并带上第一个真能撑住它的片段（片段记着出自第几篇）。
 
     判序与旧实现逐字一致：先只看被引的那几篇（接住 = grounded），接不住才扫整池
@@ -200,10 +269,11 @@ def _classify(sent: str, idxs: list[int], papers: list[dict],
     把分类与取片段并成一个函数，是为了让产物里的「逐句依据」与汇总数**必然同源**：
     两条各自实现一遍，迟早会一个说接地 18 句、另一个只列得出 15 句。
     """
+    gloss = (gloss_map or {}).get(gloss_key(sent), "")
     pool = [(i, papers[i]) for i in idxs if 0 <= i < len(papers)] or list(enumerate(papers))
     for label, cand in (("grounded", pool), ("misnumbered", list(enumerate(papers)))):
         for i, p in cand:
-            spans = best_spans(sent, p, rare=rare)
+            spans = best_spans(sent, p, rare=rare, gloss=gloss)
             if spans:
                 return label, {**spans[0], "paper": i}
     return "true_gap", None
@@ -224,7 +294,7 @@ def _cited(text: str) -> list[tuple[str, list[int]]]:
     return out
 
 
-def grounding_report(text: str, papers: list[dict]) -> dict:
+def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) -> dict:
     """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
 
     为什么需要它：调研实测到"引用痕迹"本身就能讨好模型评委（Search Arena β_citations=+0.209，
@@ -235,9 +305,12 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     所以下游拿计数与拿片段对账，不可能对不上还各自绿。
     """
     rare = rare_tokens(papers)
+    cited_rows = _cited(text)
+    # 桥只在"中文为主且带引用"时起作用；起了作用就要在输出里声明，读数不许不知道自己用的哪把尺
+    gloss_map = english_gloss([s for s, _i in cited_rows]) if (bilingual and needs_gloss(text)) else {}
     rows: list[dict] = []
-    for s, idxs in _cited(text):
-        status, span = _classify(s, idxs, papers, rare)
+    for s, idxs in cited_rows:
+        status, span = _classify(s, idxs, papers, rare, gloss_map)
         rows.append({"sentence": s[:120],
                      "cited": [i + 1 for i in idxs if 0 <= i < len(papers)],
                      "status": status, "span": span})
@@ -252,7 +325,7 @@ def grounding_report(text: str, papers: list[dict]) -> dict:
     for r in rows:
         if r["span"] is not None:
             supports[r["span"]["paper"]] += 1
-    return {"cited_sentences": cited, "grounded": grounded,
+    return {"cited_sentences": cited, "grounded": grounded, "bilingual": bool(gloss_map),
             "misnumbered": _n("misnumbered"), "true_gap": _n("true_gap"),
             "supports": supports,
             "coverage": round(grounded / cited, 3) if cited else None,

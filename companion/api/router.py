@@ -309,11 +309,14 @@ def cite_context(body: dict) -> dict:
     if not paper:
         raise HTTPException(404, "这篇论文不在该项目的库里")
     filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
-    spans = evidence.best_spans(claim, paper,
+    gloss = (evidence.english_gloss([claim]).get(evidence.gloss_key(claim), "")
+             if evidence.needs_gloss(claim) else "")
+    spans = evidence.best_spans(claim, paper, gloss=gloss,
                                 pdf_sections=evidence.pdf_sections_for(pid, filename),
                                 rare=evidence.rare_tokens(papers))
     return {"found": bool(spans), "spans": spans,
-            "survey": evidence.survey(claim, papers),
+            "survey": evidence.survey(claim, papers, gloss=gloss),
+            "bilingual": bool(gloss),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
                       "doi": paper.get("doi")},
             "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"
