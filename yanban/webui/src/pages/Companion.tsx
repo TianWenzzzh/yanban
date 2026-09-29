@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
 import ProgressCard, { type GapLabel } from "../components/ProgressCard";
+import CommitmentCard, { type Ledger } from "../components/CommitmentCard";
 import ReportView from "../components/ReportView";
 import MemoryPanel from "./MemoryPanel";
 import ToolsPanel from "./ToolsPanel";
@@ -31,6 +32,9 @@ interface Paper {
 interface Msg {
   role: string;
   text: string;
+  /** 闸门改写前的那一版：append-only 地留着，不原地覆盖（学生可能已经读到了旧版） */
+  superseded?: string;
+  supersedeNote?: string;
   degraded?: boolean;
   searchNote?: string;
   error?: boolean;
@@ -101,6 +105,7 @@ export default function Companion() {
   // 右栏进度卡要的三样，全部来自 meta 事件（后端派生，前端不定义常量）
   const [gapLabels, setGapLabels] = useState<GapLabel[]>([]);
   const [readyThreshold, setReadyThreshold] = useState<number | null>(null);
+  const [ledger, setLedger] = useState<Ledger | null>(null);   // 上一轮交代的事（后端真记着的那份）
   const [stageLabels, setStageLabels] = useState<Record<string, string>>({});
   // null = 还没读到（面板没打开过）；0 = 读到了、确实是空的。两者在 tab 上必须长得不一样。
   const [noteCount, setNoteCount] = useState<number | null>(null);
@@ -205,6 +210,7 @@ export default function Companion() {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
+    commitments?: Ledger | null;
   }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
@@ -216,8 +222,17 @@ export default function Companion() {
     // 放行那一轮后端给的是空缺口：这里必须跟着清空，否则进度卡会一直挂着上一轮的「还差 3 项」
     if (d.gap_labels) setGapLabels(d.gap_labels);
     if (d.ready_threshold !== undefined) setReadyThreshold(d.ready_threshold);
+    if (d.commitments !== undefined) setLedger(d.commitments);
     if (d.stage_labels) setStageLabels(d.stage_labels);
   }, []);
+
+  // 闸门改写的原因，由 amend 事件里的真实计数派生（前端不自己数一遍）
+  const amendNote = (d: { removed_titles?: string[]; question_count?: number }) => {
+    const bits: string[] = [];
+    if (d.removed_titles?.length) bits.push(`删了 ${d.removed_titles.length} 处查无依据的论文名`);
+    if (typeof d.question_count === "number" && d.question_count > 1) bits.push("合并了多余的问题");
+    return bits.join("、") || "按核对结果改写过";
+  };
 
   const takeSearchNote = useCallback(() => {
     const v = searchErrRef.current;
@@ -241,6 +256,8 @@ export default function Companion() {
     setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
     setChips([]); setSuggests([]); setUsedMem([]); setFbEffects([]);
     let got = "";
+    let superseded = "";
+    let supersedeNote = "";
     let stopped = false;
     const ac = new AbortController();
     abortRef.current = ac;
@@ -265,7 +282,10 @@ export default function Companion() {
           else if (line.startsWith("data:")) {
             const data = JSON.parse(line.slice(5).trim());
             if (evt === "delta") { got += data.text || ""; pushAssistant(got); }
-            else if (evt === "amend") { got = data.reply || got; }
+            else if (evt === "amend") {
+              if (data.reply && data.reply !== got) { superseded = got; supersedeNote = amendNote(data); }
+              got = data.reply || got;
+            }
             else if (evt === "step") {
               setSteps(prev => {
                 const rest = prev.filter(s => s.id !== data.id);
@@ -274,7 +294,11 @@ export default function Companion() {
             }
             else if (evt === "meta" || evt === "done") {
               absorb(data);
-              if (data.reply) got = data.reply;
+              if (data.reply && data.reply !== got) {
+                superseded = superseded || got;
+                supersedeNote = supersedeNote || amendNote(data);
+                got = data.reply;
+              }
               if (data.chips) setChips(data.chips);
               if (data.suggestions) setSuggests(data.suggestions.filter((s: { say: string }) => s.say));
               if (data.used_memory) setUsedMem(data.used_memory);
@@ -284,7 +308,8 @@ export default function Companion() {
         }
       }
       pushAssistant(got || "（这次没答上来，你再说一遍？）",
-        { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false });
+        { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false,
+          superseded, supersedeNote });
     } catch (err) {
       if (ac.signal.aborted) {
         stopped = true;
@@ -433,6 +458,30 @@ export default function Companion() {
       threshold={readyThreshold} gaps={gapLabels} topic={intent?.topic || ""} />
   );
 
+  // 学生点按钮显式回报，比让模型猜"他做没做"可靠；写失败就维持原状，不把没记上的说成记上了
+  const reportCommitment = (index: number, status: string) => {
+    if (!projectId) return;
+    fetch(`${API}/commitments/${projectId}/status`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index, status }),
+    }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: { commitments?: Ledger }) => setLedger(d.commitments || null))
+      .catch(() => {});
+  };
+  // 「它这么理解我」：先把假设摆出来，让学生能一眼同意或纠正（认知强制函数要有可点的动作）
+  const onAssumption = (agree: boolean) => {
+    if (!projectId) return;
+    fetch(`${API}/commitments/${projectId}/assumption`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agree, text: agree ? "" : input }),
+    }).catch(() => {});
+    if (!agree) setInput("不是这样的，我想补一句：");
+  };
+  const followup = <CommitmentCard ledger={ledger} onReport={reportCommitment} onAssumption={onAssumption} />;
+  // 窄屏时右栏是收着的：跟进卡与假设块必须在对话流里也出现一次，否则手机上永远看不到
+  const followupInline = <CommitmentCard ledger={ledger} onReport={reportCommitment}
+    onAssumption={onAssumption} variant="inline" />;
+
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
       {/* 主对话区 */}
@@ -473,7 +522,8 @@ export default function Companion() {
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
+          role="log" aria-live="polite" aria-atomic="false">
           {messages.length === 0 && !busy && (
             <div className="mx-auto mt-10 max-w-xl">
               <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
@@ -501,6 +551,16 @@ export default function Companion() {
                 </div>
               ) : (
                 <div className="min-w-0 max-w-[88%]" onClickCapture={e => onCiteClick(e, m.text)}>
+                  {m.superseded && (
+                    <details className="mb-1 rounded-lg bg-gray-100/70 px-2.5 py-1.5">
+                      <summary className="cursor-pointer text-[11px] text-gray-500">
+                        上一版{m.supersedeNote ? `（${m.supersedeNote}）` : ""}，点开对照
+                      </summary>
+                      <div className="mt-1 whitespace-pre-wrap text-[11.5px] leading-5 text-gray-400">
+                        {m.superseded}
+                      </div>
+                    </details>
+                  )}
                   <div className={`rounded-2xl px-4 py-2.5 text-[14px] leading-6 shadow-sm ${
                     m.error ? "bg-red-50 text-red-700" : "bg-white text-gray-800"}`}>
                     {m.text ? (
@@ -521,6 +581,7 @@ export default function Companion() {
               )}
             </div>
           ))}
+          {followupInline}
           {busy && steps.length > 0 && (
             <div className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
               {steps.map(s => (
@@ -858,7 +919,7 @@ export default function Companion() {
               ))}
               {papers.length === 0 && (
                 <>
-                  {progress}
+                  {progress}{followup}
                   <div className="px-1 text-[12px] text-gray-400">
                     聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。
                   </div>
@@ -870,7 +931,7 @@ export default function Companion() {
           {tab === "knowledge" && projectId && <KnowledgePanel projectId={projectId} onCount={setNoteCount} />}
           {tab === "knowledge" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
             </div>
           )}
@@ -878,7 +939,7 @@ export default function Companion() {
           {tab === "memory" && projectId && <MemoryPanel projectId={projectId} onCount={setMemCount} />}
           {tab === "memory" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               {/* 本轮真正参考过的记忆在第一条回复就有（不依赖 projectId），过去被一刀切闸门挡在灰字后面 */}
               {usedMem.length > 0 && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
@@ -899,7 +960,7 @@ export default function Companion() {
           )}
           {tab === "map" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               {/* 翻译工具本来就不需要项目，过去跟着整个 tab 一起被挡掉了 */}
               <ToolsPanel projectId={null} />
             </div>

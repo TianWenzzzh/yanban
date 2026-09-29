@@ -36,6 +36,9 @@ CORRECTIVE_E = ("\n\n注意：你上一版把学生自己给出的数字与专�
                 "它们就是方案的边界，重写时逐条接住（照 ta 的说法写，不要改成约数、不要四舍五入），"
                 "但也不要靠复述这些词凑长度，不得新增没出现过的数字。漏掉的是：")
 # 引用密度闸门（g96 前测：线上 6 条"手里有论文卡"的回复里 2 条零引用痕迹 = 33%，梯度成立才开这条）
+CORRECTIVE_K = (
+    "\n\n注意：你把学生**尚未回报完成**的那几件事说成了已经完成。一件都别替他宣布——"
+    "只许问「那件事做到哪一步了」，或者往下给下一步；学生没说过做完了，你就当它没做完。")
 CORRECTIVE_C = ("\n\n注意：你上一版一处来源都没挂，而这一轮上面明明给了论文卡。"
                 "重写时至少两处把给出的判断落到具体论文上（句末写 [编号]，编号取上面论文卡的序号）；"
                 "宁可少说一句判断，也不要把没挂来源的话当结论写。")
@@ -293,10 +296,15 @@ def papers_block(papers: list[dict]) -> str:
 
 def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
                  memory_ctx: str = "", papers: list[dict] | None = None,
-                 gaps: list[str] | None = None, plan: dict | None = None) -> str:
+                 gaps: list[str] | None = None, plan: dict | None = None,
+                 followup_ctx: str = "", profile_ctx: str = "") -> str:
     parts = [f"【这个学生目前的研究状态】\n{intent_snapshot(intent)}"]
+    if profile_ctx:
+        parts.append(profile_ctx)
     if memory_ctx:
         parts.append(f"【关于 ta 的更早记忆，可用于承接】\n{memory_ctx}")
+    if followup_ctx:
+        parts.append(followup_ctx)
     if history:
         parts.append(f"【最近对话原文（从旧到新）】\n{history_block(history)}")
     block = papers_block(papers or [])
@@ -362,8 +370,23 @@ def _plan_fail(intent: Any, why: str) -> None:
         pass
 
 
+def note_plan(intent: Any, plan: dict | None) -> None:
+    """把这一轮产出的行动清单记进承诺台账——下一轮才有东西可跟进。
+
+    记不记不成事：台账写失败不能拖累这条回复，所以整体吞异常（与 _diagnose 同一口径）。
+    """
+    if not plan:
+        return
+    try:
+        from companion.conversation import commitments
+        commitments.record(getattr(intent, "project_id", "") or "", plan)
+    except Exception:  # noqa: BLE001 — 台账写不进去不能影响回复
+        pass
+
+
 def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
-              memory_ctx: str = "", papers: list[dict] | None = None) -> dict | None:
+              memory_ctx: str = "", papers: list[dict] | None = None,
+              followup_ctx: str = "", profile_ctx: str = "") -> dict | None:
     """先产出一份机器可读的回复计划：处境复述 + 3—5 条各带「做什么/用什么/多少量/完成判据」的动作。
 
     两条一手依据：①深度研究系统的消融里"最终合成阶段"是唯一不可去的组件
@@ -378,7 +401,9 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
         return None
     try:
         data = run_async(chat_json(plan_prompt(user_text=user_text, intent=intent, history=history,
-                                               memory_ctx=memory_ctx, papers=papers),
+                                               memory_ctx=memory_ctx, papers=papers,
+                                               followup_ctx=followup_ctx,
+                                               profile_ctx=profile_ctx),
                                    system=PLAN_SYSTEM, temperature=0.2,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT))
     except LLMError as exc:
@@ -393,13 +418,18 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
 
 
 def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
-                memory_ctx: str = "", papers: list[dict] | None = None) -> str:
+                memory_ctx: str = "", papers: list[dict] | None = None,
+                followup_ctx: str = "", profile_ctx: str = "") -> str:
     """规划阶段的提示词：只喂学生说过的、快照里的与真检索到的，不给任何自由发挥空间。"""
     parts = [f"学生这轮说：{user_text[:400]}", f"研究状态快照：\n{intent_snapshot(intent)}"]
     if history:
         parts.append("最近对话原文：\n" + history_block(history))
     if memory_ctx:
         parts.append("关于 ta 的更早记忆：" + memory_ctx[:400])
+    if profile_ctx:
+        parts.append(profile_ctx)
+    if followup_ctx:
+        parts.append(followup_ctx)
     cand = papers_block(papers or [])
     if cand:
         parts.append("可引用论文（只能用这里的编号与标题）：\n" + cand[:1500])
@@ -814,7 +844,7 @@ def thin_citation(text: str, papers: list[dict] | None) -> bool:
 
 def violations(text: str, *, papers: list[dict] | None = None,
                history: list[dict] | None = None, plan: dict | None = None,
-               user_text: str = "") -> dict[str, bool]:
+               user_text: str = "", open_items: list[dict] | None = None) -> dict[str, bool]:
     """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
     papers = papers or []
     thin = no_substance(text, papers)
@@ -839,6 +869,12 @@ def violations(text: str, *, papers: list[dict] | None = None,
     v["no_citation"] = thin_citation(text, papers) and not thin
     # 放在最后：它进 `any(v.values())` 会让 bad_axes 在长回复上闭嘴，先算完那条再挂它
     v["too_long"] = len(text) > MAX_REPLY_CHARS
+    # 键必须**永远存在**（不传 open_items 时是 False）：调用方按字典取键，缺键就是 KeyError
+    v["false_completion"] = False
+    # 替学生宣布完成：只在"确实有未结项"时才可能开火（无台账 ⇒ 没东西可冒领）
+    if open_items:
+        from companion.conversation import commitments
+        v["false_completion"] = commitments.premature_claims(text, open_items) > 0
     return v
 
 
@@ -846,12 +882,14 @@ _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
                   "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L,
-                  "no_citation": CORRECTIVE_C}
+                  "no_citation": CORRECTIVE_C, "false_completion": CORRECTIVE_K}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
-           gaps: list[str] | None = None, plan: dict | None = None) -> str:
+           gaps: list[str] | None = None, plan: dict | None = None,
+           followup_ctx: str = "", profile_ctx: str = "",
+           open_items: list[dict] | None = None) -> str:
     """违反硬约束就重采样，最多两轮；仍违规则由后面的确定性兜底处理。
 
     提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
@@ -860,14 +898,16 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     """
     papers = papers or []
     for _ in range(REPAIR_ROUNDS):
-        v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text)
+        v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text,
+                       open_items=open_items)
         if not any(v.values()):
             break
         suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
         if v["no_echo"]:      # 纠正语末尾点名漏了哪几个数——泛泛说"要接住学生"实测没用
             suffix += "、".join(missed_quantables(text, user_text, history)) + "。"
         prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                              memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan) + suffix
+                              memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                              followup_ctx=followup_ctx, profile_ctx=profile_ctx) + suffix
         try:
             text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3,
                                         max_tokens=REPLY_MAX_TOKENS, retries=1,
@@ -884,19 +924,24 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
+        followup_ctx: str = "", profile_ctx: str = "", open_items: list[dict] | None = None,
         timeout: float = REPLY_TIMEOUT) -> tuple[str, bool]:
     """生成一条回复。返回 (文本, 是否降级)；LLM 失败时文本为空串交由调用方兜底。"""
     plan = make_plan(user_text=user_text, intent=intent, history=history,
-                     memory_ctx=memory_ctx, papers=papers)
+                     memory_ctx=memory_ctx, papers=papers, followup_ctx=followup_ctx,
+                     profile_ctx=profile_ctx)
+    note_plan(intent, plan)
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                         followup_ctx=followup_ctx, profile_ctx=profile_ctx)
     try:
         text = run_async(chat(prompt, system=SYSTEM, temperature=0.7, max_tokens=REPLY_MAX_TOKENS,
                               retries=1, timeout=timeout))
     except LLMError:
         return "", True
     text = repair(clean(text), user_text=user_text, intent=intent, history=history,
-                  memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                  memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                  followup_ctx=followup_ctx, profile_ctx=profile_ctx, open_items=open_items)
     return ("", True) if not text else (text, False)
 
 
@@ -939,7 +984,8 @@ def _plan_from(text: str, n_papers: int, user_text: str) -> dict | None:
 
 
 async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None = None,
-                      memory_ctx: str = "", papers: list[dict] | None = None) -> dict | None:
+                      memory_ctx: str = "", papers: list[dict] | None = None,
+                      followup_ctx: str = "", profile_ctx: str = "") -> dict | None:
     """流式读规划，**actions 一闭合就收手**——学生不该等完整份 JSON 才看到正文。
 
     实测：规划调用 19.8s、正文首字 0.7s，串行等整份计划是首字延迟的大头；
@@ -952,7 +998,8 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
     agen = None
     try:
         agen = chat_stream(plan_prompt(user_text=user_text, intent=intent, history=history,
-                                       memory_ctx=memory_ctx, papers=papers),
+                                       memory_ctx=memory_ctx, papers=papers,
+                                       followup_ctx=followup_ctx, profile_ctx=profile_ctx),
                            system=PLAN_SYSTEM, temperature=0.2,
                            max_tokens=PLAN_MAX_TOKENS, timeout=PLAN_TIMEOUT)
         async for delta in agen:
@@ -972,7 +1019,9 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
 
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
-                     gaps: list[str] | None = None) -> AsyncIterator[str]:
+                     gaps: list[str] | None = None, followup_ctx: str = "", profile_ctx: str = "",
+                     plan_sink: dict | None = None,
+                     open_items: list[dict] | None = None) -> AsyncIterator[str]:
     """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。
 
     规划阶段在这里也跑（与 ask 同一条链路），否则测出来的质量与线上发的不是同一个 build。
@@ -983,9 +1032,17 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
     plan = None
     if not LLM_MOCK:
         plan = await plan_prefix(user_text=user_text, intent=intent, history=history,
-                                 memory_ctx=memory_ctx, papers=papers)
+                                 memory_ctx=memory_ctx, papers=papers,
+                                 followup_ctx=followup_ctx, profile_ctx=profile_ctx)
+    note_plan(intent, plan)
+    # 正文的闸门要看这份计划才知道"动作清单有没有被执行"（H5）：
+    # 以前流式路径把 plan 关在 ask_stream 里，repair 收到 plan=None ⇒ plan_dropped / bad_axes
+    # 对线上正文从不生效，只在走 ask() 的测试里生效。用一个显式 sink 传出去，不藏进程级全局。
+    if plan_sink is not None:
+        plan_sink["plan"] = plan
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                         followup_ctx=followup_ctx, profile_ctx=profile_ctx)
     async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
                                    max_tokens=REPLY_MAX_TOKENS, timeout=REPLY_TIMEOUT):
         yield delta

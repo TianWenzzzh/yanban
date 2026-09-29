@@ -28,10 +28,17 @@ PAPER_B = {"id": "pb1", "title": "LLM-based Malware Analysis", "year": 2024, "do
 
 
 def test_user_memory_roundtrip(isolated_db):
-    user_memory.upsert_user("u1", {"research_experience": "beginner", "dl": "basic"})
-    assert user_memory.get_profile("u1")["dl"] == "basic"
+    """轮 168 起画像的键受白名单约束（user_memory.PROFILE_KEYS）。
+
+    "任意 dict 都能存"以前成立、现在不成立，这是刻意的：项目内的 topic 之类不许变成用户属性。
+    所以这里的键换成合法键，并补一条"非白名单键整份入库后是空的"。
+    """
+    user_memory.upsert_user("u1", {"experience": "basic", "hardware": "一张 3080"})
+    assert user_memory.get_profile("u1")["hardware"] == "一张 3080"
     snap = user_memory.snapshot("u1")
-    assert snap["profile"]["research_experience"] == "beginner"
+    assert snap["profile"]["experience"] == "basic"
+    user_memory.upsert_user("u1", {"topic": "钓鱼网站检测"})
+    assert user_memory.get_profile("u1") == {}
 
 
 def test_paper_feedback_written_and_listed(isolated_db):

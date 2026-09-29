@@ -9,14 +9,14 @@ import uuid
 from typing import Any
 
 from companion import db
-from companion.conversation import mentor
+from companion.conversation import commitments, mentor
 from companion.conversation.interview_agent import (compose_interview_reply, gap_labels, next_chips,
                                                    suggestions_for, wants_results)
 from companion.conversation.state_machine import State, can_transition
 from companion.intent.clarification import clarification_gaps, search_threshold
 from companion.intent.extractor import extract_update
 from companion.intent.model import RESEARCH_STAGES, ResearchIntent
-from companion.memory import retriever
+from companion.memory import retriever, user_memory
 
 
 def _conn():
@@ -90,6 +90,12 @@ def transition(project_id: str, target: State, reason: str = "") -> State:
     return target
 
 
+def project_user(project_id: str) -> str:
+    """这个项目属于哪个用户——画像是用户级的，取不到就什么都不做（不猜一个 default）。"""
+    row = _conn().execute("SELECT user_id FROM projects WHERE id=?", (project_id,)).fetchone()
+    return str(row["user_id"]) if row and row["user_id"] else ""
+
+
 def add_message(project_id: str, role: str, content: str, meta: dict | None = None) -> None:
     conn = _conn()
     conv = conn.execute(
@@ -126,6 +132,9 @@ def project_snapshot(project_id: str) -> dict[str, Any]:
     ).fetchall()
     return {
         "project_id": project_id,
+        # 画像是**用户级**的，前端要读它就得知道这个项目属于谁；在这里带出去，
+        # 而不是再开一条"按项目查画像"的端点（同一件事两个入口迟早各说一套）
+        "user_id": proj["user_id"] if proj else None,
         "state": proj["state"] if proj else State.DISCOVER.value,
         "intent": intent.model_dump() if intent else None,
         "messages": [dict(m) for m in msgs],
@@ -162,6 +171,16 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
         db.write_event(conn, project_id, "intent_updated",
                        f"更新字段：{','.join(changed)}", {"changed": changed})
         conn.commit()
+
+    # 稳定画像：从**已经结构化好的** intent 机械派生（不多调一次模型、不从自由文本里猜）
+    user = project_user(project_id)
+    if user:
+        learned = user_memory.learn(user, user_memory.facts_from_intent(intent), project_id)
+        if learned:
+            db.write_event(conn, project_id, "profile_learned",
+                           "画像更新：" + "、".join(user_memory.PROFILE_LABELS.get(k, k) for k in learned),
+                           {"keys": learned, "user_id": user})
+            conn.commit()
 
     still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
     if still_clarifying:
@@ -278,8 +297,20 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     memory_ctx = "\n".join(
         f"- [{m.get('kind') or m.get('role') or '?'}] {(m.get('summary') or m.get('content') or '')[:160]}"
         for m in items)
+    # 台账先按学生这句话改状态，再决定这一轮要不要提它：顺序反了就会拿"已完成"的事去追问。
+    # 🔴 一轮里 _mentor_kwargs 会被调用**两次**（正文一次、repair 重采样再一次），不缓存的话
+    #    同一句"基线跑完了"能结掉两条台账——那是把学生的一句话当成两句用（轮 169 自查发现）。
+    if "followup_updates" not in turn:
+        turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
+        turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
+        # 闸门要看这份未结项清单才知道"这句是不是在替学生宣布完成"（g176 实测 4/32 冒领）
+        turn["open_items"] = commitments.open_items(turn["project_id"])
+    user = project_user(turn["project_id"])
+    turn["profile_ctx"] = user_memory.profile_block(user, except_project=turn["project_id"]) if user else ""
     return {"user_text": user_text, "intent": intent, "history": turn["history"],
-            "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"]}
+            "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"],
+            "followup_ctx": turn["followup_ctx"], "profile_ctx": turn["profile_ctx"],
+            "open_items": turn.get("open_items") or []}
 
 
 def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[str, str]]:
@@ -319,6 +350,14 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
                            "suggestions": _suggestions(turn, reply, user_text)}
+    led = commitments.stats(turn["project_id"])
+    if led:
+        out["commitments"] = led
+    user = project_user(turn["project_id"])
+    if user:
+        out["profile"] = user_memory.get_profile(user)
+    if turn.get("followup_updates"):
+        out["followup_updates"] = turn["followup_updates"]
     out["papers"] = turn["papers"]      # 澄清轮也带：回复里引了哪几篇，界面就要能点开哪几篇
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
@@ -359,7 +398,8 @@ def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
             "papers": turn["papers"], "still_clarifying": turn["still_clarifying"],
             "used_memory": _used_memory(turn),
             "chips": next_chips(it),
-            "suggestions": suggestions_for(it, searched=bool(turn["papers"]))}
+            "suggestions": suggestions_for(it, searched=bool(turn["papers"])),
+            "commitments": commitments.stats(turn["project_id"])}
 
 
 async def stream_reply(turn: dict[str, Any], user_text: str):
@@ -368,8 +408,9 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
     产出 (event, payload) 二元组，由 API 层序列化成 SSE。步骤事件由 API 层发（它才知道何时开始检索）。
     """
     pieces: list[str] = []
+    sink: dict[str, Any] = {}
     try:
-        async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text)):
+        async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text), plan_sink=sink):
             pieces.append(delta)
             yield ("delta", {"text": delta})
     except Exception as exc:  # noqa: BLE001 — 流式失败也要给出可用回复
@@ -378,7 +419,7 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         yield ("delta", {"text": fallback})
         pieces = [fallback]
         streamed = mentor.clean("".join(pieces))
-        reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or fallback
+        reply = mentor.repair(streamed, plan=sink.get("plan"), **_mentor_kwargs(turn, user_text)) or fallback
         result = finalize_turn(turn, reply, degraded=True, user_text=user_text)
         result["llm_error"] = turn_error
         yield ("done", result)
@@ -390,7 +431,8 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         raise
 
     streamed = mentor.clean("".join(pieces))
-    reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or _template_fallback(turn)
+    reply = mentor.repair(streamed, plan=sink.get("plan"), **_mentor_kwargs(turn, user_text)) \
+        or _template_fallback(turn)
     if reply != streamed:      # 硬闸门改过内容 → amend 覆盖前端已吐的字
         yield ("amend", {"reply": reply,
                          "removed_titles": mentor.unverified_titles(streamed, turn["papers"]),

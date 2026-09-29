@@ -104,6 +104,36 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@router.get("/commitments/{project_id}")
+def get_commitments(project_id: str) -> dict:
+    """上一轮交代给学生的行动清单与各条状态（前端「上次的事」卡用）。"""
+    from companion.conversation import commitments
+    return {"commitments": commitments.stats(project_id)}
+
+
+@router.post("/commitments/{project_id}/status")
+def set_commitment_status(project_id: str, body: dict | None = None) -> dict:
+    """学生点界面按钮显式回报某一项：比让模型猜"他做没做"可靠（猜错就是假记忆）。"""
+    from companion.conversation import commitments
+    try:
+        out = commitments.set_status(project_id, int((body or {}).get("index", -1)),
+                                     str((body or {}).get("status", "")))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if out is None:
+        raise HTTPException(404, "这一轮没有可更新的行动清单")
+    return {**out, "commitments": commitments.stats(project_id)}
+
+
+@router.post("/commitments/{project_id}/assumption")
+def note_commitment_assumption(project_id: str, body: dict | None = None) -> dict:
+    """学生对「研伴这么理解我」点同意或纠正。"""
+    from companion.conversation import commitments
+    agree = bool((body or {}).get("agree"))
+    eid = commitments.note_assumption(project_id, agree, str((body or {}).get("text") or ""))
+    return {"recorded": eid, "agree": agree}
+
+
 @router.post("/search")
 def run_search(body: SearchBody) -> dict:
     intent = dialogue_manager.load_intent(body.project_id)
@@ -279,11 +309,14 @@ def cite_context(body: dict) -> dict:
     if not paper:
         raise HTTPException(404, "这篇论文不在该项目的库里")
     filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
-    spans = evidence.best_spans(claim, paper,
+    gloss = (evidence.english_gloss([claim]).get(evidence.gloss_key(claim), "")
+             if evidence.needs_gloss(claim) else "")
+    spans = evidence.best_spans(claim, paper, gloss=gloss,
                                 pdf_sections=evidence.pdf_sections_for(pid, filename),
                                 rare=evidence.rare_tokens(papers))
     return {"found": bool(spans), "spans": spans,
-            "survey": evidence.survey(claim, papers),
+            "survey": evidence.survey(claim, papers, gloss=gloss),
+            "bilingual": bool(gloss),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
                       "doi": paper.get("doi")},
             "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"
@@ -374,6 +407,25 @@ def memory_snapshot(user_id: str) -> dict:
 class FetchPdfBody(BaseModel):
     project_id: str
     paper: dict[str, Any]
+
+
+@router.get("/users/{user_id}/profile")
+def get_user_profile(user_id: str) -> dict:
+    """画像对学生自己可见：哪一条、是什么、从哪个项目学来的。"""
+    from companion.memory import user_memory
+    return {"user_id": user_id, "profile": user_memory.get_profile(user_id),
+            "records": user_memory.profile_records(user_id),
+            "labels": user_memory.PROFILE_LABELS}
+
+
+@router.post("/users/{user_id}/profile/forget")
+def forget_user_profile(user_id: str, body: dict | None = None) -> dict:
+    """「这条别记了」是硬删除——留着软删标记就还是会被拼进提示词。"""
+    from companion.memory import user_memory
+    key = str((body or {}).get("key") or "")
+    if key not in user_memory.PROFILE_KEYS:
+        raise HTTPException(400, "未知画像键")
+    return {"forgotten": key, "removed": user_memory.forget(user_id, key)}
 
 
 @router.post("/paper/fetch-pdf")

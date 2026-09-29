@@ -18,6 +18,11 @@ export default function MemoryPanel({ projectId, onCount }: {
   const [text, setText] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  // 稳定画像：键名与中文标签都由后端给（PROFILE_KEYS / PROFILE_LABELS 只有一份出处）
+  const [profile, setProfile] = useState<Record<string, string>>({});
+  const [profileRecords, setProfileRecords] = useState<Record<string, { project?: string }>>({});
+  const [profileLabels, setProfileLabels] = useState<Record<string, string>>({});
+  const [userId, setUserId] = useState("");
 
   const load = useCallback(async () => {
     const r = await fetch(`${API}/memory/${projectId}/all`);
@@ -28,6 +33,21 @@ export default function MemoryPanel({ projectId, onCount }: {
       onCount?.(ms.length);
     } else { setMsg("记忆清单没读到"); onCount?.(null); }   // 读不到 ≠ 没记忆，计数不许报 0
   }, [projectId, onCount]);
+  const loadProfile = useCallback(async (uid: string) => {
+    const r = await fetch(`${API}/users/${uid}/profile`);
+    if (!r.ok) { setProfile({}); return; }        // 读不到就说"没读到"，不摆一张空卡冒充"没有画像"
+    const d = await r.json();
+    setProfile(d.profile || {}); setProfileRecords(d.records || {}); setProfileLabels(d.labels || {});
+  }, []);
+  useEffect(() => {
+    void (async () => {
+      const r = await fetch(`${API}/project/${projectId}`);
+      if (!r.ok) return;
+      const uid = (await r.json()).user_id || "";
+      setUserId(uid);
+      if (uid) await loadProfile(uid);
+    })();
+  }, [projectId, loadProfile]);
   useEffect(() => { void load(); }, [load]);
 
   const run = async (fn: () => Promise<void>, ok: string) => {
@@ -59,8 +79,43 @@ export default function MemoryPanel({ projectId, onCount }: {
     await load();
   }, "这条笔记已删除");
 
+  const forgetProfile = (key: string) => run(async () => {
+    const r = await fetch(`${API}/users/${userId}/profile/forget`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
+    });
+    if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+    await loadProfile(userId);
+  }, "这条画像已经不记了");
+
+  const profileKeys = Object.keys(profile);
+
   return (
     <div className="space-y-2">
+      {profileKeys.length > 0 && (
+        <div className="rounded-xl bg-white p-3 shadow-sm" data-testid="profile-card">
+          <div className="text-[12.5px] font-medium text-gray-700">它记住的关于你的稳定事实</div>
+          <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
+            这些来自你的其它项目，换题目时也会带上；与本轮说法冲突时以本轮为准。
+          </div>
+          <ul className="mt-1.5 space-y-1">
+            {profileKeys.map(k => (
+              <li key={k} className="flex items-start gap-1.5 text-[11.5px] leading-5 text-gray-700">
+                <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10.5px] text-primary-700">
+                  {profileLabels[k] || k}
+                </span>
+                <span className="flex-1">{profile[k]}</span>
+                <button onClick={() => void forgetProfile(k)} disabled={busy}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">
+                  别记了
+                </button>
+                {profileRecords[k]?.project && (
+                  <span className="shrink-0 text-[10.5px] text-gray-300">来自 {profileRecords[k].project}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="rounded-xl bg-white p-3 shadow-sm">
         <div className="text-[12.5px] font-medium text-gray-700">告诉研伴一件要记住的事</div>
         <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
