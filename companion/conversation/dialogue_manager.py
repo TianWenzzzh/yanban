@@ -16,7 +16,7 @@ from companion.conversation.state_machine import State, can_transition
 from companion.intent.clarification import clarification_gaps, search_threshold
 from companion.intent.extractor import extract_update
 from companion.intent.model import RESEARCH_STAGES, ResearchIntent
-from companion.memory import retriever
+from companion.memory import retriever, user_memory
 
 
 def _conn():
@@ -88,6 +88,12 @@ def transition(project_id: str, target: State, reason: str = "") -> State:
                    {"from": cur.value, "to": target.value, "reason": reason})
     conn.commit()
     return target
+
+
+def project_user(project_id: str) -> str:
+    """这个项目属于哪个用户——画像是用户级的，取不到就什么都不做（不猜一个 default）。"""
+    row = _conn().execute("SELECT user_id FROM projects WHERE id=?", (project_id,)).fetchone()
+    return str(row["user_id"]) if row and row["user_id"] else ""
 
 
 def add_message(project_id: str, role: str, content: str, meta: dict | None = None) -> None:
@@ -162,6 +168,16 @@ def prepare_context(user_text: str, project_id: str | None = None) -> dict[str, 
         db.write_event(conn, project_id, "intent_updated",
                        f"更新字段：{','.join(changed)}", {"changed": changed})
         conn.commit()
+
+    # 稳定画像：从**已经结构化好的** intent 机械派生（不多调一次模型、不从自由文本里猜）
+    user = project_user(project_id)
+    if user:
+        learned = user_memory.learn(user, user_memory.facts_from_intent(intent), project_id)
+        if learned:
+            db.write_event(conn, project_id, "profile_learned",
+                           "画像更新：" + "、".join(user_memory.PROFILE_LABELS.get(k, k) for k in learned),
+                           {"keys": learned, "user_id": user})
+            conn.commit()
 
     still_clarifying = compose_interview_reply(intent) is not None and not wants_results(user_text)
     if still_clarifying:
@@ -281,9 +297,11 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     # 台账先按学生这句话改状态，再决定这一轮要不要提它：顺序反了就会拿"已完成"的事去追问
     turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
     turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
+    user = project_user(turn["project_id"])
+    turn["profile_ctx"] = user_memory.profile_block(user, except_project=turn["project_id"]) if user else ""
     return {"user_text": user_text, "intent": intent, "history": turn["history"],
             "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"],
-            "followup_ctx": turn["followup_ctx"]}
+            "followup_ctx": turn["followup_ctx"], "profile_ctx": turn["profile_ctx"]}
 
 
 def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[str, str]]:
@@ -326,6 +344,9 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
     led = commitments.stats(turn["project_id"])
     if led:
         out["commitments"] = led
+    user = project_user(turn["project_id"])
+    if user:
+        out["profile"] = user_memory.get_profile(user)
     if turn.get("followup_updates"):
         out["followup_updates"] = turn["followup_updates"]
     out["papers"] = turn["papers"]      # 澄清轮也带：回复里引了哪几篇，界面就要能点开哪几篇

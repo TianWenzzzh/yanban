@@ -409,6 +409,25 @@ class FetchPdfBody(BaseModel):
     paper: dict[str, Any]
 
 
+@router.get("/users/{user_id}/profile")
+def get_user_profile(user_id: str) -> dict:
+    """画像对学生自己可见：哪一条、是什么、从哪个项目学来的。"""
+    from companion.memory import user_memory
+    return {"user_id": user_id, "profile": user_memory.get_profile(user_id),
+            "records": user_memory.profile_records(user_id),
+            "labels": user_memory.PROFILE_LABELS}
+
+
+@router.post("/users/{user_id}/profile/forget")
+def forget_user_profile(user_id: str, body: dict | None = None) -> dict:
+    """「这条别记了」是硬删除——留着软删标记就还是会被拼进提示词。"""
+    from companion.memory import user_memory
+    key = str((body or {}).get("key") or "")
+    if key not in user_memory.PROFILE_KEYS:
+        raise HTTPException(400, "未知画像键")
+    return {"forgotten": key, "removed": user_memory.forget(user_id, key)}
+
+
 @router.post("/paper/fetch-pdf")
 async def fetch_pdf(body: FetchPdfBody) -> dict:
     """解析 OA 来源 → 下载缓存 → 记录路径。"""
