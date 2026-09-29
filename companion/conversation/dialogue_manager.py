@@ -297,9 +297,12 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     memory_ctx = "\n".join(
         f"- [{m.get('kind') or m.get('role') or '?'}] {(m.get('summary') or m.get('content') or '')[:160]}"
         for m in items)
-    # 台账先按学生这句话改状态，再决定这一轮要不要提它：顺序反了就会拿"已完成"的事去追问
-    turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
-    turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
+    # 台账先按学生这句话改状态，再决定这一轮要不要提它：顺序反了就会拿"已完成"的事去追问。
+    # 🔴 一轮里 _mentor_kwargs 会被调用**两次**（正文一次、repair 重采样再一次），不缓存的话
+    #    同一句"基线跑完了"能结掉两条台账——那是把学生的一句话当成两句用（轮 169 自查发现）。
+    if "followup_updates" not in turn:
+        turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
+        turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
     user = project_user(turn["project_id"])
     turn["profile_ctx"] = user_memory.profile_block(user, except_project=turn["project_id"]) if user else ""
     return {"user_text": user_text, "intent": intent, "history": turn["history"],

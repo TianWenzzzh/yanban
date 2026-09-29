@@ -118,6 +118,33 @@ def test_global_blocked_cue_marks_every_open_item(isolated_db):
     assert {c["status"] for c in changed} == {"blocked"}
 
 
+@pytest.mark.parametrize("sentence", [
+    "上次交代那三条，我只跑通了一条，另外两条没时间弄",
+    "上次的清单我没全做完，就跑通了一条",
+    "那几条里基线跑通了，谱系图还卡在数据上",
+    "上次说的我只做了一件，剩下的来不及",
+])
+def test_limited_or_negated_report_never_closes_the_whole_ledger(isolated_db, sentence):
+    """独立评审实测出的 P0：限量/否定一出现，"整张结掉"就不许下结论。
+
+    旧写法把「上次交代那三条，我只跑通了一条，另外两条没时间弄」记成 done 3 / open 0，
+    下一轮就对他说"已回报完成 3 项"——这是本函数注释里承诺要挡的那类假记忆。
+    """
+    _record()
+    commitments.apply_student_report("p1", sentence)
+    led = commitments.latest("p1")
+    done = sum(1 for i in led["items"] if i["status"] == "done")
+    assert done <= 1, f"一句话结掉了 {done} 条：{sentence}"
+    assert commitments.open_count(led) >= 2
+
+
+def test_plain_global_report_still_closes_everything(isolated_db):
+    """反向：没有限量词的明确回报必须照旧整表结掉（守卫不许把功能一起废掉）。"""
+    _record()
+    changed = commitments.apply_student_report("p1", "上次那三条我都做完了")
+    assert len(changed) == 3 and commitments.open_count(commitments.latest("p1")) == 0
+
+
 # ── 读取侧：进提示词的块 ─────────────────────────────────────────────
 def test_followup_block_absent_when_nothing_open(isolated_db):
     assert commitments.followup_block("p1") == ""
@@ -263,6 +290,22 @@ def test_ledger_registry_matches_the_stored_row(isolated_db):
     assert keys == set(commitments.LEDGER_FIELDS)
     for field in commitments.LEDGER_FIELDS:
         assert field in led and field in commitments.stats("p1")
+
+
+def test_one_student_sentence_closes_at_most_one_item(isolated_db):
+    """一句话最多结掉一条：`_mentor_kwargs` 一轮里会被调两次（正文 + repair 重采样），
+    不缓存的话"XGBoost 基线和谱系图跑通了"会把两条都结掉——把学生的一句话当成两句用。"""
+    from companion.conversation import dialogue_manager
+    _record()
+    intent = ResearchIntent(project_id="p1")
+    turn = {"project_id": "p1", "intent": intent, "history": [], "papers": [], "gaps": [],
+            "memory_items": [], "changed": [], "state": "DELIVER", "still_clarifying": False}
+    text = "XGBoost 基线和谱系图跑通了"
+    dialogue_manager._mentor_kwargs(turn, text)
+    assert commitments.open_count(commitments.latest("p1")) == 2
+    dialogue_manager._mentor_kwargs(turn, text)          # 同一轮的第二次装配
+    assert commitments.open_count(commitments.latest("p1")) == 2, "同一句话结掉了第二条 ⇒ 缓存没生效"
+    assert turn["followup_updates"] == [{"index": 0, "status": "done"}]
 
 
 def test_note_assumption_records_the_click_and_leaves_the_ledger_alone(isolated_db):

@@ -26,7 +26,14 @@ STATUSES = ("open", "done", "blocked", "dropped")
 # 状态文案只在这里有一份：前端进度卡上那几个字必须由后端带过去（与 RESEARCH_STAGES 同规矩），
 # 否则界面抄一份、代码改一份，两处迟早说的是不同的话。
 STATUS_LABELS = {"open": "待回报", "done": "已完成", "blocked": "卡住了", "dropped": "不用做了"}
-MAX_ITEMS = 4            # 与 mentor.PLAN_COUNTS["actions"] 的上限一致
+def _plan_action_cap() -> int:
+    """动作条数上限只有一份出处：`mentor.PLAN_COUNTS["actions"]`。
+    这里以前抄了一个 4 并注释"与之一致"——自认的抄本迟早会漂，所以改成现派生。"""
+    from companion.conversation import mentor
+    return int(mentor.PLAN_COUNTS.get("actions", 4))
+
+
+MAX_ITEMS = _plan_action_cap()
 MAX_INJECT = 3           # 提示词里最多回溯这几条，堆多了会把当前问题挤出去
 MIN_TOKEN_OVERLAP = 1    # 判别词重合下限：0 个就说明这句话根本不指向该条
 
@@ -41,6 +48,8 @@ ALL_DONE_RE = re.compile(r"(都|全都|全部|基本都|那几|上次|之前|清
                          r"(做完了|跑完了|跑通了|完成了|搞定了|提交了)")
 ALL_BLOCKED_RE = re.compile(r"(都|全都|全部|基本都|那几|上次|之前|清单|任务)[^。；]{0,8}"
                             r"(没做|没跑|一件没|全卡住|都没时间|来不及做|没来得及)")
+# 限量与否定一出现，"整张清单结掉"这种全局结论就不许下（宁可退回逐条保守匹配）
+AMBIGUOUS_RE = re.compile(r"只|没|未|但|还|不算|部分|来不及|卡")
 
 LATIN_RE = re.compile(r"[a-z][a-z0-9\-]{2,}|\d{2,}")
 
@@ -179,7 +188,12 @@ def apply_student_report(project_id: str, user_text: str) -> list[dict[str, Any]
     text = "".join((user_text or "").split())
     items = [dict(i) for i in led["items"]]
     changed: list[dict[str, Any]] = []
-    if ALL_DONE_RE.search(text):
+    # 🔴 全局线索先过"限量/否定"守卫：独立评审实测「上次交代那三条，我只跑通了一条，另外两条没时间弄」
+    # 会被旧写法整表结掉（done 3 / open 0），下一轮就对他说"已回报完成 3 项"——这正是本函数
+    # 承诺要挡的假记忆。**守卫只管"完成"这一侧**：把整张表记成"受阻"不会凭空邀功，
+    # 而「都没来得及做」这种明确的全盘受阻回报是真话，不该被守卫挡掉。
+    unambiguous = not AMBIGUOUS_RE.search(text)
+    if unambiguous and ALL_DONE_RE.search(text):
         for i, it in enumerate(items):
             if it["status"] == "open":
                 it.update(status="done", updated_at=_now())
