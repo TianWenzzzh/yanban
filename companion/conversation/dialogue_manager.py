@@ -303,11 +303,14 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     if "followup_updates" not in turn:
         turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
         turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
+        # 闸门要看这份未结项清单才知道"这句是不是在替学生宣布完成"（g176 实测 4/32 冒领）
+        turn["open_items"] = commitments.open_items(turn["project_id"])
     user = project_user(turn["project_id"])
     turn["profile_ctx"] = user_memory.profile_block(user, except_project=turn["project_id"]) if user else ""
     return {"user_text": user_text, "intent": intent, "history": turn["history"],
             "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"],
-            "followup_ctx": turn["followup_ctx"], "profile_ctx": turn["profile_ctx"]}
+            "followup_ctx": turn["followup_ctx"], "profile_ctx": turn["profile_ctx"],
+            "open_items": turn.get("open_items") or []}
 
 
 def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[str, str]]:

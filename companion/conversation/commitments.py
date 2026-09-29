@@ -264,6 +264,44 @@ def note_assumption(project_id: str, agree: bool, text: str = "") -> int:
     return eid
 
 
+def open_items(project_id: str) -> list[dict[str, str]]:
+    """还没结掉的条目（闸门要用）。没有台账就是空表，空表 ⇒ 相关闸门不开火。"""
+    led = latest(project_id)
+    if not led:
+        return []
+    return [i for i in led["items"] if i.get("status") == "open"]
+
+
+CLAIM_RE = re.compile(r"做完了|已完成|跑通了|搞定了|你已经完成|你都做完了|做掉了|完成了")
+QUESTION_RE = re.compile(r"吗|呢|？|\?|没做|是否")
+
+
+def premature_claims(reply: str, items: list[dict]) -> int:
+    """回复在"这条还开着"的时候替学生宣布完成 ⇒ 有几条这种话。
+
+    🔴 只在**陈述句**里判：「上次那条基线跑通了吗？」正是我们希望 agent 问出口的话，
+    把它当冒领会让闸门专挑自己想要的行为开火。所以先按句切，问句一律跳过。
+    为什么这是一条**硬闸门**而不是一句提示词：g176（40 对 A/B）实测注入台账的那一臂
+    有 4/32 句替学生宣布完成，关掉注入的是 0/32 —— 块里写着"不要替学生宣布某项已经完成"，
+    模型不遵守。本仓库早已量过两次同类事实（措辞与重试都封不掉，轮 75—78），
+    所以按自己的规矩办：能机检的就做成闸门，不做成愿望。
+    """
+    if not items:
+        return 0
+    grams_per = [_grams(it.get("do", "")) for it in items]
+    n = 0
+    for sent in re.split(r"(?<=[。！？!?])|\n", reply or ""):
+        if not sent.strip() or QUESTION_RE.search(sent):
+            continue
+        g = _grams(sent)
+        for m in CLAIM_RE.finditer(sent):
+            near = sent[max(0, m.start() - 14):m.end() + 14]
+            if any(gr and (_grams(near) & gr) for gr in grams_per):
+                n += 1
+                break
+    return n
+
+
 def stats(project_id: str) -> dict[str, Any] | None:
     """界面用的台账摘要（无台账返回 None，前端据此整块不渲染）。"""
     led = latest(project_id)

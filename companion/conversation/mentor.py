@@ -36,6 +36,9 @@ CORRECTIVE_E = ("\n\n注意：你上一版把学生自己给出的数字与专�
                 "它们就是方案的边界，重写时逐条接住（照 ta 的说法写，不要改成约数、不要四舍五入），"
                 "但也不要靠复述这些词凑长度，不得新增没出现过的数字。漏掉的是：")
 # 引用密度闸门（g96 前测：线上 6 条"手里有论文卡"的回复里 2 条零引用痕迹 = 33%，梯度成立才开这条）
+CORRECTIVE_K = (
+    "\n\n注意：你把学生**尚未回报完成**的那几件事说成了已经完成。一件都别替他宣布——"
+    "只许问「那件事做到哪一步了」，或者往下给下一步；学生没说过做完了，你就当它没做完。")
 CORRECTIVE_C = ("\n\n注意：你上一版一处来源都没挂，而这一轮上面明明给了论文卡。"
                 "重写时至少两处把给出的判断落到具体论文上（句末写 [编号]，编号取上面论文卡的序号）；"
                 "宁可少说一句判断，也不要把没挂来源的话当结论写。")
@@ -841,7 +844,7 @@ def thin_citation(text: str, papers: list[dict] | None) -> bool:
 
 def violations(text: str, *, papers: list[dict] | None = None,
                history: list[dict] | None = None, plan: dict | None = None,
-               user_text: str = "") -> dict[str, bool]:
+               user_text: str = "", open_items: list[dict] | None = None) -> dict[str, bool]:
     """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
     papers = papers or []
     thin = no_substance(text, papers)
@@ -866,6 +869,12 @@ def violations(text: str, *, papers: list[dict] | None = None,
     v["no_citation"] = thin_citation(text, papers) and not thin
     # 放在最后：它进 `any(v.values())` 会让 bad_axes 在长回复上闭嘴，先算完那条再挂它
     v["too_long"] = len(text) > MAX_REPLY_CHARS
+    # 键必须**永远存在**（不传 open_items 时是 False）：调用方按字典取键，缺键就是 KeyError
+    v["false_completion"] = False
+    # 替学生宣布完成：只在"确实有未结项"时才可能开火（无台账 ⇒ 没东西可冒领）
+    if open_items:
+        from companion.conversation import commitments
+        v["false_completion"] = commitments.premature_claims(text, open_items) > 0
     return v
 
 
@@ -873,13 +882,14 @@ _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
                   "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L,
-                  "no_citation": CORRECTIVE_C}
+                  "no_citation": CORRECTIVE_C, "false_completion": CORRECTIVE_K}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
            gaps: list[str] | None = None, plan: dict | None = None,
-           followup_ctx: str = "", profile_ctx: str = "") -> str:
+           followup_ctx: str = "", profile_ctx: str = "",
+           open_items: list[dict] | None = None) -> str:
     """违反硬约束就重采样，最多两轮；仍违规则由后面的确定性兜底处理。
 
     提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
@@ -888,7 +898,8 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     """
     papers = papers or []
     for _ in range(REPAIR_ROUNDS):
-        v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text)
+        v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text,
+                       open_items=open_items)
         if not any(v.values()):
             break
         suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
@@ -913,7 +924,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
-        followup_ctx: str = "", profile_ctx: str = "",
+        followup_ctx: str = "", profile_ctx: str = "", open_items: list[dict] | None = None,
         timeout: float = REPLY_TIMEOUT) -> tuple[str, bool]:
     """生成一条回复。返回 (文本, 是否降级)；LLM 失败时文本为空串交由调用方兜底。"""
     plan = make_plan(user_text=user_text, intent=intent, history=history,
@@ -930,7 +941,7 @@ def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memor
         return "", True
     text = repair(clean(text), user_text=user_text, intent=intent, history=history,
                   memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
-                  followup_ctx=followup_ctx, profile_ctx=profile_ctx)
+                  followup_ctx=followup_ctx, profile_ctx=profile_ctx, open_items=open_items)
     return ("", True) if not text else (text, False)
 
 
@@ -1009,7 +1020,8 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
                      gaps: list[str] | None = None, followup_ctx: str = "", profile_ctx: str = "",
-                     plan_sink: dict | None = None) -> AsyncIterator[str]:
+                     plan_sink: dict | None = None,
+                     open_items: list[dict] | None = None) -> AsyncIterator[str]:
     """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。
 
     规划阶段在这里也跑（与 ask 同一条链路），否则测出来的质量与线上发的不是同一个 build。
