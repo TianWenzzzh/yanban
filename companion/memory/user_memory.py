@@ -140,14 +140,13 @@ def profile_block(user_id: str, except_project: str = "") -> str:
     records = profile_records(user_id)
     if not records:
         return ""
-    lines, hidden = [], 0
+    lines = []
     for key in PROFILE_KEYS:
         rec = records.get(key)
         if not rec:
             continue
         if except_project and rec.get("project") == except_project:
-            hidden += 1        # 本项目刚说过的不算"跨项目记忆"，说出来是假记忆
-            continue
+            continue            # 本项目刚说过的不算"跨项目记忆"，说出来是假记忆
         lines.append(f"- {PROFILE_LABELS[key]}：{rec['value']}")
     if not lines:
         return ""

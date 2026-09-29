@@ -163,6 +163,21 @@ def test_followup_block_lists_open_items_and_refuses_to_declare_done(isolated_db
     assert "小时前" in block or "天前" in block or "刚才" in block
 
 
+def test_followup_block_declares_what_it_left_out(isolated_db):
+    """截断必须说出来：MAX_INJECT 只列前几条，模型看不见第 4 项，
+    却可能来一句"上次那几件事都做完了吗"——把没列的那项当成不存在（界面上学生看得见全表）。"""
+    assert commitments.MAX_ITEMS >= 4 and commitments.MAX_INJECT < commitments.MAX_ITEMS, \
+        "前提变了（上限不再低于条数上限），这条用例就不再测截断了"
+    four = {"actions": [{"do": f"第 {i} 件事", "check": f"判据 {i}"} for i in range(1, 5)]}
+    _record("p1", four)
+    block = commitments.followup_block("p1")
+    assert f"另有 {commitments.MAX_ITEMS - commitments.MAX_INJECT} 项未列出" in block
+    assert "不许把这上面列的几条说成全部" in block
+    assert block.count(". 第 ") == commitments.MAX_INJECT          # 只列前 MAX_INJECT 条
+    _record("p2", PLAN)                                            # PLAN 恰好 3 条，不截断
+    assert "另有" not in commitments.followup_block("p2"), "没截断也报未列出 = 新的一句假话"
+
+
 def test_stats_shape_for_the_ui(isolated_db):
     assert commitments.stats("p1") is None
     _record()

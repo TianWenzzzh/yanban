@@ -229,10 +229,16 @@ def followup_block(project_id: str) -> str:
     if not led or not open_count(led):
         return ""
     lines = []
-    for n, it in enumerate([i for i in led["items"] if i.get("status") == "open"][:MAX_INJECT], 1):
+    opens = [i for i in led["items"] if i.get("status") == "open"]
+    for n, it in enumerate(opens[:MAX_INJECT], 1):
         check = f"｜完成判据：{it['check']}" if it.get("check") else ""
         dose = f"｜分量：{it['dose']}" if it.get("dose") else ""
         lines.append(f"{n}. {it['do']}{dose}{check}")
+    # 🔴 截断要说出来：不说的话，模型会把"列出来的这几条"当成整张清单，
+    # 下一句"这些都做完了吗"就替学生漏掉了没列的那项（界面上他看得见全表）。
+    if len(opens) > MAX_INJECT:
+        lines.append(f"（另有 {len(opens) - MAX_INJECT} 项未列出，学生在跟进卡上看得见全表——"
+                     "不许把这上面列的几条说成全部）")
     ages = _age_phrase(led["age_hours"])
     done = sum(1 for i in led["items"] if i.get("status") == "done")
     blocked = sum(1 for i in led["items"] if i.get("status") == "blocked")

@@ -95,7 +95,7 @@ export default function MemoryPanel({ projectId, onCount }: {
         <div className="rounded-xl bg-white p-3 shadow-sm" data-testid="profile-card">
           <div className="text-[12.5px] font-medium text-gray-700">它记住的关于你的稳定事实</div>
           <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
-            这些来自你的其它项目，换题目时也会带上；与本轮说法冲突时以本轮为准。
+            换题目时这些会一起带上；与本轮说法冲突时以本轮为准。每条都写着它是从哪个项目学来的。
           </div>
           <ul className="mt-1.5 space-y-1">
             {profileKeys.map(k => (
@@ -109,7 +109,9 @@ export default function MemoryPanel({ projectId, onCount }: {
                   别记了
                 </button>
                 {profileRecords[k]?.project && (
-                  <span className="shrink-0 text-[10.5px] text-gray-300">来自 {profileRecords[k].project}</span>
+                  <span className="shrink-0 text-[10.5px] text-gray-300">
+                    {profileRecords[k].project === projectId ? "本项目里学的" : `来自 ${profileRecords[k].project}`}
+                  </span>
                 )}
               </li>
             ))}
