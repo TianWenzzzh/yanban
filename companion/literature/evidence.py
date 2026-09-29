@@ -17,8 +17,9 @@ BOILER_MIN_DOCS = 3     # 但至少要三篇都用过：三篇里两篇共有的
 
 
 GLOSS_SYSTEM = "只输出 JSON。把中文学术句子转成 2—8 个英文词（术语、方法名、数据集名、数字保留），不解释不成句。"
-GLOSS_MIN_WORDS, GLOSS_MAX_WORDS = 2, 8
-GLOSS_OK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ,;\-]{1,90}$")
+GLOSS_MIN_WORDS, GLOSS_MAX_WORDS = 2, 12
+GLOSS_MAX_CHARS = 120
+GLOSS_BATCH = 6        # 一次调用最多带几句：再多会被 max_tokens 截断整份 JSON（g178 实测）
 CJK_RE = re.compile(r"[一-鿿]")
 CITED_TRACE_RE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
 
@@ -26,6 +27,26 @@ CITED_TRACE_RE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
 def gloss_key(sent: str) -> str:
     """同一句话在台账与桥表里的身份：去角标、去空白。带角标的句子改指后还要认得出。"""
     return re.sub(r"\s+|\[\d{1,2}\]|【\d{1,2}】", "", sent or "")[:120]
+
+
+def _clean_gloss(v: Any) -> str:
+    """把一条桥词返回值收成可核对的英文词面；形状不合就返回空串（调用方丢这一行）。
+
+    🔴 为什么必须容忍数组：g177 从**真实通道**采到的返回是
+    `{"i": "0", "k": ["Graph Neural Network", "Fishing Detection", "92% Accuracy"]}`
+    ——`k` 是数组、`i` 是字符串。首版按"字符串 + 纯 ASCII 词"校验，把 3/3 行全丢了，
+    于是这条桥在线上**空转**，而离线用例全绿（它测的是我自己编的形状）。
+    本仓库旧账同型：归一化不许照猜测写，要照返回体形状写。
+    """
+    if isinstance(v, (list, tuple)):
+        v = " ".join(str(x) for x in v)
+    words = re.sub(r"\s+", " ", str(v or "")).strip()[:GLOSS_MAX_CHARS]
+    if not words or CJK_RE.search(words):
+        return ""                              # 没翻，或夹了中文解释
+    if any(ord(ch) > 126 for ch in words):
+        return ""                              # 全角标点/破折号：不是可核对的词面
+    n = len([w for w in re.split(r"[ ;,]+", words) if w])
+    return words if GLOSS_MIN_WORDS <= n <= GLOSS_MAX_WORDS else ""
 
 
 def needs_gloss(text: str) -> bool:
@@ -39,7 +60,7 @@ def needs_gloss(text: str) -> bool:
 
 
 def english_gloss(sentences: list[str]) -> dict[str, str]:
-    """一次批量调用，把中文句转成英文可核对词面。MOCK、失败、格式不合 ⇒ 返回 {}。
+    """把中文句转成英文可核对词面，按 GLOSS_BATCH 分批调用。MOCK、失败、格式不合 ⇒ 返回 {}。
 
     为什么要有这一步：`_tokens` 对中文取的是三字组，对英文摘要取的是词面，**两侧永远不相交**
     （轮 154 实测：中文回复对英文摘要恒不接地）。也就是说整套"引用诚实性"闸门在产品的母语上是瞎的：
@@ -53,10 +74,22 @@ def english_gloss(sentences: list[str]) -> dict[str, str]:
     todo = [s for s in sentences if (s or "").strip()]
     if not todo:
         return {}
-    from llm import LLM_MOCK, chat_json, run_async
+    from llm import LLM_MOCK
     if LLM_MOCK:
         return {}
-    numbered = "\n".join(f"{i}. {s[:160]}" for i, s in enumerate(todo))
+    got: dict[str, str] = {}
+    # 🔴 分批：g178 实测 9 份可用报告里只有 3 份的桥真的启用了。一份中文报告常有 17—22 句，
+    # 一次全塞进去 max_tokens=420 装不下整份 JSON，解析失败就静默退回 {}——
+    # 于是这条桥又成了「离线全绿、线上空转」。切段后一段坏不连累其它段。
+    for start in range(0, len(todo), GLOSS_BATCH):
+        got.update(_gloss_chunk(todo[start:start + GLOSS_BATCH]))
+    return got
+
+
+def _gloss_chunk(sentences: list[str]) -> dict[str, str]:
+    """一批（≤ GLOSS_BATCH 句）的桥。取不到就返回 {}，其余批次照旧。"""
+    from llm import chat_json, run_async
+    numbered = "\n".join(f"{i}. {s[:160]}" for i, s in enumerate(sentences))
     prompt = (f"把下面每一句转成 {GLOSS_MIN_WORDS}—{GLOSS_MAX_WORDS} 个英文关键词"
               "（方法名、数据集、指标、数字要原样保留；不要造句、不要解释）。\n"
               '只输出 JSON：{"items": [{"i": 编号, "k": "english words"}]}\n' + numbered)
@@ -74,13 +107,10 @@ def english_gloss(sentences: list[str]) -> dict[str, str]:
             idx = int(it.get("i"))          # type: ignore[arg-type]
         except (TypeError, ValueError):
             continue
-        words = str(it.get("k") or "").strip()
-        if not (0 <= idx < len(todo)) or not GLOSS_OK_RE.match(words):
-            continue                          # 非 ASCII、带解释、越界编号：一律丢
-        n = len([w for w in words.replace(";", " ").split() if w])
-        if not (GLOSS_MIN_WORDS <= n <= GLOSS_MAX_WORDS):
-            continue
-        got[gloss_key(todo[idx])] = words
+        words = _clean_gloss(it.get("k"))
+        if not (0 <= idx < len(sentences)) or not words:
+            continue                          # 没翻、带中文解释、越界编号：一律丢
+        got[gloss_key(sentences[idx])] = words
     return got
 
 
