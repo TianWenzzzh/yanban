@@ -378,8 +378,9 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
     产出 (event, payload) 二元组，由 API 层序列化成 SSE。步骤事件由 API 层发（它才知道何时开始检索）。
     """
     pieces: list[str] = []
+    sink: dict[str, Any] = {}
     try:
-        async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text)):
+        async for delta in mentor.ask_stream(**_mentor_kwargs(turn, user_text), plan_sink=sink):
             pieces.append(delta)
             yield ("delta", {"text": delta})
     except Exception as exc:  # noqa: BLE001 — 流式失败也要给出可用回复
@@ -388,7 +389,7 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         yield ("delta", {"text": fallback})
         pieces = [fallback]
         streamed = mentor.clean("".join(pieces))
-        reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or fallback
+        reply = mentor.repair(streamed, plan=sink.get("plan"), **_mentor_kwargs(turn, user_text)) or fallback
         result = finalize_turn(turn, reply, degraded=True, user_text=user_text)
         result["llm_error"] = turn_error
         yield ("done", result)
@@ -400,7 +401,8 @@ async def stream_reply(turn: dict[str, Any], user_text: str):
         raise
 
     streamed = mentor.clean("".join(pieces))
-    reply = mentor.repair(streamed, **_mentor_kwargs(turn, user_text)) or _template_fallback(turn)
+    reply = mentor.repair(streamed, plan=sink.get("plan"), **_mentor_kwargs(turn, user_text)) \
+        or _template_fallback(turn)
     if reply != streamed:      # 硬闸门改过内容 → amend 覆盖前端已吐的字
         yield ("amend", {"reply": reply,
                          "removed_titles": mentor.unverified_titles(streamed, turn["papers"]),

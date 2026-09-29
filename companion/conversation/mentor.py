@@ -1001,8 +1001,8 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
 
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
-                     gaps: list[str] | None = None,
-                     followup_ctx: str = "") -> AsyncIterator[str]:
+                     gaps: list[str] | None = None, followup_ctx: str = "",
+                     plan_sink: dict | None = None) -> AsyncIterator[str]:
     """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。
 
     规划阶段在这里也跑（与 ask 同一条链路），否则测出来的质量与线上发的不是同一个 build。
@@ -1016,6 +1016,11 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
                                  memory_ctx=memory_ctx, papers=papers,
                                  followup_ctx=followup_ctx)
     note_plan(intent, plan)
+    # 正文的闸门要看这份计划才知道"动作清单有没有被执行"（H5）：
+    # 以前流式路径把 plan 关在 ask_stream 里，repair 收到 plan=None ⇒ plan_dropped / bad_axes
+    # 对线上正文从不生效，只在走 ask() 的测试里生效。用一个显式 sink 传出去，不藏进程级全局。
+    if plan_sink is not None:
+        plan_sink["plan"] = plan
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
                          memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
                          followup_ctx=followup_ctx)
