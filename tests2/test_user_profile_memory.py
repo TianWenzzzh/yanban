@@ -5,6 +5,7 @@
 ② 把本项目刚说的话包装成"跨项目记忆"（假出处）；③ 删除只做了软删。
 """
 import os
+import pathlib
 
 os.environ["LLM_MOCK"] = "1"
 
@@ -131,6 +132,28 @@ def test_profile_endpoints_read_and_forget(client_isolated):
     ok = client_isolated.post("/companion/users/u3/profile/forget", json={"key": "experience"})
     assert ok.status_code == 200 and ok.json()["removed"] is True
     assert client_isolated.get("/companion/users/u3/profile").json()["profile"] == {}
+
+
+def test_project_snapshot_carries_user_id(isolated_db):
+    """画像是用户级的：前端要读它就得从项目快照里知道归属，而不是另开一条按项目查画像的端点。"""
+    pid = dialogue_manager.create_project(user_id="u7", name="归属测试")
+    assert dialogue_manager.project_snapshot(pid)["user_id"] == "u7"
+
+
+def test_memory_panel_shows_profile_with_backend_labels():
+    """面板不许自己抄一份中文标签：键名与标签都来自 /users/{uid}/profile。"""
+    panel = (pathlib.Path(__file__).resolve().parents[1] / "webui" / "src"
+             / "pages" / "MemoryPanel.tsx").read_text(encoding="utf-8")
+    assert "/users/${userId}/profile" in panel and "profileLabels[k]" in panel
+    # 「阶段」这个词面板里本来就有（事件种类 KIND_LABEL 里 state_change 也叫"阶段"），
+    # 那是另一件事的标签，不是画像标签的抄本；其余四个只可能来自后端。
+    for key, label in user_memory.PROFILE_LABELS.items():
+        if label == "阶段":
+            continue
+        assert label not in panel, f"前端抄了一份画像标签「{label}」"
+    assert "profile/forget" in panel and "别记了" in panel
+    assert "profileKeys.length > 0" in panel          # 没有画像就整块不渲染，不摆空卡
+    assert 'data-testid="profile-card"' in panel
 
 
 @pytest.fixture()

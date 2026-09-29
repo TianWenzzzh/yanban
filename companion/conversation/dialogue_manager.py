@@ -132,6 +132,9 @@ def project_snapshot(project_id: str) -> dict[str, Any]:
     ).fetchall()
     return {
         "project_id": project_id,
+        # 画像是**用户级**的，前端要读它就得知道这个项目属于谁；在这里带出去，
+        # 而不是再开一条"按项目查画像"的端点（同一件事两个入口迟早各说一套）
+        "user_id": proj["user_id"] if proj else None,
         "state": proj["state"] if proj else State.DISCOVER.value,
         "intent": intent.model_dump() if intent else None,
         "messages": [dict(m) for m in msgs],
