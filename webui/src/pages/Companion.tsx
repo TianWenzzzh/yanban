@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
 import ProgressCard, { type GapLabel } from "../components/ProgressCard";
+import CommitmentCard, { type Ledger } from "../components/CommitmentCard";
 import ReportView from "../components/ReportView";
 import MemoryPanel from "./MemoryPanel";
 import ToolsPanel from "./ToolsPanel";
@@ -101,6 +102,7 @@ export default function Companion() {
   // 右栏进度卡要的三样，全部来自 meta 事件（后端派生，前端不定义常量）
   const [gapLabels, setGapLabels] = useState<GapLabel[]>([]);
   const [readyThreshold, setReadyThreshold] = useState<number | null>(null);
+  const [ledger, setLedger] = useState<Ledger | null>(null);   // 上一轮交代的事（后端真记着的那份）
   const [stageLabels, setStageLabels] = useState<Record<string, string>>({});
   // null = 还没读到（面板没打开过）；0 = 读到了、确实是空的。两者在 tab 上必须长得不一样。
   const [noteCount, setNoteCount] = useState<number | null>(null);
@@ -205,6 +207,7 @@ export default function Companion() {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
+    commitments?: Ledger | null;
   }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
@@ -216,6 +219,7 @@ export default function Companion() {
     // 放行那一轮后端给的是空缺口：这里必须跟着清空，否则进度卡会一直挂着上一轮的「还差 3 项」
     if (d.gap_labels) setGapLabels(d.gap_labels);
     if (d.ready_threshold !== undefined) setReadyThreshold(d.ready_threshold);
+    if (d.commitments !== undefined) setLedger(d.commitments);
     if (d.stage_labels) setStageLabels(d.stage_labels);
   }, []);
 
@@ -432,6 +436,18 @@ export default function Companion() {
     <ProgressCard steps={FLOW} flow={flow} confidence={intent ? intent.confidence : null}
       threshold={readyThreshold} gaps={gapLabels} topic={intent?.topic || ""} />
   );
+
+  // 学生点按钮显式回报，比让模型猜"他做没做"可靠；写失败就维持原状，不把没记上的说成记上了
+  const reportCommitment = (index: number, status: string) => {
+    if (!projectId) return;
+    fetch(`${API}/commitments/${projectId}/status`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index, status }),
+    }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: { commitments?: Ledger }) => setLedger(d.commitments || null))
+      .catch(() => {});
+  };
+  const followup = <CommitmentCard ledger={ledger} onReport={reportCommitment} />;
 
   return (
     <div className="flex h-screen flex-1 overflow-hidden">
@@ -858,7 +874,7 @@ export default function Companion() {
               ))}
               {papers.length === 0 && (
                 <>
-                  {progress}
+                  {progress}{followup}
                   <div className="px-1 text-[12px] text-gray-400">
                     聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。
                   </div>
@@ -870,7 +886,7 @@ export default function Companion() {
           {tab === "knowledge" && projectId && <KnowledgePanel projectId={projectId} onCount={setNoteCount} />}
           {tab === "knowledge" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
             </div>
           )}
@@ -878,7 +894,7 @@ export default function Companion() {
           {tab === "memory" && projectId && <MemoryPanel projectId={projectId} onCount={setMemCount} />}
           {tab === "memory" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               {/* 本轮真正参考过的记忆在第一条回复就有（不依赖 projectId），过去被一刀切闸门挡在灰字后面 */}
               {usedMem.length > 0 && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
@@ -899,7 +915,7 @@ export default function Companion() {
           )}
           {tab === "map" && !projectId && (
             <div className="space-y-2.5">
-              {progress}
+              {progress}{followup}
               {/* 翻译工具本来就不需要项目，过去跟着整个 tab 一起被挡掉了 */}
               <ToolsPanel projectId={null} />
             </div>

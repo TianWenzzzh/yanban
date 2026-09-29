@@ -104,6 +104,27 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@router.get("/commitments/{project_id}")
+def get_commitments(project_id: str) -> dict:
+    """上一轮交代给学生的行动清单与各条状态（前端「上次的事」卡用）。"""
+    from companion.conversation import commitments
+    return {"commitments": commitments.stats(project_id)}
+
+
+@router.post("/commitments/{project_id}/status")
+def set_commitment_status(project_id: str, body: dict | None = None) -> dict:
+    """学生点界面按钮显式回报某一项：比让模型猜"他做没做"可靠（猜错就是假记忆）。"""
+    from companion.conversation import commitments
+    try:
+        out = commitments.set_status(project_id, int((body or {}).get("index", -1)),
+                                     str((body or {}).get("status", "")))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if out is None:
+        raise HTTPException(404, "这一轮没有可更新的行动清单")
+    return {**out, "commitments": commitments.stats(project_id)}
+
+
 @router.post("/search")
 def run_search(body: SearchBody) -> dict:
     intent = dialogue_manager.load_intent(body.project_id)

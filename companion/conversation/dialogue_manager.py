@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from companion import db
-from companion.conversation import mentor
+from companion.conversation import commitments, mentor
 from companion.conversation.interview_agent import (compose_interview_reply, gap_labels, next_chips,
                                                    suggestions_for, wants_results)
 from companion.conversation.state_machine import State, can_transition
@@ -278,8 +278,12 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     memory_ctx = "\n".join(
         f"- [{m.get('kind') or m.get('role') or '?'}] {(m.get('summary') or m.get('content') or '')[:160]}"
         for m in items)
+    # 台账先按学生这句话改状态，再决定这一轮要不要提它：顺序反了就会拿"已完成"的事去追问
+    turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
+    turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
     return {"user_text": user_text, "intent": intent, "history": turn["history"],
-            "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"]}
+            "memory_ctx": memory_ctx, "papers": turn["papers"], "gaps": turn["gaps"],
+            "followup_ctx": turn["followup_ctx"]}
 
 
 def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[str, str]]:
@@ -319,6 +323,11 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
                            "suggestions": _suggestions(turn, reply, user_text)}
+    led = commitments.stats(turn["project_id"])
+    if led:
+        out["commitments"] = led
+    if turn.get("followup_updates"):
+        out["followup_updates"] = turn["followup_updates"]
     out["papers"] = turn["papers"]      # 澄清轮也带：回复里引了哪几篇，界面就要能点开哪几篇
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
@@ -359,7 +368,8 @@ def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
             "papers": turn["papers"], "still_clarifying": turn["still_clarifying"],
             "used_memory": _used_memory(turn),
             "chips": next_chips(it),
-            "suggestions": suggestions_for(it, searched=bool(turn["papers"]))}
+            "suggestions": suggestions_for(it, searched=bool(turn["papers"])),
+            "commitments": commitments.stats(turn["project_id"])}
 
 
 async def stream_reply(turn: dict[str, Any], user_text: str):

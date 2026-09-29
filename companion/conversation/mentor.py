@@ -293,10 +293,13 @@ def papers_block(papers: list[dict]) -> str:
 
 def build_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
                  memory_ctx: str = "", papers: list[dict] | None = None,
-                 gaps: list[str] | None = None, plan: dict | None = None) -> str:
+                 gaps: list[str] | None = None, plan: dict | None = None,
+                 followup_ctx: str = "") -> str:
     parts = [f"【这个学生目前的研究状态】\n{intent_snapshot(intent)}"]
     if memory_ctx:
         parts.append(f"【关于 ta 的更早记忆，可用于承接】\n{memory_ctx}")
+    if followup_ctx:
+        parts.append(followup_ctx)
     if history:
         parts.append(f"【最近对话原文（从旧到新）】\n{history_block(history)}")
     block = papers_block(papers or [])
@@ -362,8 +365,23 @@ def _plan_fail(intent: Any, why: str) -> None:
         pass
 
 
+def note_plan(intent: Any, plan: dict | None) -> None:
+    """把这一轮产出的行动清单记进承诺台账——下一轮才有东西可跟进。
+
+    记不记不成事：台账写失败不能拖累这条回复，所以整体吞异常（与 _diagnose 同一口径）。
+    """
+    if not plan:
+        return
+    try:
+        from companion.conversation import commitments
+        commitments.record(getattr(intent, "project_id", "") or "", plan)
+    except Exception:  # noqa: BLE001 — 台账写不进去不能影响回复
+        pass
+
+
 def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
-              memory_ctx: str = "", papers: list[dict] | None = None) -> dict | None:
+              memory_ctx: str = "", papers: list[dict] | None = None,
+              followup_ctx: str = "") -> dict | None:
     """先产出一份机器可读的回复计划：处境复述 + 3—5 条各带「做什么/用什么/多少量/完成判据」的动作。
 
     两条一手依据：①深度研究系统的消融里"最终合成阶段"是唯一不可去的组件
@@ -378,7 +396,8 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
         return None
     try:
         data = run_async(chat_json(plan_prompt(user_text=user_text, intent=intent, history=history,
-                                               memory_ctx=memory_ctx, papers=papers),
+                                               memory_ctx=memory_ctx, papers=papers,
+                                               followup_ctx=followup_ctx),
                                    system=PLAN_SYSTEM, temperature=0.2,
                                    max_tokens=PLAN_MAX_TOKENS, retries=1, timeout=PLAN_TIMEOUT))
     except LLMError as exc:
@@ -393,13 +412,16 @@ def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
 
 
 def plan_prompt(*, user_text: str, intent: Any, history: list[dict] | None = None,
-                memory_ctx: str = "", papers: list[dict] | None = None) -> str:
+                memory_ctx: str = "", papers: list[dict] | None = None,
+                followup_ctx: str = "") -> str:
     """规划阶段的提示词：只喂学生说过的、快照里的与真检索到的，不给任何自由发挥空间。"""
     parts = [f"学生这轮说：{user_text[:400]}", f"研究状态快照：\n{intent_snapshot(intent)}"]
     if history:
         parts.append("最近对话原文：\n" + history_block(history))
     if memory_ctx:
         parts.append("关于 ta 的更早记忆：" + memory_ctx[:400])
+    if followup_ctx:
+        parts.append(followup_ctx)
     cand = papers_block(papers or [])
     if cand:
         parts.append("可引用论文（只能用这里的编号与标题）：\n" + cand[:1500])
@@ -851,7 +873,8 @@ _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
            memory_ctx: str = "", papers: list[dict] | None = None,
-           gaps: list[str] | None = None, plan: dict | None = None) -> str:
+           gaps: list[str] | None = None, plan: dict | None = None,
+           followup_ctx: str = "") -> str:
     """违反硬约束就重采样，最多两轮；仍违规则由后面的确定性兜底处理。
 
     提示词只能提高遵守率，不能保证——所以这里是要素级的硬闸门。
@@ -867,7 +890,8 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
         if v["no_echo"]:      # 纠正语末尾点名漏了哪几个数——泛泛说"要接住学生"实测没用
             suffix += "、".join(missed_quantables(text, user_text, history)) + "。"
         prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                              memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan) + suffix
+                              memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                              followup_ctx=followup_ctx) + suffix
         try:
             text = clean(run_async(chat(prompt, system=SYSTEM, temperature=0.3,
                                         max_tokens=REPLY_MAX_TOKENS, retries=1,
@@ -884,19 +908,22 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
 
 def ask(*, user_text: str, intent: Any, history: list[dict] | None = None, memory_ctx: str = "",
         papers: list[dict] | None = None, gaps: list[str] | None = None,
-        timeout: float = REPLY_TIMEOUT) -> tuple[str, bool]:
+        followup_ctx: str = "", timeout: float = REPLY_TIMEOUT) -> tuple[str, bool]:
     """生成一条回复。返回 (文本, 是否降级)；LLM 失败时文本为空串交由调用方兜底。"""
     plan = make_plan(user_text=user_text, intent=intent, history=history,
-                     memory_ctx=memory_ctx, papers=papers)
+                     memory_ctx=memory_ctx, papers=papers, followup_ctx=followup_ctx)
+    note_plan(intent, plan)
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                         followup_ctx=followup_ctx)
     try:
         text = run_async(chat(prompt, system=SYSTEM, temperature=0.7, max_tokens=REPLY_MAX_TOKENS,
                               retries=1, timeout=timeout))
     except LLMError:
         return "", True
     text = repair(clean(text), user_text=user_text, intent=intent, history=history,
-                  memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                  memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                  followup_ctx=followup_ctx)
     return ("", True) if not text else (text, False)
 
 
@@ -939,7 +966,8 @@ def _plan_from(text: str, n_papers: int, user_text: str) -> dict | None:
 
 
 async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None = None,
-                      memory_ctx: str = "", papers: list[dict] | None = None) -> dict | None:
+                      memory_ctx: str = "", papers: list[dict] | None = None,
+                      followup_ctx: str = "") -> dict | None:
     """流式读规划，**actions 一闭合就收手**——学生不该等完整份 JSON 才看到正文。
 
     实测：规划调用 19.8s、正文首字 0.7s，串行等整份计划是首字延迟的大头；
@@ -952,7 +980,8 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
     agen = None
     try:
         agen = chat_stream(plan_prompt(user_text=user_text, intent=intent, history=history,
-                                       memory_ctx=memory_ctx, papers=papers),
+                                       memory_ctx=memory_ctx, papers=papers,
+                                       followup_ctx=followup_ctx),
                            system=PLAN_SYSTEM, temperature=0.2,
                            max_tokens=PLAN_MAX_TOKENS, timeout=PLAN_TIMEOUT)
         async for delta in agen:
@@ -972,7 +1001,8 @@ async def plan_prefix(*, user_text: str, intent: Any, history: list[dict] | None
 
 async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None = None,
                      memory_ctx: str = "", papers: list[dict] | None = None,
-                     gaps: list[str] | None = None) -> AsyncIterator[str]:
+                     gaps: list[str] | None = None,
+                     followup_ctx: str = "") -> AsyncIterator[str]:
     """流式生成，逐段 yield 文本增量；LLM 失败抛 LLMError 交由端点降级。
 
     规划阶段在这里也跑（与 ask 同一条链路），否则测出来的质量与线上发的不是同一个 build。
@@ -983,9 +1013,12 @@ async def ask_stream(*, user_text: str, intent: Any, history: list[dict] | None 
     plan = None
     if not LLM_MOCK:
         plan = await plan_prefix(user_text=user_text, intent=intent, history=history,
-                                 memory_ctx=memory_ctx, papers=papers)
+                                 memory_ctx=memory_ctx, papers=papers,
+                                 followup_ctx=followup_ctx)
+    note_plan(intent, plan)
     prompt = build_prompt(user_text=user_text, intent=intent, history=history,
-                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan)
+                         memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                         followup_ctx=followup_ctx)
     async for delta in chat_stream(prompt, system=SYSTEM, temperature=0.7,
                                    max_tokens=REPLY_MAX_TOKENS, timeout=REPLY_TIMEOUT):
         yield delta

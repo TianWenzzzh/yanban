@@ -1,0 +1,223 @@
+"""承诺台账（跨轮行动清单跟进）的回归测试，全部在 LLM_MOCK 下、零真实调用。
+
+这一层要守住的不是"功能存在"，而是三件容易回退的事：
+① 清单必须真的在下一轮进到提示词里（接线，不是自证）；
+② 状态只由**明确的**学生线索或界面按钮改，含糊句一律不改（台账写假 = 下一轮基于假事实推进）；
+③ 台账只有一个出处（events 表），不许出现第二份抄本。
+"""
+import os
+
+os.environ["LLM_MOCK"] = "1"
+
+import pytest
+
+import companion.db as db_module
+from companion.conversation import commitments, dialogue_manager, mentor
+from companion.literature import engine
+from companion.intent.model import ResearchIntent
+
+
+@pytest.fixture
+def isolated_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "test.db")
+    db_module._CONN = None
+    yield tmp_path / "test.db"
+    db_module._CONN = None
+
+
+PLAN = {"actions": [{"do": "跑通 XGBoost 基线", "with": "12k 条 URL", "dose": "2 周",
+                     "check": "同一口径下准确率到 90%"},
+                    {"do": "画方法谱系图", "with": "近 2 年 5 篇综述", "dose": "3 天",
+                     "check": "图上每条线都有代表方法"},
+                    {"do": "定投稿目标", "with": "导师意见", "dose": "1 周内",
+                     "check": "选定 1 个会议并核对截稿日"}],
+        "milestones": ["第 1 段：两个月出基线"], "artifact": "一张基线对比表",
+        "pitfall": "别一上来就换数据集", "question": ""}
+
+# 一句同时过得了全部硬闸门的合规回复（与 test_dialogue_llm 用的同一条）
+GOOD_REPLY = ("建议你先精读 5 篇近两年的综述，把方法谱系画成一张图。可以先拿 12k 条 URL 跑一遍 "
+              "XGBoost 基线，两周能看到 90% 左右的准确率。第三步用 3 张公开数据集各跑 1 次对照，"
+              "1 周内出同一口径的对比表。你导师更看重期刊还是会议？")
+
+
+def _record(pid="p1", plan=PLAN):
+    return commitments.record(pid, plan)
+
+
+# ── 写入侧 ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("empty", [None, {}, {"actions": []}, {"actions": [{"do": ""}]},
+                                   {"actions": [{"check": "只有判据没有动作"}]}])
+def test_record_skips_plans_without_an_action(empty, isolated_db):
+    assert commitments.record("p1", empty) is None
+    assert commitments.latest("p1") is None
+
+
+def test_record_does_not_repeat_the_identical_list(isolated_db):
+    """同一份清单重复入库会把「待跟进」顶成一个假的累积量。"""
+    first = _record()
+    assert first and _record() is None
+    assert commitments.latest("p1")["id"] == first
+
+
+def test_record_caps_number_of_items(isolated_db):
+    big = {"actions": [{"do": f"第 {i} 件事", "check": f"判据 {i}"} for i in range(9)]}
+    _record("p1", big)
+    assert len(commitments.latest("p1")["items"]) == commitments.MAX_ITEMS
+
+
+def test_latest_keeps_artifact_across_a_status_write(isolated_db):
+    """改状态是整份 detail_json 覆写，漏带 artifact 就会把交付物静默抹掉。"""
+    _record()
+    commitments.set_status("p1", 0, "done")
+    led = commitments.latest("p1")
+    assert led["artifact"] == "一张基线对比表"
+    assert led["items"][0]["status"] == "done" and led["items"][1]["status"] == "open"
+
+
+# ── 状态：显式与推断都要保守 ──────────────────────────────────────────
+def test_set_status_rejects_unknown_status_and_missing_ledger(isolated_db):
+    with pytest.raises(ValueError):
+        commitments.set_status("p1", 0, "finished")
+    _record()
+    assert commitments.set_status("p1", 9, "done") is None      # 越界下标
+    assert commitments.set_status("p0", 0, "done") is None      # 根本没有台账
+
+
+def test_report_done_cue_moves_only_the_matching_item(isolated_db):
+    _record()
+    changed = commitments.apply_student_report("p1", "我按你说的把 XGBoost 基线跑完了")
+    assert [c["index"] for c in changed] == [0]
+    items = commitments.latest("p1")["items"]
+    assert items[0]["status"] == "done" and items[1]["status"] == "open"
+
+
+def test_report_without_discriminator_changes_nothing(isolated_db):
+    """"做完了"不含任何一条的判别词时不许猜——猜错就是台账里的一条假事实。"""
+    _record()
+    assert commitments.apply_student_report("p1", "昨天那篇论文做完了笔记") == []
+    led = commitments.latest("p1")
+    assert commitments.open_count(led) == len(PLAN["actions"])
+    assert all(i["status"] == "open" for i in led["items"])
+
+
+def test_report_with_both_cues_changes_nothing(isolated_db):
+    _record()
+    assert commitments.apply_student_report("p1", "基线跑通了但还是卡住在数据上") == []
+
+
+def test_global_cue_closes_every_open_item(isolated_db):
+    _record()
+    changed = commitments.apply_student_report("p1", "上次那几条都做完了")
+    assert len(changed) == 3
+    assert commitments.open_count(commitments.latest("p1")) == 0
+
+
+def test_global_blocked_cue_marks_every_open_item(isolated_db):
+    _record()
+    changed = commitments.apply_student_report("p1", "上次的清单都没来得及做")
+    assert {c["status"] for c in changed} == {"blocked"}
+
+
+# ── 读取侧：进提示词的块 ─────────────────────────────────────────────
+def test_followup_block_absent_when_nothing_open(isolated_db):
+    assert commitments.followup_block("p1") == ""
+    _record()
+    commitments.apply_student_report("p1", "上次那几条都做完了")
+    assert commitments.followup_block("p1") == ""
+
+
+def test_followup_block_lists_open_items_and_refuses_to_declare_done(isolated_db):
+    _record()
+    commitments.set_status("p1", 2, "dropped")
+    block = commitments.followup_block("p1")
+    assert "行动清单" in block and "跑通 XGBoost 基线" in block and "同一口径下准确率到 90%" in block
+    assert "定投稿目标" not in block                       # 已结掉的那条不再出现
+    assert "不要替学生宣布某项已经完成" in block            # 诚实性约束随块一起进提示词
+    assert "小时前" in block or "天前" in block or "刚才" in block
+
+
+def test_stats_shape_for_the_ui(isolated_db):
+    assert commitments.stats("p1") is None
+    _record()
+    st = commitments.stats("p1")
+    assert st["open"] == 3 and st["total"] == 3 and len(st["items"]) == 3
+    assert {"do", "check", "status"} <= set(st["items"][0])
+
+
+# ── mentor 的两个上下文块都接上 ───────────────────────────────────────
+def test_reply_and_plan_prompts_both_carry_the_block():
+    it = ResearchIntent(project_id="p1", topic="钓鱼检测")
+    for fn, name in ((mentor.build_prompt, "正文"), (mentor.plan_prompt, "规划")):
+        out = fn(user_text="我时间不多了", intent=it, followup_ctx="【你 3 天前交代的行动清单】\n1. 跑通基线")
+        assert "行动清单" in out, f"{name}提示词没带上跟进块"
+        assert fn(user_text="随便", intent=it) .count("行动清单") == 0
+
+
+def test_note_plan_has_exactly_one_recording_helper_and_two_callers():
+    """台账只有 note_plan 一个入口，且两条生成路径（ask / ask_stream）都真的调它。"""
+    import inspect
+    src = inspect.getsource(mentor)
+    assert src.count("note_plan(intent, plan)") == 2
+    assert src.count("def note_plan(") == 1
+    # 生产代码里 record 的调用点也只能有一处，否则两份台账迟早各说各话
+    prod = (db_module.Path(inspect.getsourcefile(mentor)).parent / "commitments.py").read_text(encoding="utf-8")
+    assert prod.count("def record(") == 1
+    assert src.count("commitments.record(") == 1
+
+
+# ── 端到端：第二轮真的看得见第一轮交代的事 ───────────────────────────
+def _two_turn_prompts(monkeypatch, first_text, second_text):
+    prompts: list[str] = []
+
+    async def fake_chat(prompt, **kw):
+        prompts.append(prompt)
+        return GOOD_REPLY
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    monkeypatch.setattr(mentor, "make_plan", lambda **kw: PLAN)
+    monkeypatch.setattr(engine, "search_for_intent", lambda *a, **k: [])
+    pid = dialogue_manager.create_project(name="测试")
+    dialogue_manager.handle_message(first_text, pid)
+    dialogue_manager.handle_message(second_text, pid)
+    return pid, prompts
+
+
+def test_second_turn_prompt_contains_the_ledger(monkeypatch, isolated_db):
+    pid, prompts = _two_turn_prompts(monkeypatch, "我想做钓鱼网站检测，只剩三个月", "基线我还没开始跑")
+    assert len(prompts) >= 2
+    assert "行动清单" not in prompts[0]                    # 第一轮没有台账可提
+    assert "行动清单" in prompts[-1] and "跑通 XGBoost 基线" in prompts[-1]
+    assert commitments.open_count(commitments.latest(pid)) == 3
+
+
+def test_student_report_of_done_then_ledger_goes_quiet(monkeypatch, isolated_db):
+    prompts: list[str] = []
+
+    async def fake_chat(prompt, **kw):
+        prompts.append(prompt)
+        return GOOD_REPLY
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    monkeypatch.setattr(mentor, "make_plan", lambda **kw: PLAN)
+    monkeypatch.setattr(engine, "search_for_intent", lambda *a, **k: [])
+    pid = dialogue_manager.create_project(name="测试")
+    dialogue_manager.handle_message("我想做钓鱼网站检测，只剩三个月", pid)
+    dialogue_manager.handle_message("上次那几条都做完了", pid)
+    out = dialogue_manager.handle_message("接下来该写哪一节", pid)
+    assert commitments.open_count(commitments.latest(pid)) == 0
+    assert "行动清单" not in prompts[-1]                   # 结掉了就别再念
+    assert out["commitments"]["open"] == 0                 # 界面读到的状态与库里一致
+
+
+def test_finalize_and_meta_both_expose_the_ledger(monkeypatch, isolated_db):
+    async def fake_chat(prompt, **kw):
+        return GOOD_REPLY
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    monkeypatch.setattr(mentor, "make_plan", lambda **kw: PLAN)
+    monkeypatch.setattr(engine, "search_for_intent", lambda *a, **k: [])
+    pid = dialogue_manager.create_project(name="测试")
+    out = dialogue_manager.handle_message("我想做钓鱼网站检测，只剩三个月", pid)
+    assert out["commitments"]["open"] == 3 and out["commitments"]["total"] == 3
+    turn = dialogue_manager.prepare_turn("再说说投稿的事", pid)
+    assert dialogue_manager.meta_event(turn)["commitments"]["open"] == 3
