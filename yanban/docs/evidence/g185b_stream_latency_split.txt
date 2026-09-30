@@ -1,0 +1,22 @@
+  准备  0.19s｜检索  7.90s｜规划到首字 12.32s‖TTFB 20.44s｜正文 22.47s｜收尾  3.21s‖整段 46.12s｜1044字/381段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+  准备  1.23s｜检索 13.71s｜规划到首字 10.00s‖TTFB 24.97s｜正文 25.97s｜收尾 41.10s‖整段 92.04s｜882字/367段｜papers=8｜amend=是｜degraded=否｜闸门 2轮{'no_quantity': 2, 'no_citation': 1}
+  准备  0.21s｜检索 13.39s｜规划到首字 15.37s‖TTFB 28.97s｜正文 25.76s｜收尾  2.64s‖整段 57.37s｜939字/416段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+  准备  0.16s｜检索  7.08s｜规划到首字  9.23s‖TTFB 16.49s｜正文 19.87s｜收尾  2.20s‖整段 38.56s｜899字/366段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+  准备  0.24s｜检索  4.76s｜规划到首字  9.35s‖TTFB 14.35s｜正文 17.00s｜收尾  2.08s‖整段 33.44s｜816字/329段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+  准备  0.15s｜检索  7.36s｜规划到首字  8.45s‖TTFB 15.98s｜正文 27.74s｜收尾 32.51s‖整段 76.23s｜1250字/420段｜papers=8｜amend=是｜degraded=否｜闸门 2轮{'no_citation': 1, 'too_long': 1, 'no_quantity': 1}
+  准备  0.38s｜检索  7.66s｜规划到首字  9.76s‖TTFB 17.80s｜正文 15.89s｜收尾  1.96s‖整段 35.65s｜867字/351段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+  准备  0.20s｜检索 12.57s｜规划到首字 11.14s‖TTFB 23.91s｜正文 20.44s｜收尾 53.64s‖整段 97.99s｜879字/385段｜papers=8｜amend=是｜degraded=否｜闸门 2轮{'no_citation': 1, 'fake_title': 1}
+  准备  1.43s｜检索  7.56s｜规划到首字  9.69s‖TTFB 18.68s｜正文 24.18s｜收尾  4.10s‖整段 46.95s｜895字/386段｜papers=8｜amend=否｜degraded=否｜闸门 0轮
+
+样本 9/9
+TTFB 中位 18.68s｜整段中位 46.95s｜正文中位 895 字｜收尾(amend+落库)中位 3.21s
+  准备(抽取+记忆)                中位  0.21s｜占 TTFB    1%
+  检索(search 段)             中位  7.66s｜占 TTFB   41%
+  规划到首字(meta→delta)        中位  9.76s｜占 TTFB   52%
+A2 检索段中位数 = 7.66s（分母=有检索的 9 条；papers=0 的 0 条已排除，A4）
+A1 主因段 = 「规划到首字(meta→delta)」，中位 9.76s
+A3 未命中：规划段 <10s，首字时间不主要花在规划解码
+A7 对照 g184（22.01s）：本场 18.68s 同档 ⇒ 慢在链路结构，不是这一场运气
+旁证：amend 开火 3/9｜degraded 0/9｜search_error 0/9｜done 里 intent.extra 键 ['gate_fires', 'low_relevance', 'off_topic_dropped', 'provider_outage', 'query_variants', 'search_confidence', 'search_engine_returned', 'search_missing', 'search_skipped', 'search_stored', 'subquery']
+闸门台账：有记录 9/9｜重采样过 3 条｜未开火 6 条｜规则计数 {'no_quantity': 3, 'no_citation': 3, 'too_long': 1, 'fake_title': 1}
+  收尾段中位：开过火 41.10s（n=3）｜没开火 2.42s（n=6）｜任一分母 <4 ⇒ 只作方向性对照，不据此判代价

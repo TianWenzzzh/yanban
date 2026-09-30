@@ -37,11 +37,11 @@ export default function CommitmentCard({ ledger, onReport, onAssumption, variant
       data-variant={variant}>
       <div className="flex items-baseline justify-between">
         <span className="text-[12.5px] font-medium text-gray-700">上次交代的事</span>
-        <span className="text-[11px] text-gray-400">{ledger.age_phrase} · {ledger.total - ledger.open}/{ledger.total} 已结</span>
+        <span className="text-[11px] text-gray-500">{ledger.age_phrase} · {ledger.total - ledger.open}/{ledger.total} 已结</span>
       </div>
       {ledger.situation && (
         <div className="mt-1.5 rounded-lg bg-gray-50 px-2 py-1.5">
-          <div className="label-caps text-[11px] text-gray-400">它这么理解你</div>
+          <div className="label-caps text-[11px] text-gray-500">它这么理解你</div>
           <div className="text-[11.5px] leading-5 text-gray-600">{ledger.situation}</div>
           <div className="mt-1 flex gap-1">
             <button type="button" onClick={() => onAssumption(true)}
@@ -65,18 +65,18 @@ export default function CommitmentCard({ ledger, onReport, onAssumption, variant
                   className={`mt-[3px] inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[9px] ${
                     it.status === "done" ? "bg-emerald-100 text-emerald-700"
                       : it.status === "open" ? "bg-amber-100 text-amber-700"
-                        : "bg-gray-100 text-gray-500"}`}>{MARK[it.status] || "○"}</span>
-                <span className={`flex-1 ${it.status === "open" ? "text-gray-700" : "text-gray-400"}`}>
+                        : "bg-gray-100 text-gray-600"}`}>{MARK[it.status] || "○"}</span>
+                <span className={`flex-1 ${it.status === "open" ? "text-gray-700" : "text-gray-500"}`}>
                   {it.do}
                   {it.status === "open" && it.check && (
-                    <span className="text-gray-400">（判据：{it.check}）</span>
+                    <span className="text-gray-500">（判据：{it.check}）</span>
                   )}
                 </span>
                 {/* 结掉的那条要把"怎么结的"写出来：✓ / ! / — 三种字形加颜色差别，
                     屏幕阅读器读不到（glyph 是 aria-hidden），学生也只看得见一行灰字。
                     文案仍是后端那份 labels，前端不抄第二份。 */}
                 {it.status !== "open" && (
-                  <span className="shrink-0 text-[10.5px] text-gray-400">{label}</span>
+                  <span className="shrink-0 text-[10.5px] text-gray-500">{label}</span>
                 )}
               </div>
               {it.status === "open" && (
@@ -97,7 +97,7 @@ export default function CommitmentCard({ ledger, onReport, onAssumption, variant
         })}
       </ul>
       {ledger.artifact && (
-        <div className="mt-2 text-[11px] text-gray-400">这一段要留下的东西：<span className="text-gray-600">{ledger.artifact}</span></div>
+        <div className="mt-2 text-[11px] text-gray-500">这一段要留下的东西：<span className="text-gray-600">{ledger.artifact}</span></div>
       )}
     </div>
   );

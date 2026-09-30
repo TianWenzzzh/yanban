@@ -62,7 +62,7 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
     return (
       <button onClick={() => !off && setTab(t)} disabled={off} title={off ? "先聊一句，这两个工具查的是这次研究里的东西" : undefined}
         className={`rounded-lg px-2.5 py-1 text-[11.5px] ${
-          tab === t && !off ? "bg-primary-600 text-white" : off ? "bg-gray-50 text-gray-300" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+          tab === t && !off ? "bg-primary-600 text-white" : off ? "bg-gray-50 text-gray-500" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
         {label}
       </button>
     );
@@ -88,7 +88,7 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
             <div className="space-y-1 text-[11.5px] text-gray-600">
               {searchOut.papers.map((p, i) => <div key={i} className="truncate">📄 {p.title}</div>)}
               {searchOut.notes.map((n, i) => <div key={i} className="truncate">📝 {n.note}</div>)}
-              {searchOut.papers.length === 0 && searchOut.notes.length === 0 && <div className="text-gray-300">无命中</div>}
+              {searchOut.papers.length === 0 && searchOut.notes.length === 0 && <div className="text-gray-500">无命中</div>}
             </div>
           )}
         </div>
@@ -124,7 +124,7 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
               <option value="read">只看已读</option>
             </select>
             {stats && (
-              <span className="text-gray-400">
+              <span className="text-gray-500">
                 图上 {stats.shown}/{stats.total} 篇{stats.dropped ? `，滤掉 ${stats.dropped} 篇` : ""}
                 {stats.top_cited ? `，最高被引 ${stats.top_cited}` : ""}
               </span>

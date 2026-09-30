@@ -384,6 +384,23 @@ def note_plan(intent: Any, plan: dict | None) -> None:
         pass
 
 
+def note_gates(intent: Any, rounds: int, by_rule: dict) -> None:
+    """记下"这条回复被闸门退回过几次、各是哪条规则"——没有它，重采样的代价只能靠现场盯着看。
+
+    为什么要记：g185 的分段读数里，正文最后一滴到 `done` 之间的"收尾段"是一条不可忽视的独立成本
+    （具体几条开火、多少秒以那份证据文件为准），而 `repair()` 只在本地算 violations，
+    算完就丢 ⇒ 产品事后回答不了"哪条规则在反复开火"。
+    只多记两件事（轮数与规则计数），不改任何判定；`rounds=0` 也要记，
+    不然读的人分不清"没开火"与"这条路没记"。
+    """
+    try:
+        extra = getattr(intent, "extra", None)
+        if isinstance(extra, dict):
+            extra["gate_fires"] = {"rounds": rounds, "by_rule": dict(by_rule)}
+    except Exception:  # noqa: BLE001 — 诊断记不上不能影响回复
+        pass
+
+
 def make_plan(*, user_text: str, intent: Any, history: list[dict] | None = None,
               memory_ctx: str = "", papers: list[dict] | None = None,
               followup_ctx: str = "", profile_ctx: str = "") -> dict | None:
@@ -897,11 +914,17 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     （46 字那条），闸门照放——第二轮针对"这一轮还缺什么"重新算纠正语，不是同一句话再问一遍。
     """
     papers = papers or []
+    by_rule: dict[str, int] = {}
+    rounds = 0
     for _ in range(REPAIR_ROUNDS):
         v = violations(text, papers=papers, history=history, plan=plan, user_text=user_text,
                        open_items=open_items)
         if not any(v.values()):
             break
+        rounds += 1
+        for k, on in v.items():
+            if on:
+                by_rule[k] = by_rule.get(k, 0) + 1
         suffix = "".join(_REPAIR_SUFFIX[k] for k, on in v.items() if on)
         if v["no_echo"]:      # 纠正语末尾点名漏了哪几个数——泛泛说"要接住学生"实测没用
             suffix += "、".join(missed_quantables(text, user_text, history)) + "。"
@@ -914,6 +937,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
                                         timeout=REPLY_TIMEOUT)))
         except LLMError:
             break   # 通道挂了就用手上的原文，下面的确定性兜底照做
+    note_gates(intent, rounds, by_rule)
     from companion.literature import evidence
     # 先把"论文是真的、这句不是它说的"的角标改指到撑得住的那篇，再删越界角标
     text = evidence.renumber_citations(text, papers)[0]

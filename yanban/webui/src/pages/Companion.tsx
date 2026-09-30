@@ -518,22 +518,22 @@ export default function Companion() {
           <div>
           <div className="text-[15px] font-semibold text-gray-800">研伴 · 认知层</div>
           {intent ? (
-            <div className="text-[11.5px] text-gray-400">
+            <div className="text-[11.5px] text-gray-500">
               主题：{intent.topic || "待明确"} · 阶段：{stageLabel(intent.research_stage, stageLabels)} · 理解度 {(intent.confidence * 100).toFixed(0)}%
             </div>
           ) : (
-            <div className="text-[11.5px] text-gray-400">说一句你想研究的东西，哪怕很模糊</div>
+            <div className="text-[11.5px] text-gray-500">说一句你想研究的东西，哪怕很模糊</div>
           )}
           <div className="mt-1 flex flex-wrap items-center gap-1 text-[10.5px]" title={`八态对话状态机，当前：${flow}`}>
             {FLOW.map(([k, label], i) => {
               const cur = FLOW.findIndex(f => f[0] === flow);
               const on = k === flow, done = cur > i;
               return <span key={k} className={`rounded px-1.5 py-0.5 ${
-                on ? "bg-primary-600 text-white" : done ? "bg-primary-50 text-primary-700" : "bg-gray-100 text-gray-400"}`}>
+                on ? "bg-primary-600 text-white" : done ? "bg-primary-50 text-primary-700" : "bg-gray-100 text-gray-600"}`}>
                 {label}
               </span>;
             })}
-            <span className="ml-1 text-gray-300">第 {Math.max(1, FLOW.findIndex(f => f[0] === flow) + 1)}/8 步</span>
+            <span className="ml-1 text-gray-500">第 {Math.max(1, FLOW.findIndex(f => f[0] === flow) + 1)}/8 步</span>
           </div>
           </div>
           {/* 交付面的发现性：单文件报告此前只躺在第四个 tab 里（功能在，入口不显眼）。
@@ -556,7 +556,7 @@ export default function Companion() {
           {messages.length === 0 && !busy && (
             <div className="mx-auto mt-10 max-w-xl">
               <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
-              <div className="mt-1 text-[12.5px] leading-5 text-gray-400">
+              <div className="mt-1 text-[12.5px] leading-5 text-gray-500">
                 它会像一个带过很多学生的导师那样接话：先听懂你的处境，再一次只问最关键的一个问题，
                 信息够了当场就给你论文。点下面任意一个开始，或者直接自己说。
               </div>
@@ -565,7 +565,7 @@ export default function Companion() {
                   <button key={ex.title} onClick={() => { setInput(ex.title); }}
                     className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-primary-400 hover:bg-primary-50/40">
                     <div className="text-[13.5px] font-medium text-gray-800">{ex.title}</div>
-                    <div className="mt-0.5 text-[11.5px] text-gray-400">{ex.sub}</div>
+                    <div className="mt-0.5 text-[11.5px] text-gray-500">{ex.sub}</div>
                   </button>
                 ))}
               </div>
@@ -585,7 +585,7 @@ export default function Companion() {
                       <summary className="cursor-pointer text-[11px] text-gray-500">
                         上一版{m.supersedeNote ? `（${m.supersedeNote}）` : ""}，点开对照
                       </summary>
-                      <div className="mt-1 whitespace-pre-wrap text-[11.5px] leading-5 text-gray-400">
+                      <div className="mt-1 whitespace-pre-wrap text-[11.5px] leading-5 text-gray-500">
                         {m.superseded}
                       </div>
                     </details>
@@ -595,13 +595,13 @@ export default function Companion() {
                     {m.text ? (
                       <Markdown text={linkifyCitations(m.text)} />
                     ) : (
-                      <div className="flex items-center gap-2 text-gray-400">
+                      <div className="flex items-center gap-2 text-gray-500">
                         <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary-400" />
                         <span className="text-[13px]">研伴在想…</span>
                       </div>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-400">
+                  <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-500">
                     {m.degraded && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600">模型不可用，已降级回复</span>}
                     {m.searchNote && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600" title={m.searchNote}>这轮文献检索没成功，下面的话暂时没有文献依据</span>}
                     {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
@@ -618,7 +618,7 @@ export default function Companion() {
                   <span className={s.status === "doing" ? "text-primary-600" : "text-emerald-600"}>
                     {s.status === "done" ? "✓" : "◦"}</span>
                   <span className={s.status === "doing" ? "text-primary-700" : ""}>{s.label}</span>
-                  {typeof s.count === "number" && <span className="text-gray-400">{s.count} 篇</span>}
+                  {typeof s.count === "number" && <span className="text-gray-500">{s.count} 篇</span>}
                 </div>
               ))}
             </div>
@@ -631,7 +631,7 @@ export default function Companion() {
                 {/* 原来写的是「你以前说过的话」：实测里面混着本轮状态机自己写的事件，
                     那不是学生以前说的，是这一轮刚产生的——说成记忆就是假记忆的味道。 */}
               </summary>
-              <ul className="mt-1 space-y-0.5 text-[11px] text-gray-400">
+              <ul className="mt-1 space-y-0.5 text-[11px] text-gray-500">
                 {usedMem.map((m, i) => (
                   <li key={i} className="flex items-start gap-1.5">
                     <span className="flex-1">· [{m.source}] {m.text}</span>
@@ -664,7 +664,7 @@ export default function Companion() {
             <div className="space-y-2.5 pt-1">
               {chips.map(g => (
                 <div key={g.field}>
-                  <div className="text-[11px] text-gray-400">{g.question} · 点一下就行，也可以自己说</div>
+                  <div className="text-[11px] text-gray-500">{g.question} · 点一下就行，也可以自己说</div>
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {g.options.map(o => (
                       <button key={o.label} onClick={() => answerWith(o.say)}
@@ -749,7 +749,7 @@ export default function Companion() {
             <div className="space-y-2.5">
               {papers.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
-                  <span className="text-gray-400">筛选</span>
+                  <span className="text-gray-500">筛选</span>
                   <select value={yearFrom} onChange={e => setYearFrom(Number(e.target.value))}
                     className="rounded-lg border border-gray-200 px-1.5 py-0.5 text-[11.5px] outline-none">
                     <option value={0}>不限年份</option>
@@ -773,7 +773,7 @@ export default function Companion() {
                     <option value="year">按年份</option>
                   </select>
                   </label>
-                  <span className="text-gray-400">{visiblePapers.length}/{papers.length} 篇</span>
+                  <span className="text-gray-500">{visiblePapers.length}/{papers.length} 篇</span>
                   <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
                     href={`${API}/paper/${projectId}/export?format=ris`} download>导出 RIS</a>
                   <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
@@ -792,10 +792,10 @@ export default function Companion() {
                 <div className="rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                     <span className="font-medium text-gray-700">跨论文对比表</span>
-                    <span className="text-gray-400">只从原文抽取，每格悬停可看逐字出处；找不到依据写「未知」</span>
-                    {matrix?.cached ? <span className="text-gray-400">· 用的上次结果</span> : null}
+                    <span className="text-gray-500">只从原文抽取，每格悬停可看逐字出处；找不到依据写「未知」</span>
+                    {matrix?.cached ? <span className="text-gray-500">· 用的上次结果</span> : null}
                     {(matrix?.fulltext_rows ?? 0) > 0 ? (
-                      <span className="text-gray-400">· {matrix!.fulltext_rows} 行是按 PDF 全文抽的</span>
+                      <span className="text-gray-500">· {matrix!.fulltext_rows} 行是按 PDF 全文抽的</span>
                     ) : null}
                     <button onClick={() => loadMatrix(matrixCols)} disabled={matrixBusy}
                       className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
@@ -822,13 +822,13 @@ export default function Companion() {
                                 {paperNo.has(row.id || row.title)
                                   ? <a href={`#paper-${paperNo.get(row.id || row.title)}`} className="hover:text-primary-700">{row.title}</a>
                                   : row.title}
-                                {row.year ? <span className="ml-1 text-gray-400">{row.year}</span> : null}
+                                {row.year ? <span className="ml-1 text-gray-500">{row.year}</span> : null}
                               </td>
                               {matrix.columns.map(([key]) => (
                                 <td key={key} title={row.evidence?.[key] || "无逐字出处"}
                                   className="max-w-[220px] cursor-help border-b border-gray-50 px-2 py-1.5">
                                   {row.cells[key] === "未知"
-                                    ? <span className="text-gray-300">未知</span>
+                                    ? <span className="text-gray-500">未知</span>
                                     : <span className="text-gray-700">{row.cells[key]}</span>}
                                 </td>
                               ))}
@@ -849,7 +849,7 @@ export default function Companion() {
                   {matrixCols.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-gray-500">
                       {matrixCols.map((c, i) => <span key={i} className="rounded bg-gray-100 px-1.5 py-0.5">{c.label}</span>)}
-                      <span className="text-gray-400">（自定义列最多 3 个）</span>
+                      <span className="text-gray-500">（自定义列最多 3 个）</span>
                     </div>
                   )}
                 </div>
@@ -859,7 +859,7 @@ export default function Companion() {
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                     <span className="font-medium text-gray-700">{report?.title || (reportBusy ? "综述报告（生成中）" : "综述报告")}</span>
                     {report ? (
-                      <span className="text-gray-400">
+                      <span className="text-gray-500">
                         {report.words} 字 · 依据 {report.papers} 篇 · {report.used_matrix ? "用上了对比表" : "没用对比表"}
                       </span>
                     ) : null}
@@ -878,7 +878,7 @@ export default function Companion() {
                   {reportBusy && !report && (
                     <div className="mt-2">
                       <div className="text-[11.5px] text-gray-500">{reportStep || "正在写…"}</div>
-                      <div className="text-[10.5px] text-gray-300">草稿实时吐出；写完会按原文出处校验后再定稿</div>
+                      <div className="text-[10.5px] text-gray-500">草稿实时吐出；写完会按原文出处校验后再定稿</div>
                       <div className="report-prose mt-1"><Markdown text={reportDraft || "…"} /></div>
                     </div>
                   )}
@@ -914,7 +914,7 @@ export default function Companion() {
                       {citeEvidence.spans.length
                         ? citeEvidence.spans.map((s, k) => (
                           <div key={k} className="mt-1">「{s.text}」
-                            <span className="text-gray-400"> — {s.source}</span></div>))
+                            <span className="text-gray-500"> — {s.source}</span></div>))
                         : <div className="mt-1 text-gray-500">{citeEvidence.note}</div>}
                       {citeEvidence.survey && citeEvidence.survey.checked > 0 && (
                         <div className="mt-1 text-[11px] text-gray-500">
@@ -955,7 +955,7 @@ export default function Companion() {
               {papers.length === 0 && (
                 <>
                   {progress}{followup}
-                  <div className="px-1 text-[12px] text-gray-400">
+                  <div className="px-1 text-[12px] text-gray-500">
                     聊到信息足够时，研伴会当场把论文放进这里，并在回复里用 [1] [2] 引给你。
                   </div>
                 </>
@@ -967,7 +967,7 @@ export default function Companion() {
           {tab === "knowledge" && !projectId && (
             <div className="space-y-2.5">
               {progress}{followup}
-              <div className="px-1 text-[12px] text-gray-400">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
+              <div className="px-1 text-[12px] text-gray-500">开始对话后，研伴会自动为论文和你的决策生成笔记。</div>
             </div>
           )}
 
@@ -978,17 +978,17 @@ export default function Companion() {
               {/* 本轮真正参考过的记忆在第一条回复就有（不依赖 projectId），过去被一刀切闸门挡在灰字后面 */}
               {usedMem.length > 0 && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
-                  <div className="label-caps text-[11px] text-gray-400">刚才这句话参考了 {usedMem.length} 条</div>
+                  <div className="label-caps text-[11px] text-gray-500">刚才这句话参考了 {usedMem.length} 条</div>
                   <ul className="mt-1 space-y-1">
                     {usedMem.map((m, i) => (
                       <li key={i} className="text-[11.5px] leading-5 text-gray-600">
-                        <span className="text-gray-400">{m.source}：</span>{m.text}
+                        <span className="text-gray-500">{m.source}：</span>{m.text}
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
-              <div className="px-1 text-[12px] text-gray-400">
+              <div className="px-1 text-[12px] text-gray-500">
                 聊几句之后，这里会列出研伴记得关于你的每件事，可以逐条屏蔽或删掉自己写的笔记。
               </div>
             </div>
@@ -1015,7 +1015,7 @@ export default function Companion() {
                 打开单文件报告（.html，断网可看、角标可点）
               </a>
               <ToolsPanel projectId={projectId} />
-              <div className="mt-2 text-[11px] text-gray-400">点导图上的论文节点可直接跳到右栏对应卡片。</div>
+              <div className="mt-2 text-[11px] text-gray-500">点导图上的论文节点可直接跳到右栏对应卡片。</div>
             </div>
           )}
         </div>
@@ -1026,10 +1026,10 @@ export default function Companion() {
         <div className="absolute inset-y-0 right-0 z-20 flex w-[55%] flex-col border-l border-gray-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between border-b border-gray-100 px-4 py-2.5">
             <div className="truncate text-[13px] font-medium text-gray-700">{drawerPaper.title}</div>
-            <button onClick={() => setDrawerPaper(null)} className="text-[13px] text-gray-400 hover:text-gray-600">关闭 ✕</button>
+            <button onClick={() => setDrawerPaper(null)} className="text-[13px] text-gray-500 hover:text-gray-600">关闭 ✕</button>
           </div>
           {pdfUrl === "__none__" ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-gray-400">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-gray-500">
               <div>未找到合法 OA 全文（该论文仅题录可见）。</div>
               {drawerPaper.url && <a className="text-primary-600 underline" href={drawerPaper.url} target="_blank" rel="noreferrer">打开出版方页面</a>}
             </div>
@@ -1045,7 +1045,7 @@ export default function Companion() {
               </div>
               {sections.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-100 px-3 py-1.5">
-                  <span className="text-[11px] text-gray-400">只问某一节</span>
+                  <span className="text-[11px] text-gray-500">只问某一节</span>
                   <button onClick={() => setActiveSection("")}
                     className={`rounded-full px-2 py-0.5 text-[11.5px] ${!activeSection ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
                     全文
@@ -1062,7 +1062,7 @@ export default function Companion() {
               <iframe title="pdf" src={pdfUrl} className="flex-1" />
             </div>
           ) : (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-gray-400">全文加载中…</div>
+            <div className="flex flex-1 items-center justify-center text-[13px] text-gray-500">全文加载中…</div>
           )}
         </div>
       )}
@@ -1122,7 +1122,7 @@ function KnowledgePanel({ projectId, onCount }: { projectId: string; onCount?: (
           </div>
           {open.backlinks.length > 0 && (
             <div className="mt-2 rounded-xl bg-white p-3 shadow-sm">
-              <div className="text-[11px] label-caps text-gray-400">反向链接（{open.backlinks.length}）</div>
+              <div className="text-[11px] label-caps text-gray-500">反向链接（{open.backlinks.length}）</div>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {open.backlinks.map(b => (
                   <button key={b} onClick={() => openNote(b)}
@@ -1138,12 +1138,12 @@ function KnowledgePanel({ projectId, onCount }: { projectId: string; onCount?: (
             <button key={n.note} onClick={() => openNote(n.note)}
               className="w-full rounded-xl bg-white p-3 text-left shadow-sm hover:bg-primary-50/40">
               <div className="text-[13px] font-medium text-gray-800">{n.note}</div>
-              <div className="mt-0.5 line-clamp-2 text-[11.5px] text-gray-400">{n.head}</div>
-              {n.links.length > 0 && <div className="mt-1 text-[11px] text-gray-400">关联：{n.links.slice(0, 3).join("、")}</div>}
+              <div className="mt-0.5 line-clamp-2 text-[11.5px] text-gray-500">{n.head}</div>
+              {n.links.length > 0 && <div className="mt-1 text-[11px] text-gray-500">关联：{n.links.slice(0, 3).join("、")}</div>}
             </button>
           ))}
           {notes.length === 0 && (
-            <div className="px-1 text-[12px] text-gray-400">
+            <div className="px-1 text-[12px] text-gray-500">
               {loadErr ? "笔记清单没读到（刷新或再问一句会重试）" : "还没有笔记。收藏或排除论文时，研伴会自动写下第一条。"}
             </div>
           )}

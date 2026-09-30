@@ -187,7 +187,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                 <div>
                   <p className="text-[13px] text-gray-500">{WIZARD_STEPS[2].hint}</p>
                   <div className="mt-3 rounded-xl bg-gray-50 p-4 text-[13.5px] leading-6 text-gray-700">
-                    <div className="mb-1 text-[12px] font-medium text-gray-400">即将发送的任务</div>
+                    <div className="mb-1 text-[12px] font-medium text-gray-500">即将发送的任务</div>
                     <pre className="whitespace-pre-wrap font-sans">{composedQuery}</pre>
                   </div>
                   <div className="mt-4 flex justify-between">
@@ -242,7 +242,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                     <GateBadge verdict={detail.quality_gate.final_verdict} enabled={detail.quality_gate.enabled} />
                   </div>
                   <Markdown text={detail.final_report} />
-                  <div className="tnum mt-4 border-t border-gray-100 pt-3 text-[12px] text-gray-400">
+                  <div className="tnum mt-4 border-t border-gray-100 pt-3 text-[12px] text-gray-500">
                     端到端耗时 {fmtMs(detail.elapsed_ms)} · 跨智能体 RPC {detail.subresults.reduce((a, s) => a + s.rpc_calls, 0)} 次 · 报告 {detail.final_report.length} 字
                   </div>
                 </div>
@@ -273,12 +273,12 @@ function Steps({ step }: { step: number }) {
         <div key={s.title} className="flex items-center gap-2">
           <div
             className={`tnum flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium ${
-              i < step ? "bg-green-100 text-green-600" : i === step ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-400"
+              i < step ? "bg-green-100 text-green-600" : i === step ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600"
             }`}
           >
             {i < step ? "✓" : i + 1}
           </div>
-          <span className={`text-[13px] ${i === step ? "font-medium text-gray-800" : "text-gray-400"}`}>{s.title}</span>
+          <span className={`text-[13px] ${i === step ? "font-medium text-gray-800" : "text-gray-500"}`}>{s.title}</span>
           {i < WIZARD_STEPS.length - 1 && <span className="mx-1 h-px w-6 bg-gray-200" />}
         </div>
       ))}
@@ -287,7 +287,7 @@ function Steps({ step }: { step: number }) {
 }
 
 function GateBadge({ verdict, enabled }: { verdict: string; enabled: boolean }) {
-  if (!enabled) return <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-500">质量闭环未启用</span>;
+  if (!enabled) return <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-600">质量闭环未启用</span>;
   const good = verdict === "accept" || verdict === "minor";
   return (
     <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${good ? "bg-green-100 text-green-700" : "bg-purple-100 text-purple-700"}`}>
@@ -335,18 +335,18 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
                     {i + 1}
                   </span>
                   {PARTNER_LABELS[p.partner] ?? p.partner}
-                  <span className="text-[11px] font-normal text-gray-400">{p.partner}</span>
+                  <span className="text-[11px] font-normal text-gray-500">{p.partner}</span>
                 </div>
                 <Badge state={s?.state ?? "pending"} />
               </div>
               <p className="mt-1.5 line-clamp-2 text-[12px] leading-5 text-gray-500">{p.input}</p>
               {hasDag && p.depends?.length ? (
-                <div className="mt-1.5 text-[11px] text-gray-400">
+                <div className="mt-1.5 text-[11px] text-gray-500">
                   依赖：{p.depends.map((d) => PARTNER_LABELS[d] ?? d).join("、")}
                 </div>
               ) : null}
               {s && (
-                <div className="tnum mt-1.5 text-[11px] text-gray-400">
+                <div className="tnum mt-1.5 text-[11px] text-gray-500">
                   耗时 {fmtMs(s.duration_ms)} · RPC {s.rpc_calls} 次 · 端点来源 {s.source}
                   {s.error ? <span className="text-red-500"> · {s.error.slice(0, 80)}</span> : null}
                 </div>
@@ -366,20 +366,20 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
                   {r.revised ? <span className="text-primary-600"> → 已自动按意见修订</span> : <span className="text-green-600"> → 通过</span>}
                 </div>
                 {r.review_summary && (
-                  <p className="mt-1 line-clamp-3 text-[11.5px] leading-5 text-gray-400">{r.review_summary}</p>
+                  <p className="mt-1 line-clamp-3 text-[11.5px] leading-5 text-gray-500">{r.review_summary}</p>
                 )}
               </div>
             ))}
           </div>
           {detail.quality_gate.final_verdict && (
-            <div className="mt-2 px-1 text-[11.5px] text-gray-400">
+            <div className="mt-2 px-1 text-[11.5px] text-gray-500">
               最终判定：{VERDICT_LABELS[detail.quality_gate.final_verdict] ?? detail.quality_gate.final_verdict}
             </div>
           )}
         </div>
       ) : null}
       {running && (
-        <div className="mt-4 flex items-center gap-2 px-1 text-[12px] text-gray-400">
+        <div className="mt-4 flex items-center gap-2 px-1 text-[12px] text-gray-500">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
           每 2.5 秒自动刷新
         </div>

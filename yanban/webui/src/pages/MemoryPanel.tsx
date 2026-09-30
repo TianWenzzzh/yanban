@@ -94,7 +94,7 @@ export default function MemoryPanel({ projectId, onCount }: {
       {profileKeys.length > 0 && (
         <div className="rounded-xl bg-white p-3 shadow-sm" data-testid="profile-card">
           <div className="text-[12.5px] font-medium text-gray-700">它记住的关于你的稳定事实</div>
-          <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
+          <div className="mt-0.5 text-[11px] leading-4 text-gray-500">
             换题目时这些会一起带上；与本轮说法冲突时以本轮为准。每条都写着它是从哪个项目学来的。
           </div>
           <ul className="mt-1.5 space-y-1">
@@ -109,7 +109,7 @@ export default function MemoryPanel({ projectId, onCount }: {
                   别记了
                 </button>
                 {profileRecords[k]?.project && (
-                  <span className="shrink-0 text-[10.5px] text-gray-300">
+                  <span className="shrink-0 text-[10.5px] text-gray-500">
                     {profileRecords[k].project === projectId ? "本项目里学的" : `来自 ${profileRecords[k].project}`}
                   </span>
                 )}
@@ -120,7 +120,7 @@ export default function MemoryPanel({ projectId, onCount }: {
       )}
       <div className="rounded-xl bg-white p-3 shadow-sm">
         <div className="text-[12.5px] font-medium text-gray-700">告诉研伴一件要记住的事</div>
-        <div className="mt-0.5 text-[11px] leading-4 text-gray-400">
+        <div className="mt-0.5 text-[11px] leading-4 text-gray-500">
           显式记下的内容会在之后每轮优先被想起来；只有这类笔记能直接删除，对话记录只能「不再引用」。
         </div>
         <div className="mt-2 flex gap-1.5">
@@ -139,15 +139,15 @@ export default function MemoryPanel({ projectId, onCount }: {
       <div className="rounded-xl bg-white p-3 shadow-sm">
         <div className="mb-1.5 flex items-center gap-2 text-[11.5px]">
           <span className="font-medium text-gray-700">系统记得的 {items.length} 条</span>
-          {blocked.length > 0 && <span className="text-gray-400">其中 {blocked.length} 条已屏蔽引用</span>}
+          {blocked.length > 0 && <span className="text-gray-500">其中 {blocked.length} 条已屏蔽引用</span>}
           <button onClick={() => void load()} disabled={busy}
             className="ml-auto rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">刷新</button>
         </div>
-        {items.length === 0 && <div className="text-[11.5px] text-gray-400">还没有记忆。聊几句或写一条，这里就会长出来。</div>}
+        {items.length === 0 && <div className="text-[11.5px] text-gray-500">还没有记忆。聊几句或写一条，这里就会长出来。</div>}
         <div className="max-h-[46vh] space-y-1.5 overflow-y-auto">
           {items.map(m => (
             <div key={m.id} className={`rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-5 ${
-              m.blocked ? "border-gray-100 bg-gray-50 text-gray-400" : "border-gray-100 bg-white text-gray-700"}`}>
+              m.blocked ? "border-gray-100 bg-gray-50 text-gray-500" : "border-gray-100 bg-white text-gray-700"}`}>
               <div className="flex items-start gap-1.5">
                 <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10.5px] text-primary-700">
                   {KIND_LABEL[m.kind] || m.kind}
@@ -163,7 +163,7 @@ export default function MemoryPanel({ projectId, onCount }: {
                   <button onClick={() => void forget(m)} disabled={busy}
                     className="rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50">删除</button>
                 )}
-                <span className="ml-auto text-[10.5px] text-gray-300">{(m.created_at || "").slice(5, 16).replace("T", " ")}</span>
+                <span className="ml-auto text-[10.5px] text-gray-500">{(m.created_at || "").slice(5, 16).replace("T", " ")}</span>
               </div>
             </div>
           ))}
