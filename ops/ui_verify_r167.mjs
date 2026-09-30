@@ -3,7 +3,8 @@
 // 为什么不能只靠源码断言：这三件都是"渲染给人看"的东西。文本层断言能证明接了线，
 // 证明不了它在 1280/780/390 上排得对、暗色下看得清、旧版折叠不会把新版挤走。
 // 用法：node 输出/scripts/ui_verify_r167.mjs --base http://127.0.0.1:9377 --port 9431 \
-//        --outdir code/yanban/docs/screenshots
+//        --outdir code/yanban/docs/screenshots --prefix r173
+//      （--prefix 决定图片名前缀：重跑别把上一轮的证据图原地覆盖）
 // 退出码：0 = 全部判据绿且出图；2 = 连不上/没挂载；3 = 有判据不成立（读数作废，不报喜）
 import { mkdirSync, writeFileSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,17 +80,26 @@ async function shoot(name, w, h) {
   // 出图前滚到底：不滚的话每张图都拍在对话开头，"图上看过了"就只是拍过一张无关的画
   await ev(`(() => { const box = document.querySelector('[role="log"]');
     if (box) box.scrollTop = box.scrollHeight;
-    const c = document.querySelector('[data-testid="commitment-card"]');
-    if (c && name.includes("phone")) c.scrollIntoView({ block: "center" });
+    // 🔴 只滚**看得见**的那一份：窄屏时 panel 那份是 display:none，对它 scrollIntoView 是空操作。
+    //    轮 167 那三张字节完全相同的 phone 图就是这么来的（当时只写下"滚动没生效"，没查出为什么）。
+    const vis = Array.from(document.querySelectorAll('[data-testid="commitment-card"]'))
+      .filter(c => c.offsetParent !== null);
+    if (vis.length) vis[vis.length - 1].scrollIntoView({ block: "center" });
     return 1; })()`);
   await sleep(900);
+  // 几何读数与图同时取：只看图会漏"拍到了但不在视口内"，只读几何会被 display:none 骗
+  const geom = await ev(`(() => { const vis = Array.from(document.querySelectorAll('[data-testid="commitment-card"]'))
+      .filter(c => c.offsetParent !== null);
+    if (!vis.length) return null;
+    const r = vis[vis.length - 1].getBoundingClientRect();
+    return { n: vis.length, top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight }; })()`);
   const { data } = await send("Page.captureScreenshot", { format: "png" });
   mkdirSync(outdir, { recursive: true });
-  const file = path.join(outdir, `r167_${name}.png`);
+  const file = path.join(outdir, `${argv.prefix || "r167"}_${name}.png`);
   writeFileSync(file, Buffer.from(data, "base64"));
   const bytes = statSync(file).size;
-  console.log(`  图：${file}（${bytes} B）`);
-  return { file, bytes };
+  console.log(`  图：${file}（${bytes} B）几何=${JSON.stringify(geom)}`);
+  return { file, bytes, geom };
 }
 
 async function say(text) {
@@ -155,6 +165,16 @@ const tally = await ev(`(() => { const c = document.querySelector('[data-testid=
 check("点「已完成」后卡上计数变 1/3 已结", clicked === "ok" && tally.includes("1/3 已结"),
   tally.slice(0, 80));
 
+// 轮 173：结掉的那条要把状态**写成字**。只在 li 里找 span 且排掉按钮里的文本——
+// 「已完成」这颗按钮本身就在同一行附近，不排就是自己给自己喂假绿（与"假标题不能看祖先 textContent"同族）。
+const written = await ev(`(() => { const c = document.querySelector('[data-testid="commitment-card"]');
+  const li = c.querySelector("li");
+  if (!li) return "";
+  return Array.from(li.querySelectorAll("span")).filter(s => !s.closest("button"))
+    .map(s => s.textContent.trim()).join("|"); })()`);
+check("结掉的条目把状态写成字（排掉按钮文本后仍读得到「已完成」）", /已完成/.test(written),
+  written.slice(0, 80));
+
 // 点「不太对，我补一句」→ 输入框应被填上纠正开头
 await ev(`(() => { const c = document.querySelector('[data-testid="commitment-card"]');
   const b = Array.from(c.querySelectorAll("button")).find(x => x.textContent.includes("不太对"));
@@ -183,9 +203,9 @@ const a11y = await ev(`(() => { const el = document.querySelector('[role="log"]'
 check("消息容器是 log 语义（aria-live=polite、aria-atomic=false）",
   !!a11y && a11y.live === "polite" && a11y.atomic === "false", JSON.stringify(a11y));
 
-// 只声明能辩护的：两种摆位在各断点各自的 computed display。
-// 🔴 不声明"首屏就看得见"——phone 截图三次跑出**完全相同的字节**，说明滚动没生效或拍的不是同一目标，
-//    几何读数与图对不上时以图为准，那条主张撤回（见分析文档 §6 已知限制）。
+// 两种摆位在各断点各自的 computed display；"看得见"另有一条几何判据（在下面 phone 那张图处）。
+// 轮 167 只声明了 display 互补，因为三张 phone 图字节相同；本轮查出成因是**滚错了目标**
+// （display:none 的那份卡片 scrollIntoView 是空操作），修完之后才敢把"在视口内"重新拿回来。
 const displayAt = async (w, h) => {
   await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
   await sleep(700);
@@ -201,10 +221,64 @@ const phone = parse(await displayAt(390, 900));
 check("390：内联那份在对话流里 display 可见、侧栏那份被 hidden 收起",
   phone.find(x => x.v === "inline")?.d !== "none" && phone.find(x => x.v === "panel")?.d === "none",
   JSON.stringify(phone));
+// 轮 177：补 320 这一档（§3 第 4 条一直只测到 390，"最窄支持宽度"其实没有读数）
+const tiny = parse(await displayAt(320, 700));
+check("320：卡片仍只有一份可见（内联），且不横向溢出",
+  tiny.find(x => x.v === "inline")?.d !== "none" && tiny.find(x => x.v === "panel")?.d === "none"
+  && await ev("document.documentElement.scrollWidth <= window.innerWidth + 1"),
+  JSON.stringify(tiny) + " overflow=" + await ev("document.documentElement.scrollWidth - window.innerWidth"));
+const tap = await ev(`(() => { const c = Array.from(document.querySelectorAll('[data-testid="commitment-card"]'))
+    .find(x => x.offsetParent !== null);
+  const bs = Array.from(c.querySelectorAll("button"));
+  const small = bs.filter(b => b.offsetWidth < 24 || b.offsetHeight < 24).length;
+  return { buttons: bs.length, small }; })()`);
+check("320：跟进卡上的按钮没有小于 24×24 的可点目标", !!tap && tap.small === 0, JSON.stringify(tap));
+await shoot("narrow320", 320, 700);
+
+// ── 轮 175b：条件跟随（往上翻了不许被拽回底部）＋那颗"跳回最新" ──
+// 🔴 必须先量"能不能滚"：这份剧本到这儿只有几条消息，视口再高一点就**完全放得下**（gap=0），
+//    滚不动 ⇒ scrollTop=0 同时就是贴底 ⇒ 按钮当然不出现——那是夹具不给滚，不是功能没做。
+//    所以先垫两轮对话把消息流撑高，再压矮视口。
+for (let i = 0; i < 3; i++) await say(`补充第 ${i + 1} 轮：把对比表的口径、数据集划分和基线编号一起定下来。`);
+await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 560, deviceScaleFactor: 1, mobile: false });
+await sleep(700);
+const room = await ev(`(() => { const box = document.querySelector('[role="log"]');
+  const de = document.documentElement;
+  return { logOverflow: box.scrollHeight - box.clientHeight,
+           docOverflow: de.scrollHeight - de.clientHeight }; })()`);
+check("这一档里至少有一个容器可滚（消息区或整页；都不给滚就无从判）",
+  room.logOverflow > 120 || room.docOverflow > 120, JSON.stringify(room));
+await ev(`(() => { const box = document.querySelector('[role="log"]');
+  box.scrollTop = 0; window.scrollTo(0, 0); window.dispatchEvent(new Event("scroll")); return 1; })()`);
+await sleep(500);
+const upState = await ev(`(() => { const b = document.querySelector('[data-testid="jump-latest"]');
+  const box = document.querySelector('[role="log"]');
+  return { visible: !!b, top: Math.round(box.scrollTop), y: Math.round(window.scrollY) }; })()`);
+check("滚到顶之后那颗「跳回最新」出现", !!upState.visible && upState.top === 0 && upState.y < 8,
+  JSON.stringify(upState));
+await say("我再想想，先把基线的口径定清楚。");
+const afterNew = await ev(`(() => { const box = document.querySelector('[role="log"]');
+  return { top: Math.round(box.scrollTop), y: Math.round(window.scrollY) }; })()`);
+check("新回复到达时没有被拽回底部（仍在顶部附近）", afterNew.top < 40 && afterNew.y < 40,
+  JSON.stringify(afterNew));
+await ev(`(() => { const b = document.querySelector('[data-testid="jump-latest"]'); if (b) b.click(); return 1; })()`);
+await sleep(1500);
+const back = await ev(`(() => { const de = document.documentElement;
+  const box = document.querySelector('[role="log"]');
+  const gap = Math.max(de.scrollHeight - window.scrollY - de.clientHeight, 0);
+  return { gap: Math.round(gap), logGap: Math.round(box.scrollHeight - box.scrollTop - box.clientHeight),
+           visible: !!document.querySelector('[data-testid="jump-latest"]') }; })()`);
+check("点那颗按钮回到底部并且它自己消失", (back.gap < 40 || back.logGap < 40) && !back.visible,
+  JSON.stringify(back));
 
 await shoot("wide_light", 1280, 1500);
 await shoot("narrow", 780, 1200);
-await shoot("phone", 390, 900);
+const ph = await shoot("phone", 390, 900);
+// 轮 167 撤回过的主张，这一轮换成几何读数重新取证：390 那张图里，看得见的那份卡片
+// 必须整块落在视口内（top≥0 且 bottom≤vh）。图与几何同时取，两边对不上就不算看过。
+check("390 拍这张时，跟进卡整块在视口内（几何读数）",
+  !!ph.geom && ph.geom.n === 1 && ph.geom.top >= 0 && ph.geom.bottom <= ph.geom.vh,
+  JSON.stringify(ph.geom));
 await ev(`(() => { document.documentElement.classList.add("dark"); return 1; })()`);
 await send("Page.navigate", { url: `${base}/?page=companion&dark=1` });
 await sleep(2500);

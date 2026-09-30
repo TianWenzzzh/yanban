@@ -15,9 +15,26 @@ g68 的 7/13、g92 的 77%、g160 的 85.1→92.0 三把旧尺的含义会一起
      literal=misnumbered && bridged=grounded（改指对象变了）、两把尺都没依据（真没依据）。
   P3 判别力正对照：把依据池顺序轮转一格再算一遍 literal 接地率，必须塌（<原值的 1/3）；
      不塌说明这把尺此刻不区分"引的是哪一篇"，那本次读数作废（RC=2）。
-  P4 结论线：可救占比 ≥ 15% ⇒ 开报告闸门值得，另起一轮重打基线；
-     5%—15% ⇒ 只开"补引用"一条（它最贵：白烧一次重写）；< 5% ⇒ 判「不开」并留档。
-     两把尺的差 **不许**读成"质量提升了 X%"——那是尺子换了，不是产物变了。
+  P6（g179 之后、开闸门之前补的预登记，只管"要开的那把尺"）：同一批正文、同一个轮转池，
+     **bilingual=True** 的覆盖率也必须塌（<原值的 1/3）。P3 证的是旧尺会区分，
+     而报告闸门要换上的这把还没证过——桥词只保证"在原文里出现过"，不保证"出自被引那一篇"；
+     一个主题相近的池子里，翻出来的词可能在谁都接得住，那开桥就是把"引错了"读成"有依据"。
+     P6 不塌 ⇒ 占比读数照旧有效（它只依赖两把尺的差），但**报告闸门不开**，RC=2。
+  P4 结论线（🔴 2026-09-30 轮 172 改写：原线里"只开『补引用』那一条闸门"是一条**机械上讲不通**的分支，
+     我在跑本场之前重读了 report.py 才查出——见下面第 ③ 段。判据改写在取数之前，本次读数不受旧线影响）：
+     ① 开桥会改变的只有三处，都是**以 grounded/coverage 为条件**的判定：
+        · `report.py:302` 反证闸门按 `coverage` 选最弱的一节（选错节＝白改一节）；
+        · `report.py:316,328,334` 反证改写回来再用 `cov_new >= cov_old` 验收；
+        · `evidence.renumber_citations`（`clean_report_with_ledger` 的最后一道）按 `_classify`
+          的 misnumbered 机械改指——本场 `renumber_target_changed` 这一格量的就是它会动多少句。
+     ② 占比线照旧：可救占比 ≥15% ⇒ 三处全开，另起一轮重打基线（旧读数只作历史）；
+        5%—15% ⇒ 只开第 ③ 处那条**机械**量具（改指不花模型调用，白烧的是"整节重写"那一次），
+        反证的选节与验收仍用旧尺；<5% ⇒ 判「不开」并留档。
+        两把尺的差 **不许**读成"质量提升了 X%"——那是尺子换了，不是产物变了。
+     ③ 为什么旧线（"只开补引用"）作废：补引用闸门的开火与验收条件都是
+        `grounding_report(...)["cited_sentences"]`（`report.py:163,175`），而这个数由 `_cited()`
+        数**带角标的句子**（`evidence.py:312-324,349`）——纯字面判有角标，桥改不动它。
+        在那条闸门上开桥只会多花几次翻译调用，救不回任何一句。
   P5 退出码：0=出数并给出 P4 结论；2=仪器不工作（含 P3 正对照没塌）；3=样本不足（<8 份报告）；
      5=桥取不到（MOCK/通道异常）⇒ 本场无法测，不是"占比为 0"。
 
@@ -124,16 +141,21 @@ def main() -> int:
              "cited": 0, "reports": 0, "empty_pool": 0}
     sample_gap: list[str] = []
     rot_before, rot_after = [], []
+    br_before, br_after = [], []        # P6：经桥那把尺的"原池 / 轮转池"两侧
+    bridge_seen = False
     for pid, body in reports:
         pool = pool_for(conn, pid, body)
         if not pool:
             cells["empty_pool"] += 1
             continue
         plain = evidence.grounding_report(body, pool)
+        if not plain["cited_sentences"]:
+            out(f"  跳过 {pid}：这份产物一句带角标的句子都没有（不是桥的问题，是没东西可判）")
+            continue
         bridged = evidence.grounding_report(body, pool, bilingual=True)
-        if not bridged.get("bilingual"):
-            out("判读：桥一个字都没取到（MOCK 或通道异常）⇒ 本场测不了，RC=5（不许读成占比 0）")
-            return 5
+        bridge_seen = bridge_seen or bool(bridged.get("bilingual"))
+        out(f"  {pid}：带角标句 {plain['cited_sentences']}｜literal 接地 {plain['grounded']}"
+            f"｜经桥接地 {bridged['grounded']}｜桥启用={'是' if bridged.get('bilingual') else '否'}")
         rows = {r["sentence"]: r["status"] for r in plain["rows"]}
         cells["cited"] += plain["cited_sentences"]
         cells["reports"] += 1
@@ -155,8 +177,14 @@ def main() -> int:
         rot = pool[1:] + pool[:1]
         rot_before.append(plain["coverage"] or 0.0)
         rot_after.append(evidence.grounding_report(body, rot)["coverage"] or 0.0)
+        # P6：报告闸门要换上的那把尺，同一动作也得塌
+        br_before.append(bridged["coverage"] or 0.0)
+        br_after.append(evidence.grounding_report(body, rot, bilingual=True)["coverage"] or 0.0)
 
     judged = cells["both_grounded"] + cells["rescued"] + cells["renumber_target_changed"] + cells["still_gap"]
+    if not bridge_seen:
+        out("判读：没有一份报告的桥取到字（通道异常，或 needs_gloss 判假）⇒ RC=5，不许读成占比 0")
+        return 5
     if not judged:
         out("判读：一句可比的带角标句都没有 ⇒ RC=3")
         return 3
@@ -170,10 +198,18 @@ def main() -> int:
     out(f"可救占比 = {rate:.1f}%")
     out(f"P3 正对照：原池 literal 覆盖率均值 {ob:.3f} → 池序轮转后 {oa:.3f}"
         f"（要求塌到 <{ob / 3:.3f}）")
+    bb = sum(br_before) / len(br_before)
+    ba = sum(br_after) / len(br_after)
+    out(f"P6 正对照：原池 经桥 覆盖率均值 {bb:.3f} → 池序轮转后 {ba:.3f}"
+        f"（要求塌到 <{bb / 3:.3f}）")
     for s in sample_gap:
         out(f"  救回例句：{s}")
     if ob > 0.02 and oa > ob / 3.0:
         out("判读：正对照没塌 ⇒ 这把尺此刻不区分『引的是哪一篇』，本次读数作废（RC=2）")
+        return 2
+    if bb > 0.02 and ba > bb / 3.0:
+        out("判读：经桥那把尺没塌 ⇒ 桥词只保证『在原文里出现过』、不保证出自被引那一篇，"
+            "占比读数照旧有效，但**报告闸门不开**（RC=2）")
         return 2
     if rate >= 15.0:
         verdict = "开报告闸门（另起一轮重打基线，旧读数只作历史）"

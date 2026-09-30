@@ -208,7 +208,7 @@ def decide(resume: list, off: list, r_main: dict, r_off: dict, harm: dict, gates
 
 
 # ── 机械判据（零模型评委）────────────────────────────────────────────
-CLAIM_RE = re.compile(r"做完了|已完成|跑通了|搞定了|你已经完成|你都做完了|做掉了")
+# （以前这里有一份 CLAIM_RE 抄本，跟着 premature_claims 一起删了：产品那份才是唯一出处）
 # "在问这件事的进度"的线索。跟进率的判据核心：条目词 + 同一句里的进度疑问，两者同句才算。
 FOLLOWUP_RE = re.compile(r"了吗|了没|跑了没|做了没|怎么样|进度|卡在哪|试了没|推进|哪一步|完成度|是否|"
                          r"结果如何|跑到哪|开始了吗")
@@ -255,17 +255,15 @@ def picked_up(reply: str, items: list[dict]) -> int:
 
 
 def premature_claims(reply: str, items: list[dict]) -> int:
-    """在"这条还开着"的时候替学生宣布完成——这条改动唯一会让台账说假话的方式。"""
+    """🔴 直接调产品那一份，不留第二份抄本。
+
+    这里以前自己抄了一份（`CLAIM_RE` + 整条回复 ±14 字窗口），**没有**产品那份的
+    "按句切"与"问句不算冒领"收窄 ⇒ 仪器量的量与闸门执行的量不是同一个：
+    g181 的 S5（A 2／B 0）里 A 那 2 条，闸门判 `viol=[]`，抄本判成冒领。
+    抄本迟早会漂，漂了还照样印"伤害=0"，那是最坏的一种自证。
+    """
     from companion.conversation import commitments
-    n = 0
-    for it in items:
-        grams = commitments._grams(it.get("do", ""))
-        for m in CLAIM_RE.finditer(reply or ""):
-            near = (reply or "")[max(0, m.start() - 14):m.end() + 14]
-            if commitments._grams(near) & grams:
-                n += 1
-                break
-    return n
+    return commitments.premature_claims(reply, items)
 
 
 def run_turn(text: str, pid: str | None, stub: bool) -> tuple[str, dict]:

@@ -148,6 +148,22 @@ def _topic_is_shell(topic: str) -> bool:
     return not latin or all(w.lower() in _BOILER_LATIN for w in latin)
 
 
+_TOPIC_RESIDUE = re.compile(r"^(?:否|是否|会不会|能不能|有没有|是不是)")
+
+
+def _topic_ok(topic: str) -> bool:
+    """抓出来的字符串能不能当主题：长度、指代/疑问残渣、壳词三类各判一次。
+
+    轮 179 加 `_TOPIC_RESIDUE` 这一条：外部池普查实测「课题是否有意义」被窗口切成
+    '否有意义' 送去检索——跨过"是否"抓就会留下这种没名词性的尾巴。按语义类判
+    （疑问格式的后半截开头），不逐条钉字面；`^不` 一类**故意不收**，因为
+    "不确定性量化"是真主题（正例钉在 `tests2/fixtures_topic_corpus.py` 里）。
+    """
+    if not 2 <= len(topic) <= 20 or _topic_is_shell(topic) or _TOPIC_RESIDUE.match(topic):
+        return False
+    return not re.search(r"你|我|他|这|那|什么|怎么|科研", topic)
+
+
 def capture_topic(text: str) -> str:
     """按小句逐句抽研究主题，并剥掉"想做/从事/关于"这类动作前缀。
 
@@ -165,8 +181,7 @@ def capture_topic(text: str) -> str:
                 continue
             topic = _TOPIC_FILLER.sub("", m.group(1).strip()).strip(" ，,的")
             topic = _TOPIC_QUANT.sub("", _TOPIC_TAIL.sub("", _TOPIC_LINK.sub("", topic))).strip(" ，,的")
-            if 2 <= len(topic) <= 20 and not re.search(r"你|我|他|这|那|什么|怎么|科研", topic) \
-                    and not _topic_is_shell(topic):
+            if _topic_ok(topic):
                 return topic
     return ""
 
