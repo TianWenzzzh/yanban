@@ -120,6 +120,18 @@ def _func_body(head: str, nxt: str) -> str:
     return SRC[i:j]
 
 
+def test_bilingual_declares_actual_usage_not_the_table(monkeypatch):
+    """共用一份桥词之后，某一节可能一句都没用上——那节就不该自称"经跨语言核对"。
+    （轮 174 首版按"表非空"声明，独立评审抓到逐节读数会虚报。）"""
+    stub_gloss(monkeypatch)
+    used = evidence.grounding_report(ZH_CLAIM, POOL, bilingual=True)
+    assert used["bilingual"] is True and used["gloss_used"] == 1
+    other = "这一节讲的是海水温度上升导致大堡礁珊瑚白化率上升[1]，遥感分类方法也用上了。"
+    gm = evidence.english_gloss([ZH_CLAIM])                  # 表非空，但与这句无关
+    got = evidence.grounding_report(other, POOL, gloss_map=gm)
+    assert got["bilingual"] is False and got["gloss_used"] == 0, got
+
+
 def test_counter_evidence_uses_one_ruler_on_both_sides():
     """选节、改前、改后三处必须共用**同一份**桥词：两侧口径不一致时，"新句没带依据"
     会被尺子换向读成进步；而每判一处就各取一份桥词，一次报告要多烧十次翻译调用

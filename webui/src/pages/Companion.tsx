@@ -91,8 +91,25 @@ export default function Companion() {
   const [activeSection, setActiveSection] = useState("");
   const lastUserText = useRef("");
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
+  const logRef = useRef<HTMLDivElement>(null);
+  // 🔴 以前每条新字都无条件 scrollIntoView：学生在流式输出中途往上翻旧内容，会被一路拽回底部，
+  //    等于"不许回看"。现在只在**本来就贴着底部**时跟随；往上翻了就给一颗"跳到最新"。
+  const atBottomRef = useRef(true);
+  const [offBottom, setOffBottom] = useState(false);
+  const onLogScroll = () => {
+    const el = logRef.current;
+    if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    setOffBottom(!atBottomRef.current);
+  };
+  const jumpLatest = () => {
+    atBottomRef.current = true;
+    setOffBottom(false);
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+  useEffect(() => {
+    if (atBottomRef.current) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
   const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
@@ -522,7 +539,8 @@ export default function Companion() {
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
+        <div ref={logRef} onScroll={onLogScroll}
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
           role="log" aria-live="polite" aria-atomic="false">
           {messages.length === 0 && !busy && (
             <div className="mx-auto mt-10 max-w-xl">
@@ -663,6 +681,12 @@ export default function Companion() {
                 </div>
               )}
             </div>
+          )}
+          {offBottom && (
+            <button type="button" data-testid="jump-latest" onClick={jumpLatest}
+              className="sticky bottom-0 mx-auto block rounded-full border border-gray-200 bg-white/95 px-3 py-1 text-[11.5px] text-gray-600 shadow-sm">
+              ↓ 最新回复
+            </button>
           )}
           <div ref={bottomRef} />
         </div>

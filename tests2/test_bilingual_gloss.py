@@ -6,6 +6,7 @@
 ③ 用了桥就要在输出里声明（`bilingual`），读数不许不知道自己拿的是哪把尺。
 """
 import os
+import pathlib
 import re
 
 os.environ["LLM_MOCK"] = "1"
@@ -245,16 +246,22 @@ def test_english_text_unaffected_by_the_flag(monkeypatch):
 
 # ── 单一出处与端点 ───────────────────────────────────────────────────
 def test_bridge_has_one_producer_only():
-    src = os.path.join(os.path.dirname(evidence.__file__), "evidence.py")
-    text = open(src, encoding="utf-8").read()
-    assert text.count("def english_gloss(") == 1
-    # 定义 + 两个消费者：`grounding_report`（读数）与 `renumber_citations`（改指，轮 174 加的）。
-    # 从 2 抬到 3 是**这次改动本身**，不是漂移：报告侧要开桥就必须让改指也看得见桥词，
-    # 而第三个消费者（比如再给 survey 加一份）就该被这条判据拦下来让人判一次。
-    assert text.count("english_gloss(") == 3, text.count("english_gloss(")
-    router = open(os.path.join(os.path.dirname(os.path.dirname(evidence.__file__)),
-                               "api", "router.py"), encoding="utf-8").read()
-    assert router.count("english_gloss(") == 1
+    """生产者只一个（`def english_gloss`），消费者要**逐文件点名**。
+
+    首版只扫 evidence.py 与 router.py 两个文件，于是 `report.py` 新加的两处调用点在范围外
+    （独立评审 P2①：注释里那句"会被拦下来"当时并不真）。现在扫整棵 companion/，
+    多一个消费者就必须在这里改一次——改的人才会去想"该不该多这一处"。
+    """
+    root = pathlib.Path(__file__).resolve().parents[1]
+    counts = {}
+    for p in (root / "companion").rglob("*.py"):
+        text = p.read_text(encoding="utf-8")
+        n = text.count("english_gloss(") - text.count("def english_gloss(")
+        if n:
+            counts[p.relative_to(root).as_posix()] = n
+    assert counts == {"companion/literature/evidence.py": 2,      # 读数 + 改指
+                      "companion/conversation/report.py": 2,      # 反证整份一份 + 新句一份
+                      "companion/api/router.py": 1}, counts       # 点角标看依据片段
 
 
 def test_cite_context_endpoint_reports_the_bridge_state(client_isolated):

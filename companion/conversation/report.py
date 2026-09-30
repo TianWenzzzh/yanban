@@ -329,6 +329,7 @@ def _counter_evidence(intent: Any, papers: list[dict],
     except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
         return body, [], [f"「{head}」改写的模型调用没成：{type(exc).__name__}"]
     # 模型若不安分地多写了几句，只取它的第一句；插进节首时原节其余文字一个字符都不动
+    raw_sentence = _first_sentence(raw).strip()   # 判"编号是它自己挂的还是程序替它挂的"要用这一份
     sentence = _first_sentence(clean_report(raw, papers)).strip()
     if not sentence:
         return body, [], [f"「{head}」模型没交回可用的句子（改写：{str(raw)[:60]}）"]
@@ -337,15 +338,20 @@ def _counter_evidence(intent: Any, papers: list[dict],
     # 覆盖率这一腿与上面选节、cov_old 共用**同一份**桥词（两侧口径必须一致，否则"新句没带依据"
     # 会被尺子换向读成进步）；`survey` 那一腿故意留在字面尺：递给模型的要求就是
     # "逐字照抄 4—6 个英文词"，新写的那句本来就该能按字面核回原文。
-    # 新写的那句不在 body 里，所以只补它一句的桥词（一次调用，不是重取一份）。
+    # 新写的那句不在 body 里，必须补进桥词表——但**不再按它自己的字数放行**：
+    # 提示词要求那句里逐字照抄 4—6 个英文词，中文常常不足 20 字 ⇒ `needs_gloss(sentence)` 为假，
+    # 于是 cov_new 是"混合尺"而 cov_old 是经桥尺，两侧根本不可比（独立评审实测：同一句
+    # 缺键时 coverage 0.0、有键时 0.333）。整份既然已经开了桥，这一句就跟着开。
     gm_new = gm
-    if gm and evidence.needs_gloss(sentence):
+    if gm:
         gm_new = {**gm, **evidence.english_gloss([sentence])}
     cov_new = evidence.grounding_report(new_text, papers, gloss_map=gm_new)["coverage"]
     # 只看**新插的那一句**有没有挂上局限句的编号：整节文字原样保留，
     # 在 new_text 上找会得到恒真——原节本来就带 [1]，这条检查会当场变成假绿
     # （正是改完之后 test_gate_rejects_a_rewrite_without_the_citation 红出来告诉我的）。
-    cited_ok = any(f"[{m['idx']}]" in sentence for m in material)
+    # 🔴 而且必须看**清洗前模型原样交回的那句**：`clean_report` 里含机械改指（轮 174 起还带桥），
+    #    模型自己没挂对编号时，是程序替它挂上的——拿改后的文本判，等于闸门给自己发合格章。
+    cited_ok = any(f"[{m['idx']}]" in raw_sentence for m in material)
     if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
             and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
         return body, [], [f"「{head}」改写没通过复算，整节退回："

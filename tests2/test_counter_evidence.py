@@ -4,6 +4,7 @@
 「模型只说换了词、没挂编号」的退回测试：闸门不许被话糊过去。
 """
 import os
+import pathlib
 
 os.environ["LLM_MOCK"] = "1"  # 与同目录其它测试一致：import 期定值
 
@@ -69,7 +70,11 @@ def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False):
     async def fake(prompt, **kw):
         calls.append(prompt)
         if GLOSS_MARK in prompt:
-            return '{"items": []}'          # 桥不是这里的被测对象：给一个合法的空返回
+            # 给**真词**而不是空表：空表会让 `gm` 全程为空，"桥到底有没有进判定"在这份
+            # 夹具里就永远测不到（独立评审量的正是这个）。词面取自被引那篇的摘要。
+            return ('{"items": [{"i": "0", "k": ["photovoltaic", "dispatch", "seasons"]},'
+                    ' {"i": "1", "k": ["forecast", "error", "benchmark", "series"]},'
+                    ' {"i": "2", "k": ["photovoltaic", "output", "LSTM"]}]}')
         if "这一节现在的样子" in prompt:
             if boom:
                 raise TimeoutError("测试造的调用超时")
@@ -94,10 +99,11 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
                       "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
     assert out["ok"]
     assert len(_rewrite(calls)) == 1, f"反证注入只许一次改写调用，实得 {len(_rewrite(calls))}"
-    # 成本闸门：这份夹具正文有 10 句带角标 ⇒ 按 6 句分批 = 2 批。
-    # 整份清洗取 2 批 + 反证那一路取 2 批（选节/改前/改后三处**共用这一份**）+ 新写那句 1 批 = 5。
-    # 超出这个数就说明"共用一份"被改回"每判一次各取一份"（轮 174 首版实测就是 10 批）。
-    assert len(_gloss(calls)) <= 5, f"桥词取词次数超出预期：{len(_gloss(calls))}"
+    # 成本闸门（**实测出来的组成**，不是我估的）：这份夹具正文 10 句带角标 ⇒ 按 6 句分批 = 2 批。
+    # 整份清洗 2 + 反证选节 2（三处判定共用这一份）+ 改写回来的那句再过一次清洗 1 + 补进桥词表 1 = 6。
+    # 上限防"每判一次各取一份"回潮（轮 174 首版实测 10 批），下限防"整条路根本没调桥"被读成省钱
+    # ——评审量到旧桩返回空表时，那条补桥词的代码在 18 条用例里执行 0 次。
+    assert 3 <= len(_gloss(calls)) <= 6, f"桥词取词批数不在预期区间：{len(_gloss(calls))}"
     prompt = _rewrite(calls)[0]
     # 递给模型的必须是原文那句，连编号一起——不是「你去谈谈争议」这种空话
     assert "However, nonstationarity and protracted cloud transients" in prompt
@@ -127,6 +133,38 @@ def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
                        "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
                        "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
     assert facts in _rewrite(calls)[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
+
+
+def test_marker_moved_by_the_program_does_not_count_as_cited(isolated, monkeypatch):
+    """🔴 编号必须是**模型自己挂的**才算数：`clean_report` 里含机械改指（轮 174 起还带桥），
+    模型把局限句挂到 [3] 时，程序会替它挪到 [1]——拿清洗后的文本判 `cited_ok`，
+    闸门就是给自己发合格章（独立评审用夹具量到过：正文落地 [1]、sections 非空、note 为空）。"""
+    out, calls = _run(isolated, monkeypatch,
+                      "nonstationarity 与 protracted cloud transients 至今未被解决 [3]。"
+                      "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
+    assert out["ok"]
+    assert out["sections_counterev"] == [], f"程序替它挂的编号被当成模型自己挂的：{out}"
+    note = "｜".join(out["counterev_note"])
+    assert "编号挂上=False" in note, f"退回原因要点名这一条：{note}"
+    # 前提自证：这句确实**能**被程序改指到 [1]（否则这条测试什么都没测，只是模型没挂上号）
+    cleaned = report.clean_report("nonstationarity 与 protracted cloud transients 至今未被解决 [3]。",
+                                  PAPERS)
+    assert "[1]" in cleaned and "[3]" not in cleaned, cleaned
+
+
+def test_new_sentence_follows_the_body_ruler_even_when_short(isolated, monkeypatch):
+    """整份既然开了桥，新写那句也必须进桥词表：它按提示词要求要"逐字照抄 4—6 个英文词"，
+    中文常常不足 `needs_gloss` 的 20 字门槛——按句放行会让 cov_new 变成混合尺，
+    与经桥的 cov_old 比大小（评审实测：同一句缺键 coverage 0.0、有键 0.333）。"""
+    body = _func_body()
+    assert "if gm and evidence.needs_gloss(sentence)" not in body
+    assert "if gm:" in body
+
+
+def _func_body() -> str:
+    src = pathlib.Path(report.__file__).read_text(encoding="utf-8")
+    i, j = src.index("def _counter_evidence("), src.index("def rewrite_section(")
+    return src[i:j]
 
 
 def test_only_the_new_sentence_is_inserted_and_the_rest_is_untouched(isolated, monkeypatch):

@@ -164,18 +164,40 @@ def test_followup_block_lists_open_items_and_refuses_to_declare_done(isolated_db
 
 
 def test_followup_block_declares_what_it_left_out(isolated_db):
-    """截断必须说出来：MAX_INJECT 只列前几条，模型看不见第 4 项，
-    却可能来一句"上次那几件事都做完了吗"——把没列的那项当成不存在（界面上学生看得见全表）。"""
+    """截断必须说出来，且说的两个数与**同一份清单**同源：模型看不见第 4 项却来一句
+    "上次那几件事都做完了吗"，就把没列的那项当成不存在（界面上学生看得见全表）。"""
     assert commitments.MAX_ITEMS >= 4 and commitments.MAX_INJECT < commitments.MAX_ITEMS, \
         "前提变了（上限不再低于条数上限），这条用例就不再测截断了"
     four = {"actions": [{"do": f"第 {i} 件事", "check": f"判据 {i}"} for i in range(1, 5)]}
     _record("p1", four)
     block = commitments.followup_block("p1")
-    assert f"另有 {commitments.MAX_ITEMS - commitments.MAX_INJECT} 项未列出" in block
-    assert "不许把这上面列的几条说成全部" in block
+    led = commitments.latest("p1")
+    assert f"未结的一共 {commitments.open_count(led)} 项" in block
+    assert f"只列出前 {commitments.MAX_INJECT} 项" in block
+    assert "不许把列出的这几条说成全部" in block
     assert block.count(". 第 ") == commitments.MAX_INJECT          # 只列前 MAX_INJECT 条
     _record("p2", PLAN)                                            # PLAN 恰好 3 条，不截断
-    assert "另有" not in commitments.followup_block("p2"), "没截断也报未列出 = 新的一句假话"
+    assert "未结的一共" not in commitments.followup_block("p2"), "没截断也报未列出 = 新的一句假话"
+
+
+def test_truncation_note_stays_consistent_with_the_tally(isolated_db, monkeypatch):
+    """独立评审量到的形状：把动作上限抬到 8、其中几条已结掉，"另有 N 项未列出"与头部
+    tally（按整张表数 done/blocked）就会对不上账。现在两个数都从同一份 opens 派生，
+    这条用例钉的是**同源**，不是某个具体数字——抬上限也不会再打架。"""
+    monkeypatch.setattr(commitments, "MAX_ITEMS", 8)
+    eight = {"actions": [{"do": f"任务 {i}", "check": f"判据 {i}"} for i in range(1, 9)]}
+    _record("p1", eight)
+    for i in (0, 1, 2):
+        commitments.set_status("p1", i, "done")
+    commitments.set_status("p1", 3, "blocked")
+    led = commitments.latest("p1")
+    block = commitments.followup_block("p1")
+    opens = commitments.open_count(led)
+    assert opens == 4 and block.count(". 任务 ") == commitments.MAX_INJECT
+    assert f"未结的一共 {opens} 项" in block
+    assert "已回报完成 3 项" in block
+    # 列出条数 + 未列出条数 == 未结总数：一句话里三个数必须自己算得回来
+    assert opens - commitments.MAX_INJECT == 1
 
 
 def test_stats_shape_for_the_ui(isolated_db):

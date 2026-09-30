@@ -353,6 +353,10 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False,
         return sum(1 for r in rows if r["status"] == status)
     cited = len(rows)
     grounded = _n("grounded")
+    # 🔴 `bilingual` 声明的是"这份读数里真有几句是带着桥词判的"，不是"我取到了一份桥词表"：
+    #    逐节调用时，表是整份共用的，某一节可能一句都没用上（轮 174 首版按表非空声明，
+    #    于是那一节会对着读者自称"经跨语言核对"——独立评审抓到的）。
+    gloss_used = sum(1 for s, _i in cited_rows if gloss_map.get(gloss_key(s)))
     # supports 是"这篇该不该被引"那一半的读数（ALCE 把 recall 与 precision 分开报）：
     # 每篇真撑住了几句。它必须由同一批 rows 算出，所以恒等式 sum(supports) == grounded+misnumbered
     # 成立——两边各算一遍就会印出「六篇来源」而台账里只有五篇有依据。
@@ -360,7 +364,8 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False,
     for r in rows:
         if r["span"] is not None:
             supports[r["span"]["paper"]] += 1
-    return {"cited_sentences": cited, "grounded": grounded, "bilingual": bool(gloss_map),
+    return {"cited_sentences": cited, "grounded": grounded, "bilingual": bool(gloss_used),
+            "gloss_used": gloss_used,
             "misnumbered": _n("misnumbered"), "true_gap": _n("true_gap"),
             "supports": supports,
             "coverage": round(grounded / cited, 3) if cited else None,
@@ -448,7 +453,10 @@ def renumber_citations(text: str, papers: list[dict], *, bilingual: bool = False
     if len(ps) < 2:
         return text or "", 0
     rare = rare_tokens(ps)
-    gloss_map = (english_gloss([s for s, _i in _cited(text)])
+    # 只给"带数字角标"的句子取词：`_cited` 也收只带《篇名》的句子，但 `fix()` 只处理带 [n] 的分片，
+    # 那些句子翻出来永远不会被用（白花批次）。另外 `_cited` 有 ≥8 字的门槛，比 `fix()` 的分片口径窄——
+    # 短角标片段（"详见 [5]。"）因此走字面尺，这是**已知且刻意**的窄，不静默扩。
+    gloss_map = (english_gloss([s for s, _i in _cited(text) if re.search(r"\[\d{1,2}\]", s)])
                  if (bilingual and needs_gloss(text)) else {})
     changed = 0
 
