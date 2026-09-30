@@ -1,0 +1,89 @@
+"""AMP access 审计（轮 181c）：**被调用必须留下一条数得出来的记录**。
+
+起因是 2026-09-30 的只读体检：注册在梧桐上的「研伴·文献检索智能体」的 /rpc 走的是 SDK 裸路由
+`add_aip_rpc_router`（函数体里没有任何 AccessEmitter/emit），容器内打一次 /rpc，
+`amp_access_*.jsonl` 增量 **0** ⇒ 别人调用它，我们这边一条记录都没有。
+官方那句"非平台上注册的智能体无法形成可对接的调用记录"反过来说就是：**没有记录就没有分数**。
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import partner_base  # noqa: E402
+from partner_base import _caller_of  # noqa: E402
+
+CALLEE_AIC = "1.2.156.3088.1.1.PTN01.PTN01.1.0001"
+CALLER_AIC = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
+
+
+async def _echo_skill(text: str) -> str:
+    return f"echo:{text[:40]}"
+
+
+def _body(sender: str, command: str = "start") -> dict:
+    return {"jsonrpc": "2.0", "id": "r1", "method": "rpc",
+            "params": {"command": {"type": "task-command", "id": "c1",
+                                   "taskId": str(uuid.uuid4()),
+                                   "sentAt": "2026-09-30T12:00:00Z", "senderRole": "leader",
+                                   "senderId": sender, "command": command,
+                                   "dataItems": [{"id": "d1", "type": "text", "text": "查一下多模态钓鱼检测"}]}}}
+
+
+def _records(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@pytest.fixture()
+def partner_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(partner_base, "AMP_LOG_DIR", tmp_path)
+    app = partner_base.create_partner_app(name="ptn", aic=CALLEE_AIC, port=8099, run_skill=_echo_skill)
+    return TestClient(app), tmp_path / "amp_access_ptn.jsonl"
+
+
+def test_one_inbound_call_writes_exactly_one_access_record(partner_client):
+    """这条就是"能不能数出来"的正身：调一次 ⇒ 文件里多一条，且 callee 是我们。"""
+    client, log = partner_client
+    assert len(_records(log)) == 0
+    r = client.post("/rpc", json=_body(CALLER_AIC))
+    assert r.status_code == 200, r.text
+    recs = _records(log)
+    assert len(recs) == 1, f"调用一次之后应有 1 条 access 记录，实得 {len(recs)}"
+    assert recs[0]["body"]["callee"]["aic"] == CALLEE_AIC
+
+
+def test_access_record_names_the_real_caller_not_us(partner_client):
+    """调用方写死成本队 leader 的话，日志就答不出"被**别的智能体**调用了几次"。"""
+    client, log = partner_client
+    client.post("/rpc", json=_body(CALLER_AIC))
+    assert _records(log)[-1]["body"]["caller"]["aic"] == CALLER_AIC
+
+
+def test_literature_partner_is_no_longer_on_the_bare_sdk_route(tmp_path, monkeypatch):
+    """注册在梧桐上的就是这一个：它的 /rpc 必须自己留记录（走裸路由时这里恒 0 条）。"""
+    monkeypatch.setenv("AMP_LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_MOCK", "1")
+    lit = importlib.import_module("literature_partner")
+    TestClient(lit.app).post("/rpc", json=_body(CALLER_AIC))
+    log = Path(tmp_path) / f"amp_access_{lit.PARTNER_NAME}.jsonl"
+    assert log.exists(), "研伴·文献检索智能体的 /rpc 仍然不写 access 日志（那被调用就数不到）"
+    assert _records(log)[-1]["body"]["callee"]["aic"] == lit.PARTNER_AIC
+
+
+@pytest.mark.parametrize("raw, want", [
+    (json.dumps(_body(CALLER_AIC)).encode(), CALLER_AIC),
+    (b"not json", "unknown"),
+    (json.dumps({"params": {"command": {"senderId": ""}}}).encode(), "unknown"),
+])
+def test_caller_extraction_never_invents_a_caller(raw, want):
+    assert _caller_of(raw) == want

@@ -31,9 +31,8 @@ from acps_sdk.aip.aip_rpc_server import (
     CommandHandlers,
     DefaultHandlers,
     TaskManager,
-    add_aip_rpc_router,
 )
-from acps_sdk.amp import AccessBody, AccessEmitter, AccessParticipant, AccessRequest, AccessResponse, ErrorInfo, HeartbeatEmitter
+from acps_sdk.amp import AccessEmitter, HeartbeatEmitter
 from fastapi import FastAPI
 
 from sources import multi_source_search
@@ -178,7 +177,12 @@ handlers = CommandHandlers(
 
 # 本地开发态关闭身份绑定；接入梧桐（mTLS 证书就绪）后开启
 from identity_mode import identity_binding_enabled as _identity_binding  # noqa: E402
-add_aip_rpc_router(app, "/rpc", handlers, identity_binding_enabled=_identity_binding())
+# 🔴 不能用 SDK 的 add_aip_rpc_router：它不写 AMP access 日志 ⇒ 被调用多少次都数不出来
+# （2026-09-30 实测本智能体正是走裸路由，容器内打一次 /rpc，access 记录 +0）。
+from partner_base import add_audited_rpc_router  # noqa: E402
+
+add_audited_rpc_router(app, "/rpc", handlers, aic=PARTNER_AIC, name=PARTNER_NAME,
+                       emitter=access_emitter, identity_binding_enabled=_identity_binding())
 
 
 # ─────────────────────────────────────────────────────────────
