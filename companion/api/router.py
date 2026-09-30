@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from companion import db, knowledge, plugins
+from companion.api import tools as tool_table
 from companion.conversation import dialogue_manager
 from companion.conversation.state_machine import State
 from companion.literature import engine
@@ -78,6 +79,16 @@ def chat_steps() -> dict:
     """
     return {"steps": dialogue_manager.CHAT_STEPS,
             "declinable": [s["id"] for s in dialogue_manager.CHAT_STEPS if s["optional"]]}
+
+
+@router.get("/tools")
+def list_tools() -> dict:
+    """对外命名工具表——mcp-aip-gateway 与梧桐 AIP 侧都从这里取，不要在两处各写一遍。
+
+    方法与路径每次现从 router 自己的路由表里取，所以这张表不会和真实端点漂移：
+    端点少了、改了名或多了没点名的一条，build() 直接抛错而不是返回一份"差不多"的清单。
+    """
+    return {"tools": tool_table.build(router.routes)}
 
 
 @router.post("/chat/stream")
