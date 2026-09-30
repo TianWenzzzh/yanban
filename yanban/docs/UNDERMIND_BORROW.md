@@ -102,7 +102,7 @@
 ## 未决（只有"做了"没有"验了"的，全部列在这里）
 
 1. **B8 验收③**：✅ 容器内那次真调的读数拿到了（轮 189b，见下面「已完成的收尾链」）——重建后的 literature 容器自打一次 `/rpc` 就落一条 access 记录，caller 是真实 senderId。🔴 仍缺的一半：调用方是**容器自己**，不是梧桐平台上别的智能体；平台侧真实外部调用还没发生（`wutong_call_volume.py` 的 V1 外部计数仍是 0），所以这条**不算**「已被平台上的别的智能体调到」的证据。
-2. **gateway / AIP 从 `tools.py` 取表**：接线在 `code/yanban` 之外，未改；现在只有 2.0 侧的单一清单成立。
+2. **B8「让网关与 AIP 从同一份清单取」——未做，且上一版的理由写错了（轮 189e 现读纠正）**：〔实测〕网关侧**没有**第二份写死的工具表可去重：它的表来自上游发现（`gateway/registry.py:238` `await session.list_tools()`、`:227` `skills_to_tool_shells(card.skills)`，目录键加 `{ns}__` 前缀 `:265`），所以「单一清单」在网关这一侧本来就成立。🔴 缺的是**上游指向**：`gateway/config.container.toml` 中 `ns = "yanban"` 的唯一上游是镜像内置的 `demo_mcp_server.py`，它对外的 `literature_search` / `summarize_paper` 返回拼字符串假条目（该文件 16—30 行），且整个 `code/mcp-aip-gateway` 没有任何一处 import `companion.api.tools`（`git grep` 命中 0）⇒ 2.0 的词表今天对网关不可见。修法需要拍板：把 2.0 的 `GET /companion/tools` 登记成一路 MCP/A2A 上游，让网关注册表靠发现机制读到它——**不**在网关里再抄一份名字。
 3. **U14 读侧视图**：已排除项的浏览与恢复入口没做（只有单向按钮）。
 4. **U9 的对话记忆列表没有逐条出处接线**：面板对画像印出处，对消息列表只印文本。
 5. **B3 验收②的口径**：实现成"预览/改槽位零外呼"，不是"必须点启动才检索"——改验收，不是过验收，交回拍板。
@@ -118,4 +118,5 @@
 - 植入复跑（轮 189b）：B1 验收③ 3 条各自开火；B2 验收③ 5 条各自开火，日志 `输出/_scratch/r189_replant_basis.log`、`输出/_scratch/r189_replant_cite.log`，两份都 PLANT_RESULT=PASS 且按字节还原自证一致。
 - 硬闸门没被绕过（最高指令第 6 条，由 `输出/_scratch/patch_docs_r189b.py` 每次落盘前现跑）：`git diff --stat <轮 182 提交>..HEAD -- companion/conversation/mentor.py` 输出为空；`report.py` 这段区间的 diff 只落在 `build_prompt` 的提示词拼装行（B6 简报块），清洗链 `clean_report_with_ledger` 那几行没动；`dialogue_manager.py` 里 `INJECT_FOLLOWUP = False` 仍是 False（§5 第 3 条）。基线提交**不在本文抄号**，用 `git log --oneline | grep 轮 182` 现查。
 - 轮 189d（§6 云端伙伴审计线·五个伙伴容器，**未全绿**）：review build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ analysis build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ experiment build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ writing build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ mcp-gateway build/up=0/0 验证 RC=2，mod_fail＝build 完但仪器没够到被测端口/模块。仪器缺陷一条（实测不是猜）：批量脚本按 `<svc>_partner` 猜模块名、又假设每个伙伴模块都定义 PORT，实测远端是 `partner_review.py` 这种前缀命名且只有 literature_partner 有 PORT ⇒ 四个服务 build/up 都 rc=0、验证却被我自己的 port_fail 挡在门外；改成从容器 PID 1 的 cmdline 取模块、端口取不到就退回 `docker port`，并用 `resume` 单独补验（逐服务读数 `输出/_scratch/r189d_resume_<svc>.log`，远端批量日志取回 `输出/_scratch/r189d_batch.log`）。§6 要的调用量冻结也落了一份：`输出/scripts/amp_volume_snapshot_r189d.py` 先跑 `wutong_call_volume.py --selfcheck`（不过就不出线上读数），再逐容器现数 `输出/_scratch/r189d_volume_<svc>.log`——**外部桶仍是空**，'未知'那几颗是我自己的自测 senderId，不是平台上的别的智能体。落盘前自查（最高指令第 6 条）：mentor.py 区间 diff 为空、INJECT_FOLLOWUP 仍 False。
+- 轮 189e（B8 未决2 口径纠正·零代码改动）：五处证据在落盘前逐条断言（`docker-compose.yml` 的 `APP_DIR: mcp-aip-gateway`、`config.container.toml` 的 `ns = "yanban"` + `demo_mcp_server.py`、demo 里两颗工具名各恰好 1 次、`registry.py` 的 `list_tools()`/`skills_to_tool_shells()` 在场且 2.0 词汇缺席、`git grep companion.api.tools` 命中 0），任一不成立即 RC=2 拒写；负控：把 needle 换成不存在的字样，脚本拒写且改前改后文件逐字节相同。
 - 全量用例与权威行：见 `docs/RUNTIME_STATE.md` 顶部 `^G1 pytest=` 那一行（本文不抄该数字）。

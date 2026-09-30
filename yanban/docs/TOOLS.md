@@ -36,6 +36,7 @@
 
 1. **mcp-aip-gateway**（1.0 侧）：它是 MCP↔A2A 桥，工具是从上游服务透传出来的，
    自己不再手写一份清单——上游把 `GET /companion/tools` 当作 `tools/list` 的来源即可。
+   🔴 实况（现读，别把上面那句读成「已经接上了」）：网关配置里 `yanban` 这一路今天指着镜像内置的 `demo_mcp_server.py`，它对外的两颗工具返回的是拼出来的假条目，**没有**读这张表；把这张表登记成一路上游仍未做，口径见 `docs/UNDERMIND_BORROW.md` 未决第 2 条。
 2. **梧桐 AIP 注册侧**：技能名取这张表的 `name`，描述取 `summary`。
 
 🔴 这两处都在 `code/yanban` 之外，本轮没有改（改动范围只允许落在这个仓）。
