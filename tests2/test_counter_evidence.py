@@ -47,6 +47,19 @@ def isolated(tmp_path, monkeypatch):
     db_module._CONN = None
 
 
+GLOSS_MARK = "把下面每一句转成"
+
+
+def _rewrite(calls):
+    """只看改写那一条：轮 174 起，反证这一路还会为跨语言桥发几次取词调用，
+    把它们混进"只许一次调用"的计数里，判据就分不清"重试复活"与"桥词取词"两种红因。"""
+    return [c for c in calls if GLOSS_MARK not in c]
+
+
+def _gloss(calls):
+    return [c for c in calls if GLOSS_MARK in c]
+
+
 def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False):
     import llm
 
@@ -55,6 +68,8 @@ def _run(isolated, monkeypatch, reply: str, papers=None, boom: bool = False):
 
     async def fake(prompt, **kw):
         calls.append(prompt)
+        if GLOSS_MARK in prompt:
+            return '{"items": []}'          # 桥不是这里的被测对象：给一个合法的空返回
         if "这一节现在的样子" in prompt:
             if boom:
                 raise TimeoutError("测试造的调用超时")
@@ -78,13 +93,18 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
                       "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
                       "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
     assert out["ok"]
-    assert len(calls) == 1, f"反证注入只许一次模型调用，实得 {len(calls)}"
+    assert len(_rewrite(calls)) == 1, f"反证注入只许一次改写调用，实得 {len(_rewrite(calls))}"
+    # 成本闸门：这份夹具正文有 10 句带角标 ⇒ 按 6 句分批 = 2 批。
+    # 整份清洗取 2 批 + 反证那一路取 2 批（选节/改前/改后三处**共用这一份**）+ 新写那句 1 批 = 5。
+    # 超出这个数就说明"共用一份"被改回"每判一次各取一份"（轮 174 首版实测就是 10 批）。
+    assert len(_gloss(calls)) <= 5, f"桥词取词次数超出预期：{len(_gloss(calls))}"
+    prompt = _rewrite(calls)[0]
     # 递给模型的必须是原文那句，连编号一起——不是「你去谈谈争议」这种空话
-    assert "However, nonstationarity and protracted cloud transients" in calls[0]
-    assert "[1]" in calls[0]
+    assert "However, nonstationarity and protracted cloud transients" in prompt
+    assert "[1]" in prompt
     # 光给原文不够，得把「照抄几个词」的下限一起递过去：
     # `exp_quote_floor.py` 量到 MIN_TOKENS=2，一个词核不回、两个词起判得出 against=1
-    assert "逐字照抄" in calls[0] and "4—6" in calls[0]
+    assert "逐字照抄" in prompt and "4—6" in prompt
     assert out["sections_counterev"], "改成了就要如实上报"
     assert out["counterev_note"] == [], "落地了就不该有解释要写"
     head = out["sections_counterev"][0]
@@ -106,7 +126,7 @@ def test_facts_block_is_one_shared_builder_not_a_copy(isolated, monkeypatch):
     _out, calls = _run(isolated, monkeypatch,
                        "nonstationarity 与 protracted cloud transients 至今未被解决 [1]。"
                        "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
-    assert facts in calls[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
+    assert facts in _rewrite(calls)[0], "闸门递进模型的 facts 与 _counterev_facts 的输出不一致"
 
 
 def test_only_the_new_sentence_is_inserted_and_the_rest_is_untouched(isolated, monkeypatch):
@@ -132,7 +152,7 @@ def test_gate_rejects_a_rewrite_without_the_citation(isolated, monkeypatch):
                       "这套办法其实也有做不到的地方，未来还需要更多验证。"
                       "这类做法在光伏预测里被反复使用 [2]。多数基准上误差下降 [3][4]。")
     assert out["ok"]
-    assert len(calls) == 1, "只许一次改写调用（重试在 g78 被证伪，见 493d6f3 与日志）"
+    assert len(_rewrite(calls)) == 1, "只许一次改写调用（重试在 g78 被证伪，见 493d6f3 与日志）"
     assert out["sections_counterev"] == []
     note = "｜".join(out["counterev_note"])
     assert "没通过复算" in note and "编号挂上=False" in note, f"退回必须说清为什么：{note}"
@@ -161,7 +181,7 @@ def test_call_failure_is_named_as_such(isolated, monkeypatch):
     """
     out, calls = _run(isolated, monkeypatch, "", boom=True)
     assert out["ok"] and out["sections_counterev"] == []
-    assert len(calls) == 1
+    assert len(_rewrite(calls)) == 1        # 只许一次改写调用；取词那几次不是"改写重试"
     note = "｜".join(out["counterev_note"])
     assert "TimeoutError" in note, f"要报出异常类型：{note}"
 

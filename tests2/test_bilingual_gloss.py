@@ -248,7 +248,10 @@ def test_bridge_has_one_producer_only():
     src = os.path.join(os.path.dirname(evidence.__file__), "evidence.py")
     text = open(src, encoding="utf-8").read()
     assert text.count("def english_gloss(") == 1
-    assert text.count("english_gloss(") == 2               # 定义 + grounding_report 里唯一调用点
+    # 定义 + 两个消费者：`grounding_report`（读数）与 `renumber_citations`（改指，轮 174 加的）。
+    # 从 2 抬到 3 是**这次改动本身**，不是漂移：报告侧要开桥就必须让改指也看得见桥词，
+    # 而第三个消费者（比如再给 survey 加一份）就该被这条判据拦下来让人判一次。
+    assert text.count("english_gloss(") == 3, text.count("english_gloss(")
     router = open(os.path.join(os.path.dirname(os.path.dirname(evidence.__file__)),
                                "api", "router.py"), encoding="utf-8").read()
     assert router.count("english_gloss(") == 1

@@ -324,7 +324,8 @@ def _cited(text: str) -> list[tuple[str, list[int]]]:
     return out
 
 
-def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) -> dict:
+def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False,
+                     gloss_map: dict[str, str] | None = None) -> dict:
     """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
 
     为什么需要它：调研实测到"引用痕迹"本身就能讨好模型评委（Search Arena β_citations=+0.209，
@@ -333,11 +334,15 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) 
 
     `rows` 是逐句台账（句、被引编号、结局、支撑片段）；四个计数全部由它算出，
     所以下游拿计数与拿片段对账，不可能对不上还各自绿。
+
+    `gloss_map` 给了就直接用（同一段文字要连判几次时，桥词只该取一份——
+    轮 174 首版没这个入参，反证闸门那一处就一次报告多发了十次翻译调用，被自家成本用例抓到）。
     """
     rare = rare_tokens(papers)
     cited_rows = _cited(text)
     # 桥只在"中文为主且带引用"时起作用；起了作用就要在输出里声明，读数不许不知道自己用的哪把尺
-    gloss_map = english_gloss([s for s, _i in cited_rows]) if (bilingual and needs_gloss(text)) else {}
+    if gloss_map is None:
+        gloss_map = english_gloss([s for s, _i in cited_rows]) if (bilingual and needs_gloss(text)) else {}
     rows: list[dict] = []
     for s, idxs in cited_rows:
         status, span = _classify(s, idxs, papers, rare, gloss_map)
@@ -421,30 +426,38 @@ def supplement_value(text: str, papers: list[dict], extra: list[dict]) -> dict:
                                      if g["cited_sentences"] else None)}
 
 
-def _score(claim: str, paper: dict, rare: set[str] | None) -> float:
-    spans = best_spans(claim, paper, rare=rare)
+def _score(claim: str, paper: dict, rare: set[str] | None, gloss: str = "") -> float:
+    spans = best_spans(claim, paper, rare=rare, gloss=gloss)
     return max((float(s.get("coverage") or 0) for s in spans), default=0.0)
 
 
-def renumber_citations(text: str, papers: list[dict]) -> tuple[str, int]:
+def renumber_citations(text: str, papers: list[dict], *, bilingual: bool = False) -> tuple[str, int]:
     """把挂错篇的角标改指到"这句真的能在它原文里找到依据"的那一篇，返回 (文本, 改动数)。
 
     模型最常见的引用错误不是编造论文（那条已有硬闸门），而是**论文是真的、这句话不是它说的**
     ——ALCE 管这叫 citation precision。这里只在"被引那篇对本句零支撑"时才动角标，
     并且改到确实撑得住的篇；一篇都撑不住就原样留着——那种句子该由接地率读数暴露出来，
     不该靠改编号把它伪装成有依据。
+
+    `bilingual=True` 时先给带角标的句子取一份英文桥词再打分：轮 172 的 g179/g180 实测
+    线上中文报告里 **25.9—26.4%** 的带角标句是"literal 判没依据、经桥才接得住"，
+    而经桥那把尺自己也会因池序轮转塌陷（0.743→0.128），所以它分得清"引的是哪一篇"。
+    不开桥时，这些句子在改指这一环是隐形的——报告是中文写的，这就是产品母语上的盲区。
     """
     ps = [p for p in (papers or []) if p]
     if len(ps) < 2:
         return text or "", 0
     rare = rare_tokens(ps)
+    gloss_map = (english_gloss([s for s, _i in _cited(text)])
+                 if (bilingual and needs_gloss(text)) else {})
     changed = 0
 
     def fix(raw: str) -> str:
         nonlocal changed
         if not re.search(r"\[\d{1,2}\]", raw):
             return raw
-        scores = [_score(raw, p, rare) for p in ps]
+        g = gloss_map.get(gloss_key(raw), "")
+        scores = [_score(raw, p, rare, g) for p in ps]
         used = {int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", raw)}
 
         def repl(m: re.Match) -> str:
