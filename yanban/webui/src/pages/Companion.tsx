@@ -28,6 +28,7 @@ interface Paper {
   tldr?: string;
   recommendation_reason?: string[];
   status?: string;
+  user_feedback?: string;
 }
 interface Msg {
   role: string;
@@ -117,6 +118,18 @@ export default function Companion() {
   const [oaOnly, setOaOnly] = useState(false);
   const [citMin, setCitMin] = useState(0);
   const [sortBy, setSortBy] = useState<"relevance" | "citations" | "year">("relevance");
+  // U14：写侧的 rejected 态早就有，缺的是"看得见 + 撤得回"。这批只能问后端要
+  // （?status=rejected）：papers 里那批换一轮 done 事件就可能不再回来，前端自己从 papers 数会数出 0。
+  const [excluded, setExcluded] = useState<Paper[]>([]);
+  const [showExcluded, setShowExcluded] = useState(false);
+  const loadExcluded = useCallback(async () => {
+    if (!projectId) { setExcluded([]); return; }
+    try {
+      const r = await fetch(`${API}/paper/${projectId}?status=rejected`);
+      setExcluded(r.ok ? (((await r.json()).papers ?? []) as Paper[]) : []);
+    } catch { setExcluded([]); }
+  }, [projectId]);
+  useEffect(() => { loadExcluded(); }, [loadExcluded]);
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
   // 点角标时回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）。
   // status 由后端 /cite/context 判（grounded｜misnumbered｜true_gap），前端不自己推——
@@ -570,9 +583,9 @@ export default function Companion() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, paper: p, status, reason }),
     });
-    if (r.ok) { const d = await r.json(); if (d.state) setFlow(d.state); }
-    setPapers(ps => ps.map(x => (x.id === p.id ? { ...x, status } : x)));
-  }, [projectId]);
+    if (r.ok) { const d = await r.json(); if (d.state) setFlow(d.state); void loadExcluded(); }
+    setPapers(ps => ps.map(x => (x.id === p.id ? { ...x, status, user_feedback: reason } : x)));
+  }, [projectId, loadExcluded]);
 
   const drawerQaAsk = useCallback(async () => {
     if (!drawerPaper || !drawerQa.trim() || !pdfUrl || pdfUrl === "__none__") return;
@@ -1070,6 +1083,34 @@ export default function Companion() {
                   </button>
                 </div>
               )}
+                {/* U14 读侧入口：数与名单都问后端要（excluded 来自 status=rejected 那一路），
+                    不从这里包进 papers.length>0——本轮没检索过也要能捞回历史排除的那批。 */}
+                {(papers.length > 0 || excluded.length > 0) && (
+                  <div className="mx-3 mt-1 flex items-center gap-2 text-[11.5px] text-gray-500">
+                    <button data-testid="trash-toggle" onClick={() => setShowExcluded(v => !v)}
+                      className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
+                      已排除 {excluded.length} 篇 · {showExcluded ? "收起" : "查看"}
+                    </button>
+                  </div>
+                )}
+                {showExcluded && (
+                  <div data-testid="trash-list" className="mx-3 mt-2 rounded-lg border border-gray-200 px-2.5 py-2">
+                    <div className="text-[11.5px] leading-5 text-gray-500">
+                      这些是你点过「不感兴趣」的论文。恢复 = 把状态改回去，它会重新参与下一轮排序与推荐。
+                    </div>
+                    {excluded.map((p, k) => (
+                      <div key={p.id || `x${k}`} className="mt-1.5 flex items-start gap-2 text-[12px]">
+                        <span className="flex-1 leading-5 text-gray-600">
+                          {p.title}
+                          {p.user_feedback ? <span className="text-gray-400">（当时写的：{p.user_feedback}）</span> : null}
+                        </span>
+                        <button data-testid="trash-restore" onClick={() => feedback(p, "recommended")}
+                          className="shrink-0 rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100">恢复</button>
+                      </div>))}
+                    {!excluded.length && (
+                      <div className="mt-1 text-[12px] text-gray-500">还没有排除过任何论文。</div>)}
+                  </div>
+                )}
               {papers.length > 0 && briefOpen && brief && (
                   <div data-testid="report-brief"
                     className="mt-2 rounded-xl border border-primary-100 bg-primary-50/40 p-3 text-[11.5px]">
@@ -1305,8 +1346,13 @@ export default function Companion() {
                       className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100">阅读 PDF</button>
                     <button onClick={() => feedback(p, "favorite")}
                       className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">收藏</button>
-                    <button onClick={() => feedback(p, "rejected")}
-                      className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">不感兴趣</button>
+                    {p.status === "rejected" ? (
+                      <button data-testid="card-restore" onClick={() => feedback(p, "recommended")}
+                        className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100">恢复</button>
+                    ) : (
+                      <button onClick={() => feedback(p, "rejected")}
+                        className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">不感兴趣</button>
+                    )}
                   </div>
                 </div>
               ))}
