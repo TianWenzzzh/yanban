@@ -105,7 +105,7 @@ def test_second_project_sees_the_profile(monkeypatch, isolated_db):
     monkeypatch.setattr(mentor, "chat", fake_chat)
     monkeypatch.setattr(mentor, "chat_stream", fake_stream)
     monkeypatch.setattr(mentor, "plan_prefix", lambda **kw: _fake_plan())
-    monkeypatch.setattr(dialogue_manager, "run_search", lambda turn: turn)   # 本轮不测检索
+    monkeypatch.setattr(dialogue_manager, "run_search", lambda turn, no_search=False: turn)   # 本轮不测检索
 
     def _fake_plan():
         return None

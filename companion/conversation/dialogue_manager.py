@@ -214,8 +214,34 @@ def _diagnose(intent: ResearchIntent, **kv: Any) -> None:
         pass
 
 
-def run_search(turn: dict[str, Any]) -> dict[str, Any]:
+NO_SEARCH_NOTE = "本轮没有文献依据：你在这条消息上勾掉了检索，下面这些只按你已说过的信息推。"
+
+# 「这一步会做什么」的唯一出处：SSE 的 step 事件和 composer 发送前的清单都读这一份。
+# 让前端抄一份常量就是第二个真相，后端加一步它不会跟着变（B1 计数条立的同一条规矩）。
+# tool 填的是真能 grep 到的模块路径——用户能勾掉的那颗必须对得上代码里真有的东西。
+CHAT_STEPS: list[dict[str, Any]] = [
+    {"id": "read", "label": "读你这句话，顺便翻相关记忆",
+     "tool": "companion.memory.retriever.retrieve", "optional": False},
+    {"id": "search", "label": "检索文献（Crossref / OpenAlex / arXiv / Semantic Scholar）",
+     "tool": "companion.literature.engine.search_for_intent", "optional": True,
+     "decline_label": "本轮不检索"},
+    {"id": "write", "label": "组织回复",
+     "tool": "companion.conversation.mentor.ask_stream", "optional": False},
+]
+
+
+def step(step_id: str) -> dict[str, Any]:
+    return next(s for s in CHAT_STEPS if s["id"] == step_id)
+
+
+def run_search(turn: dict[str, Any], no_search: bool = False) -> dict[str, Any]:
     """信息够了才推进状态机；失败写一条带原因的 [系统] 消息，不再留空气泡。
+
+    no_search=True 是**学生这一轮勾掉了检索**：一个外呼都不发、状态机一步都不走，
+    并在这轮 turn 上留一个标记，让回复带上"本轮无文献依据"。
+    🔴 这个标记故意只活在当轮、不进 intent.extra：它是"这一句不查"，不是"以后都别查"，
+    落库会让下一轮在用户没同意的情况下继续不查（也不继续报"无依据"）。
+    与"检索挂了"（search_error）也故意分开：把拒绝读成故障，等于替用户编造了一次事故。
 
     轮 40 试过"澄清轮也查一轮文献当地基"，n=36 盲评把它否掉了（19/36 对时 2.0 胜 16%，
     比不查的 33—39% 明显更差）：机制指标全往"更好看"走（每条具名术语 6.3 → 11.4、
@@ -223,6 +249,11 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     不是一份书目，回复的篇幅被"这三篇为什么适合你"吃掉之后，可执行计划就变薄了。
     所以这里恢复"反问轮不检索"，并把结论留在原地别再踩。
     """
+    if no_search:
+        turn["search_declined"] = True
+        turn["papers"] = []
+        turn["gaps"] = []
+        return turn
     project_id, intent = turn["project_id"], turn["intent"]
     if turn["still_clarifying"]:
         # 反问轮不检索不是错，不检索却一个字都不留才是错（轮 105 情景 3 就卡在这）
@@ -272,9 +303,10 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     return turn
 
 
-def prepare_turn(user_text: str, project_id: str | None = None) -> dict[str, Any]:
-    """非流式入口：准备上下文 + （必要时）检索。"""
-    return run_search(prepare_context(user_text, project_id))
+def prepare_turn(user_text: str, project_id: str | None = None,
+                 no_search: bool = False) -> dict[str, Any]:
+    """非流式入口：准备上下文 + （必要时）检索。no_search=用户在 composer 上勾掉了检索。"""
+    return run_search(prepare_context(user_text, project_id), no_search=no_search)
 
 
 def _template_fallback(turn: dict[str, Any]) -> str:
@@ -399,6 +431,10 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
     if turn.get("followup_updates"):
         out["followup_updates"] = turn["followup_updates"]
     out["papers"] = turn["papers"]      # 澄清轮也带：回复里引了哪几篇，界面就要能点开哪几篇
+    # 「你勾掉了检索」挂在**这一条回复**上，与 search_error（检索挂了）分列两个键：
+    # 合成一条会把"用户不让查"演成"系统查不动"，那是替用户编造一次事故。
+    if turn.get("search_declined"):
+        out["search_note"] = NO_SEARCH_NOTE
     if turn["still_clarifying"]:
         out["gaps"] = turn["gaps"]
     else:
@@ -417,9 +453,10 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
     return out
 
 
-def handle_message(user_text: str, project_id: str | None = None) -> dict[str, Any]:
+def handle_message(user_text: str, project_id: str | None = None,
+                   no_search: bool = False) -> dict[str, Any]:
     """用户一句话 → 推进状态机 → 由 LLM 生成导师式回复。"""
-    turn = prepare_turn(user_text, project_id)
+    turn = prepare_turn(user_text, project_id, no_search=no_search)
     reply, degraded = mentor.ask(**_mentor_kwargs(turn, user_text))
     if degraded:
         reply = _template_fallback(turn)

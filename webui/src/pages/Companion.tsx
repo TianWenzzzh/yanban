@@ -36,7 +36,8 @@ interface Msg {
   superseded?: string;
   supersedeNote?: string;
   degraded?: boolean;
-  searchNote?: string;
+  /** 这一条回复的「文献从哪来」提示；declined=学生自己勾掉了检索，failure=查不动。两者不能长成一个样子 */
+  searchNote?: { text: string; declined: boolean };
   error?: boolean;
   streaming?: boolean;
 }
@@ -177,6 +178,11 @@ export default function Companion() {
   const [planNote, setPlanNote] = useState("");
   const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
+  // composer 上方「这一步会做什么」清单（对标 U11）：文案、调用哪个工具、哪颗可勾掉、勾掉叫什么，
+  // 全部来自后端 /chat/steps——前端自己抄一份就是第二个真相。
+  const [toolSteps, setToolSteps] = useState<
+    { id: string; label: string; tool: string; optional?: boolean; decline_label?: string }[]>([]);
+  const [noSearch, setNoSearch] = useState(false);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
@@ -321,10 +327,21 @@ export default function Companion() {
   const abortRef = useRef<AbortController | null>(null);
   // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
   const searchErrRef = useRef<string>("");
+  const searchDeclinedRef = useRef(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await fetch(`${API}/chat/steps`);
+        if (r.ok) setToolSteps((await r.json()).steps || []);
+      } catch { /* 拿不到就不显示这份清单，不摆一套自己编的步骤 */ }
+    })();
+  }, []);
 
   const absorb = useCallback((d: {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
+    search_note?: string;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
     commitments?: Ledger | null; evidence_basis?: Record<string, number | null> | null;
   }) => {
@@ -334,7 +351,14 @@ export default function Companion() {
     if (d.evidence_basis) setBasis(d.evidence_basis);
     if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
-    if (d.search_error !== undefined) searchErrRef.current = String(d.search_error || "");
+    // 两个键分开是刻意的：search_error=查不动，search_note=你勾掉了。合成一个就分不清
+    // 「系统出事了」和「学生不许系统查」——后者不该显示成红色的失败。
+    if (d.search_error !== undefined) {
+      searchErrRef.current = String(d.search_error || ""); searchDeclinedRef.current = false;
+    }
+    if (d.search_note !== undefined) {
+      searchErrRef.current = String(d.search_note || ""); searchDeclinedRef.current = true;
+    }
     if (d.state) setFlow(d.state);
     // 放行那一轮后端给的是空缺口：这里必须跟着清空，否则进度卡会一直挂着上一轮的「还差 3 项」
     if (d.gap_labels) setGapLabels(d.gap_labels);
@@ -352,9 +376,9 @@ export default function Companion() {
   };
 
   const takeSearchNote = useCallback(() => {
-    const v = searchErrRef.current;
-    searchErrRef.current = "";
-    return v;
+    const v = searchErrRef.current, dec = searchDeclinedRef.current;
+    searchErrRef.current = ""; searchDeclinedRef.current = false;
+    return v ? { text: v, declined: dec } : undefined;
   }, []);
   const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
     setMessages(m => {
@@ -370,7 +394,11 @@ export default function Companion() {
   const runTurn = useCallback(async (text: string) => {
     setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
     setBusy(true);
-    setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
+    // 发送前那份清单直接变成进度条：勾掉的那一步一上来就是 skipped，不装成在跑
+    setSteps(toolSteps.map((s, i) => ({
+      id: s.id, label: s.label,
+      status: (s.optional && noSearch) ? "skipped" : (i === 0 ? "doing" : "pending"),
+    })));
     setChips([]); setSuggests([]); setUsedMem([]); setFbEffects([]);
     let got = "";
     let superseded = "";
@@ -381,7 +409,7 @@ export default function Companion() {
     try {
       const r = await fetch(`${API}/chat/stream`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_text: text, project_id: projectId }),
+        body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
         signal: ac.signal,
       });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
@@ -405,8 +433,10 @@ export default function Companion() {
             }
             else if (evt === "step") {
               setSteps(prev => {
-                const rest = prev.filter(s => s.id !== data.id);
-                return [...rest, { id: data.id, label: data.label, status: data.status, count: data.count }];
+                const row = { id: data.id, label: data.label, status: data.status, count: data.count };
+                const at = prev.findIndex(s => s.id === data.id);
+                // 原位更新：把它们搬到队尾会让发送前那份清单在进度中途重排一次
+                return at < 0 ? [...prev, row] : prev.map((s, i) => (i === at ? { ...s, ...row } : s));
               });
             }
             else if (evt === "meta" || evt === "done") {
@@ -435,7 +465,7 @@ export default function Companion() {
         try {
           const r = await fetch(`${API}/chat`, {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_text: text, project_id: projectId }),
+            body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
           });
           const d = await r.json();
           absorb(d);
@@ -448,11 +478,11 @@ export default function Companion() {
         }
       }
     } finally {
-      if (!stopped) setSteps(prev => prev.map(s => ({ ...s, status: "done" })));
+      if (!stopped) setSteps(prev => prev.map(s => (s.status === "skipped" ? s : { ...s, status: "done" })));
       setBusy(false);
       abortRef.current = null;
     }
-  }, [projectId, absorb, pushAssistant]);
+  }, [projectId, absorb, pushAssistant, noSearch, toolSteps]);
 
   const answerWith = useCallback((say: string) => {
     if (!say || busy) return;
@@ -769,7 +799,12 @@ export default function Companion() {
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-500">
                     {m.degraded && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600">模型不可用，已降级回复</span>}
-                    {m.searchNote && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600" title={m.searchNote}>这轮文献检索没成功，下面的话暂时没有文献依据</span>}
+                    {m.searchNote && <span
+                      data-testid={m.searchNote.declined ? "note-strip-declined" : "note-strip-failure"}
+                      className={`rounded px-1.5 py-0.5 ${m.searchNote.declined ? "bg-gray-100 text-gray-600" : "bg-amber-50 text-amber-600"}`}
+                      title={m.searchNote.text}>
+                      {m.searchNote.declined ? "这轮你勾掉了检索，下面的话没有文献依据" : "这轮文献检索没成功，下面的话暂时没有文献依据"}
+                    </span>}
                     {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
                   </div>
                 </div>
@@ -778,12 +813,15 @@ export default function Companion() {
           ))}
           {followupInline}
           {busy && steps.length > 0 && (
-            <div className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
+            <div data-testid="step-progress" className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
               {steps.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5 text-[11.5px] text-gray-500">
-                  <span className={s.status === "doing" ? "text-primary-600" : "text-emerald-600"}>
-                    {s.status === "done" ? "✓" : "◦"}</span>
-                  <span className={s.status === "doing" ? "text-primary-700" : ""}>{s.label}</span>
+                  <span className={s.status === "doing" ? "text-primary-600"
+                    : s.status === "skipped" ? "text-gray-400"
+                    : s.status === "pending" ? "text-gray-300" : "text-emerald-600"}>
+                    {s.status === "done" ? "✓" : s.status === "skipped" ? "−"
+                      : s.status === "pending" ? "○" : "◦"}</span>
+                  <span className={`${s.status === "doing" ? "text-primary-700" : ""} ${s.status === "skipped" ? "text-gray-400 line-through" : ""}`}>{s.label}</span>
                   {typeof s.count === "number" && <span className="text-gray-500">{s.count} 篇</span>}
                 </div>
               ))}
@@ -920,6 +958,26 @@ export default function Companion() {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+          {toolSteps.length > 0 && (
+            <div data-testid="composer-steps"
+              className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-gray-500">
+              <span className="text-gray-400">这条消息会做：</span>
+              {toolSteps.map(s => (
+                <span key={s.id} data-testid={`composer-step-${s.id}`} className="flex items-center gap-1">
+                  <span>{s.label}</span>
+                  {/* 工具名是一整串没有空格的模块路径：390 档不许把它裁掉（首跑就是被裁的），让它按字符折行 */}
+                  <code className="rounded bg-gray-100 px-1 text-[10.5px] text-gray-500 break-all">{s.tool}</code>
+                </span>
+              ))}
+              {toolSteps.filter(s => s.optional).map(s => (
+                <label key={`dec-${s.id}`} data-testid={`step-decline-${s.id}`}
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap text-gray-600">
+                  <input type="checkbox" checked={noSearch} onChange={e => setNoSearch(e.target.checked)} />
+                  {s.decline_label}
+                </label>
+              ))}
             </div>
           )}
           <div className="flex gap-2">

@@ -27,6 +27,7 @@ class ChatBody(BaseModel):
     user_text: str
     project_id: str | None = None
     user_id: str = "default"
+    no_search: bool = False    # 学生在 composer 上勾掉了「本轮检索」
 
 
 class FeedbackBody(BaseModel):
@@ -63,9 +64,20 @@ def chat(body: ChatBody) -> dict:
     if not body.user_text.strip():
         raise HTTPException(400, "user_text 不能为空")
     try:
-        return dialogue_manager.handle_message(body.user_text.strip(), body.project_id)
+        return dialogue_manager.handle_message(body.user_text.strip(), body.project_id,
+                                               body.no_search)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/chat/steps")
+def chat_steps() -> dict:
+    """发送前给 composer 看的「这一步会做什么」清单。
+
+    哪一颗可以被勾掉由后端的 optional 决定，前端不自己判——它一判就成了第二个真相。
+    """
+    return {"steps": dialogue_manager.CHAT_STEPS,
+            "declinable": [s["id"] for s in dialogue_manager.CHAT_STEPS if s["optional"]]}
 
 
 @router.post("/chat/stream")
@@ -80,7 +92,7 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
     text = body.user_text.strip()
 
     async def events():
-        read = {"id": "read", "label": "读你这句话，顺便翻相关记忆"}
+        read = dialogue_manager.step("read")
         yield _sse("step", {**read, "status": "doing"})
         try:
             turn = await run_in_threadpool(dialogue_manager.prepare_context, text, body.project_id)
@@ -88,13 +100,17 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
             yield _sse("error", {"detail": str(exc)})
             return
         yield _sse("step", {**read, "status": "done", "changed": turn["changed"]})
-        if not turn["still_clarifying"]:
-            find = {"id": "search", "label": "检索文献（Crossref / OpenAlex / arXiv / Semantic Scholar）"}
+        find = dialogue_manager.step("search")
+        if body.no_search:
+            # 「你勾掉了」和「查不动」分两种状态发：都显示成失败等于替用户编造一次事故。
+            yield _sse("step", {**find, "status": "skipped", "reason": "declined"})
+            turn = await run_in_threadpool(dialogue_manager.run_search, turn, True)
+        elif not turn["still_clarifying"]:
             yield _sse("step", {**find, "status": "doing"})
             turn = await run_in_threadpool(dialogue_manager.run_search, turn)
             yield _sse("step", {**find, "status": "done", "count": len(turn["papers"])})
         yield _sse("meta", dialogue_manager.meta_event(turn))
-        write = {"id": "write", "label": "组织回复"}
+        write = dialogue_manager.step("write")
         yield _sse("step", {**write, "status": "doing"})
         async for name, payload in dialogue_manager.stream_reply(turn, text):
             yield _sse(name, payload)
