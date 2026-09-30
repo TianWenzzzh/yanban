@@ -6,6 +6,8 @@
 ③ 用了桥就要在输出里声明（`bilingual`），读数不许不知道自己拿的是哪把尺。
 """
 import os
+import pathlib
+import re
 
 os.environ["LLM_MOCK"] = "1"
 
@@ -77,12 +79,35 @@ def test_gloss_drops_every_unusable_row(monkeypatch):
         {"i": 1, "k": "phishing detection"},                # 越界编号
         {"i": 0, "k": "钓鱼 检测"},                          # 非 ASCII（没翻）
         {"i": 0, "k": "accuracy"},                          # 词数下限以下
-        {"i": 0, "k": " ".join(["word"] * 12)},             # 词数超上限
+        {"i": 0, "k": " ".join(["word"] * 14)},             # 词数超上限
+        {"i": 0, "k": ["方法", "有效"]},                     # 数组里夹中文
         {"i": "x", "k": "phishing graph"},                  # 编号不是整数
         "不是对象",
     ])
     got = evidence.english_gloss([ZH])
     assert got == {evidence.gloss_key(ZH): "phishing graph accuracy 92"}
+
+
+def test_gloss_accepts_the_shape_the_channel_actually_returns(monkeypatch):
+    """夹具形状必须来自**真实返回体**，不是我自己编的。
+
+    g177 从容器里打出来的原样返回是 `{"i": "0", "k": ["Graph Neural Network", ...]}`
+    ——`k` 是数组、`i` 是字符串。首版校验按"字符串 + 纯 ASCII 词"写，把 3/3 行全丢了，
+    于是这条桥在线上是空转的，而离线用例全绿（因为它测的是我编的形状）。
+    """
+    real = {"items": [
+        {"i": "0", "k": ["Graph Neural Network", "Fishing Detection", "92% Accuracy", "Public Dataset"]},
+        {"i": "1", "k": ["Contrastive Learning", "Pre-training", "Encoder", "5 Points Superior"]},
+    ]}
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def fake_chat_json(prompt, **kw):
+        return real
+
+    monkeypatch.setattr(llm, "chat_json", fake_chat_json)
+    got = evidence.english_gloss([ZH, "作者提出用对比学习预训练编码器，在三个基准上超过已有方法。"])
+    assert len(got) == 2, f"真实返回形状被丢了：{got}"
+    assert got[evidence.gloss_key(ZH)] == "Graph Neural Network Fishing Detection 92% Accuracy Public Dataset"
 
 
 def test_temperature_and_retries_are_pinned(monkeypatch):
@@ -98,6 +123,89 @@ def test_temperature_and_retries_are_pinned(monkeypatch):
     monkeypatch.setattr(llm, "chat_json", capture)
     evidence.english_gloss([ZH])
     assert seen.get("temperature") == 0.0 and seen.get("max_tokens") == 420
+
+
+# ── 分批：长报告不许一次塞满 ─────────────────────────────────────────
+G178_LONG_REPORT = 19
+"""夹具的句子数取自 g178 实测的中文报告句数区间（17—22）取中。
+🔴 不许写成 GLOSS_BATCH 的倍数：那样一旦有人把上限调到能一次装下整份报告，
+用例的期望会跟着一起改，测试就永远测不出"又回到一次全塞"这个真实的退化形状。"""
+
+
+def zh_sents(n: int) -> list[str]:
+    """n 句互不相同、每句带一个 ASCII 编号的中文句子（编号用来验桥词有没有认回原句）。"""
+    return [f"这一句是 M{i} 号，讲图神经网络在钓鱼检测上做到 92% 准确率[1]。" for i in range(n)]
+
+
+def bridge_words(line: str) -> str:
+    return "graph phishing " + re.search(r"M\d+", line).group(0)
+
+
+def batch_lines(prompt: str) -> list[str]:
+    return [l for l in prompt.splitlines() if re.match(r"^\d+\. ", l)]
+
+
+def batch_ids(lines: list[str]) -> set[str]:
+    return {re.search(r"M(\d+)", l).group(1) for l in lines}
+
+
+def test_long_report_is_split_into_batches(monkeypatch):
+    """g178 实测：一份中文报告常有 17—22 句，一次全塞进去 max_tokens=420 装不下整份 JSON，
+    解析失败就静默退回 {}——9 份可用报告里只有 3 份的桥真的启用。
+    分批后：单批不许超过上限、长报告必须切成多批，且每段回来的编号要认得回**本段**的原句。"""
+    sizes: list[int] = []
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def fake(prompt, **kw):
+        lines = batch_lines(prompt)
+        sizes.append(len(lines))
+        return {"items": [{"i": i, "k": bridge_words(l)} for i, l in enumerate(lines)]}
+
+    monkeypatch.setattr(llm, "chat_json", fake)
+    sents = zh_sents(G178_LONG_REPORT)
+    got = evidence.english_gloss(sents)
+    assert len(sizes) >= 2, f"19 句的报告只发了一次调用（{sizes}）⇒ 桥会被 max_tokens 截断"
+    assert max(sizes) <= evidence.GLOSS_BATCH, f"单批 {max(sizes)} 句 > 上限 {evidence.GLOSS_BATCH}"
+    assert len(got) == len(sents)
+    for i, s in enumerate(sents):
+        assert got[evidence.gloss_key(s)] == bridge_words(s), f"第 {i} 句的桥词认错了人"
+
+
+def test_one_batch_failing_does_not_void_the_others(monkeypatch):
+    """第二段超时只能丢第二段：整份报告的桥不许因一次失败全空（那正是 g178 的空转形状）。
+    哪些句子属于第二段，从**实际发出的调用**里读，不拿 GLOSS_BATCH 反推。"""
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+    groups: list[set[str]] = []
+
+    async def half_dead(prompt, **kw):
+        lines = batch_lines(prompt)
+        groups.append(batch_ids(lines))
+        if len(groups) == 2:
+            raise llm.LLMError("第二段通道超时")
+        return {"items": [{"i": i, "k": bridge_words(l)} for i, l in enumerate(lines)]}
+
+    monkeypatch.setattr(llm, "chat_json", half_dead)
+    got = evidence.english_gloss(zh_sents(G178_LONG_REPORT))
+    assert len(groups) >= 2, f"没切成多批（{len(groups)} 批），这条用例验不了段间隔离"
+    dead, alive = groups[1], set().union(*groups) - groups[1]
+    assert dead and alive
+    assert batch_ids(list(got.values())) == alive          # 其余段落照旧拿到桥词
+
+
+def test_short_report_still_makes_one_call(monkeypatch):
+    """分批不许把短句报告变成多次调用：每次调用都是真金白银，且全空句不该发出去。"""
+    sizes: list[int] = []
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def fake(prompt, **kw):
+        sizes.append(len(batch_lines(prompt)))
+        return {"items": []}
+
+    monkeypatch.setattr(llm, "chat_json", fake)
+    evidence.english_gloss(zh_sents(2))
+    assert sizes == [2]
+    assert evidence.english_gloss(["", "  "]) == {}
+    assert sizes == [2], "全是空句也发了一次调用"
 
 
 # ── 起桥之后判据往哪边走 ─────────────────────────────────────────────
@@ -137,14 +245,9 @@ def test_english_text_unaffected_by_the_flag(monkeypatch):
 
 
 # ── 单一出处与端点 ───────────────────────────────────────────────────
-def test_bridge_has_one_producer_only():
-    src = os.path.join(os.path.dirname(evidence.__file__), "evidence.py")
-    text = open(src, encoding="utf-8").read()
-    assert text.count("def english_gloss(") == 1
-    assert text.count("english_gloss(") == 2               # 定义 + grounding_report 里唯一调用点
-    router = open(os.path.join(os.path.dirname(os.path.dirname(evidence.__file__)),
-                               "api", "router.py"), encoding="utf-8").read()
-    assert router.count("english_gloss(") == 1
+# 消费者清单判据搬走了：`tests2/test_report_bridge.py::test_bridge_consumers_are_exactly_the_read_only_paths`
+# 那份把"谁在用桥"与"写路径不许用"合在一起管。留两份就是留一对迟早各说一套的抄本
+# （本轮就漂过一次：这份还写着 report.py 有两处，而 report.py 已经按 g183 撤干净了）。
 
 
 def test_cite_context_endpoint_reports_the_bridge_state(client_isolated):

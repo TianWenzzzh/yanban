@@ -17,8 +17,9 @@ BOILER_MIN_DOCS = 3     # 但至少要三篇都用过：三篇里两篇共有的
 
 
 GLOSS_SYSTEM = "只输出 JSON。把中文学术句子转成 2—8 个英文词（术语、方法名、数据集名、数字保留），不解释不成句。"
-GLOSS_MIN_WORDS, GLOSS_MAX_WORDS = 2, 8
-GLOSS_OK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ,;\-]{1,90}$")
+GLOSS_MIN_WORDS, GLOSS_MAX_WORDS = 2, 12
+GLOSS_MAX_CHARS = 120
+GLOSS_BATCH = 6        # 一次调用最多带几句：再多会被 max_tokens 截断整份 JSON（g178 实测）
 CJK_RE = re.compile(r"[一-鿿]")
 CITED_TRACE_RE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
 
@@ -26,6 +27,26 @@ CITED_TRACE_RE = re.compile(r"\[\d{1,2}\]|【\d{1,2}】|《")
 def gloss_key(sent: str) -> str:
     """同一句话在台账与桥表里的身份：去角标、去空白。带角标的句子改指后还要认得出。"""
     return re.sub(r"\s+|\[\d{1,2}\]|【\d{1,2}】", "", sent or "")[:120]
+
+
+def _clean_gloss(v: Any) -> str:
+    """把一条桥词返回值收成可核对的英文词面；形状不合就返回空串（调用方丢这一行）。
+
+    🔴 为什么必须容忍数组：g177 从**真实通道**采到的返回是
+    `{"i": "0", "k": ["Graph Neural Network", "Fishing Detection", "92% Accuracy"]}`
+    ——`k` 是数组、`i` 是字符串。首版按"字符串 + 纯 ASCII 词"校验，把 3/3 行全丢了，
+    于是这条桥在线上**空转**，而离线用例全绿（它测的是我自己编的形状）。
+    本仓库旧账同型：归一化不许照猜测写，要照返回体形状写。
+    """
+    if isinstance(v, (list, tuple)):
+        v = " ".join(str(x) for x in v)
+    words = re.sub(r"\s+", " ", str(v or "")).strip()[:GLOSS_MAX_CHARS]
+    if not words or CJK_RE.search(words):
+        return ""                              # 没翻，或夹了中文解释
+    if any(ord(ch) > 126 for ch in words):
+        return ""                              # 全角标点/破折号：不是可核对的词面
+    n = len([w for w in re.split(r"[ ;,]+", words) if w])
+    return words if GLOSS_MIN_WORDS <= n <= GLOSS_MAX_WORDS else ""
 
 
 def needs_gloss(text: str) -> bool:
@@ -39,7 +60,7 @@ def needs_gloss(text: str) -> bool:
 
 
 def english_gloss(sentences: list[str]) -> dict[str, str]:
-    """一次批量调用，把中文句转成英文可核对词面。MOCK、失败、格式不合 ⇒ 返回 {}。
+    """把中文句转成英文可核对词面，按 GLOSS_BATCH 分批调用。MOCK、失败、格式不合 ⇒ 返回 {}。
 
     为什么要有这一步：`_tokens` 对中文取的是三字组，对英文摘要取的是词面，**两侧永远不相交**
     （轮 154 实测：中文回复对英文摘要恒不接地）。也就是说整套"引用诚实性"闸门在产品的母语上是瞎的：
@@ -53,10 +74,22 @@ def english_gloss(sentences: list[str]) -> dict[str, str]:
     todo = [s for s in sentences if (s or "").strip()]
     if not todo:
         return {}
-    from llm import LLM_MOCK, chat_json, run_async
+    from llm import LLM_MOCK
     if LLM_MOCK:
         return {}
-    numbered = "\n".join(f"{i}. {s[:160]}" for i, s in enumerate(todo))
+    got: dict[str, str] = {}
+    # 🔴 分批：g178 实测 9 份可用报告里只有 3 份的桥真的启用了。一份中文报告常有 17—22 句，
+    # 一次全塞进去 max_tokens=420 装不下整份 JSON，解析失败就静默退回 {}——
+    # 于是这条桥又成了「离线全绿、线上空转」。切段后一段坏不连累其它段。
+    for start in range(0, len(todo), GLOSS_BATCH):
+        got.update(_gloss_chunk(todo[start:start + GLOSS_BATCH]))
+    return got
+
+
+def _gloss_chunk(sentences: list[str]) -> dict[str, str]:
+    """一批（≤ GLOSS_BATCH 句）的桥。取不到就返回 {}，其余批次照旧。"""
+    from llm import chat_json, run_async
+    numbered = "\n".join(f"{i}. {s[:160]}" for i, s in enumerate(sentences))
     prompt = (f"把下面每一句转成 {GLOSS_MIN_WORDS}—{GLOSS_MAX_WORDS} 个英文关键词"
               "（方法名、数据集、指标、数字要原样保留；不要造句、不要解释）。\n"
               '只输出 JSON：{"items": [{"i": 编号, "k": "english words"}]}\n' + numbered)
@@ -74,13 +107,10 @@ def english_gloss(sentences: list[str]) -> dict[str, str]:
             idx = int(it.get("i"))          # type: ignore[arg-type]
         except (TypeError, ValueError):
             continue
-        words = str(it.get("k") or "").strip()
-        if not (0 <= idx < len(todo)) or not GLOSS_OK_RE.match(words):
-            continue                          # 非 ASCII、带解释、越界编号：一律丢
-        n = len([w for w in words.replace(";", " ").split() if w])
-        if not (GLOSS_MIN_WORDS <= n <= GLOSS_MAX_WORDS):
-            continue
-        got[gloss_key(todo[idx])] = words
+        words = _clean_gloss(it.get("k"))
+        if not (0 <= idx < len(sentences)) or not words:
+            continue                          # 没翻、带中文解释、越界编号：一律丢
+        got[gloss_key(sentences[idx])] = words
     return got
 
 
@@ -294,7 +324,8 @@ def _cited(text: str) -> list[tuple[str, list[int]]]:
     return out
 
 
-def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) -> dict:
+def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False,
+                     gloss_map: dict[str, str] | None = None) -> dict:
     """这篇产物里带引用的句子，有多少句真能在被引那篇的原文里找到依据。
 
     为什么需要它：调研实测到"引用痕迹"本身就能讨好模型评委（Search Arena β_citations=+0.209，
@@ -303,11 +334,15 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) 
 
     `rows` 是逐句台账（句、被引编号、结局、支撑片段）；四个计数全部由它算出，
     所以下游拿计数与拿片段对账，不可能对不上还各自绿。
+
+    `gloss_map` 给了就直接用（同一段文字要连判几次时，桥词只该取一份——
+    轮 174 首版没这个入参，反证闸门那一处就一次报告多发了十次翻译调用，被自家成本用例抓到）。
     """
     rare = rare_tokens(papers)
     cited_rows = _cited(text)
     # 桥只在"中文为主且带引用"时起作用；起了作用就要在输出里声明，读数不许不知道自己用的哪把尺
-    gloss_map = english_gloss([s for s, _i in cited_rows]) if (bilingual and needs_gloss(text)) else {}
+    if gloss_map is None:
+        gloss_map = english_gloss([s for s, _i in cited_rows]) if (bilingual and needs_gloss(text)) else {}
     rows: list[dict] = []
     for s, idxs in cited_rows:
         status, span = _classify(s, idxs, papers, rare, gloss_map)
@@ -318,6 +353,10 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) 
         return sum(1 for r in rows if r["status"] == status)
     cited = len(rows)
     grounded = _n("grounded")
+    # 🔴 `bilingual` 声明的是"这份读数里真有几句是带着桥词判的"，不是"我取到了一份桥词表"：
+    #    逐节调用时，表是整份共用的，某一节可能一句都没用上（轮 174 首版按表非空声明，
+    #    于是那一节会对着读者自称"经跨语言核对"——独立评审抓到的）。
+    gloss_used = sum(1 for s, _i in cited_rows if gloss_map.get(gloss_key(s)))
     # supports 是"这篇该不该被引"那一半的读数（ALCE 把 recall 与 precision 分开报）：
     # 每篇真撑住了几句。它必须由同一批 rows 算出，所以恒等式 sum(supports) == grounded+misnumbered
     # 成立——两边各算一遍就会印出「六篇来源」而台账里只有五篇有依据。
@@ -325,7 +364,8 @@ def grounding_report(text: str, papers: list[dict], *, bilingual: bool = False) 
     for r in rows:
         if r["span"] is not None:
             supports[r["span"]["paper"]] += 1
-    return {"cited_sentences": cited, "grounded": grounded, "bilingual": bool(gloss_map),
+    return {"cited_sentences": cited, "grounded": grounded, "bilingual": bool(gloss_used),
+            "gloss_used": gloss_used,
             "misnumbered": _n("misnumbered"), "true_gap": _n("true_gap"),
             "supports": supports,
             "coverage": round(grounded / cited, 3) if cited else None,
@@ -391,30 +431,41 @@ def supplement_value(text: str, papers: list[dict], extra: list[dict]) -> dict:
                                      if g["cited_sentences"] else None)}
 
 
-def _score(claim: str, paper: dict, rare: set[str] | None) -> float:
-    spans = best_spans(claim, paper, rare=rare)
+def _score(claim: str, paper: dict, rare: set[str] | None, gloss: str = "") -> float:
+    spans = best_spans(claim, paper, rare=rare, gloss=gloss)
     return max((float(s.get("coverage") or 0) for s in spans), default=0.0)
 
 
-def renumber_citations(text: str, papers: list[dict]) -> tuple[str, int]:
+def renumber_citations(text: str, papers: list[dict], *, bilingual: bool = False) -> tuple[str, int]:
     """把挂错篇的角标改指到"这句真的能在它原文里找到依据"的那一篇，返回 (文本, 改动数)。
 
     模型最常见的引用错误不是编造论文（那条已有硬闸门），而是**论文是真的、这句话不是它说的**
     ——ALCE 管这叫 citation precision。这里只在"被引那篇对本句零支撑"时才动角标，
     并且改到确实撑得住的篇；一篇都撑不住就原样留着——那种句子该由接地率读数暴露出来，
     不该靠改编号把它伪装成有依据。
+
+    `bilingual=True` 时先给带角标的句子取一份英文桥词再打分：轮 172 的 g179/g180 实测
+    线上中文报告里 **25.9—26.4%** 的带角标句是"literal 判没依据、经桥才接得住"，
+    而经桥那把尺自己也会因池序轮转塌陷（0.743→0.128），所以它分得清"引的是哪一篇"。
+    不开桥时，这些句子在改指这一环是隐形的——报告是中文写的，这就是产品母语上的盲区。
     """
     ps = [p for p in (papers or []) if p]
     if len(ps) < 2:
         return text or "", 0
     rare = rare_tokens(ps)
+    # 只给"带数字角标"的句子取词：`_cited` 也收只带《篇名》的句子，但 `fix()` 只处理带 [n] 的分片，
+    # 那些句子翻出来永远不会被用（白花批次）。另外 `_cited` 有 ≥8 字的门槛，比 `fix()` 的分片口径窄——
+    # 短角标片段（"详见 [5]。"）因此走字面尺，这是**已知且刻意**的窄，不静默扩。
+    gloss_map = (english_gloss([s for s, _i in _cited(text) if re.search(r"\[\d{1,2}\]", s)])
+                 if (bilingual and needs_gloss(text)) else {})
     changed = 0
 
     def fix(raw: str) -> str:
         nonlocal changed
         if not re.search(r"\[\d{1,2}\]", raw):
             return raw
-        scores = [_score(raw, p, rare) for p in ps]
+        g = gloss_map.get(gloss_key(raw), "")
+        scores = [_score(raw, p, rare, g) for p in ps]
         used = {int(m) - 1 for m in re.findall(r"\[(\d{1,2})\]", raw)}
 
         def repl(m: re.Match) -> str:

@@ -72,14 +72,22 @@ export default function CommitmentCard({ ledger, onReport, onAssumption, variant
                     <span className="text-gray-400">（判据：{it.check}）</span>
                   )}
                 </span>
+                {/* 结掉的那条要把"怎么结的"写出来：✓ / ! / — 三种字形加颜色差别，
+                    屏幕阅读器读不到（glyph 是 aria-hidden），学生也只看得见一行灰字。
+                    文案仍是后端那份 labels，前端不抄第二份。 */}
+                {it.status !== "open" && (
+                  <span className="shrink-0 text-[10.5px] text-gray-400">{label}</span>
+                )}
               </div>
               {it.status === "open" && (
                 <div className="mt-1 flex gap-1 pl-5">
-                  {(["done", "blocked", "dropped"] as const).map(s => (
+                  {/* 按钮集合也来自后端那份 labels：前端再抄一份 ["done","blocked","dropped"]，
+                      产品加一个状态时这里就会静默少一个按钮（文案不抄、集合也得不抄）。 */}
+                  {Object.keys(ledger.labels).filter(s => s !== "open").map(s => (
                     <button key={s} type="button"
                       onClick={() => onReport(i, s)}
                       className="rounded-md border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-500 hover:bg-gray-50">
-                      {ledger.labels[s] || s}
+                      {ledger.labels[s]}
                     </button>
                   ))}
                 </div>

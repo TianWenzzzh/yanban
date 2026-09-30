@@ -229,10 +229,17 @@ def followup_block(project_id: str) -> str:
     if not led or not open_count(led):
         return ""
     lines = []
-    for n, it in enumerate([i for i in led["items"] if i.get("status") == "open"][:MAX_INJECT], 1):
+    opens = [i for i in led["items"] if i.get("status") == "open"]
+    for n, it in enumerate(opens[:MAX_INJECT], 1):
         check = f"｜完成判据：{it['check']}" if it.get("check") else ""
         dose = f"｜分量：{it['dose']}" if it.get("dose") else ""
         lines.append(f"{n}. {it['do']}{dose}{check}")
+    # 🔴 截断要说出来，而且要说**两个数**：只报"另有 N 项"会与上面 tally（按整张表数 done/blocked）
+    #    在不同配置下对不上账（独立评审用 5 open + 2 done + 1 blocked 量到过），模型拿一份对不上的
+    #    数字去跟学生说话，比不说更糟。这里同时给出"未结共几项"与"列了几项"，两个数同源。
+    if len(opens) > MAX_INJECT:
+        lines.append(f"（未结的一共 {len(opens)} 项，这里只列出前 {MAX_INJECT} 项；"
+                     "剩下的学生在跟进卡上看得见——不许把列出的这几条说成全部）")
     ages = _age_phrase(led["age_hours"])
     done = sum(1 for i in led["items"] if i.get("status") == "done")
     blocked = sum(1 for i in led["items"] if i.get("status") == "blocked")

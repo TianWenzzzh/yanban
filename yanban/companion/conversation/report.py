@@ -68,6 +68,14 @@ def clean_report_with_ledger(text: str, papers: list[dict]) -> tuple[str, int]:
 
     stripped = mentor.strip_dangling_citations(
         mentor.clean(mentor.strip_unverified(text, papers)), papers)
+    # 🔴 轮 174 曾在这里开跨语言桥（`bilingual=True`），轮 178 按 g183 撤掉：
+    #   拿 8 份线上中文报告做"换一批不相干论文集"的安全性对照，字面尺改指 6 处、
+    #   开桥改指 12 处（3/8 份变多，最坏一份 3→7）。多出来的那些"依据"只由**翻出来的通用词**
+    #   （method / accuracy / dataset 这一类）撑住——桥词在错配池里同样能凑够重合，
+    #   于是程序会把角标改到一篇其实没说过这句话的论文上。改指是**改写学生的出处**，
+    #   不是读数，宁可漏改也不能错改。P6 那次证的是"覆盖率会随池序轮转塌陷"，
+    #   管不住这条：改指动的正是"被引那篇得分 0"的句子，那时桥找的是"池里任何一篇"。
+    #   桥仍然保留在**只展示、不改写**的那条路上（`/cite/context` 取依据片段）。
     return evidence.renumber_citations(stripped, papers)
 
 
@@ -295,6 +303,9 @@ def _counter_evidence(intent: Any, papers: list[dict],
     from companion.literature import evidence
     if LLM_MOCK or not _pool_has_text(papers):
         return body, [], ["闸门没开工：论文池里带原文的不到两篇"]
+    # 轮 178：反证这一路的三处 coverage 判定**不开桥**（轮 174 开过，g183 撤的，理由见
+    # `clean_report_with_ledger` 上面那段）。开桥会把 `true_gap` 读成"有依据"，
+    # 而这条判据的用途是**决定要不要把一段新话插进报告正文**——判错的方向是往报告里写东西。
     cands = []
     for i, (head, text) in enumerate(split_sections(body)):
         if not head or head in LOCKED_SECTIONS or not text.strip():
@@ -320,16 +331,21 @@ def _counter_evidence(intent: Any, papers: list[dict],
     except Exception as exc:  # noqa: BLE001 — 注入失败就保留原节，不能把整篇写坏
         return body, [], [f"「{head}」改写的模型调用没成：{type(exc).__name__}"]
     # 模型若不安分地多写了几句，只取它的第一句；插进节首时原节其余文字一个字符都不动
+    raw_sentence = _first_sentence(raw).strip()   # 判"编号是它自己挂的还是程序替它挂的"要用这一份
     sentence = _first_sentence(clean_report(raw, papers)).strip()
     if not sentence:
         return body, [], [f"「{head}」模型没交回可用的句子（改写：{str(raw)[:60]}）"]
     new_text = chr(10) + sentence + chr(10) + old_text.strip(chr(10)) + chr(10)
     sv_new = evidence.survey(sentence, papers)
+    # 改前/改后必须同一把尺（轮 178 起两侧都是**字面尺**，桥被 g183 撤回）：
+    # 两侧口径不一致时，"新句没带依据"会被尺子换向读成进步。
     cov_new = evidence.grounding_report(new_text, papers)["coverage"]
     # 只看**新插的那一句**有没有挂上局限句的编号：整节文字原样保留，
     # 在 new_text 上找会得到恒真——原节本来就带 [1]，这条检查会当场变成假绿
     # （正是改完之后 test_gate_rejects_a_rewrite_without_the_citation 红出来告诉我的）。
-    cited_ok = any(f"[{m['idx']}]" in sentence for m in material)
+    # 🔴 而且必须看**清洗前模型原样交回的那句**：`clean_report` 里含机械改指（轮 174 起还带桥），
+    #    模型自己没挂对编号时，是程序替它挂上的——拿改后的文本判，等于闸门给自己发合格章。
+    cited_ok = any(f"[{m['idx']}]" in raw_sentence for m in material)
     if not (cited_ok and sv_new["checked"] >= 2 and sv_new["against"] >= 1
             and cov_new is not None and (cov_old is None or cov_new >= cov_old)):
         return body, [], [f"「{head}」改写没通过复算，整节退回："

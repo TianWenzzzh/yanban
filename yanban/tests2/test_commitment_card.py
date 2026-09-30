@@ -8,6 +8,7 @@ import os
 os.environ["LLM_MOCK"] = "1"
 
 import pathlib
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,10 +50,47 @@ def test_card_renders_nothing_without_a_ledger():
 
 
 # ── 单一出处：状态文案由后端给 ────────────────────────────────────────
+def code_of(tsx: str) -> str:
+    """去掉注释再扫：判据管的是「代码里抄了一份」，注释里举旧形状的反例不是抄本。
+    （首版这条判据第一次跑就红在我自己写的注释上——那是文本层判据的通病，
+    正解是按语义归一化，而不是放宽正则或把注释改掉。）"""
+    tsx = re.sub(r"/\*.*?\*/", "", tsx, flags=re.S)
+    return re.sub(r"^\s*//.*$", "", tsx, flags=re.M)
+
+
 def test_status_labels_are_not_copied_into_the_frontend():
+    body = code_of(CARD_TSX)
     for label in commitments.STATUS_LABELS.values():
-        assert label not in CARD_TSX, f"前端抄了一份「{label}」"
-    assert "ledger.labels" in CARD_TSX
+        assert label not in body, f"前端抄了一份「{label}」"
+    assert "ledger.labels" in body
+
+
+def test_status_set_is_not_copied_into_the_frontend():
+    """文案不抄（上一条已钉），**状态集合**也不许抄：那份硬写的三个状态名
+    在后端加一个状态时不会报错，只会让新状态在卡上永远没有按钮——静默的半截功能。"""
+    body = code_of(CARD_TSX)
+    assert not re.search(r'\[\s*"done"\s*,\s*"blocked"', body), "前端抄了一份状态清单"
+    assert "Object.keys(ledger.labels)" in body       # 按钮集合由后端那份 labels 派生
+
+
+def test_code_of_keeps_code_and_drops_comments():
+    """归一化自己也要有活性探针：剥完注释后**代码必须还在**，且被剥掉的只是注释。
+    少了这条，`code_of` 一旦退化成空串，上面两条判据就都在空集上读"零命中"而恒绿。"""
+    sample = 'const a = ["done", "blocked"];  // 提到 done 与 blocked\n/* 旧形状：["done","blocked","dropped"] */\n<span>正文</span>'
+    body = code_of(sample)
+    assert '["done", "blocked"]' in body                      # 代码里的那份必须留着，判据才咬得住
+    assert '"dropped"' not in body                            # 块注释里的举例要没
+    assert "span" in body
+    assert not any(ln.strip().startswith("//") for ln in body.splitlines())
+    assert code_of(CARD_TSX).strip(), "整份组件被剥空 ⇒ 判据在空集上恒绿"
+
+
+def test_closed_items_say_how_they_closed():
+    """结掉的那条要把状态**写成字**：三种字形（✓ / ! / —）带 aria-hidden，屏幕阅读器读不到，
+    视力正常的人也只看得见"一行灰字"，分不清是「卡住了」还是「不用做了」。"""
+    body = code_of(CARD_TSX)
+    assert 'it.status !== "open"' in body and "{label}" in body
+    assert "const label = ledger.labels[it.status]" in body   # 那份字面仍来自后端 labels
 
 
 def test_labels_cover_every_status_and_stats_carries_them(isolated_free_db):

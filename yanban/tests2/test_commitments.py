@@ -163,6 +163,43 @@ def test_followup_block_lists_open_items_and_refuses_to_declare_done(isolated_db
     assert "小时前" in block or "天前" in block or "刚才" in block
 
 
+def test_followup_block_declares_what_it_left_out(isolated_db):
+    """截断必须说出来，且说的两个数与**同一份清单**同源：模型看不见第 4 项却来一句
+    "上次那几件事都做完了吗"，就把没列的那项当成不存在（界面上学生看得见全表）。"""
+    assert commitments.MAX_ITEMS >= 4 and commitments.MAX_INJECT < commitments.MAX_ITEMS, \
+        "前提变了（上限不再低于条数上限），这条用例就不再测截断了"
+    four = {"actions": [{"do": f"第 {i} 件事", "check": f"判据 {i}"} for i in range(1, 5)]}
+    _record("p1", four)
+    block = commitments.followup_block("p1")
+    led = commitments.latest("p1")
+    assert f"未结的一共 {commitments.open_count(led)} 项" in block
+    assert f"只列出前 {commitments.MAX_INJECT} 项" in block
+    assert "不许把列出的这几条说成全部" in block
+    assert block.count(". 第 ") == commitments.MAX_INJECT          # 只列前 MAX_INJECT 条
+    _record("p2", PLAN)                                            # PLAN 恰好 3 条，不截断
+    assert "未结的一共" not in commitments.followup_block("p2"), "没截断也报未列出 = 新的一句假话"
+
+
+def test_truncation_note_stays_consistent_with_the_tally(isolated_db, monkeypatch):
+    """独立评审量到的形状：把动作上限抬到 8、其中几条已结掉，"另有 N 项未列出"与头部
+    tally（按整张表数 done/blocked）就会对不上账。现在两个数都从同一份 opens 派生，
+    这条用例钉的是**同源**，不是某个具体数字——抬上限也不会再打架。"""
+    monkeypatch.setattr(commitments, "MAX_ITEMS", 8)
+    eight = {"actions": [{"do": f"任务 {i}", "check": f"判据 {i}"} for i in range(1, 9)]}
+    _record("p1", eight)
+    for i in (0, 1, 2):
+        commitments.set_status("p1", i, "done")
+    commitments.set_status("p1", 3, "blocked")
+    led = commitments.latest("p1")
+    block = commitments.followup_block("p1")
+    opens = commitments.open_count(led)
+    assert opens == 4 and block.count(". 任务 ") == commitments.MAX_INJECT
+    assert f"未结的一共 {opens} 项" in block
+    assert "已回报完成 3 项" in block
+    # 列出条数 + 未列出条数 == 未结总数：一句话里三个数必须自己算得回来
+    assert opens - commitments.MAX_INJECT == 1
+
+
 def test_stats_shape_for_the_ui(isolated_db):
     assert commitments.stats("p1") is None
     _record()
@@ -209,12 +246,39 @@ def _two_turn_prompts(monkeypatch, first_text, second_text):
     return pid, prompts
 
 
-def test_second_turn_prompt_contains_the_ledger(monkeypatch, isolated_db):
+def test_ledger_injection_is_off_by_default_but_wired(monkeypatch, isolated_db):
+    """g181 把"端清单进提示词"这一腿判成不留下（收益未证明、S6 护栏开火 B 23>A 16），
+    所以默认关。但**接线必须留着**：开关一抬就该真的进去——否则下次想开的时候，
+    这条路径又变成"只在测试里生效"的旧毛病（轮 166 那个形状）。"""
+    assert dialogue_manager.INJECT_FOLLOWUP is False, "默认值变了要连 g181 的判读一起改，不许静默抬"
     pid, prompts = _two_turn_prompts(monkeypatch, "我想做钓鱼网站检测，只剩三个月", "基线我还没开始跑")
     assert len(prompts) >= 2
+    assert all("行动清单" not in p for p in prompts), "默认关着却还在注入"
+    assert commitments.open_count(commitments.latest(pid)) == 3      # 台账照记，没被关掉
+
+
+def test_turning_the_switch_on_reaches_the_prompt(monkeypatch, isolated_db):
+    monkeypatch.setattr(dialogue_manager, "INJECT_FOLLOWUP", True)
+    pid, prompts = _two_turn_prompts(monkeypatch, "我想做钓鱼网站检测，只剩三个月", "基线我还没开始跑")
     assert "行动清单" not in prompts[0]                    # 第一轮没有台账可提
     assert "行动清单" in prompts[-1] and "跑通 XGBoost 基线" in prompts[-1]
     assert commitments.open_count(commitments.latest(pid)) == 3
+
+
+def test_gate_stays_armed_with_injection_off(monkeypatch, isolated_db):
+    """关掉注入不许顺手关掉硬闸门：`open_items` 仍要传到 `violations`，
+    否则"没端清单"就等于"看不见冒领"——那正是 g176 量出来的那个伤害会回来的方式。"""
+    _record()
+    intent = ResearchIntent(project_id="p1")
+    turn = {"project_id": "p1", "intent": intent, "history": [], "papers": [], "gaps": [],
+            "memory_items": [], "changed": [], "state": "DELIVER", "still_clarifying": False}
+    kw = dialogue_manager._mentor_kwargs(turn, "随便聊点别的")
+    assert kw["followup_ctx"] == "" and len(kw["open_items"]) == 3
+    from companion.conversation import mentor as _m
+    v = _m.violations("看你已经把 XGBoost 基线做完了，接下来把谱系图画一下。",
+                      papers=[], history=[], user_text="随便聊点别的",
+                      open_items=kw["open_items"])
+    assert v["false_completion"] is True, "闸门跟着注入一起被关掉了"
 
 
 def test_student_report_of_done_then_ledger_goes_quiet(monkeypatch, isolated_db):

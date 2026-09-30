@@ -156,6 +156,17 @@ def test_memory_panel_shows_profile_with_backend_labels():
     assert 'data-testid="profile-card"' in panel
 
 
+def test_profile_provenance_does_not_claim_cross_project_for_itself():
+    """整块顶一句「这些来自你的其它项目」，对本项目刚学到的那几条是假的——
+    画像按 (user, key) 存、每条带 project 出处，本项目学到的也在同一张表里。
+    出处逐条说（本项目/来自 X），才是有一句都不骗人的写法。"""
+    panel = (pathlib.Path(__file__).resolve().parents[1] / "webui" / "src"
+             / "pages" / "MemoryPanel.tsx").read_text(encoding="utf-8")
+    assert "这些来自你的其它项目" not in panel
+    assert "profileRecords[k].project === projectId" in panel
+    assert "本项目里学的" in panel
+
+
 @pytest.fixture()
 def client_isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "prof.db")

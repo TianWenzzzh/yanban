@@ -95,7 +95,12 @@ def test_two_paths_build_the_same_prompt(monkeypatch, isolated_db):
 
 
 def test_context_blocks_reach_both_paths(monkeypatch, isolated_db):
-    """台账与画像两块上下文必须在**两条路**上都出现，不能只在其中一条生效。"""
+    """台账与画像两块上下文必须在**两条路**上都出现，不能只在其中一条生效。
+
+    轮 177 起 `followup_ctx` 默认关（g181 的 S6 判"不留下"），所以这里**把开关抬起来**测：
+    这条判据管的是"接线对不对"，不是"默认开不开"——默认值由 `test_commitments.py` 那两条管。
+    """
+    monkeypatch.setattr(dialogue_manager, "INJECT_FOLLOWUP", True)
     _capture_prompts(monkeypatch, isolated_db, stream=False)
     commitments.record("parity", PLAN)
     from companion.memory import user_memory
@@ -110,3 +115,15 @@ def test_context_blocks_reach_both_paths(monkeypatch, isolated_db):
         assert "跑通 XGBoost 基线" in prompts[0]
         assert "轻薄本" in prompts[0] or kwargs["profile_ctx"] == "", \
             "画像块在一条路上生效、另一条不生效"
+
+
+def test_parity_holds_with_the_switch_off_too(monkeypatch, isolated_db):
+    """默认关的时候也要**两条路一致地关**：一条关一条开，测的与发的就又不是同一个 build。"""
+    assert dialogue_manager.INJECT_FOLLOWUP is False
+    blocks = []
+    for stream in (False, True):
+        prompts, kwargs = _capture_prompts(monkeypatch, isolated_db, stream=stream)
+        assert kwargs["followup_ctx"] == ""
+        assert "行动清单" not in prompts[0]
+        blocks.append((kwargs["followup_ctx"], len(prompts[0])))
+    assert blocks[0][0] == blocks[1][0]
