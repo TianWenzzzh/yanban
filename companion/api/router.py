@@ -323,9 +323,17 @@ def cite_context(body: dict) -> dict:
     filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
     gloss = (evidence.english_gloss([claim]).get(evidence.gloss_key(claim), "")
              if evidence.needs_gloss(claim) else "")
+    # 一次解析同时供"章节文本"与"这段在第几页"：两处各 parse_pdf 一遍，迟早一份是旧的
+    parsed = evidence.pdf_parsed_for(pid, filename)
     spans = evidence.best_spans(claim, paper, gloss=gloss,
-                                pdf_sections=evidence.pdf_sections_for(pid, filename),
+                                pdf_sections=[(k, v) for k, v in (parsed.get("sections") or {}).items()],
                                 rare=evidence.rare_tokens(papers))
+    # 页码定位：找到就报第几页/哪一节，找不到必须留 found=False 让前台说出来。
+    # 摘要与标题那两路来源往往根本不在 PDF 文本里——那不是缺陷，是"这句的依据不在正文页面上"，
+    # 所以绝不许退化成"默认第 1 页"（那会把一个不知道的数伪装成一个知道的数）。
+    from companion.paper.parser import locate
+    for s in spans:
+        s.update(locate(parsed, s["text"]))
     survey = evidence.survey(claim, papers, gloss=gloss)
     # 三种结局必须来自**同一次扫描**：被引那篇有片段=grounded；被引那篇没有、别篇有=misnumbered
     # （挂错编号，可机械改指）；整池没有=true_gap。把 status 留在后端算，前端只按它选文案，

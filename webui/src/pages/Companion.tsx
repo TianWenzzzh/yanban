@@ -121,10 +121,13 @@ export default function Companion() {
   // status 由后端 /cite/context 判（grounded｜misnumbered｜true_gap），前端不自己推——
   // 一份事实两份口径迟早各说一份。
   const [citeEvidence, setCiteEvidence] = useState<
-    { i: number; claim: string; status: string; spans: { text: string; source: string }[]; note: string;
+    { i: number; claim: string; status: string;
+      spans: { text: string; source: string; found?: boolean; page?: number | null;
+               section?: string | null }[]; note: string;
       supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
       survey?: { checked: number; support: number; against: number } } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [drawerPage, setDrawerPage] = useState<number | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
   const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
   const [activeSection, setActiveSection] = useState("");
@@ -470,9 +473,10 @@ export default function Companion() {
     if (await savePlan()) send();
   }, [savePlan, send]);
 
-  const openPdf = useCallback(async (p: Paper) => {
+  const openPdf = useCallback(async (p: Paper, page: number | null = null) => {
     setDrawerPaper(p);
     setPdfUrl(null);
+    setDrawerPage(page);
     setSections([]); setActiveSection("");
     try {
       const r = await fetch(`${API}/paper/fetch-pdf`, {
@@ -1106,6 +1110,17 @@ export default function Companion() {
                         <div key={k} className="mt-1">
                           <mark className="bg-yellow-100 px-0.5 text-gray-800">「{s.text}」</mark>
                           <span className="text-gray-600"> — 出自这篇的{s.source}</span>
+                          {/* 页码只报后端量到的：定位不到就明说"没定位到页"，绝不退成"第一页"——
+                              那会把一个不知道的数伪装成一个知道的数。 */}
+                          {s.found
+                            ? <span data-testid="cite-page" className="text-gray-600">
+                                {" "}· 第 {s.page} 页{s.section ? ` · ${s.section}` : ""}
+                                <button onClick={() => openPdf(p, s.page ?? null)}
+                                  className="ml-1 text-primary-600 underline hover:text-primary-700">看这页</button>
+                              </span>
+                            : <span data-testid="cite-page-missing" className="text-gray-500">
+                                {" "}· 没定位到页（PDF 未缓存或这段不在正文里），可全文检索
+                              </span>}
                         </div>))}
                       {citeEvidence.status === "misnumbered" && citeEvidence.supporter && (
                         <div className="mt-1">
@@ -1260,7 +1275,10 @@ export default function Companion() {
                   ))}
                 </div>
               )}
-              <iframe title="pdf" src={pdfUrl} className="flex-1" />
+              {/* 页码跳转交给浏览器自带的 PDF 视图（#page=N）：我们不自己渲染 PDF，
+                  所以这里只有"定位到第几页"，没有整页渲染/缩放/书签（那才是阅读器，本轮不做）。 */}
+              <iframe title="pdf" data-testid="pdf-frame"
+                src={drawerPage ? `${pdfUrl}#page=${drawerPage}` : pdfUrl} className="flex-1" />
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center text-[13px] text-gray-500">全文加载中…</div>
