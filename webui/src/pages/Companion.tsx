@@ -57,6 +57,23 @@ const EXAMPLES = [
 // 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡
 const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[$1](#paper-$1)");
 
+/** 用户点的那颗角标所在的那一句。
+ *  不能拿"正文里第一条含 [n] 的句子"当 claim：一条回复里同一个编号出现两次时
+ *  （一句引对、一句其实没依据），第二次的依据会被错算到第一次头上——那正是这格要防的错配。
+ *  句末标点与 mentor.SENT_SPLIT 同一套（。！？ 加半角 !?），两边口径不一致就会各切各的句。 */
+const sentenceOfAnchor = (a: Element, fallback: string): string => {
+  const tv = (n: Node | null) => (n?.nodeType === 3 ? n.textContent || "" : "");
+  const head = tv(a.previousSibling);
+  const joined = head + (a.textContent || "") + tv(a.nextSibling);
+  let start = 0;
+  for (const part of joined.split(/(?<=[。！？!?])/)) {
+    const end = start + part.length;
+    if (head.length >= start && head.length < end) return part.trim().slice(0, 300);
+    start = end;
+  }
+  return fallback.slice(0, 300);
+};
+
 /** 八态对话状态机——后端按转移表推进，这里把它显出来，不只在文档里宣称。 */
 const FLOW: [string, string][] = [
   ["DISCOVER", "了解"], ["CLARIFY", "追问"], ["FORMULATE", "组织检索"], ["SEARCH", "检索"],
@@ -81,9 +98,12 @@ export default function Companion() {
   const [citMin, setCitMin] = useState(0);
   const [sortBy, setSortBy] = useState<"relevance" | "citations" | "year">("relevance");
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
-  // 点角标时顺手回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）
+  // 点角标时回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）。
+  // status 由后端 /cite/context 判（grounded｜misnumbered｜true_gap），前端不自己推——
+  // 一份事实两份口径迟早各说一份。
   const [citeEvidence, setCiteEvidence] = useState<
-    { i: number; claim: string; spans: { text: string; source: string }[]; note: string;
+    { i: number; claim: string; status: string; spans: { text: string; source: string }[]; note: string;
+      supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
       survey?: { checked: number; support: number; against: number } } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
@@ -460,28 +480,33 @@ export default function Companion() {
 
   const locatePaper = useCallback((n: number) => {
     setTab("papers");
+    // 窄屏时右栏是抽屉：不拉开就等于"点角标跳到那篇"跳进一个看不见的面板。
+    // 1024 不是随手写的：它必须和 Tailwind 的 lg 断点一致，否则两个口径会各开各的。
+    if (window.innerWidth < 1024) setPanelOpen(true);
     window.setTimeout(() => document.getElementById(`paper-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   }, []);
 
   // 角标点击：既跳到论文卡，也把"这句话"送去回连原文依据（找不到就如实显示找不到）
   const onCiteClick = (e: React.MouseEvent, text: string) => {
     const a = (e.target as Element).closest?.("a");
-    const href = a?.getAttribute("href") || "";
-    const m = /^#paper-(\d{1,2})$/.exec(href);
-    if (!m) return;
+    const m = a && /^#paper-(\d{1,2})$/.exec(a.getAttribute("href") || "");
+    if (!a || !m) return;
     e.preventDefault();
     const n = Number(m[1]);
-    const claim = (text.split(/[。！？]/).find(s => s.includes(`[${n}]`)) || text).slice(0, 300);
+    const claim = sentenceOfAnchor(a, text);
     locatePaper(n);
-    if (!projectId) { setCiteEvidence({ i: n, claim, spans: [], note: "还没有项目，无法查依据" }); return; }
+    if (!projectId) { setCiteEvidence({ i: n, claim, status: "true_gap", spans: [], note: "还没有项目，无法查依据" }); return; }
     fetch(`${API}/cite/context`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, paper_index: n, claim }),
     }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: { spans?: { text: string; source: string }[]; note?: string;
+      .then((d: { status?: string; spans?: { text: string; source: string }[]; note?: string;
+                  supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
                   survey?: { checked: number; support: number; against: number } }) =>
-        setCiteEvidence({ i: n, claim, spans: d.spans || [], note: d.note || "", survey: d.survey }))
-      .catch(() => setCiteEvidence({ i: n, claim, spans: [], note: "依据查询失败，不影响跳转" }));
+        setCiteEvidence({ i: n, claim, status: d.status || "true_gap", spans: d.spans || [],
+                          note: d.note || "", supporter: d.supporter || null, survey: d.survey }))
+      .catch(() => setCiteEvidence({ i: n, claim, status: "true_gap", spans: [],
+                                     note: "依据查询失败，不影响跳转" }));
   };
 
   // 四个面板共用的进度卡：谁空就给谁垫一张，说的都是这一轮真算出来的数
@@ -938,13 +963,30 @@ export default function Companion() {
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
                   <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
                   {citeEvidence && citeEvidence.i === i + 1 && (
-                    <div className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
-                      <div className="text-[11px] text-primary-700">上面那句话的原文依据</div>
-                      {citeEvidence.spans.length
-                        ? citeEvidence.spans.map((s, k) => (
-                          <div key={k} className="mt-1">「{s.text}」
-                            <span className="text-gray-500"> — {s.source}</span></div>))
-                        : <div className="mt-1 text-gray-500">{citeEvidence.note}</div>}
+                    <div data-testid={`cite-${citeEvidence.status}`}
+                      className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
+                      {/* 三态各自的标题句：接地=给原文；挂错编号=点名真正撑住它的那篇；
+                          真缺依据=直说没有，这一格里不摆任何看起来像"有依据"的徽章。 */}
+                      <div className="text-[11px] text-primary-700">
+                        {citeEvidence.status === "true_gap" ? "这句目前没有文献支撑"
+                          : citeEvidence.status === "misnumbered" ? "这句的依据不在这一篇"
+                          : "撑住上面那句话的原文"}
+                      </div>
+                      {citeEvidence.status === "grounded" && citeEvidence.spans.map((s, k) => (
+                        <div key={k} className="mt-1">
+                          <mark className="bg-yellow-100 px-0.5 text-gray-800">「{s.text}」</mark>
+                          <span className="text-gray-600"> — 出自这篇的{s.source}</span>
+                        </div>))}
+                      {citeEvidence.status === "misnumbered" && citeEvidence.supporter && (
+                        <div className="mt-1">
+                          <mark className="bg-yellow-100 px-0.5 text-gray-800">「{citeEvidence.supporter.text}」</mark>
+                          <span className="text-gray-600">
+                            {" "}- 出自第 {citeEvidence.supporter.idx} 篇《{citeEvidence.supporter.title}》
+                            · {citeEvidence.supporter.source}
+                          </span>
+                        </div>)}
+                      {citeEvidence.status === "true_gap" && (
+                        <div className="mt-1 text-gray-700">{citeEvidence.note}</div>)}
                       {citeEvidence.survey && citeEvidence.survey.checked > 0 && (
                         <div className="mt-1 text-[11px] text-gray-500">
                           库里 {citeEvidence.survey.checked} 篇里有 {citeEvidence.survey.support} 篇写到同一处

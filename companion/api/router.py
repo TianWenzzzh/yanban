@@ -314,13 +314,20 @@ def cite_context(body: dict) -> dict:
     spans = evidence.best_spans(claim, paper, gloss=gloss,
                                 pdf_sections=evidence.pdf_sections_for(pid, filename),
                                 rare=evidence.rare_tokens(papers))
-    return {"found": bool(spans), "spans": spans,
-            "survey": evidence.survey(claim, papers, gloss=gloss),
+    survey = evidence.survey(claim, papers, gloss=gloss)
+    # 三种结局必须来自**同一次扫描**：被引那篇有片段=grounded；被引那篇没有、别篇有=misnumbered
+    # （挂错编号，可机械改指）；整池没有=true_gap。把 status 留在后端算，前端只按它选文案，
+    # 否则"这句有没有依据"会出现两份各说一份的口径。
+    clicked = papers.index(paper) + 1
+    alt = next((h for h in survey["hits"] if h["idx"] != clicked), None)
+    status = "grounded" if spans else ("misnumbered" if alt else "true_gap")
+    return {"found": bool(spans), "status": status, "spans": spans,
+            "supporter": alt, "survey": survey,
             "bilingual": bool(gloss),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
                       "doi": paper.get("doi")},
-            "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"
-                                     "不代表说错了，但请你自己核对原文再引用"}
+            "note": "" if spans else "这句目前没有文献支撑——库里（含已缓存正文）找不到能撑住这句话的原文片段。"
+                                     "不代表说错了，但请不要当作有出处的话转述"}
 
 
 @router.post("/memory/{project_id}/block")

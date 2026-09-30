@@ -1,0 +1,22 @@
+[status 被硬写成 grounded] RC=1 -> 开火，且只红在期望那几条
+    实际=['test_cite_context_returns_the_three_statuses[1-xylophone quokka marmalade trombone flibbertigibbet wisteria-true_gap]', 'test_cite_context_returns_the_three_statuses[2-report state-of-the-art recall on four public graph anomaly benchmarks-misnumbered]']
+    期望=[('test_cite_context_returns_the_three_statuses', 'true_gap'), ('test_cite_context_returns_the_three_statuses', 'misnumbered')]  |  2 failed, 5 passed, 2 warnings in 2.10s
+    还原自证：sha256 一致 len=34323
+[前端 true_gap 文案退回旧句] RC=1 -> 开火，且只红在期望那几条
+    实际=['test_frontend_renders_the_three_states_the_backend_declared']
+    期望=[('test_frontend_renders_the_three_states_the_backend_declared', None)]  |  1 failed, 6 passed, 2 warnings in 1.48s
+    还原自证：sha256 一致 len=68652
+[挂错编号时不点名别篇] RC=1 -> 开火，且只红在期望那几条
+    实际=['test_cite_context_returns_the_three_statuses[2-report state-of-the-art recall on four public graph anomaly benchmarks-misnumbered]']
+    期望=[('test_cite_context_returns_the_three_statuses', 'misnumbered')]  |  1 failed, 6 passed, 2 warnings in 1.63s
+    还原自证：sha256 一致 len=34323
+[claim 退回「第一条含 [n] 的句子」] RC=1 -> 开火，且只红在期望那几条
+    实际=['test_claim_taken_from_the_clicked_marker_not_the_first_match', 'test_frontend_renders_the_three_states_the_backend_declared']
+    期望=[('test_frontend_renders_the_three_states_the_backend_declared', None), ('test_claim_taken_from_the_clicked_marker_not_the_first_match', None)]  |  2 failed, 5 passed, 2 warnings in 1.84s
+    还原自证：sha256 一致 len=68652
+[窄屏点角标不再拉开右栏抽屉] RC=1 -> 开火，且只红在期望那几条
+    实际=['test_frontend_renders_the_three_states_the_backend_declared']
+    期望=[('test_frontend_renders_the_three_states_the_backend_declared', None)]  |  1 failed, 6 passed, 2 warnings in 1.80s
+    还原自证：sha256 一致 len=68652
+[正向对照：全部还原后] RC=0  7 passed, 2 warnings in 1.19s  失败=[]
+PLANT_RESULT=PASS

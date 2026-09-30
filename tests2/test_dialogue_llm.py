@@ -1388,7 +1388,7 @@ def test_cite_context_endpoint_reports_found_and_says_no_when_ungrounded():
     assert ok["found"] and ok["spans"][0]["source"] == "摘要" and ok["note"] == ""
     no = r.cite_context({"project_id": pid, "title": "contrastive multimodal",
                          "claim": "这套方法已经在 200 家银行上线 [1]。"})
-    assert no["found"] is False and no["spans"] == [] and "核对原文" in no["note"]
+    assert no["found"] is False and no["spans"] == [] and "没有文献支撑" in no["note"]
 
 
 def test_claim_survey_counts_only_real_overlap_and_labels_negation():
@@ -1983,7 +1983,7 @@ def test_cite_context_endpoint_reports_found_and_says_no_when_ungrounded():
     assert ok["found"] and ok["spans"][0]["source"] == "摘要" and ok["note"] == ""
     no = r.cite_context({"project_id": pid, "title": "contrastive multimodal",
                          "claim": "这套方法已经在 200 家银行上线 [1]。"})
-    assert no["found"] is False and no["spans"] == [] and "核对原文" in no["note"]
+    assert no["found"] is False and no["spans"] == [] and "没有文献支撑" in no["note"]
 
 
 def test_claim_survey_counts_only_real_overlap_and_labels_negation():
