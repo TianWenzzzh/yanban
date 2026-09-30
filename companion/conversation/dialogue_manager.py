@@ -351,6 +351,25 @@ def _feedback_effects(turn: dict[str, Any]) -> list[str]:
     return out[:6]
 
 
+def evidence_basis(turn: dict[str, Any]) -> dict[str, Any]:
+    """对话区顶部那条「证据底座」——这一轮的回答踩在多少料上，每个数都由后端算。
+
+    None = 程序这一轮确实没有这个数；0 = 有，且确实是零。两者在前台必须长得不一样，
+    否则"没查"会被读成"查了但什么都没有"（对标 undermind 的计数条，U2）。
+    """
+    extra = turn["intent"].extra or {}
+    from companion.memory import paper_memory
+    lib = paper_memory.library_counts(turn["project_id"])
+    return {
+        "search_engine_returned": extra.get("search_engine_returned"),
+        "search_stored": extra.get("search_stored"),
+        "off_topic_dropped": extra.get("off_topic_dropped"),
+        "query_variants": extra.get("query_variants"),
+        "library_pdfs": lib["pdfs"],
+        "library_abstracts": lib["abstracts"],
+    }
+
+
 def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text: str = "") -> dict[str, Any]:
     add_message(turn["project_id"], "assistant", reply,
                 {"kind": "clarify" if turn["still_clarifying"] else "deliver",
@@ -359,6 +378,7 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
     out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
                            "reply": reply, "intent": turn["intent"].model_dump(),
                            "degraded": degraded,
+                           "evidence_basis": evidence_basis(turn),
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),
                            "suggestions": _suggestions(turn, reply, user_text)}
@@ -402,6 +422,7 @@ def meta_event(turn: dict[str, Any]) -> dict[str, Any]:
     it = turn["intent"]
     return {"project_id": turn["project_id"], "state": turn["state"],
             "intent": it.model_dump(), "gaps": turn["gaps"],
+            "evidence_basis": evidence_basis(turn),
             # 右栏「研究进度」卡要画的那条放行线：随阶段/事实数变，所以给**当前适用的值**而不是常量；
             # null = 事实已经够 6 项，本来就不该拿线拦人。前端只显示，不自己定数。
             "ready_threshold": search_threshold(it), "gap_labels": gap_labels(turn["gaps"]),

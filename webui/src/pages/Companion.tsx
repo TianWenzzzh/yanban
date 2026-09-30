@@ -123,6 +123,9 @@ export default function Companion() {
   }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
+  // 顶部「证据底座」六个数：全部来自 meta/done 的 evidence_basis，前端不自己算、不抄常量。
+  // null = 程序这一轮没这个数（显示"未记录"）；0 = 有，且确实是零。两者必须长得不一样。
+  const [basis, setBasis] = useState<Record<string, number | null> | null>(null);
   const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
@@ -238,11 +241,12 @@ export default function Companion() {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
-    commitments?: Ledger | null;
+    commitments?: Ledger | null; evidence_basis?: Record<string, number | null> | null;
   }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
+    if (d.evidence_basis) setBasis(d.evidence_basis);
     if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
     if (d.search_error !== undefined) searchErrRef.current = String(d.search_error || "");
@@ -549,6 +553,31 @@ export default function Companion() {
             {panelOpen ? "收起面板" : "论文·知识库"}
           </button>
         </header>
+
+        {/* 证据底座计数条（对标 undermind U2）：六个数一律取 meta/done 的 evidence_basis，
+            前端不数 papers.length、不写常量；后端给 null 的格显示「未记录」而不是 0。 */}
+        {basis && (
+          <div data-testid="evidence-basis"
+            className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px] text-gray-700 lg:px-6">
+            <span className="font-medium">这一轮踩在多少料上</span>
+            {([
+              ["引擎返回", basis.search_engine_returned],
+              ["入库", basis.search_stored],
+              ["滤除", basis.off_topic_dropped],
+              ["查询串", basis.query_variants],
+              ["库内 PDF", basis.library_pdfs],
+              ["库内摘要", basis.library_abstracts],
+            ] as [string, number | null][]).map(([label, value]) => (
+              <span key={label} className="whitespace-nowrap">
+                <span className="mr-1.5 text-slate-400">·</span>
+                {label}{" "}
+                {typeof value === "number"
+                  ? <b className="tabular-nums">{value}</b>
+                  : <i className="not-italic text-slate-500">未记录</i>}
+              </span>
+            ))}
+          </div>
+        )}
 
         <div ref={logRef} onScroll={onLogScroll}
           className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"

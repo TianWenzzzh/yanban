@@ -69,3 +69,18 @@ def list_papers(project_id: str, status: str | None = None) -> list[dict]:
             "ORDER BY created_at DESC", (project_id,),
         ).fetchall()
     return [dict(json.loads(r["paper_json"]), status=r["status"], user_feedback=r["user_feedback"]) for r in rows]
+
+
+def library_counts(project_id: str) -> dict[str, int]:
+    """本项目库里现成的料：有摘要的篇数、PDF 已缓存的篇数（顶部计数条用）。"""
+    rows = db.get_conn().execute(
+        "SELECT id, paper_json FROM papers WHERE project_id=?", (project_id,),
+    ).fetchall()
+    from companion.paper.downloader import pdf_path_for
+    abstracts = pdfs = 0
+    for r in rows:
+        if (json.loads(r["paper_json"]).get("abstract") or "").strip():
+            abstracts += 1
+        if pdf_path_for(project_id, r["id"]):
+            pdfs += 1
+    return {"abstracts": abstracts, "pdfs": pdfs}
