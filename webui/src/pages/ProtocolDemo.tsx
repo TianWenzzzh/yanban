@@ -103,16 +103,16 @@ export default function ProtocolDemo() {
               刷新
             </button>
           </div>
-          <p className="mt-1 text-[11.5px] text-gray-400">
+          <p className="mt-1 text-[11.5px] text-gray-500">
             logs/ 下 AMP NDJSON 最新 {amp.length} 行（amp_access_*.jsonl），展示最近调用方 / 动作 / 耗时 / 结果码。
           </p>
           <div className="mt-3 max-h-72 overflow-y-auto">
             {amp.length === 0 ? (
-              <div className="py-6 text-center text-[13px] text-gray-400">暂无 AMP 记录（服务运行后自动累积）</div>
+              <div className="py-6 text-center text-[13px] text-gray-500">暂无 AMP 记录（服务运行后自动累积）</div>
             ) : (
               <table className="w-full text-[12px]">
                 <thead className="sticky top-0 bg-white">
-                  <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+                  <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-500">
                     <th className="pb-2 font-medium">时间</th>
                     <th className="pb-2 font-medium">调用方 (AIC 尾段)</th>
                     <th className="pb-2 font-medium">动作</th>
@@ -123,7 +123,7 @@ export default function ProtocolDemo() {
                 <tbody>
                   {amp.map((r, i) => (
                     <tr key={i} className="border-t border-gray-50">
-                      <td className="tnum py-1.5 text-gray-400">{r.ts}</td>
+                      <td className="tnum py-1.5 text-gray-500">{r.ts}</td>
                       <td className="py-1.5 font-mono text-gray-600">{r.caller}</td>
                       <td className="py-1.5 text-gray-600">{r.action}</td>
                       <td className="tnum py-1.5 text-gray-500">{r.duration_ms != null ? `${r.duration_ms}ms` : "—"}</td>
@@ -151,11 +151,11 @@ function FaceCard({ title, sub, r, loading }: { title: string; sub: string; r: F
             {isAip ? "GB/Z 185" : "A2A"}
           </span>
         </div>
-        <div className="text-[11px] text-gray-400">{sub}</div>
+        <div className="text-[11px] text-gray-500">{sub}</div>
       </div>
-      {!r && !loading && <div className="py-8 text-center text-[13px] text-gray-300">等待演示</div>}
+      {!r && !loading && <div className="py-8 text-center text-[13px] text-gray-500">等待演示</div>}
       {loading && (
-        <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-gray-400">
+        <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-gray-500">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
           调用中…
         </div>
@@ -177,7 +177,7 @@ function FaceCard({ title, sub, r, loading }: { title: string; sub: string; r: F
               {r.result_text}
             </pre>
           )}
-          <div className="mt-1.5 font-mono text-[10.5px] text-gray-300">{r.endpoint}</div>
+          <div className="mt-1.5 font-mono text-[10.5px] text-gray-500">{r.endpoint}</div>
         </div>
       )}
     </div>

@@ -31,14 +31,14 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
     <div className="rounded-xl bg-white p-3 shadow-sm">
       <div className="flex items-baseline justify-between">
         <span className="text-[12.5px] font-medium text-gray-700">研究进度</span>
-        <span className="text-[11px] text-gray-400">{started && at >= 0 ? `第 ${at + 1} / ${steps.length} 步` : "还没开始"}</span>
+        <span className="text-[11px] text-gray-500">{started && at >= 0 ? `第 ${at + 1} / ${steps.length} 步` : "还没开始"}</span>
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1">
         {steps.map(([k, label], i) => (
           <span key={k}
             className={`rounded-md px-1.5 py-0.5 text-[11px] ${
-              i < at ? "bg-primary-100 text-primary-700" : i === at ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-400"}`}>
+              i < at ? "bg-primary-100 text-primary-700" : i === at ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-500"}`}>
             {label}
           </span>
         ))}
@@ -48,7 +48,7 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
         <>
           <div className="mt-2.5 flex items-center justify-between text-[11.5px]">
             <span className="text-gray-500">理解度 <b className="text-gray-800">{pct(confidence as number)}</b></span>
-            <span className="text-gray-400">{lineState}</span>
+            <span className="text-gray-500">{lineState}</span>
           </div>
           <div className="relative mt-1 h-2 rounded-full bg-gray-100">
             <div className="h-2 rounded-full bg-primary-600 transition-all" style={{ width: pct(confidence as number) }} />
@@ -65,7 +65,7 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
 
       {gaps.length > 0 && (
         <div className="mt-2.5">
-          <div className="label-caps text-[11px] text-gray-400">还差 {gaps.length} 项</div>
+          <div className="label-caps text-[11px] text-gray-500">还差 {gaps.length} 项</div>
           <ul className="mt-1 space-y-1">
             {gaps.map(g => (
               <li key={g.field} className="flex items-center gap-1.5 text-[11.5px] text-gray-600">

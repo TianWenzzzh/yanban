@@ -26,7 +26,7 @@ export default function TaskHistory({ onOpen }: { onOpen: (taskId: string) => vo
           )}
         </div>
         {list.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-dashed border-gray-200 p-12 text-center text-[14px] text-gray-400">
+          <div className="mt-10 rounded-2xl border border-dashed border-gray-200 p-12 text-center text-[14px] text-gray-500">
             还没有任务记录。去「新任务」页提交第一个研究问题吧。
           </div>
         ) : (
@@ -38,11 +38,11 @@ export default function TaskHistory({ onOpen }: { onOpen: (taskId: string) => vo
                 className="block w-full rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm transition-colors hover:border-primary-200 hover:bg-primary-50/20"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11.5px] tracking-tight text-gray-400">{r.task_id}</span>
+                  <span className="font-mono text-[11.5px] tracking-tight text-gray-500">{r.task_id}</span>
                   <StatusBadge status={r.status} />
                 </div>
                 <p className="mt-2 line-clamp-2 text-[14px] leading-6 text-gray-800">{r.query}</p>
-                <div className="tnum mt-2 text-[12px] text-gray-400">
+                <div className="tnum mt-2 text-[12px] text-gray-500">
                   {new Date(r.submitted_at).toLocaleString("zh-CN")} · 端到端 {(r.elapsed_ms / 1000).toFixed(1)}s · RPC {r.rpc_total} 次
                 </div>
               </button>

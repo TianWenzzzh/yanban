@@ -77,7 +77,7 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
         <Owl size={38} />
         <div className="hidden md:block">
           <div className="text-[16.5px] font-bold leading-tight tracking-[0.01em] text-gray-900">研伴工作台</div>
-          <div className="label-caps mt-0.5 text-gray-400">AIP GB/Z 185</div>
+          <div className="label-caps mt-0.5 text-gray-500">AIP GB/Z 185</div>
         </div>
       </div>
       <div className="mx-3 mb-2 h-px bg-gray-100 md:mx-5" />
@@ -94,13 +94,13 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
               }`}
             >
               {active && <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-primary-600" />}
-              <span className={active ? "text-primary-600" : "text-gray-400"}>{n.icon}</span>
+              <span className={active ? "text-primary-600" : "text-gray-500"}>{n.icon}</span>
               <span className="hidden md:inline">{n.label}</span>
             </button>
           );
         })}
       </nav>
-      <footer className="border-t border-gray-100 px-2 py-4 text-[11px] leading-[1.7] text-gray-400 md:px-5">
+      <footer className="border-t border-gray-100 px-2 py-4 text-[11px] leading-[1.7] text-gray-500 md:px-5">
         <button onClick={onToggleDark} title="切换暗色（偏好会记住，也可用 ?dark=1 深链）"
           className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-2 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50 md:justify-start md:px-3">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">

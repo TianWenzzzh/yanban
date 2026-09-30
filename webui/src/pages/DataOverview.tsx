@@ -106,7 +106,7 @@ export default function DataOverview() {
   if (!bench || !quality)
     return (
       <div className="h-screen flex-1 overflow-y-auto px-8 py-8">
-        <div className="mx-auto max-w-3xl text-[14px] text-gray-400">加载真实数据中…</div>
+        <div className="mx-auto max-w-3xl text-[14px] text-gray-500">加载真实数据中…</div>
       </div>
     );
 
@@ -124,7 +124,7 @@ export default function DataOverview() {
         <div className="mt-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
           {bench.metrics.map((m) => (
             <div key={m.key} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-              <div className="text-[12px] text-gray-400">{m.cn}</div>
+              <div className="text-[12px] text-gray-500">{m.cn}</div>
               <div className="tnum mt-1 text-[30px] font-bold leading-none tracking-tight text-primary-700">
                 {(m.value * 100).toFixed(0)}
                 <span className="text-[16px]">%</span>
@@ -132,7 +132,7 @@ export default function DataOverview() {
               <div className="tnum mt-1.5 text-[12px] text-gray-500">
                 {m.fraction} · {m.name}
               </div>
-              <div className="mt-2 text-[11px] leading-4 text-gray-400">{m.definition}</div>
+              <div className="mt-2 text-[11px] leading-4 text-gray-500">{m.definition}</div>
             </div>
           ))}
         </div>
@@ -141,7 +141,7 @@ export default function DataOverview() {
           {/* 质量闭环对照条形图 */}
           <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
             <div className="text-[14px] font-semibold text-gray-800">质量闭环对照（rubric 均分，10 分制）</div>
-            <div className="mt-1 text-[11.5px] text-gray-400">
+            <div className="mt-1 text-[11.5px] text-gray-500">
               3 主题 × 2 repeats，N={quality.n_samples}；启动 {quality.started_at}
             </div>
             <div className="mt-4 space-y-3">
@@ -160,7 +160,7 @@ export default function DataOverview() {
                       style={{ width: `${(s.avg / 10) * 100}%` }}
                     />
                   </div>
-                  <div className="tnum mt-0.5 text-[10.5px] text-gray-400">
+                  <div className="tnum mt-0.5 text-[10.5px] text-gray-500">
                     最低 {s.min.toFixed(1)} · 平均幻觉声明 {s.avg_halluc.toFixed(1)} 条 · 有效样本 {s.n}
                   </div>
                 </div>
@@ -171,7 +171,7 @@ export default function DataOverview() {
           {/* 质量结构：rubric 五维各自 0—10 的均分（同心弧，不是份额） */}
           <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
             <div className="text-[14px] font-semibold text-gray-800">质量结构（rubric 五维均分）</div>
-            <div className="mt-1 text-[11.5px] text-gray-400">
+            <div className="mt-1 text-[11.5px] text-gray-500">
               全部有效样本的五维加权评分均值，每维满分 10（judge.py 评审器）
             </div>
             <DimensionRings dims={quality.rubric_dims} />
@@ -194,7 +194,7 @@ export default function DataOverview() {
           </div>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-500">
                 <th className="pb-2 font-medium">Partner</th>
                 <th className="pb-2 font-medium">调用次数</th>
                 <th className="pb-2 font-medium">平均耗时</th>
@@ -219,7 +219,7 @@ export default function DataOverview() {
           <div className="text-[14px] font-semibold text-gray-800">对抗样例：我们如何被自己的指标逼着变强</div>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-400">
+              <tr className="text-left text-[11px] font-medium tracking-[0.02em] text-gray-500">
                 <th className="pb-2 font-medium">用例</th>
                 <th className="pb-2 font-medium">曾暴露的问题</th>
                 <th className="pb-2 font-medium">现在的防线</th>
@@ -234,14 +234,14 @@ export default function DataOverview() {
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.problem}</td>
                   <td className="py-2 pr-3 leading-5 text-gray-500">{r.defense}</td>
                   <td className="tnum py-2 pr-3 font-medium text-green-600">{r.result}</td>
-                  <td className="font-mono text-[10.5px] leading-4 text-gray-400">{r.ref}</td>
+                  <td className="font-mono text-[10.5px] leading-4 text-gray-500">{r.ref}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <div className="mt-4 rounded-xl bg-gray-50 p-4 text-[11.5px] leading-5 text-gray-400">
+        <div className="mt-4 rounded-xl bg-gray-50 p-4 text-[11.5px] leading-5 text-gray-500">
           数据来源文件：{bench.source_file}；{quality.source_files.join("；")}。页面由 Leader 只读端点（/stats/bench、/stats/quality）解析原始文件生成，无任何人工录入数字。
         </div>
       </div>
@@ -290,7 +290,7 @@ function DimensionRings({ dims }: { dims: RubricDim[] }) {
           {mean.toFixed(1)}
         </text>
       </svg>
-      <div className="tnum mt-1 text-[11px] text-gray-400">
+      <div className="tnum mt-1 text-[11px] text-gray-500">
         五维均值 {mean.toFixed(1)} / {DIM_MAX}（合计 {sum.toFixed(1)} / {DIM_MAX * dims.length}）
       </div>
     </div>
