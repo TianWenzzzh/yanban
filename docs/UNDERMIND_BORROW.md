@@ -101,16 +101,20 @@
 
 ## 未决（只有"做了"没有"验了"的，全部列在这里）
 
-1. **B8 验收③**：外部真调一次清单里的工具并留 `amp_access_*` 记录——依赖 §6 云端伙伴容器线（`literature` 容器重建验证因 SSH 超时未定论），未做。
+1. **B8 验收③**：✅ 容器内那次真调的读数拿到了（轮 189b，见下面「已完成的收尾链」）——重建后的 literature 容器自打一次 `/rpc` 就落一条 access 记录，caller 是真实 senderId。🔴 仍缺的一半：调用方是**容器自己**，不是梧桐平台上别的智能体；平台侧真实外部调用还没发生（`wutong_call_volume.py` 的 V1 外部计数仍是 0），所以这条**不算**「已被平台上的别的智能体调到」的证据。
 2. **gateway / AIP 从 `tools.py` 取表**：接线在 `code/yanban` 之外，未改；现在只有 2.0 侧的单一清单成立。
 3. **U14 读侧视图**：已排除项的浏览与恢复入口没做（只有单向按钮）。
 4. **U9 的对话记忆列表没有逐条出处接线**：面板对画像印出处，对消息列表只印文本。
 5. **B3 验收②的口径**：实现成"预览/改槽位零外呼"，不是"必须点启动才检索"——改验收，不是过验收，交回拍板。
 6. **B6 验收②只到"读数落地"，不到"变好"**：预登记判读是 CI 含 0 ⇒ 写"未证明"；本文不预支结论。
-7. **§6 遗留**：伙伴容器审计链（review/analysis/experiment/writing/mcp-gateway 逐个重建 + `wutong_call_volume.py --selfcheck` 冻结前后读数）本轮未走完。
+7. **§6 遗留**：`literature` 容器已重建并验证（轮 189b）；剩下 review/analysis/experiment/writing/mcp-gateway 五个服务**还没重建**，因此「被别的智能体调用」的前后读数冻结仍未完成——记为未做，不写成已收尾。
 
 ## 已完成的收尾链（本轮）
 
 - 部署：`输出/scripts/sync_cloud.py`（RC=0）——备份线上 SQLite 含 WAL、项目数对账（改造前后同数，读数在该步日志）、重启 leader、探活 200。
 - 漂移：`输出/scripts/check_cloud_drift.py` 由 RC=3（7 个 .py 不同 + 3 个线上缺失 + 前端产物未构建）转为 **RC=0「逐文件一致」**（日志 `输出/_scratch/r188_cloud_drift_after.log`）。
+- 轮 189b（§6 云端伙伴审计线·literature 容器第二次重建）：RC=0｜一次入站 /rpc = 一条 access 记录，且 caller 是我发出去的真实 senderId；`镜像 128011b22771 → df9502580bc0｜状态 Up 1 second`；`新增记录: {'amp_access_yanban-literature.jsonl': 1}`；`最后一条：caller=1.2.156.3088.1.9999.R182CHK.SELFTEST.0001 callee=1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB`；第 1 次 verify RC=2 → 第 2 次 verify RC=0（第一次是容器刚起 1 秒、端口还没听＝仪器时序，按语义不读成产品结论）。仪器换法（§6 这条线第三次被 SSH 通道咬）：阻塞版把 `docker compose build` 挂在一条 paramiko 通道上等，实测**远端镜像已产出、build 进程也不在了，本地通道仍不返回**——「通道没返回」不等于「远端没做完」。改用 `输出/scripts/partners_rebuild_detached.py resume literature`（只做 up→verify，端口交给 verify 自己扫候选端口，不由我猜），才拿到上面那份读数。 读数全文在 `输出/_scratch/r189c_resume_literature.log`；被通道挂死的那次只剩 `输出/_scratch/r189_partners_literature.log` 的 283 字节头。
+- B3 验收③ 复跑（轮 189b，补上独立日志）：改主题前后各测一次检索段耗时——改前中位 19464ms（逐对 13812, 26978, 19464）｜改后中位 15380ms（逐对 26701, 15380, 10587）；起跑前置体检活的源 3/4；n=3 只报形状不下「变快/变慢」的结论，且与轮 180 容器里那个 7.66s **不可比**（那段含中文主题英译，本探针按 P2 口径用纯英文主题、一次模型调用都不发）。日志 `输出/_scratch/r189_search_ms.log`，探针 `输出/scripts/probe_search_ms_r184.py`。
+- 植入复跑（轮 189b）：B1 验收③ 3 条各自开火；B2 验收③ 5 条各自开火，日志 `输出/_scratch/r189_replant_basis.log`、`输出/_scratch/r189_replant_cite.log`，两份都 PLANT_RESULT=PASS 且按字节还原自证一致。
+- 硬闸门没被绕过（最高指令第 6 条，由 `输出/_scratch/patch_docs_r189b.py` 每次落盘前现跑）：`git diff --stat <轮 182 提交>..HEAD -- companion/conversation/mentor.py` 输出为空；`report.py` 这段区间的 diff 只落在 `build_prompt` 的提示词拼装行（B6 简报块），清洗链 `clean_report_with_ledger` 那几行没动；`dialogue_manager.py` 里 `INJECT_FOLLOWUP = False` 仍是 False（§5 第 3 条）。基线提交**不在本文抄号**，用 `git log --oneline | grep 轮 182` 现查。
 - 全量用例与权威行：见 `docs/RUNTIME_STATE.md` 顶部 `^G1 pytest=` 那一行（本文不抄该数字）。
