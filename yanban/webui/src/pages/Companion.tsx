@@ -848,7 +848,7 @@ export default function Companion() {
                   </div>
                   {matrixCols.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-gray-500">
-                      {matrixCols.map((c, i) => <span key={i} className="rounded bg-gray-100 px-1.5 py-0.5">{c.label}</span>)}
+                      {matrixCols.map((c, i) => <span key={i} className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600">{c.label}</span>)}
                       <span className="text-gray-500">（自定义列最多 3 个）</span>
                     </div>
                   )}

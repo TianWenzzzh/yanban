@@ -9,7 +9,7 @@
   ② 交互侧欠账还上：`输出/scripts/ui_contrast_r180.mjs` 量出默认主题 45 处可打分文本 **24 处低于 WCAG AA**，
      按底色分档改完复测三档 0 不合格（改后图 `yanban/docs/screenshots/r180_live_*.png`，亲眼看过的）。
      🔴 暗色档的数值**不算数**：暗色是全局 `filter: invert(...)`，computed 色 ≠ 渲染色 ⇒ 要像素采样。
-  ③ 更正两条会被下一个人照做的旧话：**"规划不吃 papers"是错的**（`mentor.plan_prompt:433-435` 收了论文块，
+  ③ 更正两条会被下一个人照做的旧话：**"规划不吃 papers"是错的**（`mentor.plan_prompt` 里 `cand = papers_block(...)` 那两行 收了论文块，
      并发方案必须保住 `evidence` 编号与标题引用）；**"只有 2/4 源可用 / arXiv 恒 406"是档口读数**，
      本轮云端体检实测 3/4 活 —— 供给永远现量，别引用任何一天的数。
 
