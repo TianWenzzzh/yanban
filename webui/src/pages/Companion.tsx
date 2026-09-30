@@ -96,10 +96,17 @@ export default function Companion() {
   //    等于"不许回看"。现在只在**本来就贴着底部**时跟随；往上翻了就给一颗"跳到最新"。
   const atBottomRef = useRef(true);
   const [offBottom, setOffBottom] = useState(false);
-  const onLogScroll = () => {
+  // 🔴 量"离底部多远"必须先问**到底是谁在滚**：消息区自己有 `overflow-y-auto`，但它只有在
+  //    内容高出可视高度时才真的滚；这份布局在多数视口下是整页在滚（消息区被内容撑开，
+  //    clientHeight == scrollHeight ⇒ 内部永远"贴着底"）。只挂 log 的 onScroll 就是条死判据。
+  const gapToBottom = () => {
     const el = logRef.current;
-    if (!el) return;
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el && el.scrollHeight - el.clientHeight > 24) return el.scrollHeight - el.scrollTop - el.clientHeight;
+    const de = document.documentElement;
+    return de.scrollHeight - window.scrollY - de.clientHeight;
+  };
+  const onLogScroll = () => {
+    atBottomRef.current = gapToBottom() < 80;
     setOffBottom(!atBottomRef.current);
   };
   const jumpLatest = () => {
@@ -107,6 +114,10 @@ export default function Companion() {
     setOffBottom(false);
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   };
+  useEffect(() => {
+    window.addEventListener("scroll", onLogScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onLogScroll);
+  }, []);
   useEffect(() => {
     if (atBottomRef.current) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);

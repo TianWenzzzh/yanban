@@ -29,3 +29,12 @@ def test_there_is_a_way_back_to_the_bottom():
     # 点它必须同时做两件事：滚到底 + 把"贴着底部"的旗子立回来（否则下一段字又不再跟随）
     jump = TSX[TSX.index("const jumpLatest"):TSX.index("useEffect", TSX.index("const jumpLatest"))]
     assert "atBottomRef.current = true" in jump and "scrollIntoView" in jump
+
+
+def test_gap_is_measured_on_whoever_actually_scrolls():
+    """只量消息区会**静默失效**：这份布局里消息区的 clientHeight == scrollHeight（其实是整页在滚），
+    于是它永远"贴着底"，那颗按钮一次都不会出现。CDP 实测读数：logOverflow=0 而 docOverflow=671。
+    判据要钉的是"两处都问一遍 + 监听要摘掉"，不是"看起来接了 onScroll"。"""
+    assert "document.documentElement" in TSX and "window.scrollY" in TSX
+    assert 'window.addEventListener("scroll", onLogScroll' in TSX
+    assert "return () => window.removeEventListener" in TSX
