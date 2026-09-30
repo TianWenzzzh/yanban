@@ -13,7 +13,7 @@ import pytest
 
 import companion.db as db_module
 import llm
-from companion.conversation import dialogue_manager, mentor
+from companion.conversation import commitments, dialogue_manager, mentor
 from companion.intent.model import ResearchIntent
 
 PLAN = {"situation": "三个月内开题，只有 12k 条 URL",
@@ -48,6 +48,30 @@ def _stream_events(turn, text):
 def _turn(isolated_db):
     pid = dialogue_manager.create_project(name="流式计划")
     return dialogue_manager.prepare_context("我想做钓鱼网站检测，只剩三个月", pid)
+
+
+def test_stream_path_records_artifact_into_the_ledger(isolated_db, monkeypatch):
+    """评审清单里挂着一条"artifact 在流式路径恒空"。这条要么证伪它、要么把洞钉住——
+    两种结果都比留着一句"应该是空的"强（跟进卡上那行"这一段要留下的东西"就是它）。"""
+    monkeypatch.setattr(llm, "LLM_MOCK", False)
+
+    async def fake_plan_prefix(**kw):
+        return PLAN
+
+    async def fake_stream(prompt, **kw):
+        text = ("建议你先跑通 XGBoost 基线，用 12k 条 URL，两周看到 90% 左右的准确率，"
+                "并画出方法谱系图，3 天内覆盖 5 篇综述。你导师更看重期刊还是会议？")
+        for piece in (text[:40], text[40:]):
+            yield piece
+
+    monkeypatch.setattr(mentor, "plan_prefix", fake_plan_prefix)
+    monkeypatch.setattr(mentor, "chat_stream", fake_stream)
+    turn = _turn(isolated_db)
+    _stream_events(turn, "我想做钓鱼网站检测，只剩三个月")
+    led = commitments.latest(turn["project_id"])
+    assert led, "流式路径根本没写台账（那 H5 的接线也无从谈起）"
+    assert led["artifact"] == PLAN["artifact"], f"artifact 空了：{led['artifact']!r}"
+    assert led["situation"] == PLAN["situation"], f"situation 空了：{led['situation']!r}"
 
 
 def test_off_plan_reply_violates_only_when_plan_is_known():

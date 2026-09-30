@@ -99,11 +99,9 @@ def test_limitation_sentence_reaches_the_prompt_verbatim(isolated, monkeypatch):
                       "这类做法在光伏预测里被反复使用 [1]。多数基准上误差下降 [2][3][4]。")
     assert out["ok"]
     assert len(_rewrite(calls)) == 1, f"反证注入只许一次改写调用，实得 {len(_rewrite(calls))}"
-    # 成本闸门（**实测出来的组成**，不是我估的）：这份夹具正文 10 句带角标 ⇒ 按 6 句分批 = 2 批。
-    # 整份清洗 2 + 反证选节 2（三处判定共用这一份）+ 改写回来的那句再过一次清洗 1 + 补进桥词表 1 = 6。
-    # 上限防"每判一次各取一份"回潮（轮 174 首版实测 10 批），下限防"整条路根本没调桥"被读成省钱
-    # ——评审量到旧桩返回空表时，那条补桥词的代码在 18 条用例里执行 0 次。
-    assert 3 <= len(_gloss(calls)) <= 6, f"桥词取词批数不在预期区间：{len(_gloss(calls))}"
+    # 轮 178：反证这一路**一次桥都不该取**（g183 把写路径的桥撤了：错配池上开桥把改指从 6 抬到 12）。
+    # 桩仍然返回真词——这样"0 批"才证明是**产品没去调**，而不是"调了但拿回空表"。
+    assert len(_gloss(calls)) == 0, f"反证路径又去取桥词了（{len(_gloss(calls))} 批）"
     prompt = _rewrite(calls)[0]
     # 递给模型的必须是原文那句，连编号一起——不是「你去谈谈争议」这种空话
     assert "However, nonstationarity and protracted cloud transients" in prompt
@@ -152,13 +150,14 @@ def test_marker_moved_by_the_program_does_not_count_as_cited(isolated, monkeypat
     assert "[1]" in cleaned and "[3]" not in cleaned, cleaned
 
 
-def test_new_sentence_follows_the_body_ruler_even_when_short(isolated, monkeypatch):
-    """整份既然开了桥，新写那句也必须进桥词表：它按提示词要求要"逐字照抄 4—6 个英文词"，
-    中文常常不足 `needs_gloss` 的 20 字门槛——按句放行会让 cov_new 变成混合尺，
-    与经桥的 cov_old 比大小（评审实测：同一句缺键 coverage 0.0、有键 0.333）。"""
+def test_counter_evidence_takes_no_gloss_at_all(isolated, monkeypatch):
+    """轮 174 在这里开过桥（还配过"两侧同一把尺"的修法），轮 178 按 g183 全撤：
+    这一路的 coverage 决定的是**要不要把一句新话插进报告正文**，判错的方向是往里写东西。
+    钉法用调用点文本，不用"函数里有没有 gm 变量"——变量名换了判据就瞎了。"""
     body = _func_body()
-    assert "if gm and evidence.needs_gloss(sentence)" not in body
-    assert "if gm:" in body
+    assert body.count("evidence.grounding_report(") == 3
+    assert "gloss_map=" not in body and "english_gloss(" not in body
+    assert "bilingual" not in body
 
 
 def _func_body() -> str:

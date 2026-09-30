@@ -68,11 +68,15 @@ def clean_report_with_ledger(text: str, papers: list[dict]) -> tuple[str, int]:
 
     stripped = mentor.strip_dangling_citations(
         mentor.clean(mentor.strip_unverified(text, papers)), papers)
-    # 🔴 改指这一环开跨语言桥（轮 174）：g179/g180 实测线上中文报告里 25.9—26.4% 的带角标句
-    #   是"literal 判没依据、经桥才接得住"，不开桥时这些句子在改指这一环是隐形的。
-    #   开桥的只有这一处与反证的选节/验收；补引用闸门**不开**（它的条件 cited_sentences
-    #   是"数带角标的句子"，纯字面，桥改不动它，开了只多花几次翻译调用）。
-    return evidence.renumber_citations(stripped, papers, bilingual=True)
+    # 🔴 轮 174 曾在这里开跨语言桥（`bilingual=True`），轮 178 按 g183 撤掉：
+    #   拿 8 份线上中文报告做"换一批不相干论文集"的安全性对照，字面尺改指 6 处、
+    #   开桥改指 12 处（3/8 份变多，最坏一份 3→7）。多出来的那些"依据"只由**翻出来的通用词**
+    #   （method / accuracy / dataset 这一类）撑住——桥词在错配池里同样能凑够重合，
+    #   于是程序会把角标改到一篇其实没说过这句话的论文上。改指是**改写学生的出处**，
+    #   不是读数，宁可漏改也不能错改。P6 那次证的是"覆盖率会随池序轮转塌陷"，
+    #   管不住这条：改指动的正是"被引那篇得分 0"的句子，那时桥找的是"池里任何一篇"。
+    #   桥仍然保留在**只展示、不改写**的那条路上（`/cite/context` 取依据片段）。
+    return evidence.renumber_citations(stripped, papers)
 
 
 def clean_report(text: str, papers: list[dict]) -> str:
@@ -299,16 +303,14 @@ def _counter_evidence(intent: Any, papers: list[dict],
     from companion.literature import evidence
     if LLM_MOCK or not _pool_has_text(papers):
         return body, [], ["闸门没开工：论文池里带原文的不到两篇"]
-    # 桥词整份取一次、三处判定共用（轮 174 首版让每处各取一份，一次报告多烧十次翻译调用，
-    # 被自家成本用例抓到）：选节、改前、改后必须是同一把尺，两侧口径不一致时
-    # "新句没带依据"会被尺子换向读成进步。
-    gm = (evidence.english_gloss([s for s, _i in evidence._cited(body)])
-          if evidence.needs_gloss(body) else {})
+    # 轮 178：反证这一路的三处 coverage 判定**不开桥**（轮 174 开过，g183 撤的，理由见
+    # `clean_report_with_ledger` 上面那段）。开桥会把 `true_gap` 读成"有依据"，
+    # 而这条判据的用途是**决定要不要把一段新话插进报告正文**——判错的方向是往报告里写东西。
     cands = []
     for i, (head, text) in enumerate(split_sections(body)):
         if not head or head in LOCKED_SECTIONS or not text.strip():
             continue
-        cov = evidence.grounding_report(text, papers, gloss_map=gm)["coverage"]
+        cov = evidence.grounding_report(text, papers)["coverage"]
         cited = {int(x) for x in re.findall(r"\[(\d{1,2})\]", text)}
         cands.append((cov if cov is not None else 2.0, i, head, text, cited))
     cands.sort(key=lambda c: c[0])               # 最弱先试；一条引用都没有的节归补引用闸门管
@@ -322,7 +324,7 @@ def _counter_evidence(intent: Any, papers: list[dict],
         return body, [], [f"找料落空：{len(cands)} 个小节所引的论文里都没有否定/局限句"]
     i, head, old_text, material = picked
     facts = _counterev_facts(material, papers)
-    cov_old = evidence.grounding_report(old_text, papers, gloss_map=gm)["coverage"]
+    cov_old = evidence.grounding_report(old_text, papers)["coverage"]
     try:
         raw = run_async(chat(_counterev_sentence_prompt(intent, papers, head, old_text, facts),
                              system=SYSTEM, max_tokens=220, temperature=0.5, timeout=120.0))
@@ -335,17 +337,9 @@ def _counter_evidence(intent: Any, papers: list[dict],
         return body, [], [f"「{head}」模型没交回可用的句子（改写：{str(raw)[:60]}）"]
     new_text = chr(10) + sentence + chr(10) + old_text.strip(chr(10)) + chr(10)
     sv_new = evidence.survey(sentence, papers)
-    # 覆盖率这一腿与上面选节、cov_old 共用**同一份**桥词（两侧口径必须一致，否则"新句没带依据"
-    # 会被尺子换向读成进步）；`survey` 那一腿故意留在字面尺：递给模型的要求就是
-    # "逐字照抄 4—6 个英文词"，新写的那句本来就该能按字面核回原文。
-    # 新写的那句不在 body 里，必须补进桥词表——但**不再按它自己的字数放行**：
-    # 提示词要求那句里逐字照抄 4—6 个英文词，中文常常不足 20 字 ⇒ `needs_gloss(sentence)` 为假，
-    # 于是 cov_new 是"混合尺"而 cov_old 是经桥尺，两侧根本不可比（独立评审实测：同一句
-    # 缺键时 coverage 0.0、有键时 0.333）。整份既然已经开了桥，这一句就跟着开。
-    gm_new = gm
-    if gm:
-        gm_new = {**gm, **evidence.english_gloss([sentence])}
-    cov_new = evidence.grounding_report(new_text, papers, gloss_map=gm_new)["coverage"]
+    # 改前/改后必须同一把尺（轮 178 起两侧都是**字面尺**，桥被 g183 撤回）：
+    # 两侧口径不一致时，"新句没带依据"会被尺子换向读成进步。
+    cov_new = evidence.grounding_report(new_text, papers)["coverage"]
     # 只看**新插的那一句**有没有挂上局限句的编号：整节文字原样保留，
     # 在 new_text 上找会得到恒真——原节本来就带 [1]，这条检查会当场变成假绿
     # （正是改完之后 test_gate_rejects_a_rewrite_without_the_citation 红出来告诉我的）。

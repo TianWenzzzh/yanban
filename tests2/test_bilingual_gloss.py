@@ -245,23 +245,9 @@ def test_english_text_unaffected_by_the_flag(monkeypatch):
 
 
 # ── 单一出处与端点 ───────────────────────────────────────────────────
-def test_bridge_has_one_producer_only():
-    """生产者只一个（`def english_gloss`），消费者要**逐文件点名**。
-
-    首版只扫 evidence.py 与 router.py 两个文件，于是 `report.py` 新加的两处调用点在范围外
-    （独立评审 P2①：注释里那句"会被拦下来"当时并不真）。现在扫整棵 companion/，
-    多一个消费者就必须在这里改一次——改的人才会去想"该不该多这一处"。
-    """
-    root = pathlib.Path(__file__).resolve().parents[1]
-    counts = {}
-    for p in (root / "companion").rglob("*.py"):
-        text = p.read_text(encoding="utf-8")
-        n = text.count("english_gloss(") - text.count("def english_gloss(")
-        if n:
-            counts[p.relative_to(root).as_posix()] = n
-    assert counts == {"companion/literature/evidence.py": 2,      # 读数 + 改指
-                      "companion/conversation/report.py": 2,      # 反证整份一份 + 新句一份
-                      "companion/api/router.py": 1}, counts       # 点角标看依据片段
+# 消费者清单判据搬走了：`tests2/test_report_bridge.py::test_bridge_consumers_are_exactly_the_read_only_paths`
+# 那份把"谁在用桥"与"写路径不许用"合在一起管。留两份就是留一对迟早各说一套的抄本
+# （本轮就漂过一次：这份还写着 report.py 有两处，而 report.py 已经按 g183 撤干净了）。
 
 
 def test_cite_context_endpoint_reports_the_bridge_state(client_isolated):
