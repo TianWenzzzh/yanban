@@ -330,6 +330,31 @@ def cite_context(body: dict) -> dict:
                                      "不代表说错了，但请不要当作有出处的话转述"}
 
 
+@router.get("/intent/plan/{project_id}")
+def intent_plan(project_id: str) -> dict:
+    """检索意图卡：这一轮打算怎么查（检索式 + 三颗槽位）。**一次外呼都不发**——它是预览。"""
+    from companion.intent import search_plan
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    return {"project_id": project_id, **search_plan.plan_for(intent)}
+
+
+@router.post("/intent/plan/{project_id}")
+def intent_plan_edit(project_id: str, body: dict) -> dict:
+    """改卡上的槽位：写回 intent 并回一份新预览。仍然不发检索——发检索是"启动"那一步的事。"""
+    from companion.intent import search_plan
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    try:
+        changed = search_plan.apply_edits(intent, body or {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dialogue_manager.save_intent(intent)
+    return {"project_id": project_id, "changed": changed, **search_plan.plan_for(intent)}
+
+
 @router.post("/memory/{project_id}/block")
 def block_memory(project_id: str, body: dict) -> dict:
     """学生说「这条别再提」——把该记忆片段排除出后续上下文（非删除，可撤销）。"""

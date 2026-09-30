@@ -1,4 +1,4 @@
-"""B1 证据底座计数条（对标 undermind U2）：这一轮的回答踩在多少料上，六个数一律由后端算。
+"""B1 证据底座计数条（对标 undermind U2）：这一轮的回答踩在多少料上，这些数一律由后端算。
 
 钉三件事：
 ① 数从 `intent.extra` 与库里来，改一个桩值事件字段就得跟着改（不是前端自己数一遍）；
@@ -27,7 +27,7 @@ from companion.memory import paper_memory
 
 SAY = "我们实验室在做光伏功率预测，我想找一个还没人做的点"
 KEYS = ("search_engine_returned", "search_stored", "off_topic_dropped",
-        "query_variants", "library_pdfs", "library_abstracts")
+        "query_variants", "search_ms", "library_pdfs", "library_abstracts")
 
 
 @pytest.fixture()

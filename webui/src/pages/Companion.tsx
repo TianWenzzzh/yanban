@@ -47,6 +47,25 @@ interface NoteMeta {
   head: string;
 }
 
+/** 检索意图卡的数据：全部由后端 /intent/plan 给出（检索式尤其不许前端自己拼）。 */
+interface SearchPlan {
+  topic: string;
+  query: string;
+  year_from: number | null;
+  open_access: boolean;
+  changed?: string[];
+}
+interface PlanDraft { topic: string; year: string; openAccess: boolean }
+const EMPTY_DRAFT: PlanDraft = { topic: "", year: "", openAccess: false };
+const toDraft = (p: SearchPlan): PlanDraft => ({
+  topic: p.topic || "",
+  year: p.year_from == null ? "" : String(p.year_from),
+  openAccess: !!p.open_access,
+});
+/** 年份留空＝不改；给了就必须是四位数字。同一把尺同时管「记下」与「启动」两颗按钮，
+ *  否则会出现"点了启动没反应"——CDP 实测到的一次：上一格非法年份留在框里，启动就静默不发送。 */
+const yearValid = (y: string) => !y.trim() || /^\d{4}$/.test(y.trim());
+
 const API = "/companion";
 const EXAMPLES = [
   { title: "我想研究钓鱼网站检测", sub: "第一次做科研，不知道从哪儿开始" },
@@ -143,9 +162,16 @@ export default function Companion() {
   }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
-  // 顶部「证据底座」六个数：全部来自 meta/done 的 evidence_basis，前端不自己算、不抄常量。
+  // 顶部「证据底座」：这些数全部来自 meta/done 的 evidence_basis，前端不自己算、不抄常量。
   // null = 程序这一轮没这个数（显示"未记录"）；0 = 有，且确实是零。两者必须长得不一样。
   const [basis, setBasis] = useState<Record<string, number | null> | null>(null);
+  // 检索意图卡（对标 U3）：plan 由后端 /intent/plan 给，query 绝不在前端拼。
+  // 打开卡与「记下这个范围」都只读写 intent——一次检索都不发，这一点由 tests2/test_search_intent_card.py 钉住。
+  const [plan, setPlan] = useState<SearchPlan | null>(null);
+  const [draft, setDraft] = useState<PlanDraft>(EMPTY_DRAFT);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planNote, setPlanNote] = useState("");
   const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
@@ -408,6 +434,42 @@ export default function Companion() {
     if (lastUserText.current && !busy) void runTurn(lastUserText.current);
   }, [busy, runTurn]);
 
+  const loadPlan = useCallback(async (pid: string) => {
+    try {
+      const r = await fetch(`${API}/intent/plan/${pid}`);
+      if (!r.ok) return;
+      const d: SearchPlan = await r.json();
+      setPlan(d); setDraft(toDraft(d));
+    } catch { /* 卡读不到就干脆不摆，别摆一张空白卡让人以为能改 */ }
+  }, []);
+  // intent 每轮都会被 meta/done 换掉一次，卡跟着重读；新开场没有主题时 plan.topic 为空 ⇒ 不显示
+  useEffect(() => { if (projectId) void loadPlan(projectId); }, [projectId, intent, loadPlan]);
+
+  const savePlan = useCallback(async () => {
+    if (!projectId || planBusy) return false;
+    const y = draft.year.trim();
+    if (!yearValid(y)) { setPlanNote("起始年份得是四位数字（比如 2022），留空表示不改"); return false; }
+    setPlanBusy(true);
+    try {
+      const r = await fetch(`${API}/intent/plan/${projectId}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: draft.topic.trim(), year_from: y, open_access: draft.openAccess }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d: SearchPlan = await r.json();
+      setPlan(d); setDraft(toDraft(d));
+      setPlanNote(d.changed?.join("、")
+        ? `已记下：${d.changed.join("、")}（这步没有去查，下一轮才按新范围查）`
+        : "这几颗没改动，范围还是原来那份");
+      return true;
+    } catch (e) { setPlanNote(`范围没记上：${(e as Error).message}`); return false; }
+    finally { setPlanBusy(false); }
+  }, [projectId, draft, planBusy]);
+
+  const startSearch = useCallback(async () => {
+    if (await savePlan()) send();
+  }, [savePlan, send]);
+
   const openPdf = useCallback(async (p: Paper) => {
     setDrawerPaper(p);
     setPdfUrl(null);
@@ -579,7 +641,7 @@ export default function Companion() {
           </button>
         </header>
 
-        {/* 证据底座计数条（对标 undermind U2）：六个数一律取 meta/done 的 evidence_basis，
+        {/* 证据底座计数条（对标 undermind U2）：这些数一律取 meta/done 的 evidence_basis，
             前端不数 papers.length、不写常量；后端给 null 的格显示「未记录」而不是 0。 */}
         {basis && (
           <div data-testid="evidence-basis"
@@ -590,6 +652,7 @@ export default function Companion() {
               ["入库", basis.search_stored],
               ["滤除", basis.off_topic_dropped],
               ["查询串", basis.query_variants],
+              ["检索耗时 ms", basis.search_ms],
               ["库内 PDF", basis.library_pdfs],
               ["库内摘要", basis.library_abstracts],
             ] as [string, number | null][]).map(([label, value]) => (
@@ -757,6 +820,59 @@ export default function Companion() {
         </div>
 
         <div className="shrink-0 border-t border-gray-100 bg-white px-4 py-3 lg:px-6">
+          {/* 检索意图卡（对标 undermind U3）：下一轮要用的检索式先摊开、允许改。
+              打开卡与「记下这个范围」都只读写后端 intent，一次检索都不发；
+              真检索仍由「发送」那一轮走既有 run_search —— 闸门一条没动。 */}
+          {plan?.topic && (
+            <div data-testid="search-plan" className="mb-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="shrink-0 text-[12px] font-medium text-gray-700">下一轮打算这样查</span>
+                <code className="min-w-0 flex-1 truncate rounded bg-white px-1.5 py-0.5 text-[11.5px] text-slate-700"
+                  title={plan.query}>{plan.query}</code>
+                <button type="button" data-testid="search-plan-toggle" onClick={() => setPlanOpen(v => !v)}
+                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11.5px] text-gray-600 hover:bg-slate-100">
+                  {planOpen ? "收起" : "调整范围"}
+                </button>
+              </div>
+              {planOpen && (
+                <div className="mt-2 space-y-2">
+                  <label className="block text-[11.5px] text-gray-500">
+                    研究主题（检索式唯一的来源，改它就等于改要查什么）
+                    <input data-testid="plan-topic" value={draft.topic}
+                      onChange={e => setDraft(d => ({ ...d, topic: e.target.value }))}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-gray-800 outline-none focus:border-primary-500" />
+                  </label>
+                  <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                    <label className="text-[11.5px] text-gray-500">
+                      起始年份（留空＝不改；进相关度打分与年份过滤）
+                      <input data-testid="plan-year" value={draft.year} inputMode="numeric" placeholder="如 2022"
+                        onChange={e => setDraft(d => ({ ...d, year: e.target.value }))}
+                        className="mt-1 h-9 w-28 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-gray-800 outline-none focus:border-primary-500" />
+                    </label>
+                    <label data-testid="plan-oa-label" className="flex items-center gap-1.5 text-[12px] text-gray-600">
+                      <input data-testid="plan-oa" type="checkbox" checked={draft.openAccess}
+                        onChange={e => setDraft(d => ({ ...d, openAccess: e.target.checked }))} />
+                      只要开放获取——只筛右栏那一列，不改检索式
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" data-testid="plan-save" onClick={() => void savePlan()} disabled={planBusy}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-[12.5px] text-gray-700 hover:bg-slate-100 disabled:opacity-40">
+                      记下这个范围（还没查）
+                    </button>
+                    <button type="button" data-testid="plan-run" onClick={() => void startSearch()}
+                      disabled={planBusy || busy || !input.trim() || !yearValid(draft.year)}
+                      className="h-9 rounded-lg bg-primary-600 px-3 text-[12.5px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
+                      按这个范围检索
+                    </button>
+                  </div>
+                  <div data-testid="plan-note" className="text-[11.5px] leading-4 text-gray-500">
+                    {planNote || "先改范围再「记下」，这一步不会真的去查；「按这个范围检索」要等输入框有话、年份合法才可点。"}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex gap-2">
             <input
               value={input}

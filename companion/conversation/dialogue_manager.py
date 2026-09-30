@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from typing import Any
 
@@ -235,10 +236,15 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     stored = 0
     err = ""
     exc_type = ""
+    ms: int | None = None
     try:
         from companion.literature.engine import search_for_intent
         from companion.memory import paper_memory
+        # 只掐 search_for_intent 这一段：入库(save_many)是本地写库，混进来会让"检索变慢了"
+        # 和"库变大了"两种成因在前台读成同一个数。炸在半路就没有读数，写 None 不写 0。
+        started = time.perf_counter()
         papers = search_for_intent(intent, limit=8)
+        ms = int((time.perf_counter() - started) * 1000)
         if papers:
             stored = paper_memory.save_many(project_id, papers, status="recommended")
     except Exception as exc:  # noqa: BLE001 — 检索失败不阻断对话
@@ -252,7 +258,8 @@ def run_search(turn: dict[str, Any]) -> dict[str, Any]:
     # 三项读数无条件落库：引擎给回几篇 / 真进了库几篇 / 有没有炸。
     # returned>stored 是去重吃掉的；returned=0 而库里没有 search_error 是供给问题。
     # 这两件事以前在 intent 上完全看不出来。
-    diag: dict[str, Any] = {"search_engine_returned": len(papers), "search_stored": stored}
+    diag: dict[str, Any] = {"search_engine_returned": len(papers), "search_stored": stored,
+                            "search_ms": ms}
     if err:
         diag["search_error"] = err
         diag["search_exc_type"] = exc_type
@@ -365,6 +372,7 @@ def evidence_basis(turn: dict[str, Any]) -> dict[str, Any]:
         "search_stored": extra.get("search_stored"),
         "off_topic_dropped": extra.get("off_topic_dropped"),
         "query_variants": extra.get("query_variants"),
+        "search_ms": extra.get("search_ms"),
         "library_pdfs": lib["pdfs"],
         "library_abstracts": lib["abstracts"],
     }
