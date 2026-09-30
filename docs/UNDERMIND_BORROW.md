@@ -93,9 +93,9 @@
 ### U13 Workspace + Invite —— **明确不借鉴**
 用户 2026-09-30 补充："不要有账户或者'消费'相关东西出现，最终是要在梧桐平台上作为调用的智能体。" 加上任务书 §5 第 5 条（整套 API 无身份层，`/users/{uid}/profile` 的半截鉴权不碰），多人共享空间需要的是**会话/身份设计**——那要人拍板，不是我顺手能加的。〔推断，但由上面两条硬约束决定〕
 
-### U14 软删除（View deleted items / View deleted chats）—— 写侧已有，读侧仍缺
+### U14 软删除（View deleted items / View deleted chats）—— 写侧 + 读侧都有了（轮 190）
 - 〔实测，指现状〕`paper_memory.record_feedback` 支持 `rejected`，`list_papers(status=)` 与 `paper_export` 都能按状态取——"排除后还能捞回来"的**数据层**具备。
-- 🔴 **缺的是视图**：界面上只有单向按钮（`Companion.tsx:1306` favorite、`:1308` rejected），没有"看已排除的那批 / 恢复"的入口。**B4 没做这一件**，它仍在下面未决里。
+- 〔实测，轮 190〕**读侧补上了**：`Companion.tsx` 的 `loadExcluded()` 向后端要 `?status=rejected` 那份名单（计数**不从 papers 前端自己数**——换一轮 done 事件那批就可能不再回来，自己数会数出 0），开关 `已排除 N 篇 · 查看/收起`、回收站框里逐条给「标题 +（当时写的：理由）+ 恢复」，卡片按状态换按钮（rejected → 恢复）。判据 7 条 `tests2/test_trash_view.py`、植入 5 枚全开火、CDP 21 条判据 VERIFY_RC=0，图 `docs/screenshots/r190_trash_1280.png`／`r190_trash_restored_1280.png`／`r190_trash_390.png`。🔴 没有做成「另一个视图」：被排除的论文仍留在结果表里（带 `rejected` 徽章），回收站是**入口**不是**过滤**——要不要把它变成真过滤，见未决第 3 条。
 
 ---
 
@@ -103,7 +103,7 @@
 
 1. **B8 验收③**：✅ 容器内那次真调的读数拿到了（轮 189b，见下面「已完成的收尾链」）——重建后的 literature 容器自打一次 `/rpc` 就落一条 access 记录，caller 是真实 senderId。🔴 仍缺的一半：调用方是**容器自己**，不是梧桐平台上别的智能体；平台侧真实外部调用还没发生（`wutong_call_volume.py` 的 V1 外部计数仍是 0），所以这条**不算**「已被平台上的别的智能体调到」的证据。
 2. **B8「让网关与 AIP 从同一份清单取」——未做，且上一版的理由写错了（轮 189e 现读纠正）**：〔实测〕网关侧**没有**第二份写死的工具表可去重：它的表来自上游发现（`gateway/registry.py:238` `await session.list_tools()`、`:227` `skills_to_tool_shells(card.skills)`，目录键加 `{ns}__` 前缀 `:265`），所以「单一清单」在网关这一侧本来就成立。🔴 缺的是**上游指向**：`gateway/config.container.toml` 中 `ns = "yanban"` 的唯一上游是镜像内置的 `demo_mcp_server.py`，它对外的 `literature_search` / `summarize_paper` 返回拼字符串假条目（该文件 16—30 行），且整个 `code/mcp-aip-gateway` 没有任何一处 import `companion.api.tools`（`git grep` 命中 0）⇒ 2.0 的词表今天对网关不可见。修法需要拍板：把 2.0 的 `GET /companion/tools` 登记成一路 MCP/A2A 上游，让网关注册表靠发现机制读到它——**不**在网关里再抄一份名字。
-3. **U14 读侧视图**：已排除项的浏览与恢复入口没做（只有单向按钮）。
+3. **U14 读侧视图**：✅ 入口做了（轮 190，见上面 U14 那条）。🔴 剩下的是**口径没拍板**：全仓只有排序那一条通道读 `rejected`（`literature/engine.py:193/219/236`：反馈集进排序、命中就压后），而 `visible_papers(status=None)` 不过滤（`paper_memory.py:60-71`），所以导出 CSV/RIS/BibTeX 与报告池今天**仍含**被点「不感兴趣」的那几篇（〔推断，读码得〕本轮没为它出运行读数）。要不要让「排除」真的把它们从导出/报告里拿掉——那是产品口径，交回拍板，不在本轮顺手改。
 4. **U9 的对话记忆列表没有逐条出处接线**：面板对画像印出处，对消息列表只印文本。
 5. **B3 验收②的口径**：实现成"预览/改槽位零外呼"，不是"必须点启动才检索"——改验收，不是过验收，交回拍板。
 6. **B6 验收②只到"读数落地"，不到"变好"**：预登记判读是 CI 含 0 ⇒ 写"未证明"；本文不预支结论。
@@ -119,4 +119,5 @@
 - 硬闸门没被绕过（最高指令第 6 条，由 `输出/_scratch/patch_docs_r189b.py` 每次落盘前现跑）：`git diff --stat <轮 182 提交>..HEAD -- companion/conversation/mentor.py` 输出为空；`report.py` 这段区间的 diff 只落在 `build_prompt` 的提示词拼装行（B6 简报块），清洗链 `clean_report_with_ledger` 那几行没动；`dialogue_manager.py` 里 `INJECT_FOLLOWUP = False` 仍是 False（§5 第 3 条）。基线提交**不在本文抄号**，用 `git log --oneline | grep 轮 182` 现查。
 - 轮 189d（§6 云端伙伴审计线·五个伙伴容器，**未全绿**）：review build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ analysis build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ experiment build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ writing build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ mcp-gateway build/up=0/0 验证 RC=2，mod_fail＝build 完但仪器没够到被测端口/模块。仪器缺陷一条（实测不是猜）：批量脚本按 `<svc>_partner` 猜模块名、又假设每个伙伴模块都定义 PORT，实测远端是 `partner_review.py` 这种前缀命名且只有 literature_partner 有 PORT ⇒ 四个服务 build/up 都 rc=0、验证却被我自己的 port_fail 挡在门外；改成从容器 PID 1 的 cmdline 取模块、端口取不到就退回 `docker port`，并用 `resume` 单独补验（逐服务读数 `输出/_scratch/r189d_resume_<svc>.log`，远端批量日志取回 `输出/_scratch/r189d_batch.log`）。§6 要的调用量冻结也落了一份：`输出/scripts/amp_volume_snapshot_r189d.py` 先跑 `wutong_call_volume.py --selfcheck`（不过就不出线上读数），再逐容器现数 `输出/_scratch/r189d_volume_<svc>.log`——**外部桶仍是空**，'未知'那几颗是我自己的自测 senderId，不是平台上的别的智能体。落盘前自查（最高指令第 6 条）：mentor.py 区间 diff 为空、INJECT_FOLLOWUP 仍 False。
 - 轮 189e（B8 未决2 口径纠正·零代码改动）：五处证据在落盘前逐条断言（`docker-compose.yml` 的 `APP_DIR: mcp-aip-gateway`、`config.container.toml` 的 `ns = "yanban"` + `demo_mcp_server.py`、demo 里两颗工具名各恰好 1 次、`registry.py` 的 `list_tools()`/`skills_to_tool_shells()` 在场且 2.0 词汇缺席、`git grep companion.api.tools` 命中 0），任一不成立即 RC=2 拒写；负控：把 needle 换成不存在的字样，脚本拒写且改前改后文件逐字节相同。
+- 轮 190（U14 读侧回收站）：`npm run build` RC=0 → 用例 7 条绿 → 植入 5 枚 PLANT_RC=0（基线先绿、逐枚红在自己名下、按字节还原 sha 一致）→ 全量 `PYTHONUTF8=1 ./.venv/Scripts/python.exe -m pytest -q` ⇒ 采集数改口见 RUNTIME_STATE 权威行 → CDP `ui_verify_r190_trash.mjs` VERIFY_RC=0（21 条）+ 三张图目视过。🔴 本轮**没碰**：`mentor.violations` 一行 diff 都没改、`INJECT_FOLLOWUP = False` 原样、`/users/{uid}/profile` 原样、竞品截图仍在 `输出/证据/undermind/` 不进 git；本轮新增的全部文案都过了下面那道禁词表（禁词表本身不写进文档，否则声明自己就触发扫描）。
 - 全量用例与权威行：见 `docs/RUNTIME_STATE.md` 顶部 `^G1 pytest=` 那一行（本文不抄该数字）。
