@@ -96,8 +96,8 @@ export default function ToolsPanel({ projectId }: { projectId: string | null }) 
       {tab === "translate" && (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-[11.5px] text-gray-500">
-            <button onClick={() => setTrDir("zh")} className={`rounded px-2 py-0.5 ${trDir === "zh" ? "bg-primary-100 text-primary-700" : "bg-gray-100"}`}>→中文</button>
-            <button onClick={() => setTrDir("en")} className={`rounded px-2 py-0.5 ${trDir === "en" ? "bg-primary-100 text-primary-700" : "bg-gray-100"}`}>→EN</button>
+            <button onClick={() => setTrDir("zh")} className={`rounded px-2 py-0.5 ${trDir === "zh" ? "bg-primary-100 text-primary-700" : "bg-gray-100 text-gray-600"}`}>→中文</button>
+            <button onClick={() => setTrDir("en")} className={`rounded px-2 py-0.5 ${trDir === "en" ? "bg-primary-100 text-primary-700" : "bg-gray-100 text-gray-600"}`}>→EN</button>
           </div>
           <textarea value={trIn} onChange={e => setTrIn(e.target.value)}
             placeholder="粘贴要翻译的段落…"
