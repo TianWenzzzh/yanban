@@ -20,9 +20,13 @@ export default function App() {
     const fromUrl = readQuery("page");
     return PAGES.includes(fromUrl as PageKey) ? (fromUrl as PageKey) : defaultPage;
   });
-  const [dark, setDark] = useState(
-    () => localStorage.getItem("yanban-dark") === "1" || readQuery("dark") === "1",
-  );
+  // 深链显式给值时以 URL 为准（与上面 `page` 同一套语义）：`?dark=0` 压不过已存的偏好，
+  // 分享"浅色"链接的人自己会先掉进暗色；只有 URL 没给值才回落到 localStorage。
+  const [dark, setDark] = useState(() => {
+    const fromUrl = readQuery("dark");
+    if (fromUrl === "1" || fromUrl === "0") return fromUrl === "1";
+    return localStorage.getItem("yanban-dark") === "1";
+  });
   const [reopenTaskId, setReopenTaskId] = useState<string | null>(null);
 
   useEffect(() => {
