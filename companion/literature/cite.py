@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import csv
+import io
 import re
 
 _TYPE_MAP = {
@@ -44,6 +46,35 @@ def to_ris(papers: list[dict]) -> str:
             continue
         blocks.append("\n".join(f"{k}  - {v}" for k, v in _tag_pairs(p)))   # ER 也要带 "  - " 前缀，才合 RIS 规范
     return "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
+# CSV 表头：**列名与顺序在这里定义一次**，导出端与判据端都从这里取。
+# 只列检索 Provider 给过的字段（open_access / doi 缺就留空），不放任何 LLM 生成的东西。
+CSV_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("标题", "title"), ("年份", "year"), ("来源", "venue"), ("被引", "citation_count"),
+    ("开放获取", "open_access"), ("状态", "status"), ("作者", "authors"),
+    ("DOI", "doi"), ("链接", "url"),
+)
+
+
+def to_csv(papers: list[dict]) -> str:
+    """表格导出（对标文件头那句"表格 CSV"——此前只有 RIS/BIB，CSV 一直是空头承诺）。
+
+    与 to_ris 同一条红线：没有标题的行整行不给（宁少一行，不给一行空壳）。
+    """
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")     # 定死 \n：Windows 上默认 \r\n 会让判据数错行
+    w.writerow([label for label, _ in CSV_COLUMNS])
+    for p in papers:
+        if not _clean(p.get("title")):
+            continue
+        row = []
+        for _, key in CSV_COLUMNS:
+            v = p.get(key)
+            row.append("; ".join(_clean(a) for a in v if _clean(a)) if key == "authors" and isinstance(v, list)
+                       else ("" if v is None else _clean(v)))
+        w.writerow(row)
+    return buf.getvalue()
 
 
 def _cite_key(paper: dict) -> str:

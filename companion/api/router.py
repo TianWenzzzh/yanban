@@ -170,19 +170,31 @@ def list_papers(project_id: str, status: str | None = None) -> dict:
 
 # ── 用户与记忆（只读快照）────────────────────────────────────────────
 @router.get("/paper/{project_id}/export")
-def paper_export(project_id: str, format: str = "ris", status: str | None = None) -> PlainTextResponse:
-    """导出论文元数据为 RIS / BibTeX（对标 Elicit 的引文导出）。
+def paper_export(project_id: str, format: str = "ris", status: str | None = None,
+                 year_from: int = 0, open_access: bool = False, min_citations: int = 0,
+                 sort: str = "relevance") -> PlainTextResponse:
+    """导出论文元数据为 CSV / RIS / BibTeX（对标 Elicit 的分层导出）。
 
+    三个筛选参数与前台表格用的是同一颗状态：表和导出都走 `paper_memory.visible_papers`
+    这一个实现，所以"导出内容与表内逐行一致"不靠两边各自写对。
     字段只取检索 Provider 给过的值，缺什么就不写那一行——不补全、不经 LLM。
     """
     from companion.literature import cite
-    papers = paper_memory.list_papers(project_id, status=status)
+    try:
+        papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
+                                             open_access=open_access, min_citations=min_citations,
+                                             sort=sort)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if format == "ris":
         body, mime, ext = cite.to_ris(papers), "application/x-research-info-systems", "ris"
     elif format == "bib":
         body, mime, ext = cite.to_bibtex(papers), "application/x-bibtex", "bib"
+    elif format == "csv":
+        # BOM 是给 Excel 的：没有它，中文标题在 Excel 里按 GBK 解码就是一屏乱码
+        body, mime, ext = "﻿" + cite.to_csv(papers), "text/csv", "csv"
     else:
-        raise HTTPException(400, "format 只支持 ris 或 bib")
+        raise HTTPException(400, "format 只支持 ris / bib / csv")
     return PlainTextResponse(body, media_type=mime,
                              headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 

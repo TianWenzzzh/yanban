@@ -71,6 +71,28 @@ def list_papers(project_id: str, status: str | None = None) -> list[dict]:
     return [dict(json.loads(r["paper_json"]), status=r["status"], user_feedback=r["user_feedback"]) for r in rows]
 
 
+def visible_papers(project_id: str, *, status: str | None = None, year_from: int = 0,
+                   open_access: bool = False, min_citations: int = 0,
+                   sort: str = "relevance") -> list[dict]:
+    """表内可见的那批料：**筛选与排序只在这里实现一次**，导出端与列表端都走它。
+
+    为什么要收在一处：前台表格按这三个条件筛（它需要保留全量来做"N/M 篇"的分母），
+    导出端一旦各写一遍筛法，"导出与表内逐行一致"就迟早各说一套。
+    排序同值时按 id 二次排（再退到标题），否则同一份库两次打开顺序会抖。
+    """
+    rows = list_papers(project_id, status=status)
+    out = [p for p in rows
+           if (not year_from or (p.get("year") or 0) >= year_from)
+           and (not open_access or p.get("open_access"))
+           and (p.get("citation_count") or 0) >= min_citations]
+    if sort in ("citations", "year"):
+        key = "citation_count" if sort == "citations" else "year"
+        out.sort(key=lambda p: (-(p.get(key) or 0), str(p.get("id") or p.get("title") or "")))
+    elif sort != "relevance":
+        raise ValueError(f"sort 只支持 relevance / citations / year，收到 {sort!r}")
+    return out
+
+
 def library_counts(project_id: str) -> dict[str, int]:
     """本项目库里现成的料：有摘要的篇数、PDF 已缓存的篇数（顶部计数条用）。"""
     rows = db.get_conn().execute(

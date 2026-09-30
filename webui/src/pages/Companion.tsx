@@ -527,15 +527,24 @@ export default function Companion() {
     } finally { setBusy(false); }
   }, [drawerPaper, drawerQa, pdfUrl, projectId, activeSection, pushAssistant]);
 
+  // 同值必须按 id 二次排序：Array.sort 稳定只保证"相等项维持输入顺序"，而 papers 的输入顺序会随
+  // done 事件与刷新变 ⇒ 不点名二次键就会抖。二次键与后端 paper_memory.visible_papers 用同一套（id→标题）。
+  const tie = (x: { p: Paper }) => String(x.p.id || x.p.title || "");
   const visiblePapers = papers
     .map((p, i) => ({ p, i }))
     .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom)
                 && (!oaOnly || p.open_access)
                 && (p.citation_count ?? 0) >= citMin)
     .sort((a, b) => (sortBy === "citations"
-                  ? (b.p.citation_count ?? 0) - (a.p.citation_count ?? 0)
-                  : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0)
+                  ? (b.p.citation_count ?? 0) - (a.p.citation_count ?? 0) || tie(a).localeCompare(tie(b))
+                  : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0) || tie(a).localeCompare(tie(b))
                   : a.i - b.i));
+
+  // 三个导出键必须一起长：前台筛什么就导出什么，否则"表里 3 篇、下载下来 8 篇"。
+  // 新增一颗筛选器时，判据会逼着这里同步加参数（tests2/test_results_table.py）。
+  const exportUrl = (fmt: string) =>
+    `${API}/paper/${projectId}/export?format=${fmt}`
+    + `&year_from=${yearFrom}&open_access=${oaOnly ? 1 : 0}&min_citations=${citMin}&sort=${sortBy}`;
 
   // 对比表里的标题跳回论文卡：只有当前列表里能找到的才给锚点，找不到的不硬编一个会跳错的链接
   const paperNo = new Map(visiblePapers.map(({ p, i }) => [p.id || p.title, i + 1]));
@@ -918,7 +927,8 @@ export default function Companion() {
           {tab === "papers" && (
             <div className="space-y-2.5">
               {papers.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
+                <div data-testid="filter-bar"
+                  className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
                   <span className="text-gray-500">筛选</span>
                   <select value={yearFrom} onChange={e => setYearFrom(Number(e.target.value))}
                     className="rounded-lg border border-gray-200 px-1.5 py-0.5 text-[11.5px] outline-none">
@@ -927,8 +937,11 @@ export default function Companion() {
                     <option value={2022}>2022 年起</option>
                     <option value={2018}>2018 年起</option>
                   </select>
+                  {/* label 原来把两颗 select 一起包住了（</label> 在 945 行才关）：
+                      点「被引/排序」下拉会被转发成勾选那颗 OA 复选框。先只包它自己的控件。 */}
                   <label className="flex items-center gap-1 text-gray-600">
                     <input type="checkbox" checked={oaOnly} onChange={e => setOaOnly(e.target.checked)} />只要 OA
+                  </label>
                   <select value={citMin} onChange={e => setCitMin(Number(e.target.value))}
                     className="h-7 rounded-lg border border-gray-200 px-1.5 text-[12px] text-gray-600">
                     <option value={0}>被引不限</option>
@@ -942,12 +955,13 @@ export default function Companion() {
                     <option value="citations">按被引</option>
                     <option value="year">按年份</option>
                   </select>
-                  </label>
                   <span className="text-gray-500">{visiblePapers.length}/{papers.length} 篇</span>
                   <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={`${API}/paper/${projectId}/export?format=ris`} download>导出 RIS</a>
+                    href={exportUrl("csv")} title="按当前筛选导出表格" download>导出 CSV</a>
                   <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={`${API}/paper/${projectId}/export?format=bib`} download>BibTeX</a>
+                    href={exportUrl("ris")} title="按当前筛选导出引文" download>导出 RIS</a>
+                  <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                    href={exportUrl("bib")} title="按当前筛选导出引文" download>BibTeX</a>
                   <button onClick={() => { const next = !showMatrix; setShowMatrix(next); if (next && !matrix && !matrixBusy) loadMatrix(matrixCols); }}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
                     {showMatrix ? "收起对比表" : "跨论文对比表"}
