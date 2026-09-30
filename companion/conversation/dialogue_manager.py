@@ -18,6 +18,11 @@ from companion.intent.extractor import extract_update
 from companion.intent.model import RESEARCH_STAGES, ResearchIntent
 from companion.memory import retriever, user_memory
 
+# 把"上次交代的事"端进提示词这一腿的开关。默认关：g181（40 对 A/B）收益未证明、
+# 而 S6 护栏开火（闸门违规 B 23 > A 16）。台账、学生回报结项、跟进卡都不受它影响。
+# 要重新打开必须先有一场 A/B 在 S6 上不劣化，别拿措辞去赌。
+INJECT_FOLLOWUP = False
+
 
 def _conn():
     return db.get_conn()
@@ -302,7 +307,14 @@ def _mentor_kwargs(turn: dict[str, Any], user_text: str) -> dict[str, Any]:
     #    同一句"基线跑完了"能结掉两条台账——那是把学生的一句话当成两句用（轮 169 自查发现）。
     if "followup_updates" not in turn:
         turn["followup_updates"] = commitments.apply_student_report(turn["project_id"], user_text)
-        turn["followup_ctx"] = commitments.followup_block(turn["project_id"])
+        # 🔴 g181（40 对 A/B，带 false_completion 硬闸门的 build）把这条注入判"不留下"：
+        #   收益未证明（跟进率 B 56.2% vs A 53.1%，CI [-21.9,+28.1]，p=0.500），
+        #   而 S6 护栏开火：闸门开火总数 B 23 > A 16（多问句、少具体量）⇒ 按预登记判线
+        #   "B 明显更高 ⇒ 不留下"。所以**默认不再把清单端进提示词**。
+        #   台账本身照记、学生回报照结、跟进卡照旧显示（那三件没有被动到，也没有测到伤害）——
+        #   被关掉的只是"替模型决定这一轮要谈哪件事"这一腿。`open_items` 仍要传，
+        #   因为 false_completion 那道硬闸门靠它才知道"这句是不是在替学生宣布完成"。
+        turn["followup_ctx"] = commitments.followup_block(turn["project_id"]) if INJECT_FOLLOWUP else ""
         # 闸门要看这份未结项清单才知道"这句是不是在替学生宣布完成"（g176 实测 4/32 冒领）
         turn["open_items"] = commitments.open_items(turn["project_id"])
     user = project_user(turn["project_id"])

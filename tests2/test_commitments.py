@@ -246,12 +246,39 @@ def _two_turn_prompts(monkeypatch, first_text, second_text):
     return pid, prompts
 
 
-def test_second_turn_prompt_contains_the_ledger(monkeypatch, isolated_db):
+def test_ledger_injection_is_off_by_default_but_wired(monkeypatch, isolated_db):
+    """g181 把"端清单进提示词"这一腿判成不留下（收益未证明、S6 护栏开火 B 23>A 16），
+    所以默认关。但**接线必须留着**：开关一抬就该真的进去——否则下次想开的时候，
+    这条路径又变成"只在测试里生效"的旧毛病（轮 166 那个形状）。"""
+    assert dialogue_manager.INJECT_FOLLOWUP is False, "默认值变了要连 g181 的判读一起改，不许静默抬"
     pid, prompts = _two_turn_prompts(monkeypatch, "我想做钓鱼网站检测，只剩三个月", "基线我还没开始跑")
     assert len(prompts) >= 2
+    assert all("行动清单" not in p for p in prompts), "默认关着却还在注入"
+    assert commitments.open_count(commitments.latest(pid)) == 3      # 台账照记，没被关掉
+
+
+def test_turning_the_switch_on_reaches_the_prompt(monkeypatch, isolated_db):
+    monkeypatch.setattr(dialogue_manager, "INJECT_FOLLOWUP", True)
+    pid, prompts = _two_turn_prompts(monkeypatch, "我想做钓鱼网站检测，只剩三个月", "基线我还没开始跑")
     assert "行动清单" not in prompts[0]                    # 第一轮没有台账可提
     assert "行动清单" in prompts[-1] and "跑通 XGBoost 基线" in prompts[-1]
     assert commitments.open_count(commitments.latest(pid)) == 3
+
+
+def test_gate_stays_armed_with_injection_off(monkeypatch, isolated_db):
+    """关掉注入不许顺手关掉硬闸门：`open_items` 仍要传到 `violations`，
+    否则"没端清单"就等于"看不见冒领"——那正是 g176 量出来的那个伤害会回来的方式。"""
+    _record()
+    intent = ResearchIntent(project_id="p1")
+    turn = {"project_id": "p1", "intent": intent, "history": [], "papers": [], "gaps": [],
+            "memory_items": [], "changed": [], "state": "DELIVER", "still_clarifying": False}
+    kw = dialogue_manager._mentor_kwargs(turn, "随便聊点别的")
+    assert kw["followup_ctx"] == "" and len(kw["open_items"]) == 3
+    from companion.conversation import mentor as _m
+    v = _m.violations("看你已经把 XGBoost 基线做完了，接下来把谱系图画一下。",
+                      papers=[], history=[], user_text="随便聊点别的",
+                      open_items=kw["open_items"])
+    assert v["false_completion"] is True, "闸门跟着注入一起被关掉了"
 
 
 def test_student_report_of_done_then_ledger_goes_quiet(monkeypatch, isolated_db):
