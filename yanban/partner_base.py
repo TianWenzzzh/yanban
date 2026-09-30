@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +37,57 @@ from acps_sdk.aip.aip_rpc_server import handle_rpc_request
 
 AMP_LOG_DIR = Path(__file__).parent / "logs"
 AMP_LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandlers, *,
+                           aic: str, name: str, emitter: AccessEmitter,
+                           identity_binding_enabled: bool = True) -> None:
+    """带 AMP access 审计的 /rpc —— 唯一一条"被调用能数得出来"的路。
+
+    🔴 为什么非要有这个函数：SDK 的 `add_aip_rpc_router` 函数体里没有任何 AccessEmitter/emit
+    （读过源码，26 行），走它的智能体被调用一百次也留不下记录。2026-09-30 实测：注册在梧桐上的
+    「研伴·文献检索智能体」正是走裸路由，容器内打一次 /rpc，`amp_access_*.jsonl` 增量 0，
+    而平台侧那句"非平台上注册的智能体无法形成可对接的调用记录"意味着**没有记录就没有分数**。
+    调用方身份取 `TaskCommand.senderId`（写死成本队 leader 的话，日志答不出"被谁调用"）。
+    """
+
+    @app.post(endpoint, response_model=RpcResponse)
+    async def rpc_endpoint(request: Request) -> RpcResponse:
+        raw = await request.body()
+        resp: RpcResponse | None = None
+        error_info = None
+        t0 = time.monotonic()
+        try:
+            resp = await handle_rpc_request(
+                request, handlers, local_aic=aic, identity_binding_enabled=identity_binding_enabled,
+            )
+            code = status_from_rpc_response(resp)
+        except Exception as exc:  # noqa: BLE001
+            error_info = ErrorInfo(code=500, message=str(exc))
+            raise
+        finally:
+            caller = _caller_of(raw)
+            with contextlib.suppress(Exception):
+                await emitter.emit(
+                    AccessBody(
+                        request=AccessRequest(method="rpc", url=endpoint, route=endpoint, bodySizeBytes=len(raw)),
+                        response=AccessResponse(statusCode=code, bodySizeBytes=len(resp.model_dump_json()) if resp else 0),
+                        caller=AccessParticipant(aic=caller, serviceName=caller),
+                        callee=AccessParticipant(aic=aic, serviceName=name),
+                        error=error_info,
+                        durationMs=int((time.monotonic() - t0) * 1000),
+                    )
+                )
+        return resp
+
+
+def _caller_of(raw: bytes) -> str:
+    """从请求体里取调用方标识；取不到就明写 unknown，不冒充成本队。"""
+    try:
+        sid = (json.loads(raw).get("params", {}).get("command", {}) or {}).get("senderId") or ""
+    except Exception:  # noqa: BLE001 — 半截 JSON 也要留下一条记录
+        return "unknown"
+    return str(sid)[:120] or "unknown"
 
 
 def create_partner_app(
@@ -130,33 +182,8 @@ def create_partner_app(
         on_complete=DefaultHandlers.complete,
     )
     # 注意：不调用 add_aip_rpc_router（它会先注册 /rpc 抢路由），审计由下方自定义端点统一包装
-    @app.post("/rpc", response_model=RpcResponse)
-    async def rpc_endpoint(request: Request) -> RpcResponse:
-        raw = await request.body()
-        resp: RpcResponse | None = None
-        error_info = None
-        t0 = time.monotonic()
-        try:
-            resp = await handle_rpc_request(
-                request, handlers, local_aic=aic, identity_binding_enabled=identity_binding,
-            )
-            code = status_from_rpc_response(resp)
-        except Exception as exc:  # noqa: BLE001
-            error_info = ErrorInfo(code=500, message=str(exc))
-            raise
-        finally:
-            with contextlib.suppress(Exception):
-                await access_emitter.emit(
-                    AccessBody(
-                        request=AccessRequest(method="rpc", url="/rpc", route="/rpc", bodySizeBytes=len(raw)),
-                        response=AccessResponse(statusCode=code, bodySizeBytes=len(resp.model_dump_json()) if resp else 0),
-                        caller=AccessParticipant(aic="yanban-leader", serviceName="yanban-leader"),
-                        callee=AccessParticipant(aic=aic, serviceName=name),
-                        error=error_info,
-                        durationMs=int((time.monotonic() - t0) * 1000),
-                    )
-                )
-        return resp
+    add_audited_rpc_router(app, "/rpc", handlers, aic=aic, name=name,
+                           emitter=access_emitter, identity_binding_enabled=identity_binding)
 
     @app.get("/health")
     async def health() -> dict:
