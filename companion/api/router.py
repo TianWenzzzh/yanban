@@ -203,6 +203,42 @@ class MatrixBody(BaseModel):
     status: str | None = None
 
 
+@router.get("/report/{project_id}/brief")
+def report_brief_read(project_id: str) -> dict:
+    """写报告前那两颗问题＋当前读数（答了什么／跳没跳过）。**一次模型调用都不发**——它是预览。"""
+    from companion.conversation import report_brief
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    return {"project_id": project_id, **report_brief.brief_for(intent)}
+
+
+class BriefBody(BaseModel):
+    answers: dict = {}
+    skip: bool = False
+
+
+@router.post("/report/{project_id}/brief")
+def report_brief_write(project_id: str, body: BriefBody) -> dict:
+    """记下答案，或记下"问过但跳过了"。
+
+    跳过必须留痕：没问与问了但跳过是两种状态，前端要分开显示——把"没问"演成"学生说过不用问"
+    是这张简报最容易撒的谎。缺题或乱值判 400，不静默按默认走。
+    """
+    from companion.conversation import report_brief
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    try:
+        changed = (report_brief.note_skip(intent) if body.skip
+                   else report_brief.apply_brief(intent, body.answers))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dialogue_manager.save_intent(intent)
+    return {"project_id": project_id, "changed": [changed] if isinstance(changed, bool) else changed,
+            **report_brief.brief_for(intent)}
+
+
 @router.post("/report/{project_id}")
 def make_report(project_id: str) -> dict:
     """一键综述报告：只喂本项目已检索到的论文，产出直接落进知识库笔记。"""

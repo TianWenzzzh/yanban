@@ -265,6 +265,42 @@ export default function Companion() {
     finally { setReportBusy(false); setReportDraft(""); setReportStep(""); }
   };
 
+  // 写之前先讨论（对标 U10）：问题、选项、每颗选项会改哪一节，全部由后端给——前端一份都不抄，
+  // 抄一份就会在后端加选项时变成两套各说各话的口径。
+  const [brief, setBrief] = useState<{
+    questions: { key: string; text: string; options: { value: string; label: string; effect: string }[] }[];
+    answers: Record<string, string>; answered: boolean; skipped: boolean; recorded: boolean;
+  } | null>(null);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [briefChoice, setBriefChoice] = useState<Record<string, string>>({});
+  const [briefErr, setBriefErr] = useState("");
+
+  const openBrief = async () => {
+    if (!projectId) return;
+    setBriefErr("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}/brief`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      setBrief(d); setBriefChoice({ ...(d.answers || {}) }); setBriefOpen(true);
+    } catch (e) { setBriefErr(`简报没取到：${(e as Error).message}`); }
+  };
+
+  // skip=true 也要发到后端记账：没问与"问了但跳过"是两种状态，不能都演成"学生说过不用问"。
+  const sendBrief = async (skip: boolean) => {
+    if (!projectId) return;
+    setBriefErr("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}/brief`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(skip ? { skip: true } : { answers: briefChoice }),
+      });
+      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+      setBrief(await r.json()); setBriefOpen(false);
+      await makeReport();
+    } catch (e) { setBriefErr(`这两条没记上：${(e as Error).message}`); }
+  };
+
   const rewriteSection = async (section: string, instruction: string) => {
     if (!projectId || !report) return;
     setSecMsg("");
@@ -970,12 +1006,60 @@ export default function Companion() {
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
                     {showMatrix ? "收起对比表" : "跨论文对比表"}
                   </button>
-                  <button onClick={makeReport} disabled={reportBusy}
+                  <button onClick={openBrief} disabled={reportBusy}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">
                     {reportBusy ? "写作中…" : "生成综述报告"}
                   </button>
                 </div>
               )}
+              {papers.length > 0 && briefOpen && brief && (
+                  <div data-testid="report-brief"
+                    className="mt-2 rounded-xl border border-primary-100 bg-primary-50/40 p-3 text-[11.5px]">
+                    <div className="font-medium text-gray-700">写之前先定两件事（改的是各节的取舍，不是提示词）</div>
+                    {briefErr && <div className="mt-1 text-red-600">{briefErr}</div>}
+                    {brief.questions.map((q, qi) => (
+                      <div key={q.key} className="mt-2">
+                        <div className="text-gray-700">{qi + 1}. {q.text}</div>
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          {q.options.map(o => (
+                            <label key={o.value} title={o.effect}
+                              className={`cursor-pointer rounded-lg border px-2 py-0.5 ${briefChoice[q.key] === o.value
+                                ? "border-primary-300 bg-white text-primary-700" : "border-gray-200 bg-white text-gray-600"}`}>
+                              <input type="radio" name={q.key} value={o.value} className="mr-1"
+                                data-testid={`brief-opt-${q.key}-${o.value}`}
+                                checked={briefChoice[q.key] === o.value}
+                                onChange={() => setBriefChoice({ ...briefChoice, [q.key]: o.value })} />
+                              {o.label}
+                            </label>
+                          ))}
+                        </div>
+                        {briefChoice[q.key] && (
+                          <div data-testid="brief-effect" className="mt-1 text-gray-500">
+                            ⇒ {q.options.find(o => o.value === briefChoice[q.key])?.effect}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button data-testid="brief-go" disabled={reportBusy || Object.keys(briefChoice).length < brief.questions.length}
+                        onClick={() => sendBrief(false)}
+                        className="rounded-lg bg-primary-600 px-2 py-0.5 text-white disabled:opacity-50">
+                        按这两条写
+                      </button>
+                      <button data-testid="brief-skip" disabled={reportBusy}
+                        onClick={() => sendBrief(true)}
+                        className="rounded-lg bg-white px-2 py-0.5 text-gray-600 hover:bg-gray-50 disabled:opacity-50">
+                        跳过，直接写
+                      </button>
+                      <button onClick={() => setBriefOpen(false)}
+                        className="rounded-lg px-2 py-0.5 text-gray-500 hover:bg-white">先不写</button>
+                    </div>
+                    <div className="mt-1 text-gray-500">
+                      {brief.answered ? "已记下这两条" : brief.skipped ? "上次你跳过了这两条" : "这两条还没记"}
+                      {" · "}每颗选项后面那行「⇒」就是它会改动的地方，不点不生效
+                    </div>
+                  </div>
+                )}
               {showMatrix && papers.length > 0 && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
