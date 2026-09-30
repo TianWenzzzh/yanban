@@ -273,7 +273,7 @@ function Steps({ step }: { step: number }) {
         <div key={s.title} className="flex items-center gap-2">
           <div
             className={`tnum flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-medium ${
-              i < step ? "bg-green-100 text-green-600" : i === step ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-500"
+              i < step ? "bg-green-100 text-green-600" : i === step ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600"
             }`}
           >
             {i < step ? "✓" : i + 1}
@@ -287,7 +287,7 @@ function Steps({ step }: { step: number }) {
 }
 
 function GateBadge({ verdict, enabled }: { verdict: string; enabled: boolean }) {
-  if (!enabled) return <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-500">质量闭环未启用</span>;
+  if (!enabled) return <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-600">质量闭环未启用</span>;
   const good = verdict === "accept" || verdict === "minor";
   return (
     <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${good ? "bg-green-100 text-green-700" : "bg-purple-100 text-purple-700"}`}>

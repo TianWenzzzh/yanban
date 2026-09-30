@@ -529,7 +529,7 @@ export default function Companion() {
               const cur = FLOW.findIndex(f => f[0] === flow);
               const on = k === flow, done = cur > i;
               return <span key={k} className={`rounded px-1.5 py-0.5 ${
-                on ? "bg-primary-600 text-white" : done ? "bg-primary-50 text-primary-700" : "bg-gray-100 text-gray-500"}`}>
+                on ? "bg-primary-600 text-white" : done ? "bg-primary-50 text-primary-700" : "bg-gray-100 text-gray-600"}`}>
                 {label}
               </span>;
             })}

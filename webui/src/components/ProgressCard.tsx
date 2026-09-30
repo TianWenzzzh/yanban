@@ -38,7 +38,7 @@ export default function ProgressCard({ steps, flow, confidence, threshold, gaps,
         {steps.map(([k, label], i) => (
           <span key={k}
             className={`rounded-md px-1.5 py-0.5 text-[11px] ${
-              i < at ? "bg-primary-100 text-primary-700" : i === at ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-500"}`}>
+              i < at ? "bg-primary-100 text-primary-700" : i === at ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-600"}`}>
             {label}
           </span>
         ))}

@@ -65,7 +65,7 @@ export default function CommitmentCard({ ledger, onReport, onAssumption, variant
                   className={`mt-[3px] inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[9px] ${
                     it.status === "done" ? "bg-emerald-100 text-emerald-700"
                       : it.status === "open" ? "bg-amber-100 text-amber-700"
-                        : "bg-gray-100 text-gray-500"}`}>{MARK[it.status] || "○"}</span>
+                        : "bg-gray-100 text-gray-600"}`}>{MARK[it.status] || "○"}</span>
                 <span className={`flex-1 ${it.status === "open" ? "text-gray-700" : "text-gray-500"}`}>
                   {it.do}
                   {it.status === "open" && it.check && (
