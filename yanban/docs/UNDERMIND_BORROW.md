@@ -107,7 +107,7 @@
 4. **U9 的对话记忆列表没有逐条出处接线**：面板对画像印出处，对消息列表只印文本。
 5. **B3 验收②的口径**：实现成"预览/改槽位零外呼"，不是"必须点启动才检索"——改验收，不是过验收，交回拍板。
 6. **B6 验收②只到"读数落地"，不到"变好"**：预登记判读是 CI 含 0 ⇒ 写"未证明"；本文不预支结论。
-7. **§6 遗留**：`literature` 容器已重建并验证（轮 189b）；剩下 review/analysis/experiment/writing/mcp-gateway 五个服务**还没重建**，因此「被别的智能体调用」的前后读数冻结仍未完成——记为未做，不写成已收尾。
+7. **§6 遗留**：`literature` 与 `review`、`analysis`、`experiment`、`writing`、`mcp-gateway` 五个伙伴容器已重建，但验证没全绿（逐服务 RC 见上面收尾链那条）——未过的那几个仍是未做，不写成已收尾。🔴 仍未闭合的是同一件事的另一半：调用方都是**容器自己**，梧桐平台上别的智能体还没真调过（`wutong_call_volume.py` 的外部计数为 0），所以这条不等于『已被平台调到』。
 
 ## 已完成的收尾链（本轮）
 
@@ -117,4 +117,5 @@
 - B3 验收③ 复跑（轮 189b，补上独立日志）：改主题前后各测一次检索段耗时——改前中位 19464ms（逐对 13812, 26978, 19464）｜改后中位 15380ms（逐对 26701, 15380, 10587）；起跑前置体检活的源 3/4；n=3 只报形状不下「变快/变慢」的结论，且与轮 180 容器里那个 7.66s **不可比**（那段含中文主题英译，本探针按 P2 口径用纯英文主题、一次模型调用都不发）。日志 `输出/_scratch/r189_search_ms.log`，探针 `输出/scripts/probe_search_ms_r184.py`。
 - 植入复跑（轮 189b）：B1 验收③ 3 条各自开火；B2 验收③ 5 条各自开火，日志 `输出/_scratch/r189_replant_basis.log`、`输出/_scratch/r189_replant_cite.log`，两份都 PLANT_RESULT=PASS 且按字节还原自证一致。
 - 硬闸门没被绕过（最高指令第 6 条，由 `输出/_scratch/patch_docs_r189b.py` 每次落盘前现跑）：`git diff --stat <轮 182 提交>..HEAD -- companion/conversation/mentor.py` 输出为空；`report.py` 这段区间的 diff 只落在 `build_prompt` 的提示词拼装行（B6 简报块），清洗链 `clean_report_with_ledger` 那几行没动；`dialogue_manager.py` 里 `INJECT_FOLLOWUP = False` 仍是 False（§5 第 3 条）。基线提交**不在本文抄号**，用 `git log --oneline | grep 轮 182` 现查。
+- 轮 189d（§6 云端伙伴审计线·五个伙伴容器，**未全绿**）：review build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ analysis build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ experiment build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ writing build/up=0/0 验证 RC=0，port_fail＝build 完但仪器没够到被测端口/模块 ｜ mcp-gateway build/up=0/0 验证 RC=2，mod_fail＝build 完但仪器没够到被测端口/模块。仪器缺陷一条（实测不是猜）：批量脚本按 `<svc>_partner` 猜模块名、又假设每个伙伴模块都定义 PORT，实测远端是 `partner_review.py` 这种前缀命名且只有 literature_partner 有 PORT ⇒ 四个服务 build/up 都 rc=0、验证却被我自己的 port_fail 挡在门外；改成从容器 PID 1 的 cmdline 取模块、端口取不到就退回 `docker port`，并用 `resume` 单独补验（逐服务读数 `输出/_scratch/r189d_resume_<svc>.log`，远端批量日志取回 `输出/_scratch/r189d_batch.log`）。§6 要的调用量冻结也落了一份：`输出/scripts/amp_volume_snapshot_r189d.py` 先跑 `wutong_call_volume.py --selfcheck`（不过就不出线上读数），再逐容器现数 `输出/_scratch/r189d_volume_<svc>.log`——**外部桶仍是空**，'未知'那几颗是我自己的自测 senderId，不是平台上的别的智能体。落盘前自查（最高指令第 6 条）：mentor.py 区间 diff 为空、INJECT_FOLLOWUP 仍 False。
 - 全量用例与权威行：见 `docs/RUNTIME_STATE.md` 顶部 `^G1 pytest=` 那一行（本文不抄该数字）。
