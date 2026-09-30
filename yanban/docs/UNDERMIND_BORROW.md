@@ -95,7 +95,7 @@
 
 ### U14 软删除（View deleted items / View deleted chats）—— 写侧 + 读侧都有了（轮 190）
 - 〔实测，指现状〕`paper_memory.record_feedback` 支持 `rejected`，`list_papers(status=)` 与 `paper_export` 都能按状态取——"排除后还能捞回来"的**数据层**具备。
-- 〔实测，轮 190〕**读侧补上了**：`Companion.tsx` 的 `loadExcluded()` 向后端要 `?status=rejected` 那份名单（计数**不从 papers 前端自己数**——换一轮 done 事件那批就可能不再回来，自己数会数出 0），开关 `已排除 N 篇 · 查看/收起`、回收站框里逐条给「标题 +（当时写的：理由）+ 恢复」，卡片按状态换按钮（rejected → 恢复）。判据 7 条 `tests2/test_trash_view.py`、植入 5 枚全开火、CDP 21 条判据 VERIFY_RC=0，图 `docs/screenshots/r190_trash_1280.png`／`r190_trash_restored_1280.png`／`r190_trash_390.png`。🔴 没有做成「另一个视图」：被排除的论文仍留在结果表里（带 `rejected` 徽章），回收站是**入口**不是**过滤**——要不要把它变成真过滤，见未决第 3 条。
+- 〔实测，轮 190〕**读侧补上了**：`Companion.tsx` 的 `loadExcluded()` 向后端要 `?status=rejected` 那份名单（计数**不从 papers 前端自己数**——换一轮 done 事件那批就可能不再回来，自己数会数出 0），开关 `已排除 N 篇 · 查看/收起`、回收站框里逐条给「标题 +（当时写的：理由）+ 恢复」，卡片按状态换按钮（rejected → 恢复）。判据 7 条 `tests2/test_trash_view.py`、植入 5 枚全开火、CDP 21 条判据 VERIFY_RC=0，图 `docs/screenshots/r190_trash_1280.png`／`r190_trash_restored_1280.png`／`r190_trash_390.png`。🔴 没有做成「另一个视图」：被排除的论文仍留在结果表里（带 `rejected` 徽章），回收站是**入口**不是**过滤**——轮 190b 把这句话量实了：排序那条真的排掉了（0.05 分 +「已降权」），导出/导图/报告池没排掉，逐条读数见未决第 3 条。
 
 ---
 
@@ -103,7 +103,7 @@
 
 1. **B8 验收③**：✅ 容器内那次真调的读数拿到了（轮 189b，见下面「已完成的收尾链」）——重建后的 literature 容器自打一次 `/rpc` 就落一条 access 记录，caller 是真实 senderId。🔴 仍缺的一半：调用方是**容器自己**，不是梧桐平台上别的智能体；平台侧真实外部调用还没发生（`wutong_call_volume.py` 的 V1 外部计数仍是 0），所以这条**不算**「已被平台上的别的智能体调到」的证据。
 2. **B8「让网关与 AIP 从同一份清单取」——未做，且上一版的理由写错了（轮 189e 现读纠正）**：〔实测〕网关侧**没有**第二份写死的工具表可去重：它的表来自上游发现（`gateway/registry.py:238` `await session.list_tools()`、`:227` `skills_to_tool_shells(card.skills)`，目录键加 `{ns}__` 前缀 `:265`），所以「单一清单」在网关这一侧本来就成立。🔴 缺的是**上游指向**：`gateway/config.container.toml` 中 `ns = "yanban"` 的唯一上游是镜像内置的 `demo_mcp_server.py`，它对外的 `literature_search` / `summarize_paper` 返回拼字符串假条目（该文件 16—30 行），且整个 `code/mcp-aip-gateway` 没有任何一处 import `companion.api.tools`（`git grep` 命中 0）⇒ 2.0 的词表今天对网关不可见。修法需要拍板：把 2.0 的 `GET /companion/tools` 登记成一路 MCP/A2A 上游，让网关注册表靠发现机制读到它——**不**在网关里再抄一份名字。
-3. **U14 读侧视图**：✅ 入口做了（轮 190，见上面 U14 那条）。🔴 剩下的是**口径没拍板**：全仓只有排序那一条通道读 `rejected`（`literature/engine.py:193/219/236`：反馈集进排序、命中就压后），而 `visible_papers(status=None)` 不过滤（`paper_memory.py:60-71`），所以导出 CSV/RIS/BibTeX 与报告池今天**仍含**被点「不感兴趣」的那几篇（〔推断，读码得〕本轮没为它出运行读数）。要不要让「排除」真的把它们从导出/报告里拿掉——那是产品口径，交回拍板，不在本轮顺手改。
+3. **U14 读侧视图**：✅ 入口做了（轮 190），「排除到底排掉了什么」轮 190b 量清了——`输出/scripts/probe_rejected_scope_r190b.py` **RC=0、十个落点全部量到**，读数 `输出/_scratch/r190b_rejected_scope.log`。〔实测〕**排掉了的只有排序**：被排除的那篇走 `_intent_feedback`+`_attach_reasons` 得 0.05 分、理由含「你之前标过不相关，已降权」，恢复后回到 0.6 分且那句理由消失（⇒ 回收站文案「恢复 = 它会重新参与下一轮排序与推荐」有程序支撑，不是装饰）。〔实测〕**没排掉的四条**：结果表默认名单、前端那颗不带 status 的 CSV/RIS/BibTeX 导出、导图料集（`plugins.filter_papers` 只在显式给 `only_status` 时才按状态筛）、报告可引用清单（`report.citable_papers` 只剔无标题的）——同一条导出 URL 手动加 `status=recommended` 就从 3 行变 2 行，所以后端能力早就在，缺的是前端没传这颗。〔实测〕再跑一轮不会把排除状态冲掉（`save_many` 命中同标题只 `continue`）。🔴 剩下的是**口径没拍板**：要不要让「不感兴趣」真的把论文从导出/报告/导图里拿掉——那是产品语义决定，本轮不顺手改（改了就等于替用户决定「排除」有多强）。
 4. **U9 的对话记忆列表没有逐条出处接线**：面板对画像印出处，对消息列表只印文本。
 5. **B3 验收②的口径**：实现成"预览/改槽位零外呼"，不是"必须点启动才检索"——改验收，不是过验收，交回拍板。
 6. **B6 验收②只到"读数落地"，不到"变好"**：预登记判读是 CI 含 0 ⇒ 写"未证明"；本文不预支结论。
