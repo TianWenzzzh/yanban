@@ -80,6 +80,24 @@ def test_literature_partner_is_no_longer_on_the_bare_sdk_route(tmp_path, monkeyp
     assert _records(log)[-1]["body"]["callee"]["aic"] == lit.PARTNER_AIC
 
 
+def test_a_failing_call_still_leaves_a_record(partner_client, monkeypatch):
+    """处理里抛异常时，finally 要读的那个状态码以前没初始化 ⇒ UnboundLocalError 被 suppress 咽掉，
+    失败的调用一条都不留。现在先兜底 500：调了没成功也要数得出来（"健壮性"本身就是排名口径之一）。"""
+    client, log = partner_client
+
+    async def boom(*a, **kw):
+        raise RuntimeError("通道炸了")
+
+    monkeypatch.setattr(partner_base, "handle_rpc_request", boom)
+    with pytest.raises(RuntimeError):
+        client.post("/rpc", json=_body(CALLER_AIC))
+    recs = _records(log)
+    assert len(recs) == 1, f"失败的调用也该留一条记录，实得 {len(recs)}"
+    b = recs[0]["body"]
+    assert b["response"]["statusCode"] == 500, b["response"]
+    assert b["caller"]["aic"] == CALLER_AIC
+
+
 @pytest.mark.parametrize("raw, want", [
     (json.dumps(_body(CALLER_AIC)).encode(), CALLER_AIC),
     (b"not json", "unknown"),

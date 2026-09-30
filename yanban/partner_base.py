@@ -56,6 +56,9 @@ def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandler
         raw = await request.body()
         resp: RpcResponse | None = None
         error_info = None
+        # 先给一个兜底码：`handle_rpc_request` 抛异常时下面那行赋值不会执行，
+        # 而 finally 里要读它——原来没初始化 ⇒ UnboundLocalError 被 suppress 咽掉 ⇒ **失败的调用一条都不留**。
+        code = 500
         t0 = time.monotonic()
         try:
             resp = await handle_rpc_request(
