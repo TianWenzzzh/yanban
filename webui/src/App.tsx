@@ -34,6 +34,14 @@ export default function App() {
     localStorage.setItem("yanban-dark", dark ? "1" : "0");
   }, [dark]);
 
+  // 侧栏换页时 URL 原本一动不动：屏幕上已经是「数据概览」，地址栏还写着 ?page=companion
+  // ⇒ 刷新、分享、发深链都会跳回进入时那一页。主题既然承诺了"可用 ?dark=1 深链"，页面也该同样可分享。
+  useEffect(() => {
+    const u = new URL(window.location.href);
+    u.searchParams.set("page", page);
+    window.history.replaceState({}, "", u);
+  }, [page]);
+
   const openTask = (taskId: string) => {
     setReopenTaskId(taskId);
     setPage("workbench");
