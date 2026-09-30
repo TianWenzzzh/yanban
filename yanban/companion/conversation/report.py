@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 from companion import knowledge
-from companion.conversation import mentor
+from companion.conversation import mentor, report_brief
 
 SECTIONS = ["研究背景与问题", "相关工作分类", "方法对比", "研究空白与可切入方向", "下一步建议"]
 SECTION_WORDS = (120, 320)     # 单节重写的目标字数
@@ -51,7 +51,10 @@ def build_prompt(intent: Any, papers: list[dict], matrix: dict | None = None) ->
             "每节至少挂一条 [编号] 角标（编号就是上面论文列表里的序号，只能用这些）；"
             "挂不上角标的话就别写那句——宁可少一句，也不要留一句看起来对但没有出处的话。")
     block = matrix_block(matrix)
-    return head + (block + "\n\n" if block else "") + mentor.papers_block(papers) + tail
+    # 简报块插在论文清单之后、写作要求之前：它说的是"这几节怎么取舍"，必须紧跟在料后面读到，
+    # 但排在五节契约之后会自相矛盾（前面刚说要平衡，后面又叫重心挪走）。
+    return (head + (block + "\n\n" if block else "") + mentor.papers_block(papers)
+            + report_brief.prompt_block(intent) + tail)
 
 
 def clean_report_with_ledger(text: str, papers: list[dict]) -> tuple[str, int]:

@@ -1,0 +1,12 @@
+[null 被伪造成 0] RC=1 期望红在 test_a_clarifying_turn_reads_as_none_not_zero -> 开火（且只红这一条）
+    失败清单=['tests2/test_evidence_basis.py::test_a_clarifying_turn_reads_as_none_not_zero']  |  1 failed, 7 passed, 2 warnings in 1.63s
+    还原自证：sha256 一致 len=24899
+[meta 不再带这个字段] RC=1 期望红在 test_stream_carries_the_basis_on_both_meta_and_done -> 开火（且只红这一条）
+    失败清单=['tests2/test_evidence_basis.py::test_stream_carries_the_basis_on_both_meta_and_done']  |  1 failed, 7 passed, 2 warnings in 1.67s
+    还原自证：sha256 一致 len=24899
+[前端把「未记录」文案去掉] RC=1 期望红在 test_frontend_renders_only_what_the_backend_sent -> 开火（且只红这一条）
+    失败清单=['tests2/test_evidence_basis.py::test_frontend_renders_only_what_the_backend_sent']  |  1 failed, 7 passed, 2 warnings in 1.56s
+    还原自证：sha256 一致 len=65649
+[正向对照：全部还原后] RC=0  8 passed, 2 warnings in 1.36s  失败=[]
+PLANT_RESULT=PASS
+SCRIPT_RC=0

@@ -36,7 +36,8 @@ interface Msg {
   superseded?: string;
   supersedeNote?: string;
   degraded?: boolean;
-  searchNote?: string;
+  /** 这一条回复的「文献从哪来」提示；declined=学生自己勾掉了检索，failure=查不动。两者不能长成一个样子 */
+  searchNote?: { text: string; declined: boolean };
   error?: boolean;
   streaming?: boolean;
 }
@@ -47,6 +48,25 @@ interface NoteMeta {
   head: string;
 }
 
+/** 检索意图卡的数据：全部由后端 /intent/plan 给出（检索式尤其不许前端自己拼）。 */
+interface SearchPlan {
+  topic: string;
+  query: string;
+  year_from: number | null;
+  open_access: boolean;
+  changed?: string[];
+}
+interface PlanDraft { topic: string; year: string; openAccess: boolean }
+const EMPTY_DRAFT: PlanDraft = { topic: "", year: "", openAccess: false };
+const toDraft = (p: SearchPlan): PlanDraft => ({
+  topic: p.topic || "",
+  year: p.year_from == null ? "" : String(p.year_from),
+  openAccess: !!p.open_access,
+});
+/** 年份留空＝不改；给了就必须是四位数字。同一把尺同时管「记下」与「启动」两颗按钮，
+ *  否则会出现"点了启动没反应"——CDP 实测到的一次：上一格非法年份留在框里，启动就静默不发送。 */
+const yearValid = (y: string) => !y.trim() || /^\d{4}$/.test(y.trim());
+
 const API = "/companion";
 const EXAMPLES = [
   { title: "我想研究钓鱼网站检测", sub: "第一次做科研，不知道从哪儿开始" },
@@ -56,6 +76,23 @@ const EXAMPLES = [
 
 // 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡
 const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[$1](#paper-$1)");
+
+/** 用户点的那颗角标所在的那一句。
+ *  不能拿"正文里第一条含 [n] 的句子"当 claim：一条回复里同一个编号出现两次时
+ *  （一句引对、一句其实没依据），第二次的依据会被错算到第一次头上——那正是这格要防的错配。
+ *  句末标点与 mentor.SENT_SPLIT 同一套（。！？ 加半角 !?），两边口径不一致就会各切各的句。 */
+const sentenceOfAnchor = (a: Element, fallback: string): string => {
+  const tv = (n: Node | null) => (n?.nodeType === 3 ? n.textContent || "" : "");
+  const head = tv(a.previousSibling);
+  const joined = head + (a.textContent || "") + tv(a.nextSibling);
+  let start = 0;
+  for (const part of joined.split(/(?<=[。！？!?])/)) {
+    const end = start + part.length;
+    if (head.length >= start && head.length < end) return part.trim().slice(0, 300);
+    start = end;
+  }
+  return fallback.slice(0, 300);
+};
 
 /** 八态对话状态机——后端按转移表推进，这里把它显出来，不只在文档里宣称。 */
 const FLOW: [string, string][] = [
@@ -81,11 +118,17 @@ export default function Companion() {
   const [citMin, setCitMin] = useState(0);
   const [sortBy, setSortBy] = useState<"relevance" | "citations" | "year">("relevance");
   const [drawerPaper, setDrawerPaper] = useState<Paper | null>(null);
-  // 点角标时顺手回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）
+  // 点角标时回连"这句的原文依据"（对标 Scite / Elicit 的引用上下文抽屉）。
+  // status 由后端 /cite/context 判（grounded｜misnumbered｜true_gap），前端不自己推——
+  // 一份事实两份口径迟早各说一份。
   const [citeEvidence, setCiteEvidence] = useState<
-    { i: number; claim: string; spans: { text: string; source: string }[]; note: string;
+    { i: number; claim: string; status: string;
+      spans: { text: string; source: string; found?: boolean; page?: number | null;
+               section?: string | null }[]; note: string;
+      supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
       survey?: { checked: number; support: number; against: number } } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [drawerPage, setDrawerPage] = useState<number | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
   const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
   const [activeSection, setActiveSection] = useState("");
@@ -123,8 +166,23 @@ export default function Companion() {
   }, [messages, busy]);
 
   const [fallback, setFallback] = useState(false);
+  // 顶部「证据底座」：这些数全部来自 meta/done 的 evidence_basis，前端不自己算、不抄常量。
+  // null = 程序这一轮没这个数（显示"未记录"）；0 = 有，且确实是零。两者必须长得不一样。
+  const [basis, setBasis] = useState<Record<string, number | null> | null>(null);
+  // 检索意图卡（对标 U3）：plan 由后端 /intent/plan 给，query 绝不在前端拼。
+  // 打开卡与「记下这个范围」都只读写 intent——一次检索都不发，这一点由 tests2/test_search_intent_card.py 钉住。
+  const [plan, setPlan] = useState<SearchPlan | null>(null);
+  const [draft, setDraft] = useState<PlanDraft>(EMPTY_DRAFT);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planNote, setPlanNote] = useState("");
   const [lowRel, setLowRel] = useState<{ on: boolean; dropped: number }>({ on: false, dropped: 0 });
   const [steps, setSteps] = useState<{ id: string; label: string; status: string; count?: number }[]>([]);
+  // composer 上方「这一步会做什么」清单（对标 U11）：文案、调用哪个工具、哪颗可勾掉、勾掉叫什么，
+  // 全部来自后端 /chat/steps——前端自己抄一份就是第二个真相。
+  const [toolSteps, setToolSteps] = useState<
+    { id: string; label: string; tool: string; optional?: boolean; decline_label?: string }[]>([]);
+  const [noSearch, setNoSearch] = useState(false);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
   const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
@@ -213,6 +271,42 @@ export default function Companion() {
     finally { setReportBusy(false); setReportDraft(""); setReportStep(""); }
   };
 
+  // 写之前先讨论（对标 U10）：问题、选项、每颗选项会改哪一节，全部由后端给——前端一份都不抄，
+  // 抄一份就会在后端加选项时变成两套各说各话的口径。
+  const [brief, setBrief] = useState<{
+    questions: { key: string; text: string; options: { value: string; label: string; effect: string }[] }[];
+    answers: Record<string, string>; answered: boolean; skipped: boolean; recorded: boolean;
+  } | null>(null);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [briefChoice, setBriefChoice] = useState<Record<string, string>>({});
+  const [briefErr, setBriefErr] = useState("");
+
+  const openBrief = async () => {
+    if (!projectId) return;
+    setBriefErr("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}/brief`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      setBrief(d); setBriefChoice({ ...(d.answers || {}) }); setBriefOpen(true);
+    } catch (e) { setBriefErr(`简报没取到：${(e as Error).message}`); }
+  };
+
+  // skip=true 也要发到后端记账：没问与"问了但跳过"是两种状态，不能都演成"学生说过不用问"。
+  const sendBrief = async (skip: boolean) => {
+    if (!projectId) return;
+    setBriefErr("");
+    try {
+      const r = await fetch(`${API}/report/${projectId}/brief`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(skip ? { skip: true } : { answers: briefChoice }),
+      });
+      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
+      setBrief(await r.json()); setBriefOpen(false);
+      await makeReport();
+    } catch (e) { setBriefErr(`这两条没记上：${(e as Error).message}`); }
+  };
+
   const rewriteSection = async (section: string, instruction: string) => {
     if (!projectId || !report) return;
     setSecMsg("");
@@ -233,19 +327,38 @@ export default function Companion() {
   const abortRef = useRef<AbortController | null>(null);
   // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
   const searchErrRef = useRef<string>("");
+  const searchDeclinedRef = useRef(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await fetch(`${API}/chat/steps`);
+        if (r.ok) setToolSteps((await r.json()).steps || []);
+      } catch { /* 拿不到就不显示这份清单，不摆一套自己编的步骤 */ }
+    })();
+  }, []);
 
   const absorb = useCallback((d: {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
+    search_note?: string;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
-    commitments?: Ledger | null;
+    commitments?: Ledger | null; evidence_basis?: Record<string, number | null> | null;
   }) => {
     if (d.project_id) setProjectId(d.project_id);
     if (d.intent) setIntent(d.intent);
     if (d.papers?.length) setPapers(d.papers);
+    if (d.evidence_basis) setBasis(d.evidence_basis);
     if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
-    if (d.search_error !== undefined) searchErrRef.current = String(d.search_error || "");
+    // 两个键分开是刻意的：search_error=查不动，search_note=你勾掉了。合成一个就分不清
+    // 「系统出事了」和「学生不许系统查」——后者不该显示成红色的失败。
+    if (d.search_error !== undefined) {
+      searchErrRef.current = String(d.search_error || ""); searchDeclinedRef.current = false;
+    }
+    if (d.search_note !== undefined) {
+      searchErrRef.current = String(d.search_note || ""); searchDeclinedRef.current = true;
+    }
     if (d.state) setFlow(d.state);
     // 放行那一轮后端给的是空缺口：这里必须跟着清空，否则进度卡会一直挂着上一轮的「还差 3 项」
     if (d.gap_labels) setGapLabels(d.gap_labels);
@@ -263,9 +376,9 @@ export default function Companion() {
   };
 
   const takeSearchNote = useCallback(() => {
-    const v = searchErrRef.current;
-    searchErrRef.current = "";
-    return v;
+    const v = searchErrRef.current, dec = searchDeclinedRef.current;
+    searchErrRef.current = ""; searchDeclinedRef.current = false;
+    return v ? { text: v, declined: dec } : undefined;
   }, []);
   const pushAssistant = useCallback((text: string, extra: Partial<Msg> = {}) => {
     setMessages(m => {
@@ -281,7 +394,11 @@ export default function Companion() {
   const runTurn = useCallback(async (text: string) => {
     setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
     setBusy(true);
-    setSteps([{ id: "read", label: "读你这句话，顺便翻相关记忆", status: "doing" }]);
+    // 发送前那份清单直接变成进度条：勾掉的那一步一上来就是 skipped，不装成在跑
+    setSteps(toolSteps.map((s, i) => ({
+      id: s.id, label: s.label,
+      status: (s.optional && noSearch) ? "skipped" : (i === 0 ? "doing" : "pending"),
+    })));
     setChips([]); setSuggests([]); setUsedMem([]); setFbEffects([]);
     let got = "";
     let superseded = "";
@@ -292,7 +409,7 @@ export default function Companion() {
     try {
       const r = await fetch(`${API}/chat/stream`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_text: text, project_id: projectId }),
+        body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
         signal: ac.signal,
       });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
@@ -316,8 +433,10 @@ export default function Companion() {
             }
             else if (evt === "step") {
               setSteps(prev => {
-                const rest = prev.filter(s => s.id !== data.id);
-                return [...rest, { id: data.id, label: data.label, status: data.status, count: data.count }];
+                const row = { id: data.id, label: data.label, status: data.status, count: data.count };
+                const at = prev.findIndex(s => s.id === data.id);
+                // 原位更新：把它们搬到队尾会让发送前那份清单在进度中途重排一次
+                return at < 0 ? [...prev, row] : prev.map((s, i) => (i === at ? { ...s, ...row } : s));
               });
             }
             else if (evt === "meta" || evt === "done") {
@@ -346,7 +465,7 @@ export default function Companion() {
         try {
           const r = await fetch(`${API}/chat`, {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_text: text, project_id: projectId }),
+            body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
           });
           const d = await r.json();
           absorb(d);
@@ -359,11 +478,11 @@ export default function Companion() {
         }
       }
     } finally {
-      if (!stopped) setSteps(prev => prev.map(s => ({ ...s, status: "done" })));
+      if (!stopped) setSteps(prev => prev.map(s => (s.status === "skipped" ? s : { ...s, status: "done" })));
       setBusy(false);
       abortRef.current = null;
     }
-  }, [projectId, absorb, pushAssistant]);
+  }, [projectId, absorb, pushAssistant, noSearch, toolSteps]);
 
   const answerWith = useCallback((say: string) => {
     if (!say || busy) return;
@@ -384,9 +503,46 @@ export default function Companion() {
     if (lastUserText.current && !busy) void runTurn(lastUserText.current);
   }, [busy, runTurn]);
 
-  const openPdf = useCallback(async (p: Paper) => {
+  const loadPlan = useCallback(async (pid: string) => {
+    try {
+      const r = await fetch(`${API}/intent/plan/${pid}`);
+      if (!r.ok) return;
+      const d: SearchPlan = await r.json();
+      setPlan(d); setDraft(toDraft(d));
+    } catch { /* 卡读不到就干脆不摆，别摆一张空白卡让人以为能改 */ }
+  }, []);
+  // intent 每轮都会被 meta/done 换掉一次，卡跟着重读；新开场没有主题时 plan.topic 为空 ⇒ 不显示
+  useEffect(() => { if (projectId) void loadPlan(projectId); }, [projectId, intent, loadPlan]);
+
+  const savePlan = useCallback(async () => {
+    if (!projectId || planBusy) return false;
+    const y = draft.year.trim();
+    if (!yearValid(y)) { setPlanNote("起始年份得是四位数字（比如 2022），留空表示不改"); return false; }
+    setPlanBusy(true);
+    try {
+      const r = await fetch(`${API}/intent/plan/${projectId}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: draft.topic.trim(), year_from: y, open_access: draft.openAccess }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d: SearchPlan = await r.json();
+      setPlan(d); setDraft(toDraft(d));
+      setPlanNote(d.changed?.join("、")
+        ? `已记下：${d.changed.join("、")}（这步没有去查，下一轮才按新范围查）`
+        : "这几颗没改动，范围还是原来那份");
+      return true;
+    } catch (e) { setPlanNote(`范围没记上：${(e as Error).message}`); return false; }
+    finally { setPlanBusy(false); }
+  }, [projectId, draft, planBusy]);
+
+  const startSearch = useCallback(async () => {
+    if (await savePlan()) send();
+  }, [savePlan, send]);
+
+  const openPdf = useCallback(async (p: Paper, page: number | null = null) => {
     setDrawerPaper(p);
     setPdfUrl(null);
+    setDrawerPage(page);
     setSections([]); setActiveSection("");
     try {
       const r = await fetch(`${API}/paper/fetch-pdf`, {
@@ -441,43 +597,57 @@ export default function Companion() {
     } finally { setBusy(false); }
   }, [drawerPaper, drawerQa, pdfUrl, projectId, activeSection, pushAssistant]);
 
+  // 同值必须按 id 二次排序：Array.sort 稳定只保证"相等项维持输入顺序"，而 papers 的输入顺序会随
+  // done 事件与刷新变 ⇒ 不点名二次键就会抖。二次键与后端 paper_memory.visible_papers 用同一套（id→标题）。
+  const tie = (x: { p: Paper }) => String(x.p.id || x.p.title || "");
   const visiblePapers = papers
     .map((p, i) => ({ p, i }))
     .filter(({ p }) => (!yearFrom || (p.year || 0) >= yearFrom)
                 && (!oaOnly || p.open_access)
                 && (p.citation_count ?? 0) >= citMin)
     .sort((a, b) => (sortBy === "citations"
-                  ? (b.p.citation_count ?? 0) - (a.p.citation_count ?? 0)
-                  : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0)
+                  ? (b.p.citation_count ?? 0) - (a.p.citation_count ?? 0) || tie(a).localeCompare(tie(b))
+                  : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0) || tie(a).localeCompare(tie(b))
                   : a.i - b.i));
+
+  // 三个导出键必须一起长：前台筛什么就导出什么，否则"表里 3 篇、下载下来 8 篇"。
+  // 新增一颗筛选器时，判据会逼着这里同步加参数（tests2/test_results_table.py）。
+  const exportUrl = (fmt: string) =>
+    `${API}/paper/${projectId}/export?format=${fmt}`
+    + `&year_from=${yearFrom}&open_access=${oaOnly ? 1 : 0}&min_citations=${citMin}&sort=${sortBy}`;
 
   // 对比表里的标题跳回论文卡：只有当前列表里能找到的才给锚点，找不到的不硬编一个会跳错的链接
   const paperNo = new Map(visiblePapers.map(({ p, i }) => [p.id || p.title, i + 1]));
 
   const locatePaper = useCallback((n: number) => {
     setTab("papers");
+    // 窄屏时右栏是抽屉：不拉开就等于"点角标跳到那篇"跳进一个看不见的面板。
+    // 1024 不是随手写的：它必须和 Tailwind 的 lg 断点一致，否则两个口径会各开各的。
+    if (window.innerWidth < 1024) setPanelOpen(true);
     window.setTimeout(() => document.getElementById(`paper-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   }, []);
 
   // 角标点击：既跳到论文卡，也把"这句话"送去回连原文依据（找不到就如实显示找不到）
   const onCiteClick = (e: React.MouseEvent, text: string) => {
     const a = (e.target as Element).closest?.("a");
-    const href = a?.getAttribute("href") || "";
-    const m = /^#paper-(\d{1,2})$/.exec(href);
-    if (!m) return;
+    const m = a && /^#paper-(\d{1,2})$/.exec(a.getAttribute("href") || "");
+    if (!a || !m) return;
     e.preventDefault();
     const n = Number(m[1]);
-    const claim = (text.split(/[。！？]/).find(s => s.includes(`[${n}]`)) || text).slice(0, 300);
+    const claim = sentenceOfAnchor(a, text);
     locatePaper(n);
-    if (!projectId) { setCiteEvidence({ i: n, claim, spans: [], note: "还没有项目，无法查依据" }); return; }
+    if (!projectId) { setCiteEvidence({ i: n, claim, status: "true_gap", spans: [], note: "还没有项目，无法查依据" }); return; }
     fetch(`${API}/cite/context`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: projectId, paper_index: n, claim }),
     }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: { spans?: { text: string; source: string }[]; note?: string;
+      .then((d: { status?: string; spans?: { text: string; source: string }[]; note?: string;
+                  supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
                   survey?: { checked: number; support: number; against: number } }) =>
-        setCiteEvidence({ i: n, claim, spans: d.spans || [], note: d.note || "", survey: d.survey }))
-      .catch(() => setCiteEvidence({ i: n, claim, spans: [], note: "依据查询失败，不影响跳转" }));
+        setCiteEvidence({ i: n, claim, status: d.status || "true_gap", spans: d.spans || [],
+                          note: d.note || "", supporter: d.supporter || null, survey: d.survey }))
+      .catch(() => setCiteEvidence({ i: n, claim, status: "true_gap", spans: [],
+                                     note: "依据查询失败，不影响跳转" }));
   };
 
   // 四个面板共用的进度卡：谁空就给谁垫一张，说的都是这一轮真算出来的数
@@ -550,6 +720,32 @@ export default function Companion() {
           </button>
         </header>
 
+        {/* 证据底座计数条（对标 undermind U2）：这些数一律取 meta/done 的 evidence_basis，
+            前端不数 papers.length、不写常量；后端给 null 的格显示「未记录」而不是 0。 */}
+        {basis && (
+          <div data-testid="evidence-basis"
+            className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px] text-gray-700 lg:px-6">
+            <span className="font-medium">这一轮踩在多少料上</span>
+            {([
+              ["引擎返回", basis.search_engine_returned],
+              ["入库", basis.search_stored],
+              ["滤除", basis.off_topic_dropped],
+              ["查询串", basis.query_variants],
+              ["检索耗时 ms", basis.search_ms],
+              ["库内 PDF", basis.library_pdfs],
+              ["库内摘要", basis.library_abstracts],
+            ] as [string, number | null][]).map(([label, value]) => (
+              <span key={label} className="whitespace-nowrap">
+                <span className="mr-1.5 text-slate-400">·</span>
+                {label}{" "}
+                {typeof value === "number"
+                  ? <b className="tabular-nums">{value}</b>
+                  : <i className="not-italic text-slate-500">未记录</i>}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div ref={logRef} onScroll={onLogScroll}
           className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
           role="log" aria-live="polite" aria-atomic="false">
@@ -603,7 +799,12 @@ export default function Companion() {
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px] text-gray-500">
                     {m.degraded && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600">模型不可用，已降级回复</span>}
-                    {m.searchNote && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-600" title={m.searchNote}>这轮文献检索没成功，下面的话暂时没有文献依据</span>}
+                    {m.searchNote && <span
+                      data-testid={m.searchNote.declined ? "note-strip-declined" : "note-strip-failure"}
+                      className={`rounded px-1.5 py-0.5 ${m.searchNote.declined ? "bg-gray-100 text-gray-600" : "bg-amber-50 text-amber-600"}`}
+                      title={m.searchNote.text}>
+                      {m.searchNote.declined ? "这轮你勾掉了检索，下面的话没有文献依据" : "这轮文献检索没成功，下面的话暂时没有文献依据"}
+                    </span>}
                     {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
                   </div>
                 </div>
@@ -612,12 +813,15 @@ export default function Companion() {
           ))}
           {followupInline}
           {busy && steps.length > 0 && (
-            <div className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
+            <div data-testid="step-progress" className="ml-1 space-y-0.5 rounded-xl bg-gray-100/70 px-3 py-2">
               {steps.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5 text-[11.5px] text-gray-500">
-                  <span className={s.status === "doing" ? "text-primary-600" : "text-emerald-600"}>
-                    {s.status === "done" ? "✓" : "◦"}</span>
-                  <span className={s.status === "doing" ? "text-primary-700" : ""}>{s.label}</span>
+                  <span className={s.status === "doing" ? "text-primary-600"
+                    : s.status === "skipped" ? "text-gray-400"
+                    : s.status === "pending" ? "text-gray-300" : "text-emerald-600"}>
+                    {s.status === "done" ? "✓" : s.status === "skipped" ? "−"
+                      : s.status === "pending" ? "○" : "◦"}</span>
+                  <span className={`${s.status === "doing" ? "text-primary-700" : ""} ${s.status === "skipped" ? "text-gray-400 line-through" : ""}`}>{s.label}</span>
                   {typeof s.count === "number" && <span className="text-gray-500">{s.count} 篇</span>}
                 </div>
               ))}
@@ -703,6 +907,79 @@ export default function Companion() {
         </div>
 
         <div className="shrink-0 border-t border-gray-100 bg-white px-4 py-3 lg:px-6">
+          {/* 检索意图卡（对标 undermind U3）：下一轮要用的检索式先摊开、允许改。
+              打开卡与「记下这个范围」都只读写后端 intent，一次检索都不发；
+              真检索仍由「发送」那一轮走既有 run_search —— 闸门一条没动。 */}
+          {plan?.topic && (
+            <div data-testid="search-plan" className="mb-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="shrink-0 text-[12px] font-medium text-gray-700">下一轮打算这样查</span>
+                <code className="min-w-0 flex-1 truncate rounded bg-white px-1.5 py-0.5 text-[11.5px] text-slate-700"
+                  title={plan.query}>{plan.query}</code>
+                <button type="button" data-testid="search-plan-toggle" onClick={() => setPlanOpen(v => !v)}
+                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11.5px] text-gray-600 hover:bg-slate-100">
+                  {planOpen ? "收起" : "调整范围"}
+                </button>
+              </div>
+              {planOpen && (
+                <div className="mt-2 space-y-2">
+                  <label className="block text-[11.5px] text-gray-500">
+                    研究主题（检索式唯一的来源，改它就等于改要查什么）
+                    <input data-testid="plan-topic" value={draft.topic}
+                      onChange={e => setDraft(d => ({ ...d, topic: e.target.value }))}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-gray-800 outline-none focus:border-primary-500" />
+                  </label>
+                  <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                    <label className="text-[11.5px] text-gray-500">
+                      起始年份（留空＝不改；进相关度打分与年份过滤）
+                      <input data-testid="plan-year" value={draft.year} inputMode="numeric" placeholder="如 2022"
+                        onChange={e => setDraft(d => ({ ...d, year: e.target.value }))}
+                        className="mt-1 h-9 w-28 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-gray-800 outline-none focus:border-primary-500" />
+                    </label>
+                    <label data-testid="plan-oa-label" className="flex items-center gap-1.5 text-[12px] text-gray-600">
+                      <input data-testid="plan-oa" type="checkbox" checked={draft.openAccess}
+                        onChange={e => setDraft(d => ({ ...d, openAccess: e.target.checked }))} />
+                      只要开放获取——只筛右栏那一列，不改检索式
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" data-testid="plan-save" onClick={() => void savePlan()} disabled={planBusy}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-[12.5px] text-gray-700 hover:bg-slate-100 disabled:opacity-40">
+                      记下这个范围（还没查）
+                    </button>
+                    <button type="button" data-testid="plan-run" onClick={() => void startSearch()}
+                      disabled={planBusy || busy || !input.trim() || !yearValid(draft.year)}
+                      className="h-9 rounded-lg bg-primary-600 px-3 text-[12.5px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
+                      按这个范围检索
+                    </button>
+                  </div>
+                  <div data-testid="plan-note" className="text-[11.5px] leading-4 text-gray-500">
+                    {planNote || "先改范围再「记下」，这一步不会真的去查；「按这个范围检索」要等输入框有话、年份合法才可点。"}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {toolSteps.length > 0 && (
+            <div data-testid="composer-steps"
+              className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-gray-500">
+              <span className="text-gray-400">这条消息会做：</span>
+              {toolSteps.map(s => (
+                <span key={s.id} data-testid={`composer-step-${s.id}`} className="flex items-center gap-1">
+                  <span>{s.label}</span>
+                  {/* 工具名是一整串没有空格的模块路径：390 档不许把它裁掉（首跑就是被裁的），让它按字符折行 */}
+                  <code className="rounded bg-gray-100 px-1 text-[10.5px] text-gray-500 break-all">{s.tool}</code>
+                </span>
+              ))}
+              {toolSteps.filter(s => s.optional).map(s => (
+                <label key={`dec-${s.id}`} data-testid={`step-decline-${s.id}`}
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap text-gray-600">
+                  <input type="checkbox" checked={noSearch} onChange={e => setNoSearch(e.target.checked)} />
+                  {s.decline_label}
+                </label>
+              ))}
+            </div>
+          )}
           <div className="flex gap-2">
             <input
               value={input}
@@ -748,7 +1025,8 @@ export default function Companion() {
           {tab === "papers" && (
             <div className="space-y-2.5">
               {papers.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
+                <div data-testid="filter-bar"
+                  className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
                   <span className="text-gray-500">筛选</span>
                   <select value={yearFrom} onChange={e => setYearFrom(Number(e.target.value))}
                     className="rounded-lg border border-gray-200 px-1.5 py-0.5 text-[11.5px] outline-none">
@@ -757,8 +1035,11 @@ export default function Companion() {
                     <option value={2022}>2022 年起</option>
                     <option value={2018}>2018 年起</option>
                   </select>
+                  {/* label 原来把两颗 select 一起包住了（</label> 在 945 行才关）：
+                      点「被引/排序」下拉会被转发成勾选那颗 OA 复选框。先只包它自己的控件。 */}
                   <label className="flex items-center gap-1 text-gray-600">
                     <input type="checkbox" checked={oaOnly} onChange={e => setOaOnly(e.target.checked)} />只要 OA
+                  </label>
                   <select value={citMin} onChange={e => setCitMin(Number(e.target.value))}
                     className="h-7 rounded-lg border border-gray-200 px-1.5 text-[12px] text-gray-600">
                     <option value={0}>被引不限</option>
@@ -772,22 +1053,71 @@ export default function Companion() {
                     <option value="citations">按被引</option>
                     <option value="year">按年份</option>
                   </select>
-                  </label>
                   <span className="text-gray-500">{visiblePapers.length}/{papers.length} 篇</span>
                   <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={`${API}/paper/${projectId}/export?format=ris`} download>导出 RIS</a>
+                    href={exportUrl("csv")} title="按当前筛选导出表格" download>导出 CSV</a>
                   <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={`${API}/paper/${projectId}/export?format=bib`} download>BibTeX</a>
+                    href={exportUrl("ris")} title="按当前筛选导出引文" download>导出 RIS</a>
+                  <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                    href={exportUrl("bib")} title="按当前筛选导出引文" download>BibTeX</a>
                   <button onClick={() => { const next = !showMatrix; setShowMatrix(next); if (next && !matrix && !matrixBusy) loadMatrix(matrixCols); }}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
                     {showMatrix ? "收起对比表" : "跨论文对比表"}
                   </button>
-                  <button onClick={makeReport} disabled={reportBusy}
+                  <button onClick={openBrief} disabled={reportBusy}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">
                     {reportBusy ? "写作中…" : "生成综述报告"}
                   </button>
                 </div>
               )}
+              {papers.length > 0 && briefOpen && brief && (
+                  <div data-testid="report-brief"
+                    className="mt-2 rounded-xl border border-primary-100 bg-primary-50/40 p-3 text-[11.5px]">
+                    <div className="font-medium text-gray-700">写之前先定两件事（改的是各节的取舍，不是提示词）</div>
+                    {briefErr && <div className="mt-1 text-red-600">{briefErr}</div>}
+                    {brief.questions.map((q, qi) => (
+                      <div key={q.key} className="mt-2">
+                        <div className="text-gray-700">{qi + 1}. {q.text}</div>
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          {q.options.map(o => (
+                            <label key={o.value} title={o.effect}
+                              className={`cursor-pointer rounded-lg border px-2 py-0.5 ${briefChoice[q.key] === o.value
+                                ? "border-primary-300 bg-white text-primary-700" : "border-gray-200 bg-white text-gray-600"}`}>
+                              <input type="radio" name={q.key} value={o.value} className="mr-1"
+                                data-testid={`brief-opt-${q.key}-${o.value}`}
+                                checked={briefChoice[q.key] === o.value}
+                                onChange={() => setBriefChoice({ ...briefChoice, [q.key]: o.value })} />
+                              {o.label}
+                            </label>
+                          ))}
+                        </div>
+                        {briefChoice[q.key] && (
+                          <div data-testid="brief-effect" className="mt-1 text-gray-500">
+                            ⇒ {q.options.find(o => o.value === briefChoice[q.key])?.effect}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button data-testid="brief-go" disabled={reportBusy || Object.keys(briefChoice).length < brief.questions.length}
+                        onClick={() => sendBrief(false)}
+                        className="rounded-lg bg-primary-600 px-2 py-0.5 text-white disabled:opacity-50">
+                        按这两条写
+                      </button>
+                      <button data-testid="brief-skip" disabled={reportBusy}
+                        onClick={() => sendBrief(true)}
+                        className="rounded-lg bg-white px-2 py-0.5 text-gray-600 hover:bg-gray-50 disabled:opacity-50">
+                        跳过，直接写
+                      </button>
+                      <button onClick={() => setBriefOpen(false)}
+                        className="rounded-lg px-2 py-0.5 text-gray-500 hover:bg-white">先不写</button>
+                    </div>
+                    <div className="mt-1 text-gray-500">
+                      {brief.answered ? "已记下这两条" : brief.skipped ? "上次你跳过了这两条" : "这两条还没记"}
+                      {" · "}每颗选项后面那行「⇒」就是它会改动的地方，不点不生效
+                    </div>
+                  </div>
+                )}
               {showMatrix && papers.length > 0 && (
                 <div className="rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -909,13 +1239,41 @@ export default function Companion() {
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
                   <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
                   {citeEvidence && citeEvidence.i === i + 1 && (
-                    <div className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
-                      <div className="text-[11px] text-primary-700">上面那句话的原文依据</div>
-                      {citeEvidence.spans.length
-                        ? citeEvidence.spans.map((s, k) => (
-                          <div key={k} className="mt-1">「{s.text}」
-                            <span className="text-gray-500"> — {s.source}</span></div>))
-                        : <div className="mt-1 text-gray-500">{citeEvidence.note}</div>}
+                    <div data-testid={`cite-${citeEvidence.status}`}
+                      className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
+                      {/* 三态各自的标题句：接地=给原文；挂错编号=点名真正撑住它的那篇；
+                          真缺依据=直说没有，这一格里不摆任何看起来像"有依据"的徽章。 */}
+                      <div className="text-[11px] text-primary-700">
+                        {citeEvidence.status === "true_gap" ? "这句目前没有文献支撑"
+                          : citeEvidence.status === "misnumbered" ? "这句的依据不在这一篇"
+                          : "撑住上面那句话的原文"}
+                      </div>
+                      {citeEvidence.status === "grounded" && citeEvidence.spans.map((s, k) => (
+                        <div key={k} className="mt-1">
+                          <mark className="bg-yellow-100 px-0.5 text-gray-800">「{s.text}」</mark>
+                          <span className="text-gray-600"> — 出自这篇的{s.source}</span>
+                          {/* 页码只报后端量到的：定位不到就明说"没定位到页"，绝不退成"第一页"——
+                              那会把一个不知道的数伪装成一个知道的数。 */}
+                          {s.found
+                            ? <span data-testid="cite-page" className="text-gray-600">
+                                {" "}· 第 {s.page} 页{s.section ? ` · ${s.section}` : ""}
+                                <button onClick={() => openPdf(p, s.page ?? null)}
+                                  className="ml-1 text-primary-600 underline hover:text-primary-700">看这页</button>
+                              </span>
+                            : <span data-testid="cite-page-missing" className="text-gray-500">
+                                {" "}· 没定位到页（PDF 未缓存或这段不在正文里），可全文检索
+                              </span>}
+                        </div>))}
+                      {citeEvidence.status === "misnumbered" && citeEvidence.supporter && (
+                        <div className="mt-1">
+                          <mark className="bg-yellow-100 px-0.5 text-gray-800">「{citeEvidence.supporter.text}」</mark>
+                          <span className="text-gray-600">
+                            {" "}- 出自第 {citeEvidence.supporter.idx} 篇《{citeEvidence.supporter.title}》
+                            · {citeEvidence.supporter.source}
+                          </span>
+                        </div>)}
+                      {citeEvidence.status === "true_gap" && (
+                        <div className="mt-1 text-gray-700">{citeEvidence.note}</div>)}
                       {citeEvidence.survey && citeEvidence.survey.checked > 0 && (
                         <div className="mt-1 text-[11px] text-gray-500">
                           库里 {citeEvidence.survey.checked} 篇里有 {citeEvidence.survey.support} 篇写到同一处
@@ -1059,7 +1417,10 @@ export default function Companion() {
                   ))}
                 </div>
               )}
-              <iframe title="pdf" src={pdfUrl} className="flex-1" />
+              {/* 页码跳转交给浏览器自带的 PDF 视图（#page=N）：我们不自己渲染 PDF，
+                  所以这里只有"定位到第几页"，没有整页渲染/缩放/书签（那才是阅读器，本轮不做）。 */}
+              <iframe title="pdf" data-testid="pdf-frame"
+                src={drawerPage ? `${pdfUrl}#page=${drawerPage}` : pdfUrl} className="flex-1" />
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center text-[13px] text-gray-500">全文加载中…</div>

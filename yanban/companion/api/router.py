@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from companion import db, knowledge, plugins
+from companion.api import tools as tool_table
 from companion.conversation import dialogue_manager
 from companion.conversation.state_machine import State
 from companion.literature import engine
@@ -27,6 +28,7 @@ class ChatBody(BaseModel):
     user_text: str
     project_id: str | None = None
     user_id: str = "default"
+    no_search: bool = False    # 学生在 composer 上勾掉了「本轮检索」
 
 
 class FeedbackBody(BaseModel):
@@ -63,9 +65,30 @@ def chat(body: ChatBody) -> dict:
     if not body.user_text.strip():
         raise HTTPException(400, "user_text 不能为空")
     try:
-        return dialogue_manager.handle_message(body.user_text.strip(), body.project_id)
+        return dialogue_manager.handle_message(body.user_text.strip(), body.project_id,
+                                               body.no_search)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/chat/steps")
+def chat_steps() -> dict:
+    """发送前给 composer 看的「这一步会做什么」清单。
+
+    哪一颗可以被勾掉由后端的 optional 决定，前端不自己判——它一判就成了第二个真相。
+    """
+    return {"steps": dialogue_manager.CHAT_STEPS,
+            "declinable": [s["id"] for s in dialogue_manager.CHAT_STEPS if s["optional"]]}
+
+
+@router.get("/tools")
+def list_tools() -> dict:
+    """对外命名工具表——mcp-aip-gateway 与梧桐 AIP 侧都从这里取，不要在两处各写一遍。
+
+    方法与路径每次现从 router 自己的路由表里取，所以这张表不会和真实端点漂移：
+    端点少了、改了名或多了没点名的一条，build() 直接抛错而不是返回一份"差不多"的清单。
+    """
+    return {"tools": tool_table.build(router.routes)}
 
 
 @router.post("/chat/stream")
@@ -80,7 +103,7 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
     text = body.user_text.strip()
 
     async def events():
-        read = {"id": "read", "label": "读你这句话，顺便翻相关记忆"}
+        read = dialogue_manager.step("read")
         yield _sse("step", {**read, "status": "doing"})
         try:
             turn = await run_in_threadpool(dialogue_manager.prepare_context, text, body.project_id)
@@ -88,13 +111,17 @@ async def chat_stream(body: ChatBody) -> StreamingResponse:
             yield _sse("error", {"detail": str(exc)})
             return
         yield _sse("step", {**read, "status": "done", "changed": turn["changed"]})
-        if not turn["still_clarifying"]:
-            find = {"id": "search", "label": "检索文献（Crossref / OpenAlex / arXiv / Semantic Scholar）"}
+        find = dialogue_manager.step("search")
+        if body.no_search:
+            # 「你勾掉了」和「查不动」分两种状态发：都显示成失败等于替用户编造一次事故。
+            yield _sse("step", {**find, "status": "skipped", "reason": "declined"})
+            turn = await run_in_threadpool(dialogue_manager.run_search, turn, True)
+        elif not turn["still_clarifying"]:
             yield _sse("step", {**find, "status": "doing"})
             turn = await run_in_threadpool(dialogue_manager.run_search, turn)
             yield _sse("step", {**find, "status": "done", "count": len(turn["papers"])})
         yield _sse("meta", dialogue_manager.meta_event(turn))
-        write = {"id": "write", "label": "组织回复"}
+        write = dialogue_manager.step("write")
         yield _sse("step", {**write, "status": "doing"})
         async for name, payload in dialogue_manager.stream_reply(turn, text):
             yield _sse(name, payload)
@@ -170,25 +197,73 @@ def list_papers(project_id: str, status: str | None = None) -> dict:
 
 # ── 用户与记忆（只读快照）────────────────────────────────────────────
 @router.get("/paper/{project_id}/export")
-def paper_export(project_id: str, format: str = "ris", status: str | None = None) -> PlainTextResponse:
-    """导出论文元数据为 RIS / BibTeX（对标 Elicit 的引文导出）。
+def paper_export(project_id: str, format: str = "ris", status: str | None = None,
+                 year_from: int = 0, open_access: bool = False, min_citations: int = 0,
+                 sort: str = "relevance") -> PlainTextResponse:
+    """导出论文元数据为 CSV / RIS / BibTeX（对标 Elicit 的分层导出）。
 
+    三个筛选参数与前台表格用的是同一颗状态：表和导出都走 `paper_memory.visible_papers`
+    这一个实现，所以"导出内容与表内逐行一致"不靠两边各自写对。
     字段只取检索 Provider 给过的值，缺什么就不写那一行——不补全、不经 LLM。
     """
     from companion.literature import cite
-    papers = paper_memory.list_papers(project_id, status=status)
+    try:
+        papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
+                                             open_access=open_access, min_citations=min_citations,
+                                             sort=sort)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if format == "ris":
         body, mime, ext = cite.to_ris(papers), "application/x-research-info-systems", "ris"
     elif format == "bib":
         body, mime, ext = cite.to_bibtex(papers), "application/x-bibtex", "bib"
+    elif format == "csv":
+        # BOM 是给 Excel 的：没有它，中文标题在 Excel 里按 GBK 解码就是一屏乱码
+        body, mime, ext = "﻿" + cite.to_csv(papers), "text/csv", "csv"
     else:
-        raise HTTPException(400, "format 只支持 ris 或 bib")
+        raise HTTPException(400, "format 只支持 ris / bib / csv")
     return PlainTextResponse(body, media_type=mime,
                              headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 
 class MatrixBody(BaseModel):
     columns: list[dict] = []          # 自定义抽取列 [{"label": "是否用了CLIP"}]，最多 3 列
     status: str | None = None
+
+
+@router.get("/report/{project_id}/brief")
+def report_brief_read(project_id: str) -> dict:
+    """写报告前那两颗问题＋当前读数（答了什么／跳没跳过）。**一次模型调用都不发**——它是预览。"""
+    from companion.conversation import report_brief
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    return {"project_id": project_id, **report_brief.brief_for(intent)}
+
+
+class BriefBody(BaseModel):
+    answers: dict = {}
+    skip: bool = False
+
+
+@router.post("/report/{project_id}/brief")
+def report_brief_write(project_id: str, body: BriefBody) -> dict:
+    """记下答案，或记下"问过但跳过了"。
+
+    跳过必须留痕：没问与问了但跳过是两种状态，前端要分开显示——把"没问"演成"学生说过不用问"
+    是这张简报最容易撒的谎。缺题或乱值判 400，不静默按默认走。
+    """
+    from companion.conversation import report_brief
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    try:
+        changed = (report_brief.note_skip(intent) if body.skip
+                   else report_brief.apply_brief(intent, body.answers))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dialogue_manager.save_intent(intent)
+    return {"project_id": project_id, "changed": [changed] if isinstance(changed, bool) else changed,
+            **report_brief.brief_for(intent)}
 
 
 @router.post("/report/{project_id}")
@@ -311,16 +386,56 @@ def cite_context(body: dict) -> dict:
     filename = str(body.get("filename") or paper.get("pdf_file") or paper.get("local_file") or "")
     gloss = (evidence.english_gloss([claim]).get(evidence.gloss_key(claim), "")
              if evidence.needs_gloss(claim) else "")
+    # 一次解析同时供"章节文本"与"这段在第几页"：两处各 parse_pdf 一遍，迟早一份是旧的
+    parsed = evidence.pdf_parsed_for(pid, filename)
     spans = evidence.best_spans(claim, paper, gloss=gloss,
-                                pdf_sections=evidence.pdf_sections_for(pid, filename),
+                                pdf_sections=[(k, v) for k, v in (parsed.get("sections") or {}).items()],
                                 rare=evidence.rare_tokens(papers))
-    return {"found": bool(spans), "spans": spans,
-            "survey": evidence.survey(claim, papers, gloss=gloss),
+    # 页码定位：找到就报第几页/哪一节，找不到必须留 found=False 让前台说出来。
+    # 摘要与标题那两路来源往往根本不在 PDF 文本里——那不是缺陷，是"这句的依据不在正文页面上"，
+    # 所以绝不许退化成"默认第 1 页"（那会把一个不知道的数伪装成一个知道的数）。
+    from companion.paper.parser import locate
+    for s in spans:
+        s.update(locate(parsed, s["text"]))
+    survey = evidence.survey(claim, papers, gloss=gloss)
+    # 三种结局必须来自**同一次扫描**：被引那篇有片段=grounded；被引那篇没有、别篇有=misnumbered
+    # （挂错编号，可机械改指）；整池没有=true_gap。把 status 留在后端算，前端只按它选文案，
+    # 否则"这句有没有依据"会出现两份各说一份的口径。
+    clicked = papers.index(paper) + 1
+    alt = next((h for h in survey["hits"] if h["idx"] != clicked), None)
+    status = "grounded" if spans else ("misnumbered" if alt else "true_gap")
+    return {"found": bool(spans), "status": status, "spans": spans,
+            "supporter": alt, "survey": survey,
             "bilingual": bool(gloss),
             "paper": {"title": paper.get("title"), "year": paper.get("year"),
                       "doi": paper.get("doi")},
-            "note": "" if spans else "这句在摘要、TLDR 与已缓存正文里找不到支撑片段——"
-                                     "不代表说错了，但请你自己核对原文再引用"}
+            "note": "" if spans else "这句目前没有文献支撑——库里（含已缓存正文）找不到能撑住这句话的原文片段。"
+                                     "不代表说错了，但请不要当作有出处的话转述"}
+
+
+@router.get("/intent/plan/{project_id}")
+def intent_plan(project_id: str) -> dict:
+    """检索意图卡：这一轮打算怎么查（检索式 + 三颗槽位）。**一次外呼都不发**——它是预览。"""
+    from companion.intent import search_plan
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    return {"project_id": project_id, **search_plan.plan_for(intent)}
+
+
+@router.post("/intent/plan/{project_id}")
+def intent_plan_edit(project_id: str, body: dict) -> dict:
+    """改卡上的槽位：写回 intent 并回一份新预览。仍然不发检索——发检索是"启动"那一步的事。"""
+    from companion.intent import search_plan
+    intent = dialogue_manager.load_intent(project_id)
+    if intent is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    try:
+        changed = search_plan.apply_edits(intent, body or {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dialogue_manager.save_intent(intent)
+    return {"project_id": project_id, "changed": changed, **search_plan.plan_for(intent)}
 
 
 @router.post("/memory/{project_id}/block")

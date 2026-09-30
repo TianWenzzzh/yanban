@@ -233,17 +233,22 @@ def grounding_by_section(text: str, papers: list[dict]) -> list[dict]:
     return [c for c in out if c["cited_sentences"]]
 
 
-def pdf_sections_for(project_id: str, filename: str) -> list[tuple[str, str]]:
-    """已缓存 PDF 的章节文本；没缓存就空——不为了凑证据去下载。"""
+def pdf_parsed_for(project_id: str, filename: str) -> dict:
+    """已缓存 PDF 的整份解析结果（逐页文本 + 章节 + 页→节）；没缓存就空——不为了凑证据去下载。"""
     if not filename:
-        return []
+        return {}
     from companion.paper.downloader import PDF_DIR
     from companion.paper.parser import parse_pdf
 
     path = PDF_DIR / project_id / filename
     if not path.exists():
-        return []
-    sections = parse_pdf(str(path)).get("sections", {}) or {}
+        return {}
+    return parse_pdf(str(path)) or {}
+
+
+def pdf_sections_for(project_id: str, filename: str) -> list[tuple[str, str]]:
+    """已缓存 PDF 的章节文本；没缓存就空——不为了凑证据去下载。"""
+    sections = pdf_parsed_for(project_id, filename).get("sections") or {}
     return [(str(k), str(v or "")) for k, v in sections.items()]
 
 

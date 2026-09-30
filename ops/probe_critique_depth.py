@@ -50,7 +50,9 @@ if _TEE:
     sys.stdout = _Tee(_TEE)     # type: ignore[assignment]
     print(f"边车（本地管道断了就取回这份）：{_TEE}", flush=True)
 
-API = "http://127.0.0.1:8041/companion"
+# 默认与以前逐字相同；能按环境变量换口是因为别的探针要**只取这份判据函数、不跑这份测量循环**
+# （把 YANBAN_API 指到一个没人听的端口，这个循环就连不上、一次调用都不发）。
+API = os.environ.get("YANBAN_API") or "http://127.0.0.1:8041/companion"
 
 CASES = [
     ("我已经读了二十来篇多智能体协作的论文，想整理成一篇综述，但不知道按什么线组织",
