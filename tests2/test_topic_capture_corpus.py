@@ -63,6 +63,19 @@ def test_corpus_shape_bans_are_not_dead_rules():
     assert shape_ok("联邦学习中的隐私保护")
 
 
+def test_residue_rule_rejects_question_tails_but_not_real_topics():
+    """轮 179：疑问结构切下来的残渣（'否有意义'）要拦，但**不许顺手把真主题拦掉**——
+    "不确定性量化""没有标注的数据"都以 不/没 开头，是正经研究主题。
+    收紧一条判据时，必须同时钉一条"不该红的照旧绿"。"""
+    from companion.intent.extractor import _topic_ok
+    for bad in ("否有意义", "会不会过审", "能不能毕业", "是不是真的"):
+        assert not _topic_ok(bad), f"疑问残渣没拦住：{bad}"
+    for good in ("不确定性量化", "没有标注的数据集", "不可靠通信下的感知"):
+        assert _topic_ok(good), f"真主题被误杀：{good}"
+    # 已知窄处（记下来不粉饰）：`^否` 是前缀判，真以"否"开头的术语会被一起拦掉。
+    # 外部池 352 条里没见到这种词，等真出现再按词表放行，不现在猜。
+
+
 def test_llm_only_list_is_not_stale():
     """xfail 名单不能悬空：名单里的句子必须仍在正例集中。
 
