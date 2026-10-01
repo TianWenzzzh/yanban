@@ -11,8 +11,8 @@
    前台拿到的是 [MOCK-LLM] 原文、正文里一个角标都没有（CDP 亲眼看出来的一件事）。
    换到最里层的通道，正文就经过真实管线：clean → violations → repair → renumber → strip_*。
  · 回复文本是量出来的（输出/_scratch/probe_fixture_reply_r183.py）：
-   violations 全 False，且尾部确定性清洗后 [1] [2] [1] 三颗角标都还在——
-   其中 [2] 指向的那篇并没有这句话，正是 misnumbered；renumber_citations 这一轮没有改指它。
+   violations 全 False，且尾部确定性清洗后角标都还在；轮 202 换了第 3 句的形状，让交付里
+   **留下一颗挂错编号的角标**（三态各有一张 live 截图，判据 C10）。
 
 用法：PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe -u 输出/scripts/ui_cite_fixture_server_r183.py [端口]
 """
@@ -66,9 +66,12 @@ def stub_search(intent, limit=8):
 engine.search_for_intent = stub_search
 
 # 三句各带一个角标（分句按 。！？ 切，所以每句都得自带句号）：
-#  第 2 句引对了（grounded）；第 3 句挂到 [2]、但那句话只有 A 说过——
-#  实测 repair 尾部的 renumber_citations 会在交付前把它改指成 [1]（量到的一次：
-#  交付文本里三颗角标全是 [1]），所以 misnumbered 这一态拿不到 live 截图，只在用例层钉住。
+#  第 2 句引对了（grounded）。
+#  第 3 句**同时**挂 [1][2]，而那句话只有 A 说过：`renumber_citations` 的改指目标不许是本句
+#  已经引过的那篇（evidence.py:476-487 的 `used` 挡），于是 [2] 无处可去、原样交付 ⇒
+#  点它就是后端意义上的 misnumbered。轮 183 那句注释（"三颗角标全是 [1]，misnumbered 拿不到
+#  live 截图"）把"单颗错角标会被改指"错写成了"这一态不可达"，轮 202 用纯函数探针推翻了它
+#  （读数 输出/_logs/r202_probe_misnumbered.log：changed=0、交付 [1][2]、点 [2] 判 misnumbered）。
 #  第 5 句整池都没有（true_gap）。其余句子是给 no_quantity 闸门凑的"三条带数量的建议"。
 #  🔴 引用句里必须留英文词面：LLM_MOCK 下 evidence.english_gloss 直接返回 {}，
 #     纯中文句子对英文摘要永不接地（轮 154 同一条结论），grounded 那一格就渲不出来。
@@ -76,7 +79,7 @@ REPLY = (
     "你说光伏功率预测想找一个还没人做的点，那就先把「别人报过的基准」和「你手上能跑的对比」对齐。"
     "1. 先用近 2 年的气象与功率数据跑通一条基线，按天切分，训练 3 天看误差。"
     "2. 这篇在四个 public graph anomaly benchmarks 上 report 了 SOTA recall [1]。"
-    "3. 那篇综述同样在四个 public graph anomaly benchmarks 上 report 了 recall [2]。"
+    "3. 这两篇都用到 public graph anomaly benchmarks 这组数据 [1][2]。"
     "4. 把光伏功率预测的公开基准列成表，标出 2 个数据源的时间跨度。"
     "5. 厨房配方要 xylophone quokka marmalade trombone [1]。"
     "这样一轮下来你就知道哪一段还没人做。")

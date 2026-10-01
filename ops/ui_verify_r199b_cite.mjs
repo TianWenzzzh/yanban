@@ -19,9 +19,21 @@
 //  C6 三态互斥：任一时刻 [data-testid^="cite-"] 命中数恰好 1（不许 grounded 与 gap 同屏各摆一格）。
 //  C7 1280 档：那一格可见、宽度 ≤ 视口、documentElement 横向溢出 0 → 图 grounded_1280。
 //  C8 390 档：**在窄屏下重新点一次**后那一格仍可见、不撑破、溢出 0 → 图 gap_390。
-//  C9 两张图字节数不同（同一画面重拍两张不算两个证据）。
-//  观察（不判绿红）：交付角标的 href 清单——misnumbered 这一态在 live 路径会被 renumber_citations
-//     在交付前改指，拿不到截图，只在 tests2/test_cite_three_states.py 用例层钉住。
+//  C9 三张图字节数两两不同（同一画面重拍两张不算两个证据）。
+//  C10 misnumbered（轮 202 新增）：夹具第 3 句**同时**挂 [1][2]，而那句话只有 A 说过 ⇒
+//     renumber_citations 的 used 挡（evidence.py:476-487）不许改指到本句已引过的那篇，[2] 原样交付。
+//     这条通道是量出来的不是推的：纯函数探针 输出/_logs/r202_probe_misnumbered.log
+//     （changed=0、交付角标 [1,2]、点 [2] 判 misnumbered、supporter.idx=1）。
+//     判据：恰好 1 格 cite-*、testid=cite-misnumbered、标题句逐字「这句的依据不在这一篇」、
+//     落在**被点的** paper-2 卡里、点名撑住它的是第 1 篇《Contrastive URL classification》，
+//     且那段 <mark> 是**别篇**的原文（不许把挂错的编号画成"这篇有依据"）→ 图 cite_misnumbered_1280。
+//  C11 claim 不许退化（轮 202 新增，读的是**浏览器真发出去的请求体**，不是 DOM 也不是我自己重算）：
+//     Network.requestWillBeSent 里那颗 POST /cite/context 的 claim 必须含被点那句的词面且长度 >8。
+//     相邻两颗角标之间没有文本节点，旧写法只读 a.previousSibling ⇒ claim 退化成 "[2]。"，
+//     那一格就变成"拿一句空话去问后端有没有依据"。
+//     （旧版这里写的是一条"观察"：说 misnumbered 在 live 路径拿不到截图。那句已被上面的探针推翻。）
+//  C12 角标在屏上必须带着方括号（轮 202 看图抓到）：markdown 的链接文字吃掉 [ ]，
+//     一句末尾的 [1][2] 就连读成「12」——多头引用糊成一个数，读者数不清有几颗角标。
 //
 // 用法：bash 输出/_scratch/run_r199b_cite.sh   （自带空闲端口守卫与按 LISTENING 行取 PID 收尾）
 //      或手工：node 输出/scripts/ui_verify_r199b_cite.mjs --base http://127.0.0.1:<port> --port <cdp> \
@@ -63,6 +75,8 @@ const page = (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json(
   .find(t => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0; const pending = new Map();
+// C11 的证据来源：浏览器真发出去的 /cite/context 请求体（不是我在仪器里重算一遍 claim）。
+const citeReqs = [];
 const send = (method, params = {}) => new Promise((res, rej) => {
   const mid = ++id; pending.set(mid, { res, rej });
   ws.send(JSON.stringify({ id: mid, method, params }));
@@ -72,6 +86,15 @@ ws.onmessage = e => {
   if (m.id && pending.has(m.id)) {
     const { res, rej } = pending.get(m.id); pending.delete(m.id);
     m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result);
+    return;
+  }
+  if (m.method === "Network.requestWillBeSent") {
+    const r = m.params && m.params.request;
+    if (r && r.method === "POST" && /\/cite\/context$/.test(r.url || "")) {
+      let b = {};
+      try { b = JSON.parse(r.postData || "{}"); } catch { b = { _unparsed: (r.postData || "").slice(0, 80) }; }
+      citeReqs.push({ claim: String(b.claim ?? ""), paper_index: b.paper_index ?? null });
+    }
   }
 };
 await new Promise(r => ws.onopen = r);
@@ -117,7 +140,8 @@ const CELLS = `(() => {
 // 🔴 按内容定位而不是按第几颗：renumber 之后三颗 href 可能全是 #paper-1，
 //    硬编码下标一旦交付文本形状变了就会点到错的句子上（旧仪器就是这么假红的）。
 const MARKS = `Array.from(document.querySelectorAll('a[href^="#paper-"]')).map((a, i) => ({
-  i, href: a.getAttribute("href"),
+  i, href: a.getAttribute("href"), num: (a.textContent || "").trim(),
+  prevHref: (a.previousSibling && a.previousSibling.nodeName === "A" ? a.previousSibling.getAttribute("href") : ""),
   before: ((a.previousSibling && a.previousSibling.nodeValue) || "").replace(/\\s+/g, " ").slice(-64) }))`;
 
 const clickMark = i => ev(`(() => { const a = document.querySelectorAll('a[href^="#paper-"]')[${i}];
@@ -141,7 +165,7 @@ async function shoot(tag, w, h) {
   return { file: f, bytes: statSync(f).size };
 }
 
-await send("Page.enable"); await send("Runtime.enable");
+await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable");
 await send("Page.navigate", { url: `${base}/?page=companion&dark=0` });
 let mounted = false;
 for (let i = 0; i < 25; i++) {
@@ -199,6 +223,13 @@ check("C1 交付 ≥3 颗可点角标，且能按前文定位到「引对那句�
   marks.length >= 3 && !!goodMark && !!gapMark,
   `颗数=${marks.length} 引对=${goodMark ? goodMark.href + "#" + goodMark.i : "没找到"} 编造=${gapMark ? gapMark.href + "#" + gapMark.i : "没找到"}`);
 console.log("  观察（交付角标 hrefs）:", JSON.stringify(marks.map(m => m.href)));
+// C12（轮 202 看图抓到的呈现缺陷）：markdown 的链接文字会吃掉方括号，
+// 于是一句末尾的 [1][2] 在屏上连读成「12」——多头引用糊成一个数，读者数不清有几颗角标。
+const bareMarks = marks.filter(m => !/^\[\d{1,2}\]$/.test(m.num));
+check("C12 每颗角标在屏上都带着方括号（相邻两颗不许糊成一个数）",
+  marks.length >= 3 && bareMarks.length === 0,
+  bareMarks.length ? `裸数字 ${bareMarks.length} 颗：${JSON.stringify(bareMarks.map(m => m.num))}`
+    : `全部 ${marks.length} 颗 textContent=${JSON.stringify(marks.map(m => m.num))}`);
 
 // ── C2/C3/C4：grounded ──
 check("C2a 点「引对那句」的角标有反应", (await clickMark(goodMark ? goodMark.i : 0)) !== "none");
@@ -243,6 +274,37 @@ check("C5 缺依据态：testid=cite-true_gap、标题句逐字「这句目前�
   t ? JSON.stringify({ testid: t.testid, head: t.head, mark: t.markText.slice(0, 20),
     body: t.body.slice(0, 90) }) : "没读数");
 
+// ── C10/C11：misnumbered（轮 202 新增——这一态此前只有用例层证据，没有一张 live 图）──
+const badMarks = marks.filter(m => m.href === "#paper-2");
+check("C10a 交付里恰好一颗 #paper-2 角标（多点一颗或少一颗，'点它'就不唯一）",
+  badMarks.length === 1,
+  `颗数=${badMarks.length} 全部角标=${JSON.stringify(marks.map(m => m.href + m.num))}`);
+const badMark = badMarks[0] || null;
+const reqSeenBefore = citeReqs.length;
+check("C10b 点那颗 #paper-2 有反应", !!badMark && (await clickMark(badMark.i)) !== "none");
+for (let i = 0; i < 12; i++) {
+  await sleep(500);
+  cells = await ev(CELLS);
+  if (cells.some(c => c.testid === "cite-misnumbered")) break;
+}
+const w = cells.find(c => c.testid === "cite-misnumbered") || cells[0];
+check("C10 挂错编号态：恰好 1 格 cite-*、testid=cite-misnumbered、标题句逐字「这句的依据不在这一篇」、" +
+  "在被点的 paper-2 卡里、点名撑住它的是第 1 篇《Contrastive URL classification》",
+  cells.length === 1 && !!w && w.testid === "cite-misnumbered"
+  && w.head === "这句的依据不在这一篇" && w.cardId === "paper-2"
+  && /出自第 1 篇《Contrastive URL classification》/.test(w.body)
+  && /graph anomaly benchmarks/.test(w.markText),
+  cells.length === 1 ? (w ? `${w.testid}｜head=${w.head}｜卡=${w.cardId}｜mark=${w.markText.slice(0, 34)}｜body=${w.body.slice(0, 80)}` : "没读数")
+    : `同屏 ${cells.length} 格：${cells.map(c => c.testid).join(",")}`);
+const reqSeen = citeReqs.slice(reqSeenBefore);
+const sentClaim = reqSeen.length ? reqSeen[reqSeen.length - 1].claim : "";
+check("C11 送进后端的 claim 是被点那句本身（读浏览器真发出去的请求体，不读 DOM、不我自己重算）",
+  reqSeen.length === 1 && reqSeen[reqSeen.length - 1].paper_index === 2
+  && sentClaim.length > 8 && /这组数据|benchmarks/.test(sentClaim),
+  reqSeen.length === 1 ? `paper_index=${reqSeen[0].paper_index} claim=「${sentClaim}」len=${sentClaim.length}`
+    : `抓到 ${reqSeen.length} 次 /cite/context`);
+const shot3 = await shoot("cite_misnumbered_1280", 1280, 1600);
+
 // ── C8：窄屏必须重新点一次，否则量到的是"抽屉没开"而不是"这一格撑破视口"──
 await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
 await sleep(700);
@@ -259,10 +321,11 @@ check("C8 390 档：重新点角标后那一格仍可见、不撑破视口、页
   narrow ? `vis=${narrow.vis} w=${narrow.width} vw=${await ev("window.innerWidth")} 溢出=${nxOverflow}`
     : "没读数");
 const shot2 = await shoot("cite_gap_390", 390, 844);
-check("C9 两张图是不同的画面（字节数不同）",
-  shot1.bytes !== shot2.bytes, `${shot1.file}=${shot1.bytes} B｜${shot2.file}=${shot2.bytes} B`);
+check("C9 三张图两两是不同的画面（字节数两两不同；同一画面重拍两张不算两个证据）",
+  shot1.bytes !== shot2.bytes && shot1.bytes !== shot3.bytes && shot2.bytes !== shot3.bytes,
+  `${shot1.file}=${shot1.bytes} B｜${shot2.file}=${shot2.bytes} B｜${shot3.file}=${shot3.bytes} B`);
 
-console.log("  图：", shot1.file, "｜", shot2.file);
+console.log("  图：", shot1.file, "｜", shot2.file, "｜", shot3.file);
 console.log(fails.length ? `判读：${fails.length} 条不成立 ⇒ RC=3（${fails.join(" / ")}）` : "判读：全绿 ⇒ RC=0");
 edge.kill(); ws.close();
 process.exit(fails.length ? 3 : 0);

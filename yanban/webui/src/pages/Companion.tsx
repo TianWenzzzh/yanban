@@ -75,17 +75,30 @@ const EXAMPLES = [
   { title: "分析这批 CSV 实验数据的相关性", sub: "不确定该用什么统计方法" },
 ];
 
-// 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡
-const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[$1](#paper-$1)");
+// 回复里的 [1] [2] 变成可点的锚点，点一下跳到右栏对应论文卡。
+// 🔴 链接文字必须把方括号留下（`\[n\]`）：markdown 的链接文字吃掉方括号后，
+// 一句末尾的 [1][2] 会在屏上连读成「12」——多头引用糊成一个数，读者分不清是几颗角标（轮 202 看图抓到）。
+const linkifyCitations = (t: string) => t.replace(/\[(\d{1,2})\]/g, "[\\[$1\\]](#paper-$1)");
 
 /** 用户点的那颗角标所在的那一句。
  *  不能拿"正文里第一条含 [n] 的句子"当 claim：一条回复里同一个编号出现两次时
  *  （一句引对、一句其实没依据），第二次的依据会被错算到第一次头上——那正是这格要防的错配。
- *  句末标点与 mentor.SENT_SPLIT 同一套（。！？ 加半角 !?），两边口径不一致就会各切各的句。 */
+ *  句末标点与 mentor.SENT_SPLIT 同一套（。！？ 加半角 !?），两边口径不一致就会各切各的句。
+ *  🔴 往两边要**跨节点**扩到句末标点，不能只读紧邻的那一个兄弟节点：
+ *  "…这组数据 [1][2]。" 这种多头引用里两颗角标之间没有文本节点，旧写法把 claim 收成 "2。"，
+ *  等于拿一句空话去问后端"这句有没有依据"——实测（轮 202，输出/_logs/r202_cite_runA_before_fix.log
+ *  的 C10/C11）那一格会对**真有依据**的句子报「这句目前没有文献支撑」，是反方向的假诚实。 */
 const sentenceOfAnchor = (a: Element, fallback: string): string => {
-  const tv = (n: Node | null) => (n?.nodeType === 3 ? n.textContent || "" : "");
-  const head = tv(a.previousSibling);
-  const joined = head + (a.textContent || "") + tv(a.nextSibling);
+  const SENT = /[。！？!?]/;
+  let head = "";
+  for (let n = a.previousSibling, k = 0; n && k < 40 && !SENT.test(head); n = n.previousSibling, k++) {
+    head = (n.textContent || "") + head;
+  }
+  let tail = "";
+  for (let n = a.nextSibling, k = 0; n && k < 40 && !SENT.test(tail); n = n.nextSibling, k++) {
+    tail += n.textContent || "";
+  }
+  const joined = head + (a.textContent || "") + tail;
   let start = 0;
   for (const part of joined.split(/(?<=[。！？!?])/)) {
     const end = start + part.length;
