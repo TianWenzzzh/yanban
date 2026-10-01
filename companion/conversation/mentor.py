@@ -945,19 +945,35 @@ def thin_citation(text: str, papers: list[dict] | None) -> bool:
     return bool(papers) and not _CITE_TRACE.search(text or "")
 
 
+# 学生这轮自己说了要什么形状（“一句话”“不要展开”“就给三条”…）。只认显式说法，宁可漏判不误判：
+# 它让位的是「多给几条／多给点量／把清单每条写成一句」这三条**生成类**闸门；
+# 诚实性闸门（假标题、无引用、回声接住学生给过的量、长度上限）一概不让位。
+_SHAPE_REQUEST = re.compile(
+    r"一句话|一句就|简单说|简短说|长话短说|别展开|不要展开|不用展开|别多说|不要多说|"
+    r"只给\s*[一二三四五六七八九十\d]+\s*条|给\s*[一二三四五六七八九十\d]+\s*条就[行好够]|"
+    r"用表格|别引用|不要引用|不用引用")
+
+
+def shape_requested(user_text: str) -> bool:
+    """学生这轮是否显式说了回复的形状——形态让位的唯一判据，只读原话，不猜。"""
+    return bool(_SHAPE_REQUEST.search(user_text or ""))
+
+
 def violations(text: str, *, papers: list[dict] | None = None,
                history: list[dict] | None = None, plan: dict | None = None,
                user_text: str = "", open_items: list[dict] | None = None) -> dict[str, bool]:
     """一条回复违反了哪几条硬约束（闸门与纠正语都从这里取，避免两处各写一遍）。"""
     papers = papers or []
     thin = no_substance(text, papers)
+    # 形态让位只让上面那三条「要更多东西」的闸门；thin 本身照旧算给 no_citation／no_echo 用
+    shape = shape_requested(user_text)
     v = {"fake_title": bool(unverified_titles(text, papers)),
          "multi_question": question_count(text) > 1,
          "false_memory": bool(false_memory(text, history)),
-         "no_substance": thin,
-         "no_quantity": not thin and thin_quant(text),
+         "no_substance": thin and not shape,
+         "no_quantity": not thin and not shape and thin_quant(text),
          # 只在"一条动作都没被执行"时判违规；已有别的违规时不叠这条，见 plan_dropped 的注释
-         "plan_dropped": plan_dropped(text, plan) and not thin,
+         "plan_dropped": plan_dropped(text, plan) and not thin and not shape,
          "no_echo": False}
     # 学生给过的量与专名**一个都没接住**才开火：n=161 重放里这类回复 3 胜 21 负（9%），同期全体 30%。
     # 口径换成"漏掉任意一个"时触发率飙到 42%、其中 35% 落在胜局上——那是误伤，实测过就不再采用。
