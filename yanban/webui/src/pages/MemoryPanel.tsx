@@ -7,7 +7,7 @@ const KIND_LABEL: Record<string, string> = {
   search_error: "检索异常", state_change: "阶段", tool_call: "工具",
 };
 
-type Mem = { id: number; kind: string; text: string; created_at: string; blocked: boolean; deletable: boolean };
+type Mem = { id: number; kind: string; text: string; created_at: string; blocked: boolean; deletable: boolean; source: string };
 
 /** 记忆抽屉：系统记得什么、哪些被「不再引用」、显式补写一条、删掉自己写的笔记。 */
 export default function MemoryPanel({ projectId, onCount }: {
@@ -153,6 +153,9 @@ export default function MemoryPanel({ projectId, onCount }: {
                   {KIND_LABEL[m.kind] || m.kind}
                 </span>
                 <span className={m.blocked ? "line-through" : ""}>{m.text}</span>
+              </div>
+              <div className="mt-0.5 text-[10.5px] leading-4 text-gray-500" data-testid={`mem-source-${m.id}`}>
+                出处：{m.source || "无出处记录"}
               </div>
               <div className="mt-1 flex gap-1.5 text-[11px]">
                 <button onClick={() => void toggleBlock(m)} disabled={busy}
