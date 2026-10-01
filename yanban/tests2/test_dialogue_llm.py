@@ -1981,3 +1981,32 @@ def test_scale_gate_is_wired_into_the_reply_backstop(monkeypatch):
                                 intent=_intent(), papers=[])
     assert not degraded, text
     assert "Cora" in text and "2,708" not in text and "5,429" not in text
+def _shape_priority_line(system: str):
+    """取 SYSTEM 里那句「以 ta 说的为准」的整行；没有就返回 None（三条判据共用，不各抄一份）。"""
+    for ln in system.splitlines():
+        if "以 ta 说的为准" in ln:
+            return ln
+    return None
+
+def test_the_system_grants_the_students_stated_shape_priority():
+    """学生这轮显式要的形态，必须在 SYSTEM 里有一条压倒默认条数/字数的话。"""
+    line = _shape_priority_line(mentor.SYSTEM)
+    assert line is not None, "SYSTEM 里没有「以 ta 说的为准」那句形态优先"
+    assert "一句话" in line and "用表格" in line, line
+
+
+def test_that_shape_priority_comes_before_the_default_count_mandate():
+    """那句必须排在「必须先给 3—5 条」之前——模型先读到优先级，才会在列清单前收手。"""
+    line = _shape_priority_line(mentor.SYSTEM)
+    assert line is not None, "SYSTEM 里没有那句形态优先"
+    pos_priority = mentor.SYSTEM.index("以 ta 说的为准")
+    pos_mandate = mentor.SYSTEM.index("3—5 条")
+    assert pos_priority < pos_mandate, f"形态优先在第 {pos_priority} 字，硬指令在第 {pos_mandate} 字"
+
+
+def test_the_honesty_clauses_are_not_exempted_by_shape_priority():
+    """形态可以让位，依据/角标/诚实性不行——这半截是那句自己的限定，不许被顺手删掉。"""
+    line = _shape_priority_line(mentor.SYSTEM)
+    assert line is not None, "SYSTEM 里没有那句形态优先"
+    assert "不让位" in line, line
+    assert "依据" in line and "角标" in line, line
