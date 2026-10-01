@@ -46,6 +46,15 @@ app = FastAPI(title="研伴 Leader", lifespan=lifespan)
 
 if _HAS_COMPANION:
     app.include_router(companion_router)
+    # 认知层那张命名工具表补上一条**会被审计**的入站入口（为什么必须是这条、以及它只放读类工具，
+    # 理由写在 tool_rpc 的模块说明里）。身份绑定与伙伴侧同一个开关，不在这里另立一套。
+    import tool_rpc
+    from identity_mode import identity_binding_enabled as _identity_binding
+    from orchestrator import load_partners as _load_partners
+
+    tool_rpc.install(app, routes=companion_router.routes, aic=_load_partners(CONFIG)[1],
+                     name="yanban-leader", log_dir=Path(__file__).parent / "logs",
+                     identity_binding_enabled=_identity_binding())
 
 
 class SubmitBody(BaseModel):
