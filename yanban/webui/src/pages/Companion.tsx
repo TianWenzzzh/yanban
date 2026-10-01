@@ -1294,11 +1294,14 @@ export default function Companion() {
                     <div data-testid={`cite-${citeEvidence.status}`}
                       className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
                       {/* 三态各自的标题句：接地=给原文；挂错编号=点名真正撑住它的那篇；
-                          真缺依据=直说没有，这一格里不摆任何看起来像"有依据"的徽章。 */}
+                          真缺依据=直说没有，这一格里不摆任何看起来像"有依据"的徽章。
+                          兜底支也不许是接地的标题句——后端给出未知状态时，这一格要说"不算依据"，
+                          因为同处的 <mark> 只认 grounded，落到兜底就会出现"标题说有、正文拿不出"。 */}
                       <div className="text-[11px] text-primary-700">
                         {citeEvidence.status === "true_gap" ? "这句目前没有文献支撑"
                           : citeEvidence.status === "misnumbered" ? "这句的依据不在这一篇"
-                          : "撑住上面那句话的原文"}
+                          : citeEvidence.status === "grounded" ? "撑住上面那句话的原文"
+                          : "程序没认出一个可比的判定状态——这一格不算依据"}
                       </div>
                       {citeEvidence.status === "grounded" && citeEvidence.spans.map((s, k) => (
                         <div key={k} className="mt-1">
