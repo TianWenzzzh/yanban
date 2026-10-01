@@ -2111,6 +2111,78 @@ def test_the_honesty_gates_do_not_yield_to_the_shape_request():
         "no_citation"], "没给论文卡却要求挂角标"
 
 
+def test_the_shape_ruler_split_by_family_still_matches_exactly_the_old_set():
+    """轮 228 把形态尺拆成三段（短式／条数／呈现）是为了给「超形状」用界，不是为了改判据。
+
+    这条把旧那份正则逐字钉在测试里，拿一批话让新旧两边各判一次：多认一条、少认一条都红。
+    重点是 "给三条"——旧口径里它不算（必须"只给三条"或"给三条就行/好/够"），拆段时最容易顺手放宽。
+    """
+    legacy = re.compile(
+        r"一句话|一句就|简单说|简短说|长话短说|别展开|不要展开|不用展开|别多说|不要多说|"
+        r"只给\s*[一二三四五六七八九十\d]+\s*条|给\s*[一二三四五六七八九十\d]+\s*条就[行好够]|"
+        r"用表格|别引用|不要引用|不用引用")
+    corpus = [_SHAPE_TURN, _BLANK_TURN, "", "只给三条", "给三条", "给三条就行", "给三条也好",
+              "给三条够了", "给我三条", "用表格列出来。", "别引用", "不要引用这里的说法",
+              "简单说", "长话短说", "这个数据集叫什么，一句话能说完吗", "多给几条"]
+    for t in corpus:
+        assert bool(legacy.search(t)) == mentor.shape_requested(t), t
+
+
+def test_over_shape_fires_when_the_student_asked_for_one_line_but_the_body_runs_four_sentences():
+    """轮 227 的分布：学生点名形状那 23 轮里句数中位=6、超 2 句占 0.61 ⇒ 提示词守不住，这条闸门要咬人。
+
+    夹具是现成的四条清单 `_STEPS`（4 句、4 个列表项），对上一句话的要求。
+    """
+    assert mentor.sentence_count(_STEPS) == 4
+    assert _shape_violations(_STEPS, _SHAPE_TURN)["over_shape"]
+
+
+def test_over_shape_lets_a_two_sentence_answer_through():
+    """边界钉死：阈值 2 是"超过两句才判"，两句正常回答（带一句补充）不许被重采样。"""
+    two = ("最常用的是 Cora，它常被当作图神经网络异常检测的基线数据集。"
+           "第二个常用的是 CiteSeer，规模与切分方式相近。")
+    assert mentor.sentence_count(two) == 2
+    assert not _shape_violations(two, _SHAPE_TURN)["over_shape"]
+
+
+def test_over_shape_stays_silent_when_the_student_never_named_a_shape():
+    """负向对照（§5.1：不为"像它"压长度）：同一句四句清单，空白轮一律不判——判据只认学生原话。"""
+    assert not _shape_violations(_STEPS, _BLANK_TURN)["over_shape"]
+    assert not _shape_violations(_STEPS, "")["over_shape"]
+
+
+def test_over_shape_uses_the_students_own_number_when_they_counted_the_items():
+    """条数那一族按学生说的那个数判：三条过、四条超——不是统一压到两句。"""
+    three = ("1. 确认 Cora 的规模与切分：用 Planetoid，3 个划分。\n"
+             "2. 跑一个 GCN 基线：用 PyG，在 1 周内完成。\n"
+             "3. 对照 CiteSeer：用 Planetoid，2 组差值。")
+    assert mentor.sentence_count(three) == 3
+    assert not _shape_violations(three, "只给三条。")["over_shape"]
+    assert _shape_violations(_STEPS, "只给三条。")["over_shape"]
+
+
+def test_over_shape_does_not_guess_a_bound_it_cannot_read():
+    """两种"没有数量上界可核对"的形状一律不判：只说呈现方式（用表格），以及认不出的数（十二条）。"""
+    assert not _shape_violations(_STEPS, "用表格列出来。")["over_shape"]
+    assert not _shape_violations(_STEPS, "只给十二条。")["over_shape"]
+
+
+def test_the_shape_gate_actually_reaches_the_repair_loop(monkeypatch):
+    """闸门不是装饰：只超形状时，`repair()` 真的重采样，且纠正语里点名了"超出形状"这件事。"""
+    calls = []
+
+    async def fake_chat(prompt, **kw):      # `repair` 走 run_async(chat(...))，桩必须是协程
+        calls.append(prompt)
+        return _ONE_LINE
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    out = mentor.repair(_STEPS, user_text=_SHAPE_TURN, intent=_intent(),
+                        history=[{"role": "user", "content": _SHAPE_TURN}], papers=[])
+    assert calls, "over_shape 没进重采样循环"
+    assert "超出了那个形状" in calls[0]
+    assert out == _ONE_LINE
+
+
 class _TraceIntent:
     """只要 `.extra` 是个字典就够——`note_deletions` 走的就是这条最窄的口。"""
 
