@@ -142,6 +142,23 @@ const READ = `(() => {
     const mm = src ? /mem-source-(\\d+)$/.exec(src.getAttribute("data-testid")) : null;
     fx.rowId = mm ? Number(mm[1]) : null;
     fx.text = (focus.innerText || "").replace(/\\s+/g, " ").slice(0, 90);
+    // 轮 206 加的机制读数：命中那一行往上找第一个会滚的祖先（清单盒子），量它自己有多少可滚内容。
+    // 修之前这盒子带 46vh 的限高 + overflow-y-auto（自己滚 ⇒ scrollHeight-clientHeight>0），而它本身
+    // 在窄屏里有一半在视口外 ⇒ scrollIntoView 只把行摆进盒子中间，行仍然看不见；修之后命中这一趟
+    // 不打限高 ⇒ 该由外层面板体来滚（这个盒子 overflowPx≈0，且卡片整块落在视口内）。
+    // 为什么量机制而不是只量「看得见吗」：线上召回哪几行不可控，命中行恰好排第 2 时改前改后
+    // 都「看得见」＝这把尺子没有分辨力（轮 205 的 390 档就是这么恰好通过的）。
+    let n = focus.parentElement;
+    while (n && n !== document.body) {
+      const s = getComputedStyle(n);
+      if (/auto|scroll/.test(s.overflowY)) break;
+      n = n.parentElement;
+    }
+    if (n && n !== document.body) {
+      fx.box = { cls: String(n.className || "").slice(0, 46),
+        overflowPx: n.scrollHeight - n.clientHeight, scrollTop: Math.round(n.scrollTop),
+        rows: n.querySelectorAll('[data-testid^="mem-source-"]').length };
+    }
   }
   const tab = Array.from(document.querySelectorAll("button"))
     .find(x => /^(论文|知识库|记忆|导图)/.test((x.textContent || "").trim()) && /bg-primary-600/.test(x.className));
@@ -397,6 +414,21 @@ if (!pre.fx || pre.fx.visible !== true) {
 check("L8 390 档：高亮行仍可见、整行矩形落在视口内、且横向溢出 0",
   !!pre.fx && pre.fx.visible === true && pre.fx.top >= 0 && pre.fx.bottom <= pre.fx.vh + 4 && s2.overflow === 0,
   `${acted} 可见=${pre.fx && pre.fx.visible} top=${pre.fx && pre.fx.top} bottom=${pre.fx && pre.fx.bottom} vh=${pre.fx && pre.fx.vh} 溢出=${s2.overflow}`);
+// 🔴 L8c（轮 206 加的一条**机制**判据，跑前写死在这一轮的文件头里）：命中那一行往上找第一个会滚的
+//    祖先 = 清单盒子；修之前它是 `max-h-[46vh] overflow-y-auto`（自己滚 ⇒ overflowPx>0，而盒子本身
+//    在窄屏里有一半在视口外 ⇒ scrollIntoView 只把行摆进盒子中间，行仍然看不见）；修之后命中这一趟
+//    不打帽子，该由外层面板体来滚（这个盒子 overflowPx≈0，且卡片整块落在视口内）。
+//    量机制而不是只量「看得见吗」：线上召回哪几行不可控，命中行恰好排第 2 时改前改后都「看得见」
+//    ⇒ 那条 outcome 判据没有分辨力（轮 205 的 390 档就是这么恰好通过的）。清单不足 4 行时如实记
+//    「未量到」，不拿一个必然为 0 的 overflowPx 冒充通过。
+const box390 = pre.fx && pre.fx.box ? pre.fx.box : null;
+if (box390 && box390.rows >= 4) {
+  check("L8c 390 档机制：命中这一趟是**外层面板**在滚（清单盒子自身无可滚内容），且整行落在视口内",
+    box390.overflowPx === 0 && pre.fx.top >= 0 && pre.fx.bottom <= pre.fx.vh + 4,
+    `盒子="${box390.cls}" 自身可滚=${box390.overflowPx}px scrollTop=${box390.scrollTop} 行数=${box390.rows} 卡片 top=${pre.fx.top} bottom=${pre.fx.bottom} vh=${pre.fx.vh}`);
+} else {
+  notes.push(`L8c 未量到：390 档清单只有 ${box390 ? box390.rows : "?"} 行（不足 4 行 ⇒ 盒子无可滚内容，这条判据在此刻没有分辨力）`);
+}
 check("L8b 两张图是不同的画面（字节数不同；同一画面重拍不算两个证据）",
   s1.bytes !== s2.bytes, `${path.basename(s1.file)}=${s1.bytes} B｜${path.basename(s2.file)}=${s2.bytes} B`);
 check("L9 同屏诚实性：这一轮正文没有悬空角标（[n]/【n】/#paper-* 全 0；前提=no_search=true 那一轮）",

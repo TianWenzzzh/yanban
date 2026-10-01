@@ -148,7 +148,10 @@ export default function MemoryPanel({ projectId, onCount, focusId }: {
           </div>
         )}
         {items.length === 0 && <div className="text-[11.5px] text-gray-500">还没有记忆。聊几句或写一条，这里就会长出来。</div>}
-        <div className="max-h-[46vh] space-y-1.5 overflow-y-auto">
+        {/* 平时给清单打 46vh 的帽子，是为了上方的卡与输入框不被推走；但「看这一条」跳进来时
+            这个盒子自己就在视口外半截，scrollIntoView 只能把行摆进盒子里面 ⇒ 排在靠后的那一行
+            仍然看不见（轮 205 看 390 档的图抓到）。命中这一趟不打帽，改由外层面板体来滚。 */}
+        <div className={`${focusHit ? "" : "max-h-[46vh] "}space-y-1.5 overflow-y-auto`}>
           {items.map(m => (
             <div key={m.id} ref={m.id === focusId ? focusRef : null}
               data-testid={m.id === focusId ? "memory-focus" : undefined}

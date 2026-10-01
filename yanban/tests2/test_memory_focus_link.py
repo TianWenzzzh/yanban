@@ -91,3 +91,22 @@ def test_missing_target_says_so_instead_of_showing_empty_state():
 def test_focus_logic_lives_in_exactly_two_files():
     hits = sorted(p.name for p in (WEBUI / "pages").glob("*.tsx") if "focusId" in p.read_text(encoding="utf-8"))
     assert hits == ["Companion.tsx", "MemoryPanel.tsx"], hits
+
+
+def test_the_46vh_cap_is_dropped_when_a_row_is_focused():
+    """轮 205 看 390 档的图抓到的缺陷：清单自己是一个 `max-h-[46vh] overflow-y-auto` 的滚动盒，
+    `scrollIntoView({block:"center"})` 只能把命中那一行摆进**这个盒子**的中间，而盒子本身在窄屏里
+    有一半在视口之外 ⇒ 行排在靠后时，点了「看这一条」仍然看不见它。修法是命中这一趟不打帽子，
+    让外层面板体（Companion.tsx:1061 那个 `min-h-0 flex-1 overflow-y-auto`）来当滚动者。
+    判据锁的是「条件 + 极性 + 类名」这条关系，不是「max-h-[46vh] 这个串在不在」——
+    只查在不在的话，把三元条件反过来写也照样绿。"""
+    cap = "max-h-[46vh]"
+    assert MEM.count(cap) == 1, f"这顶帽子出现 {MEM.count(cap)} 次（要恰好一处、且被条件罩着）"
+    i = MEM.index(cap)
+    head = MEM[max(0, i - 160):i]
+    assert "focusHit" in head, "46vh 的帽子没被 focusHit 罩着 ⇒ 窄屏点了跳转还是看不见那一行（轮 205 未决 18）"
+    seg = head[head.rindex("focusHit"):]
+    assert "?" in seg and ":" in seg and seg.index("?") < seg.index(":"), \
+        f"命中分支与未命中分支写反了（帽子该在 else 那一侧）：{seg[:140]}"
+    assert 'className="max-h-[46vh]' not in MEM, "帽子退回无条件写法了"
+
