@@ -1041,7 +1041,10 @@ def over_shape(text: str, user_text: str) -> bool:
     if not shape_requested(user_text):        # 学生没说形状 ⇒ 一律不判（§5.1：不为好看压长度）
         return False
     if re.search(_SHAPE_TERSE, user_text):
-        return sentence_count(text) > SHAPE_MAX_SENTENCES
+        # 轮 232 线上实例把上面那条"已知限制"从假设变成了事故：模型交回
+        # 「1. KDD Cup 99 / 2. Enron Corpus / 3. CIC IDS 2012」——整篇不带句号，切句数出 1 句，
+        # 于是"一句话、不要展开"被读成"接住了"。点名要短句就不要清单，与句数同一条界。
+        return sentence_count(text) > SHAPE_MAX_SENTENCES or bool(_LIST_ITEM.search(text or ""))
     m = _SHAPE_NCOUNT_RE.search(user_text)
     if m:
         raw = m.group(1) or m.group(2)
