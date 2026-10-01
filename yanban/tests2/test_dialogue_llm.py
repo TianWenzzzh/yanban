@@ -1981,6 +1981,51 @@ def test_scale_gate_is_wired_into_the_reply_backstop(monkeypatch):
                                 intent=_intent(), papers=[])
     assert not degraded, text
     assert "Cora" in text and "2,708" not in text and "5,429" not in text
+
+
+def _stats_reply():
+    return ("Cora 是图神经网络异常检测里最常用的公开数据集。\n\n"
+            "【本轮检索统计】\n命中论文：5篇\n年跨度：2018-2023\n最高被引：42次\n开放获取：2篇\n\n"
+            "你可以先从 Cora 跑一个基线。")
+
+
+def test_fabricated_stats_block_is_dropped_when_no_papers():
+    """本轮没论文 ⇒ 那个块只可能是编的，整块删掉，但正文两句都得留着。"""
+    out = mentor.strip_fabricated_search_stats(_stats_reply(), [])
+    assert "【本轮检索统计" not in out, out
+    assert "Cora 是图神经网络异常检测里最常用的公开数据集。" in out, out
+    assert "你可以先从 Cora 跑一个基线。" in out, out
+
+
+def test_the_real_stats_block_survives_when_papers_are_given():
+    """有论文时同一段原样放过：那是真统计，删它才是丢信息。"""
+    papers = [{"title": "Cora", "abstract": "a", "year": 2021, "citation_count": 42}]
+    assert mentor.strip_fabricated_search_stats(_stats_reply(), papers) == _stats_reply()
+
+
+def test_the_stats_block_marker_has_exactly_one_source():
+    """块头在 mentor.py 里只许出现一次（常量定义）：注入侧与闸门侧都引用它，不许各抄一份。"""
+    import io as _io
+    import os as _os
+    src = _io.open(_os.path.join(_os.path.dirname(mentor.__file__), "mentor.py"),
+                   encoding="utf-8").read()
+    assert src.count('"【本轮检索统计"') == 1, src.count('"【本轮检索统计"')
+    assert "SEARCH_STATS_MARK" in src and src.count("SEARCH_STATS_MARK") >= 3, src.count("SEARCH_STATS_MARK")
+
+
+def test_stats_gate_is_wired_into_the_reply_backstop(monkeypatch):
+    """判据必须接在真出口上：走 ask() 一次，编造的检索统计不该到用户眼前。"""
+    async def fake_chat(prompt, **kw):
+        return _stats_reply()
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    text, degraded = mentor.ask(user_text="介绍一下图神经网络常用的数据集",
+                                intent=_intent(), papers=[])
+    assert not degraded, text
+    assert "【本轮检索统计" not in text, text
+    assert "命中论文：5篇" not in text, text
+
+
 def _shape_priority_line(system: str):
     """取 SYSTEM 里那句「以 ta 说的为准」的整行；没有就返回 None（三条判据共用，不各抄一份）。"""
     for ln in system.splitlines():
