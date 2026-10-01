@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const API = "/companion";
 
 type Mem = { id: number; kind: string; tag: string; text: string; created_at: string; blocked: boolean; deletable: boolean; source: string };
 
 /** 记忆抽屉：系统记得什么、哪些被「不再引用」、显式补写一条、删掉自己写的笔记。 */
-export default function MemoryPanel({ projectId, onCount }: {
-  projectId: string; onCount?: (n: number | null) => void;
+export default function MemoryPanel({ projectId, onCount, focusId }: {
+  projectId: string; onCount?: (n: number | null) => void; focusId?: number | null;
 }) {
   const [items, setItems] = useState<Mem[]>([]);
+  const focusRef = useRef<HTMLDivElement | null>(null);
+  // 身份只认库里那行 id：文本相同是巧合，不是同一条（「不再引用」就是按文本挡的）
+  const focusHit = typeof focusId === "number" && items.some(x => x.id === focusId);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [msg, setMsg] = useState("");
@@ -44,6 +47,7 @@ export default function MemoryPanel({ projectId, onCount }: {
     })();
   }, [projectId, loadProfile]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (focusHit) focusRef.current?.scrollIntoView({ block: "center" }); }, [focusHit, items]);
 
   const run = async (fn: () => Promise<void>, ok: string) => {
     setBusy(true); setMsg("");
@@ -138,10 +142,18 @@ export default function MemoryPanel({ projectId, onCount }: {
           <button onClick={() => void load()} disabled={busy}
             className="ml-auto rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">刷新</button>
         </div>
+        {typeof focusId === "number" && !focusHit && (
+          <div className="text-[11px] text-gray-500" data-testid="memory-focus-missing">
+            这条不在当前清单里——可能是本轮刚产生、还没进这份清单，也可能已经不在最近 40 条之内。
+          </div>
+        )}
         {items.length === 0 && <div className="text-[11.5px] text-gray-500">还没有记忆。聊几句或写一条，这里就会长出来。</div>}
         <div className="max-h-[46vh] space-y-1.5 overflow-y-auto">
           {items.map(m => (
-            <div key={m.id} className={`rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-5 ${
+            <div key={m.id} ref={m.id === focusId ? focusRef : null}
+              data-testid={m.id === focusId ? "memory-focus" : undefined}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-5 ${
+              m.id === focusId ? "ring-2 ring-primary-300 " : ""}${
               m.blocked ? "border-gray-100 bg-gray-50 text-gray-500" : "border-gray-100 bg-white text-gray-700"}`}>
               <div className="flex items-start gap-1.5">
                 <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10.5px] text-primary-700">
