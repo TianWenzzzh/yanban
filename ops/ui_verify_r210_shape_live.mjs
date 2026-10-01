@@ -230,11 +230,28 @@ const READ = `(() => {
   // 实测过三格：F1 <ol> 渲染＝文本行 3 且 <li> 3、F2 正文自带编号＝文本行 3 且 <li> 0、F3 一句话＝两者 0；
   // 两把尺取并集才覆盖屏上"回清单"的两种形状，单用文本尺会在 <li> 形状上恒 0（r210/r219 就是这样两次都 0）。
   const liCount = bub ? bub.querySelectorAll("li").length : -1;
+  // 轮 224 新增（未决 22 后半的屏面那一子）：数"列表项里又套出一层列表"——那正是屏上多出一个号的形状
+  // （marked 把「1. 1. X」解析成 <li><ol><li>X</li></ol></li>，两项都带 ::marker ⇒ 每行两个号）。
+  // 🔴 同场配尺子自检：拿两枚**页内夹具**证明这把尺分得开嵌套与平铺（嵌套必须 >0、平铺必须 =0），
+  //    自检不过 ⇒ 这一子不判产品（独立 RC=4，见下方判读），因为"看不见嵌套"和"没有嵌套"长得一模一样。
+  const nestedCount = bub ? bub.querySelectorAll("li ol, li ul").length : -1;
+  const ruler = (html) => {
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed;left:-9999px;top:0";
+    d.innerHTML = html;
+    document.body.appendChild(d);
+    const out = { nested: d.querySelectorAll("li ol, li ul").length, li: d.querySelectorAll("li").length };
+    d.remove();
+    return out;
+  };
+  const rulerNested = ruler("<ol><li><ol><li>甲</li></ol></li></ol>").nested;
+  const rulerFlat = ruler("<ol><li>甲</li><li>乙</li></ol>").nested;
   const strip = document.querySelector('[data-testid="note-strip-declined"]');
   const failStrip = document.querySelector('[data-testid="note-strip-failure"]');
   const stripTx = strip ? norm(strip.innerText || strip.getAttribute("title") || "") : "";
   const hint = !!strip && strip.offsetParent !== null && stripTx.startsWith("这轮你勾掉了检索");
-  return { fin, rawLen: raw.length, sentCount, listCount, liCount, saidText, hint,
+  return { fin, rawLen: raw.length, sentCount, listCount, liCount, nestedCount, rulerNested, rulerFlat,
+    saidText, hint,
     rawLines: raw.split("\\n").length, rawHead: JSON.stringify(raw).slice(0, 400),
     stripTx: stripTx.slice(0, 40), failTx: failStrip ? norm(failStrip.innerText || "").slice(0, 40) : null,
     ascii: (fin.match(/\\[\\d{1,2}\\]/g) || []).length,
@@ -243,7 +260,8 @@ const READ = `(() => {
     first: fin.slice(0, 150) }; })()`;
 const r = await ev(READ);
 writeFileSync(path.join(outdir, `${prefix}_bubble_raw.json`),
-  JSON.stringify({ rawLines: r.rawLines, rawHead: r.rawHead, listCount: r.listCount, liCount: r.liCount }, null, 2));
+  JSON.stringify({ rawLines: r.rawLines, rawHead: r.rawHead, listCount: r.listCount, liCount: r.liCount,
+    nestedCount: r.nestedCount, rulerNested: r.rulerNested, rulerFlat: r.rulerFlat }, null, 2));
 
 check("S1 仪器自证：屏幕上逐字躺着仪器打的这句提问（在 [role=log] 里找，不赌左右对齐类名）",
   r.saidText === true, `匹配=${r.saidText}`);
@@ -263,6 +281,25 @@ check("S6 两档截图（1280／390）字节不同且横向溢出 0",
   a.bytes !== b.bytes && a.overflow === 0 && b.overflow === 0,
   `${path.basename(a.file)}=${a.bytes} B 溢出=${a.overflow}｜${path.basename(b.file)}=${b.bytes} B 溢出=${b.overflow}`);
 console.log(`  图： ${a.file} ｜ ${b.file}`);
+
+// S3b（轮 224，未决 22 后半的屏面那一子）：跑前写死的三件事，逐条不合并——
+//   ① 尺子自检：页内两枚**字面量**夹具（无外部数据）必须 嵌套>0 且 平铺=0；不过 ⇒ 这把尺看不见嵌套，
+//      这一子不判产品，独立 **RC=4**（仪器红，与 2/3 分开）。
+//   ② 触发条件：屏上有列表（liCount>0）。模型这一轮没写清单 ⇒ 记「未触发」，不判、也不算通过。
+//   ③ 判据：触发时 nestedCount 必须 =0（每项只剩一个号）。>0 ⇒ 改后屏上仍是双号 ⇒ 产品红（进 fails ⇒ RC=3）。
+const rulerOk = r.rulerNested > 0 && r.rulerFlat === 0;
+const s3bTriggered = r.liCount > 0;
+console.log(`S3b 屏面双号这一子：尺子自检=${rulerOk ? "过（嵌套夹具=" + r.rulerNested + " 平铺夹具=" + r.rulerFlat + "）" : "🔴 不过（嵌套夹具=" + r.rulerNested + " 平铺夹具=" + r.rulerFlat + "）"}`
+  + `｜触发=${s3bTriggered ? "是（列表元素=" + r.liCount + "）" : "否（列表元素=0，模型这轮没写清单）"}`
+  + `｜嵌套=${r.nestedCount}`);
+if (!rulerOk) {
+  console.log("判读：尺子自检不过 ⇒ 这一子不判产品，RC=4（仪器红：分不清「没有嵌套」与「看不见嵌套」）");
+  edge.kill(); ws.close(); process.exit(4);
+}
+if (rulerOk && s3bTriggered) {
+  check("S3b 屏面双号已并成一个号（列表项里不再套出第二层列表）",
+    r.nestedCount === 0, `列表元素=${r.liCount} 嵌套列表=${r.nestedCount}｜开头="${r.first}"`);
+}
 
 // 退出码分成因（跑前在文件头写死的三类语义，这里只是接住它，不放宽任何一条判据）：
 //   正文压根没回出来 ⇒ 够不着 RC=2（"没回出来"不能读成"接住了"也不能读成"没接住"）；
