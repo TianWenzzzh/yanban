@@ -32,6 +32,29 @@
 在身份设计定下来之前，不把这两条 advertised 给外部调用方——它们仍被对账覆盖，
 只是 `tools.external()` 会滤掉。这一处要人拍板，不是这份表能自己解决的。
 
+## 外部怎么真调一颗（被审计的那条入口）
+
+词表有了，还缺一条**会被审计**的入站路径：`/companion/*` 是裸路由，`companion/` 自己不写 access 日志，
+所以"这颗工具被外部调用过"这句话过去数不出来。轮 197 在 Leader 上补了 `POST /rpc`
+（派发层在 `code/yanban/tool_rpc.py`，接线在 `code/yanban/leader.py`）：
+一次入站 = 一条 `logs/amp_access_yanban-leader.jsonl`，caller 记请求里真实的 `senderId`，不冒充成本队。
+
+- 请求体只收 `{"tool": "<名字>", "args": {...}}`，放在 AIP 的 `dataItems` 文本里，外层是 JSON-RPC 信封。
+  参数细节仍不抄——必填项由端点函数自己的签名决定，缺了会把"缺哪一颗"原样回给调用方。
+- 可派发的集合**不在这里抄名单**，由 `tools.dispatchable()` 现场算：对外宣告的 GET ∩ 端点直接返回 JSON 面。
+  数量与逐颗判定以 `输出/_logs/r197_dispatchable_tools.log` 的现测为准。
+- 写类（POST/DELETE）与返回文件流/纯文本的那几颗会被拒绝并给出理由：整套 API 还没有身份层，
+  在没有鉴权的服务上开一条能被外部改数据的口子不属于现在（同"不在对外清单里的两条"那条理由）。
+- 拒绝就是拒绝，不降级成"看起来成功"：任务停在 failed 并把原因原样回给调用方。
+  诚实性闸门（`mentor.violations`、`report.clean_report_with_ledger`）都长在端点函数里面，这条入口没有绕开任何一道。
+
+〔实测〕本地：用例见 `code/yanban/tests2/test_tool_rpc.py`——含"一次入站恰好一条记录且 caller 是真实
+`senderId`"、"默认分支落盘的文件名与 callee"、"空派发表必须当场拒绝启动"，以及"写类工具／未知名字／
+非 JSON／缺必填都得 failed 且带各自的理由"。植入负控的逐条读数见 `输出/_logs/r197_plant_tool_rpc.log`
+（每个变异体改的是哪一行、该红在哪几条用例名下，都写在那份日志里）。
+〔未测〕线上那一次真调：Leader 的代码是 COPY 进镜像的，必须重建才生效；部署后回读
+`amp_access_yanban-leader.jsonl` 的条数增量与 caller 字段，再在这里改成〔实测〕。
+
 ## 谁该读这份表
 
 1. **mcp-aip-gateway**（1.0 侧）：它是 MCP↔A2A 桥，工具是从上游服务透传出来的，

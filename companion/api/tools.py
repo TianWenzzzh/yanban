@@ -9,7 +9,8 @@ companion 那段是 try/except（`_HAS_COMPANION`），认知层没挂上时 app
 """
 from __future__ import annotations
 
-from typing import Any, Iterable
+import inspect
+from typing import Any, Callable, Iterable
 
 # (对外工具名, 端点函数名, 一句话) —— 第二列是函数名，不是路径：路径抄在这里就是第二个真相
 SPEC: list[tuple[str, str, str]] = [
@@ -117,3 +118,30 @@ def build(routes: Iterable[Any]) -> list[dict[str, Any]]:
 
 def external(routes: Iterable[Any]) -> list[dict[str, Any]]:
     return [t for t in build(routes) if not t["internal"]]
+
+
+def dispatchable(routes: Iterable[Any]) -> dict[str, Callable[..., Any]]:
+    """把「工具名 → 端点函数」这一小段派发关系也放在这里，别在调用侧抄第二份。
+
+    收进来的规则是量出来的（轮 197：对外可宣告的 GET 工具 24 颗，其中返回值标注是 dict 的 20 颗）：
+    GET、非 internal、且端点函数直接返回 JSON 面。返回文件流/纯文本的那几颗（export_papers、
+    export_knowledge、read_artifact、read_paper_pdf）不走这条入口——它们本来就是给浏览器下载用的。
+    写类工具（POST/DELETE）也不走：整套 API 还没有身份层，在没有鉴权的服务上开一条能被外部改数据的
+    口子不属于本轮。
+    """
+    idx = _by_endpoint(routes)
+    allowed = {t["name"] for t in build(routes) if t["method"] == "GET" and not t["internal"]}
+    out: dict[str, Callable[..., Any]] = {}
+    for name, endpoint, _summary in SPEC:
+        if name not in allowed:
+            continue
+        hits = idx.get(endpoint, [])
+        if len(hits) != 1:
+            raise LookupError(f"工具 {name} 点名的端点 {endpoint} 出现 {len(hits)} 次（要求恰好 1）")
+        fn = hits[0].endpoint
+        # router.py 带 `from __future__ import annotations`，返回值标注在这里是字符串 "dict" 而不是 dict
+        # （首跑就是因为拿 `is dict` 比，24 颗全被判成不合格、派发表空到没人能调）
+        if inspect.signature(fn).return_annotation not in (dict, "dict"):
+            continue
+        out[name] = fn
+    return out
