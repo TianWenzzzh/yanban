@@ -93,6 +93,11 @@ with tarfile.open(tar_path, "w:gz") as tf:
     #    脚本的 tf.add 行现读**的，清单里没有的文件它永远看不见（轮 103 的 sources.py 同一类事故）。
     tf.add(os.path.join(LOCAL_ROOT, "leader.py"), arcname="sync/leader.py")
     tf.add(os.path.join(LOCAL_ROOT, "orchestrator.py"), arcname="sync/orchestrator.py")
+    # 轮 197：leader.py `import tool_rpc`，tool_rpc `from partner_base import add_audited_rpc_router`。
+    # 这两颗留在清单外就是：线上 leader 一重启就 ModuleNotFoundError（整站没），而 drift 因为清单
+    # 是本脚本现读的、永远看不见它们。partner_base 更要一起推——镜像里那份是 build 时 COPY 的旧版。
+    tf.add(os.path.join(LOCAL_ROOT, "tool_rpc.py"), arcname="sync/tool_rpc.py")
+    tf.add(os.path.join(LOCAL_ROOT, "partner_base.py"), arcname="sync/partner_base.py")
     tf.add(os.path.join(LOCAL_ROOT, "companion"), arcname="sync/companion",
            filter=lambda i: None if ("__pycache__" in i.name or os.sep + "data" + os.sep in i.name) else i)
     tf.add(os.path.join(LOCAL_ROOT, "webui", "dist"), arcname="sync/dist")
@@ -103,7 +108,8 @@ ssh.open_sftp().put(tar_path, "/root/yanban_sync.tgz")
 run("rm -rf /opt/yanban/sync && mkdir -p /opt/yanban/sync && tar xzf /root/yanban_sync.tgz -C /opt/yanban/sync && ls /opt/yanban/sync/sync",
     label="解包")
 CP_SINGLE = [("llm.py", "/app/llm.py"), ("sources.py", "/app/sources.py"),
-             ("leader.py", "/app/leader.py"), ("orchestrator.py", "/app/orchestrator.py")]
+             ("leader.py", "/app/leader.py"), ("orchestrator.py", "/app/orchestrator.py"),
+             ("tool_rpc.py", "/app/tool_rpc.py"), ("partner_base.py", "/app/partner_base.py")]
 cp = " && ".join("docker cp /opt/yanban/sync/sync/%s %s:%s" % (n, leader, p) for n, p in CP_SINGLE)
 cp += (" && docker cp /opt/yanban/sync/sync/companion/. %s:/app/companion/"
        " && docker cp /opt/yanban/sync/sync/dist/. %s:/app/webui/dist/" % (leader, leader))
