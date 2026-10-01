@@ -52,8 +52,14 @@
 `senderId`"、"默认分支落盘的文件名与 callee"、"空派发表必须当场拒绝启动"，以及"写类工具／未知名字／
 非 JSON／缺必填都得 failed 且带各自的理由"。植入负控的逐条读数见 `输出/_logs/r197_plant_tool_rpc.log`
 （每个变异体改的是哪一行、该红在哪几条用例名下，都写在那份日志里）。
-〔未测〕线上那一次真调：Leader 的代码是 COPY 进镜像的，必须重建才生效；部署后回读
-`amp_access_yanban-leader.jsonl` 的条数增量与 caller 字段，再在这里改成〔实测〕。
+〔实测〕线上那一次真调（轮 197 部署之后）：在 Leader 容器内 `POST /rpc` 调 `list_tools`——
+HTTP 200、任务停在 awaiting-completion、`/app/logs/amp_access_yanban-leader.jsonl` 由 0 条变 1 条，
+那条记录的 caller 就是请求里发出去的 senderId、callee 是本队 aic。逐行读数见
+`输出/_logs/r197_leader_rpc_live.log`；部署链的备份与探活见 `输出/_logs/r197_sync_cloud.log`、
+漂移核对 RC=0 逐文件一致见 `输出/_logs/r197_cloud_drift.log`（部署前那份"还差三颗加一颗线上缺失"的
+读数留在 `输出/_logs/r197_drift_before_deploy.log`）。
+🔴 视角要说清：这是**容器内发起的入站调用**（与 §6 那条伙伴审计线同一视角），不是从公网打进来；
+平台侧真正的"别的智能体来调"要等上面未决第 1、2 两处接线做完才另有一份读数。
 
 ## 谁该读这份表
 
