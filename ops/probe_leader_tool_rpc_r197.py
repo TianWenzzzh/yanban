@@ -6,7 +6,9 @@
   RC=5 调用没成功（HTTP 非 200，或状态不是 awaiting-completion）——**产品结论**
   RC=3 调用成功了但一条记录都没落——**产品结论**（审计入口白开了）
   RC=4 记录落了，可 caller 不是我发的那个 senderId（或 callee 不是本队）——**产品结论**（记错人）
-  RC=2 仪器进不去：8041 连不上 / 审计文件不存在——**时序或仪器**，不读成产品结论
+  RC=2 仪器进不去：8041 连不上 / 日志目录不存在——**时序或仪器**，不读成产品结论
+       （首跑记在此：我把这条判线写在了调用**之前**、要求审计文件已存在，而它是第一次落记录时才创建的
+        ⇒ 那次 RC=2 是仪器自己的错，不是产品结论；改成"先调再看"）
 零模型调用：`list_tools` 只读那张表，不碰 LLM、不写库。跑法：
   PYTHONUTF8=1 /d/anaconda/python -u 输出/scripts/run_cloud_probe.py 输出/scripts/probe_leader_tool_rpc_r197.py
 """
@@ -35,8 +37,12 @@ def main() -> int:
     print(f"仪器在场自证：/app/tool_rpc.py 存在={pathlib.Path('/app/tool_rpc.py').exists()}"
           f"｜/app/partner_base.py 存在={pathlib.Path('/app/partner_base.py').exists()}")
     print(f"身份绑定模式：YANBAN_IDENTITY_MODE={os.environ.get('YANBAN_IDENTITY_MODE', '(未设)')}")
-    if not LOG.exists():
-        print(f"RC=2 审计文件不存在：{LOG}（仪器/部署时序，不读成产品结论）")
+    # 审计文件是**第一次落记录时**才创建的，所以开局不存在是正常状态——不能拿它当"进不去"。
+    # （首跑就是这么误判成 RC=2 的：那条判线写在调用之前，把仪器的时序读成了产品结论。）
+    listing = sorted(p.name for p in LOG.parent.glob("amp_access_*")) if LOG.parent.exists() else []
+    print(f"日志目录 {LOG.parent} 现有 amp_access_* ：{listing or '(空)'}")
+    if not LOG.parent.exists():
+        print(f"RC=2 日志目录都不存在：{LOG.parent}（部署/仪器问题，不读成产品结论）")
         return 2
 
     before = len(records())
