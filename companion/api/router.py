@@ -14,7 +14,7 @@ from companion.api import tools as tool_table
 from companion.conversation import dialogue_manager
 from companion.conversation.state_machine import State
 from companion.literature import engine
-from companion.memory import paper_memory, project_memory, user_memory
+from companion.memory import episodic_memory, paper_memory, project_memory, user_memory
 from companion.workflow_router import route_plan
 
 router = APIRouter(prefix="/companion", tags=["companion-2.0"])
@@ -489,11 +489,12 @@ def list_memories(project_id: str, limit: int = 40) -> dict:
         raise HTTPException(404, f"project {project_id} 不存在")
     conn = db.get_conn()
     rows = conn.execute(
-        "SELECT id, kind, summary, created_at FROM events WHERE project_id=? "
+        "SELECT id, kind, summary, detail_json, created_at FROM events WHERE project_id=? "
         "ORDER BY id DESC LIMIT ?", (project_id, max(1, min(limit, 200)))).fetchall()
     block = intent.extra.get("memory_blocklist") or []
     out = [{"id": r["id"], "kind": r["kind"], "text": r["summary"][:200], "created_at": r["created_at"],
             "blocked": any(b in r["summary"] for b in block),
+            "source": episodic_memory.source_label(r["kind"], json.loads(r["detail_json"] or "{}")),
             "deletable": r["kind"] == "user_note"} for r in rows]
     return {"memories": out, "blocked": block, "total": len(out)}
 
