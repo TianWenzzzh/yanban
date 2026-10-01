@@ -94,6 +94,9 @@ MARKS_SPAN = re.compile(r"<mark[^>]*>「\{s\.text\}」")
 # 轮 198 完成审计抓到的缺口：旧判据只查"这句目前没有文献支撑"这串字符在不在，
 # 不查它绑在哪个 status 上——把条件换成 misnumbered 之后文案仍在场、true_gap 却会显示成"有依据"。
 TRUE_GAP_TEXT_BOUND = re.compile(r'citeEvidence\.status === "true_gap" \? "这句目前没有文献支撑"')
+# 轮 200：同一族缺陷的镜像面。轮 198 只把 true_gap 那句绑死了，misnumbered 的文案仍只查"在场"——
+# 把「这句的依据不在这一篇」挂到别的 status 上，旧判据一个字都不会红。
+MISNUMBERED_TEXT_BOUND = re.compile(r'citeEvidence\.status === "misnumbered" \? "这句的依据不在这一篇"')
 # 旧写法：在整个 msg.text 里找第一条含 [n] 的句子。同一个编号用两次时必拿错句子。
 CLAIM_FROM_FIRST_MATCH = re.compile(r"text\.split\([^\)]*\)\.find\([^)]*\[[^)]*\]")
 
@@ -105,6 +108,9 @@ def problems(text: str) -> list[str]:
     if "这句目前没有文献支撑" in text and not TRUE_GAP_TEXT_BOUND.search(text):
         out.append("true_gap 的「无支撑」文案没有绑在 status === \"true_gap\" 上 ⇒ "
                    "后端判成真缺依据时，那一格可能仍被画成看起来像依据的东西（§4 B2 验收③）")
+    if "这句的依据不在这一篇" in text and not MISNUMBERED_TEXT_BOUND.search(text):
+        out.append("misnumbered 的「依据不在这一篇」没有锁在 status === \"misnumbered\" 上 ⇒ "
+                   "挂错编号那句可能被画成接地（与 true_gap 那条同族，轮 198 只堵了一半）")
 
     if re.search(r"status:\s*\w+\.spans\.length", text):
         out.append("status 由 spans.length 推出来：那是把「没找到」与「没查」合并的老毛病")
@@ -170,6 +176,29 @@ def test_a_wrongly_bound_true_gap_text_is_caught_though_the_words_are_all_there(
     found = problems(WRONG_BINDING_SHAPE)
     assert any("没有绑在" in p for p in found), f"文案在场但绑错 status 都没抓到 ⇒ 这条判据是装饰：{found}"
     assert "这句目前没有文献支撑" in WRONG_BINDING_SHAPE, "合成串少了那句文案，测的就不是绑定而是存在性"
+
+
+# 轮 200 的合成形状：misnumbered 的文案一个字没少，只是挂到了 true_gap 那一支上。
+WRONG_BINDING_MISNUMBERED_SHAPE = '''
+  const [citeEvidence, setCiteEvidence] = useState<{ status: string; spans: any[] }>();
+  setCiteEvidence({ status: d.status || "true_gap", spans: d.spans || [] });
+  {citeEvidence.status === "true_gap" ? "这句的依据不在这一篇" : "撑住上面那句话的原文"}
+'''
+
+
+def test_a_wrongly_bound_misnumbered_text_is_caught_though_the_words_are_all_there():
+    """同族镜像：先正向对照（现役这份必须闭嘴），再喂合成串。
+
+    没有正向对照就可能写成一条恒红的判据——那和恒绿一样是装饰（轮 198 同一课，这次是另一侧）。
+    """
+    live = TSX.read_text(encoding="utf-8")
+    assert not any("misnumbered 的「依据不在这一篇」没有锁在" in p for p in problems(live)), \
+        "现役代码被自己的新判据咬了 ⇒ 判据形状与代码不一致"
+    found = problems(WRONG_BINDING_MISNUMBERED_SHAPE)
+    assert any("misnumbered 的「依据不在这一篇」没有锁在" in p for p in found), \
+        f"文案在场但挂错 status 都没抓到 ⇒ 这条判据是装饰：{found}"
+    assert "这句的依据不在这一篇" in WRONG_BINDING_MISNUMBERED_SHAPE, \
+        "合成串少了那句文案，测的就不是绑定而是存在性"
 
 
 
