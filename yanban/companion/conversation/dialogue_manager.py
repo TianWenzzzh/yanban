@@ -422,6 +422,13 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
                 {"kind": "clarify" if turn["still_clarifying"] else "deliver",
                  "changed": turn["changed"], "llm": not degraded,
                  "paper_count": len(turn["papers"])})
+    # 轮 230 实测：线上 `research_intents` 往回 12 行里带 `gate_fires` 的 **0 行**——闸门台账（轮 180）
+    # 与删除链记账（轮 216）都只写在内存里的 intent.extra，而这条回复路径上原先没人再调 save_intent，
+    # 于是"这一轮到底哪条规则开过火"事后在线上答不出。诊断随回复一起落库，写不进不能影响回复。
+    try:
+        save_intent(turn["intent"])
+    except Exception:  # noqa: BLE001 — 台账写不进去不是回复失败
+        pass
     out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
                            "reply": reply, "intent": turn["intent"].model_dump(),
                            "degraded": degraded,
