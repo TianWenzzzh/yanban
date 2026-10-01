@@ -2026,6 +2026,91 @@ def test_stats_gate_is_wired_into_the_reply_backstop(monkeypatch):
     assert "命中论文：5篇" not in text, text
 
 
+def _shape_violations(text, user_text, papers=None, plan=None):
+    return mentor.violations(text, papers=papers or [], plan=plan, user_text=user_text)
+
+
+_SHAPE_TURN = "用一句话说明图神经网络在异常检测里最常用的一个公开数据集是什么，不要展开。"
+_BLANK_TURN = "图神经网络在异常检测里常用哪些公开数据集？我想做个基线。"
+_ONE_LINE = "最常用的是 Cora，它常被当作图神经网络异常检测的基线数据集。"
+_STEPS = ("好的，我来帮你整理一下：\n"
+          "1. 确认 Cora 的规模与切分：用 Planetoid，3 个划分，能说出比例。\n"
+          "2. 跑一个 GCN 基线：用 PyG，在 1 周内完成，F1 记进表。\n"
+          "3. 对照 CiteSeer：用 Planetoid，2 组，差值写清楚。\n"
+          "4. 写失败案例：记 10 条，列进下一轮。")
+# 🔴 名字不许叫 _PLAN：那一份是 1048 行起的旧夹具（轮 52 那批用例吃它），模块级重名会把后一份
+# 整体盖掉——全量跑当场红了 plan_block 与 plan_dropped 两条老用例（它们测的东西静默变质）。
+_R215_PLAN = {"actions": [{"do": "确认 Cora 的规模与切分", "with": "Planetoid", "dose": "3 个划分",
+                           "check": "能说出比例"},
+                          {"do": "跑一个 GCN 基线", "with": "PyG", "dose": "1 周内", "check": "F1 记进表"}]}
+# 下面两组夹具由 输出/_scratch/probe_r215_shape_fixture_yield.py 现量选出（零模型调用）：
+# 都要 thin=False（否则 no_quantity/plan_dropped 的 `not thin` 前提就不成立），且空白轮真判出那一条。
+_NOQTY = ("你可以先把 Cora 的切分方式记下来，再用同一个随机种子跑一遍 GCN，"
+          "把复现结果与你实验室里已有的那条基线逐条对照，差在哪一步就写在同一段落旁边。")
+_DROP = ("建议你这三件事一起做：1. 把 20 篇综述按年份排成一列，各写 80 字结论；"
+         "2. 用 2 周时间复现 1 个公开基线；3. 把 3 个候选方向各写 150 字，挑出最有把握的那个。")
+# 与 _DROP 零词面重合的计划：数字 48/6/12000/8400 都不在正文里，中文 3 字窗口也不撞（撞了闸门就永不触发）
+_PLAN_X = mentor.normalize_plan(
+    {"actions": [{"do": "核对仪器状态", "with": "Thermo TSQ 8400", "dose": "每 48 小时一次",
+                  "check": "质量偏差低于零点一个道尔顿"},
+                 {"do": "更换色谱柱", "with": "ZORBAX Eclipse", "dose": "每 6 个月一支",
+                  "check": "塔板数高于 12000"}]}, n_papers=0)
+
+
+def test_the_shape_ruler_only_accepts_explicit_statements():
+    """形态尺子只认显式说法：三句该认的全认，两句没说的不认（宁可漏判，不误判）。"""
+    assert mentor.shape_requested(_SHAPE_TURN)
+    assert mentor.shape_requested("就给三条，别多说。")
+    assert mentor.shape_requested("用表格列出来。")
+    assert not mentor.shape_requested(_BLANK_TURN)
+    assert not mentor.shape_requested("")
+
+
+def test_a_one_line_answer_is_not_called_lacking_substance_when_the_student_asked_for_that_shape():
+    """轮 214 量到的那条违例：学生要一句话，`no_substance` 却判红并用「先给 3—5 条」重采样——现在不该再判。"""
+    v = _shape_violations(_ONE_LINE, _SHAPE_TURN, plan=_R215_PLAN)
+    assert not v["no_substance"], v
+    assert not v["no_quantity"], v
+    assert not v["plan_dropped"], v
+
+
+def test_without_a_shape_request_the_same_one_liner_is_still_called_lacking():
+    """负向对照：闸门没被改废——同样的句子在没提形态要求那一轮照旧判红（否则整条让位是装饰）。"""
+    v = _shape_violations(_ONE_LINE, _BLANK_TURN, plan=_R215_PLAN)
+    assert v["no_substance"], v
+
+
+def test_the_quantity_gate_yields_only_because_the_student_set_the_shape():
+    """`no_quantity` 那条 `and not shape` 有分辨力：同一句 75 字、撑得住但全句无数量的回答，
+    空白轮判虚（要它补量），形态轮不判——不是把闸门关掉，是让给学生自己说过的形状。"""
+    assert _shape_violations(_NOQTY, _BLANK_TURN)["no_quantity"]
+    assert not _shape_violations(_NOQTY, _SHAPE_TURN)["no_quantity"]
+
+
+def test_the_plan_gate_yields_only_because_the_student_set_the_shape():
+    """`plan_dropped` 那条 `and not shape` 同样有分辨力：正文与计划两条动作零词面重合，
+    空白轮判「一条都没执行」，形态轮不判。逐键断言，不比 fire 集合（同轮还会让掉 no_quantity）。"""
+    assert _shape_violations(_DROP, _BLANK_TURN, plan=_PLAN_X)["plan_dropped"]
+    assert not _shape_violations(_DROP, _SHAPE_TURN, plan=_PLAN_X)["plan_dropped"]
+
+
+def test_the_honesty_gates_do_not_yield_to_the_shape_request():
+    """诚实性闸门一条都不许因为“学生要短”而让位：手里给了论文卡却一处角标都没挂，形态轮照样判 no_citation。
+
+    轮 215 实测过那句 32 字短答：它本身就被判「没给东西」（no_substance），而 no_citation 按设计
+    不与它叠开火（`and not thin`）——所以拿它验诚实性会让位判成假绿。这里用能自己站住的 153 字四条：
+    形态轮里 no_substance 让位、no_citation 照旧开火，两件事同一屏对账。
+    """
+    papers = [{"title": "Graph Convolutional Networks", "abstract": "semi-supervised", "year": 2017,
+               "citation_count": 40000}]
+    v = _shape_violations(_STEPS, _SHAPE_TURN, papers=papers)
+    assert not v["no_substance"], v
+    assert v["no_citation"], v
+    # 反向：没给论文卡时不该要求角标（否则形态轮会被两条闸门夹击）
+    assert not _shape_violations(_STEPS, _SHAPE_TURN, papers=[])[
+        "no_citation"], "没给论文卡却要求挂角标"
+
+
 def _shape_priority_line(system: str):
     """取 SYSTEM 里那句「以 ta 说的为准」的整行；没有就返回 None（三条判据共用，不各抄一份）。"""
     for ln in system.splitlines():
