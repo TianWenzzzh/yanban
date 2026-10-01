@@ -18,6 +18,13 @@
 //  L4 呈现：那一行仍在且**仍恰好七格**（整行消失不算"未记录"）；五个轮级格显示「未记录」，
 //     两格项目级显示整数 —— 同屏正向对照，缺了它 L4 会被"根本没读到"糊过去。
 //  L5 徽章：`[data-testid=note-strip-declined]` 可见，且它的 title 逐字等于这一轮 SSE 的 search_note。
+//  L9 引用诚实性（部署之后补的一条；判线派生自 mentor 的两种括号）：这一轮屏上那颗气泡的正文里
+//     既不许有 `[1]` 也不许有全角 `【1】`，且气泡内一颗 `#paper-*` 死锚点都不许有。
+//     前提不是我自己猜"这轮没论文"：同一轮 SSE 的 `evidence_basis.search_stored` 为 null（本轮没发过检索），
+//     所以任何数字角标都指向不存在的东西。🔴 这条的形状就是轮 203 从截图里看到的那个缺陷
+//     （正文写着「常用数据集【1】【2】【3】」），而它当时能出厂正是因为只有一处认 ASCII 括号。
+//     取的是**屏上那颗气泡的 innerText**（出厂缺陷就是在这一层被用户看见的），并且先等文本连续两次
+//     相同再判——不然"还没写完"会被读成"没有角标"。读不到气泡 ⇒ RC=2，不判产品。
 //  L6 1280 档：该行可见、页面横向溢出 0 → 图 r203live_declined_1280.png。
 //  L7 390 档：重设视口后该行仍可见、溢出 0 → 图 r203live_declined_390.png；两图字节不同（同一画面重拍不算两个证据）。
 //
@@ -296,6 +303,30 @@ const note = noteList.length ? String(noteList[noteList.length - 1]) : "";
 check("L5 那颗「勾掉了」徽章可见，且它的 title 逐字等于这一轮 SSE 的 search_note",
   !!badge && badge.vis && note !== "" && badge.title === note,
   `badge=${badge ? JSON.stringify(badge).slice(0, 150) : "无"} sse_note=${JSON.stringify(note).slice(0, 120)}`);
+
+// ---- L9 引用诚实性：屏上那颗气泡里不许有任何数字角标（[n] 与 【n】 都算）----
+const BUBBLE = `(() => { const rows = document.querySelectorAll('[role=log] .justify-start');
+  const last = rows[rows.length - 1]; if (!last) return null;
+  const t = (last.innerText || '').replace(/\\s+/g, ' ').trim();
+  return { n: rows.length, len: t.length, text: t.slice(0, 260),
+    ascii: (t.match(/\\[\\d{1,2}\\]/g) || []).length,
+    full: (t.match(/【\\d{1,2}】/g) || []).length,
+    dead: last.querySelectorAll('a[href^="#paper-"]').length }; })()`;
+let bubble = null, prevText = "";
+for (let i = 0; i < 40; i++) {
+  bubble = await ev(BUBBLE);
+  const cur = bubble ? bubble.text : "";
+  if (cur && cur === prevText) break;   // 连续两次一字不差 ⇒ 这一句写完了
+  prevText = cur;
+  await sleep(3000);
+}
+if (!bubble || !bubble.len) {
+  console.log(`判读：屏上取不到那颗气泡的正文 ⇒ RC=2，不判产品｜bubble=${JSON.stringify(bubble)}`);
+  edge.kill(); process.exit(2);
+}
+check("L9 这一轮屏上正文不含任何数字角标（[n] 与 【n】 都不许有）、也没有 #paper-* 死锚点",
+  bubble.ascii === 0 && bubble.full === 0 && bubble.dead === 0 && !!basis && basis.search_stored === null,
+  `角标 ascii=${bubble.ascii} 全角=${bubble.full} 死锚点=${bubble.dead} 本轮 search_stored=${basis ? JSON.stringify(basis.search_stored) : "?"}｜正文=${JSON.stringify(bubble.text).slice(0, 200)}`);
 
 // ---- L6/L7 两档视口 + 两张图 ----
 const s1 = await shoot("declined", 1280, 1600);
