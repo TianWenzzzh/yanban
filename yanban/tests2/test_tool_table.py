@@ -121,3 +121,62 @@ def test_docs_tools_md_points_at_source_without_copying_params():
     for marker in [": str", "Body(", "-> dict"]:
         assert marker not in md, f"TOOLS.md 抄了参数细节：{marker}"
     assert not any(w in md for w in BANNED)
+
+
+# ── 文档里点名的 URL 必须在跑起来的服务上真的存在（轮 198，完成审计抓到的一条自相矛盾）────
+# 为什么不用 `app.routes` 数：本机实测 fastapi 0.141.1 / starlette 1.6.0 把 include 进来的子路由
+# 收进一个 `_IncludedRouter`（顶层 18 条里 `/companion` 计数为 0），而 TestClient 打 `/companion/tools`
+# 是 200 ⇒ 拿"顶层枚举"当全集会把正在服务的端点判成不存在。HTTP 行为不骗人。
+# 实测种群：TOOLS.md 里路由形状的串 3 条（/companion/tools、/companion/users/{uid}/profile、/rpc）。
+DOC_URL_FLOOR = 3
+DOC_URL_RE = re.compile(r"(?<![\w/])(/(?:companion|rpc)(?:/[A-Za-z0-9_{}.\-]+)*)(?![/*\w])")
+PLACEHOLDER = re.compile(r"\{[^}]*\}")
+
+
+def doc_route_paths(md: str) -> list[str]:
+    """只认单条路由形状的串；`/companion/*` 那种散文里的通配由结尾的 lookahead 挡掉（植入验过）。"""
+    return sorted(set(DOC_URL_RE.findall(md)))
+
+
+def served(client, doc_path: str) -> tuple[bool, int]:
+    probe = PLACEHOLDER.sub("r198probe", doc_path)
+    status = client.get(probe).status_code
+    return status != 404, status
+
+
+@pytest.fixture(scope="module")
+def live_app_client():
+    import leader
+    return TestClient(leader.app)
+
+
+def test_every_url_named_in_tools_md_is_served_by_the_live_app(live_app_client):
+    """文档写出的每条 URL 都得真的在服务；`/rpc` 只收 POST（实测 GET 它是 404 不是 405），
+    所以那一条按"表里有 POST /rpc"判，不靠 HTTP 猜。"""
+    paths = doc_route_paths(TOOLS_MD.read_text(encoding="utf-8"))
+    assert len(paths) >= DOC_URL_FLOOR, (
+        f"只从 TOOLS.md 提取到 {len(paths)} 条 URL（地板 {DOC_URL_FLOOR}）⇒ 提取器或文档格式漂了，先修仪器")
+    top_paths = {r.path: sorted(r.methods) for r in live_app_client.app.routes if hasattr(r, "methods")}
+    bad = []
+    for p in paths:
+        if p == "/rpc":
+            if "POST" not in top_paths.get("/rpc", []):
+                bad.append("/rpc（顶层路由表里没有 POST 的那条入口）")
+            continue
+        ok, status = served(live_app_client, p)
+        if not ok:
+            bad.append(f"{p} ⇒ GET {status}")
+    assert not bad, "TOOLS.md 点了服务里不存在的路径（文档比端点活得久就是假工具）：" + "；".join(bad)
+
+
+def test_the_url_gate_bites_on_a_moved_endpoint_and_stays_quiet_on_a_live_one(live_app_client):
+    """负向 + 正向对照放同一条：只喂合成串，不碰真文档。
+    没有它，`served` 可能恒为真，上一条跟着假绿。"""
+    live = "/companion/tools"
+    assert served(live_app_client, live)[0], f"{live} 明明在服务却判成不存在 ⇒ 判据用错了，不是文档的错"
+    moved = "/companion/toolz"
+    ok, status = served(live_app_client, moved)
+    assert not ok and status == 404, f"改个名都没抓到（{moved} ⇒ {status}）⇒ 这条闸门是装饰"
+    assert doc_route_paths("从哪儿进：`GET /companion/tools`、`POST /rpc`") == ["/companion/tools", "/rpc"], "提取形状漂了"
+    assert doc_route_paths("整条 `/companion/*` 前缀都是裸路由") == [], "散文里的通配被当成单条路由提进来了"
+

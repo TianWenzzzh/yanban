@@ -91,6 +91,9 @@ TSX = pathlib.Path(__file__).resolve().parents[1] / "webui" / "src" / "pages" / 
 
 STATUS_FROM_BACKEND = re.compile(r"status:\s*d\.status\s|\|\|\s*\"true_gap\"")
 MARKS_SPAN = re.compile(r"<mark[^>]*>「\{s\.text\}」")
+# 轮 198 完成审计抓到的缺口：旧判据只查"这句目前没有文献支撑"这串字符在不在，
+# 不查它绑在哪个 status 上——把条件换成 misnumbered 之后文案仍在场、true_gap 却会显示成"有依据"。
+TRUE_GAP_TEXT_BOUND = re.compile(r'citeEvidence\.status === "true_gap" \? "这句目前没有文献支撑"')
 # 旧写法：在整个 msg.text 里找第一条含 [n] 的句子。同一个编号用两次时必拿错句子。
 CLAIM_FROM_FIRST_MATCH = re.compile(r"text\.split\([^\)]*\)\.find\([^)]*\[[^)]*\]")
 
@@ -99,6 +102,10 @@ def problems(text: str) -> list[str]:
     out: list[str] = []
     if "status:" not in text or not STATUS_FROM_BACKEND.search(text):
         out.append("citeEvidence.status 不是从 /cite/context 的响应里取的 ⇒ 前端在自己判三态")
+    if "这句目前没有文献支撑" in text and not TRUE_GAP_TEXT_BOUND.search(text):
+        out.append("true_gap 的「无支撑」文案没有绑在 status === \"true_gap\" 上 ⇒ "
+                   "后端判成真缺依据时，那一格可能仍被画成看起来像依据的东西（§4 B2 验收③）")
+
     if re.search(r"status:\s*\w+\.spans\.length", text):
         out.append("status 由 spans.length 推出来：那是把「没找到」与「没查」合并的老毛病")
     if CLAIM_FROM_FIRST_MATCH.search(text):
@@ -145,6 +152,25 @@ def test_the_pre_change_shape_would_have_been_caught():
     assert any("不是从 /cite/context" in p for p in found), f"接线那条没开火：{found}"
     assert any("三态没有各自可定位的容器" in p for p in found), f"容器那条没开火：{found}"
     assert any("<mark> 高亮" in p for p in found), f"高亮那条没开火：{found}"
+
+
+# 合成形状：文案一个字没少，只是绑到了别的 status 上——旧判据（只查字符串在场）对它完全没反应。
+WRONG_BINDING_SHAPE = '''
+  const [citeEvidence, setCiteEvidence] = useState<{ status: string; spans: any[] }>();
+  setCiteEvidence({ status: d.status || "true_gap", spans: d.spans || [] });
+  {citeEvidence.status === "misnumbered" ? "这句目前没有文献支撑" : "撑住上面那句话的原文"}
+'''
+
+
+def test_a_wrongly_bound_true_gap_text_is_caught_though_the_words_are_all_there():
+    """§4 B2 验收③ 的可证伪形式：后端判成 true_gap 时那一格不许画成"有依据"。
+    先正向对照（现役这份必须闭嘴），再喂合成串——没有正向对照，判据写错成恒红也会"看起来在咬人"。"""
+    live = TSX.read_text(encoding="utf-8")
+    assert not any("没有绑在" in p for p in problems(live)), "现役代码被自己的新判据咬了 ⇒ 判据形状与代码不一致"
+    found = problems(WRONG_BINDING_SHAPE)
+    assert any("没有绑在" in p for p in found), f"文案在场但绑错 status 都没抓到 ⇒ 这条判据是装饰：{found}"
+    assert "这句目前没有文献支撑" in WRONG_BINDING_SHAPE, "合成串少了那句文案，测的就不是绑定而是存在性"
+
 
 
 NEW_CLAIM = "const claim = sentenceOfAnchor(a, text);"
