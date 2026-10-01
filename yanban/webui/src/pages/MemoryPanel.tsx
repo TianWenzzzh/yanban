@@ -2,12 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 const API = "/companion";
 
-const KIND_LABEL: Record<string, string> = {
-  user_note: "你让我记住", intent_updated: "意图变化", paper_feedback: "论文反馈",
-  search_error: "检索异常", state_change: "阶段", tool_call: "工具",
-};
-
-type Mem = { id: number; kind: string; text: string; created_at: string; blocked: boolean; deletable: boolean; source: string };
+type Mem = { id: number; kind: string; tag: string; text: string; created_at: string; blocked: boolean; deletable: boolean; source: string };
 
 /** 记忆抽屉：系统记得什么、哪些被「不再引用」、显式补写一条、删掉自己写的笔记。 */
 export default function MemoryPanel({ projectId, onCount }: {
@@ -150,7 +145,7 @@ export default function MemoryPanel({ projectId, onCount }: {
               m.blocked ? "border-gray-100 bg-gray-50 text-gray-500" : "border-gray-100 bg-white text-gray-700"}`}>
               <div className="flex items-start gap-1.5">
                 <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10.5px] text-primary-700">
-                  {KIND_LABEL[m.kind] || m.kind}
+                  {m.tag}
                 </span>
                 <span className={m.blocked ? "line-through" : ""}>{m.text}</span>
               </div>

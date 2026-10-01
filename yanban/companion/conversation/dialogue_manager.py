@@ -17,7 +17,7 @@ from companion.conversation.state_machine import State, can_transition
 from companion.intent.clarification import clarification_gaps, search_threshold
 from companion.intent.extractor import extract_update
 from companion.intent.model import RESEARCH_STAGES, ResearchIntent
-from companion.memory import retriever, user_memory
+from companion.memory import episodic_memory, retriever, user_memory
 
 # 把"上次交代的事"端进提示词这一腿的开关。默认关：g181（40 对 A/B）收益未证明、
 # 而 S6 护栏开火（闸门违规 B 23 > A 16）。台账、学生回报结项、跟进卡都不受它影响。
@@ -375,7 +375,9 @@ def _suggestions(turn: dict[str, Any], reply: str, user_text: str) -> list[dict[
 
 def _used_memory(turn: dict[str, Any]) -> list[dict[str, Any]]:
     """把本轮真正注入模型的记忆列出来，让"它记得我"在界面上可查（对标 ChatGPT Memory）。"""
-    return [{"source": m.get("kind") or m.get("role") or "?",
+    return [{"source": m.get("kind") or m.get("role") or "?",     # 技术名：「不再引用」等逻辑按它匹配
+             "tag": episodic_memory.source_tag(m.get("kind") or "", m.get("role") or ""),
+             "event_id": m.get("id"),     # 事件行才有；聊天行没有 ⇒ None（不许编一个）
              "text": (m.get("summary") or m.get("content") or "").strip()[:160],
              "score": m.get("score")} for m in turn.get("memory_items", []) if m][:5]
 

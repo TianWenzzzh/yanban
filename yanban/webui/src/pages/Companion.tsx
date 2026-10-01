@@ -198,7 +198,8 @@ export default function Companion() {
   const [noSearch, setNoSearch] = useState(false);
   const [chips, setChips] = useState<{ field: string; question: string; options: { label: string; say: string }[] }[]>([]);
   const [suggests, setSuggests] = useState<{ label: string; say: string }[]>([]);
-  const [usedMem, setUsedMem] = useState<{ source: string; text: string; score?: number }[]>([]);
+  const [usedMem, setUsedMem] = useState<{ source: string; tag: string; event_id?: number | null;
+    text: string; score?: number }[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [flow, setFlow] = useState("DISCOVER");
   // 右栏进度卡要的三样，全部来自 meta 事件（后端派生，前端不定义常量）
@@ -851,7 +852,7 @@ export default function Companion() {
               <ul className="mt-1 space-y-0.5 text-[11px] text-gray-500">
                 {usedMem.map((m, i) => (
                   <li key={i} className="flex items-start gap-1.5">
-                    <span className="flex-1">· [{m.source}] {m.text}</span>
+                    <span className="flex-1" data-testid={`used-memory-${i}`}>· [{m.tag}] {m.text}</span>
                     <button
                       onClick={() => {
                         if (!projectId) return;
@@ -1386,7 +1387,7 @@ export default function Companion() {
                   <ul className="mt-1 space-y-1">
                     {usedMem.map((m, i) => (
                       <li key={i} className="text-[11.5px] leading-5 text-gray-600">
-                        <span className="text-gray-500">{m.source}：</span>{m.text}
+                        <span className="text-gray-500" data-testid={`used-memory-${i}`}>{m.tag}：</span>{m.text}
                       </li>
                     ))}
                   </ul>
