@@ -18,7 +18,7 @@ from pathlib import Path
 
 from acps_sdk.aip import TaskState
 from acps_sdk.amp import AccessEmitter
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 import pytest
 
@@ -41,7 +41,7 @@ def _client(tmp_path: Path):
     return TestClient(app), table, log
 
 
-def _rpc(client: TestClient, text: str):
+def _rpc(client: TestClient, text: str, sender: str = SENDER):
     # 每次调用换一个新 taskId：SDK 的 TaskManager 按 taskId 存任务，
     # 复用同一个 id 会把上一条用例留下的 products/status 当成这次的结果读到（首跑就是这么假绿的）。
     return client.post("/rpc", json={
@@ -49,7 +49,7 @@ def _rpc(client: TestClient, text: str):
         "params": {"command": {
             "type": "task-command", "id": "c1",
             "taskId": str(uuid.uuid4()),
-            "sentAt": "2026-10-01T03:00:00Z", "senderRole": "partner", "senderId": SENDER,
+            "sentAt": "2026-10-01T03:00:00Z", "senderRole": "partner", "senderId": sender,
             "command": "start",
             "dataItems": [{"id": "d1", "type": "text", "text": text}]}}})
 
@@ -148,7 +148,11 @@ def test_default_emitter_writes_the_named_file_under_the_team_aic(tmp_path):
     """不传 emitter 时，install 必须自己按 amp_access_<name>.jsonl 落盘、callee 记本队 aic。
     上面那条读 jsonl 的用例自带 emitter，恰好绕过这条默认分支——所以这里真喂一次调用。"""
     app = FastAPI()
-    table = tool_rpc.install(app, routes=router.routes, aic=AIC, name="r197default", log_dir=tmp_path)
+    # 显式 False 而不是吃默认值：这条测的是"不传 emitter 时默认落盘分支"，
+    # 而 tool_rpc.install 的默认值轮 208 起与伙伴侧对齐成 True（fail-closed）——
+    # 这里不写死 False 的话，那次 /rpc 会被身份绑定拒掉，"记录条数=1"就成了给一条被拒的调用背书。
+    table = tool_rpc.install(app, routes=router.routes, aic=AIC, name="r197default", log_dir=tmp_path,
+                             identity_binding_enabled=False)
     assert table, "默认分支连派发表都没建起来"
     client = TestClient(app)
     _rpc(client, json.dumps({"tool": "list_tools", "args": {}}))
@@ -168,6 +172,80 @@ def test_install_refuses_to_open_the_entry_on_an_empty_table(tmp_path, monkeypat
     monkeypatch.setattr(tools, "dispatchable", lambda routes: {})
     with pytest.raises(LookupError, match="空"):
         tool_rpc.install(FastAPI(), routes=router.routes, aic=AIC, name="r197empty", log_dir=tmp_path)
+
+
+# trusted 那一支会真的把 senderId 当 AIC 校验（demo 支不校验，所以文件里那颗 9 段的 SENDER 用不了）：
+# 形状照搬 `tests/test_identity_mode_unit.py:23-24` 那两颗已过 SDK 校验的 10 段 AIC。
+CALLER = "1.2.156.3088.1.1.R208CK.R208CK.1.0001"
+FORGED = "1.2.156.3088.1.1.R208CK.R208CK.1.9999"
+
+
+def _trusted_client(tmp_path: Path, peer_aic: str | None) -> TestClient:
+    """`identity_binding_enabled=True` 那一支：桩生产 mTLS 中间件，把证书解出的 AIC 落进 request.state。
+
+    桩的形状照搬 `tests/test_identity_mode_unit.py:39` 那份已跑绿的（同一条 SDK 判据，不重新发明）。
+    轮 198 复核登记的缺口就在这儿：这个文件当时只跑 False 那一支，所以「Leader 这条被审计的 /rpc
+    在 trusted 下会不会拒」一直没有用例守着——上面那 11 条全绿也不覆盖它。
+    """
+    app = FastAPI()
+    # 显式传 True，不吃默认值：这三条钉的是"这条入口认不认这个开关"，
+    # 而"默认值本身是不是 fail-closed"由 test_the_two_audited_entries_share_one_fail_closed_default 单独钉
+    # —— 混在一起的话，把默认值改回 False 这一枚植入会同时红四条，分不清是哪一层丢的。
+    tool_rpc.install(app, routes=router.routes, aic=AIC, name="r208trusted", log_dir=tmp_path,
+                     identity_binding_enabled=True)
+
+    @app.middleware("http")
+    async def stub_peer_cert(request: Request, call_next):
+        request.state.peer_aic = peer_aic
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+def test_trusted_entry_passes_a_certified_caller(tmp_path):
+    """正向对照：证书里的 AIC 与 senderId 一致 ⇒ 工具真的跑出来了。
+
+    没有这条，"trusted 下颗颗都拒"这种植入（开关焊死成 True 却不真比对）也能让下面两条红着通过。
+    """
+    client = _trusted_client(tmp_path, peer_aic=CALLER)
+    r = _rpc(client, json.dumps({"tool": "list_tools", "args": {}}), sender=CALLER)
+    assert r.status_code == 200
+    assert r.json().get("error") is None, f"认证相符的那一支被拒了：{r.json().get('error')}"
+    assert _payload(r).get("tool") == "list_tools", f"说是放行了却没跑到工具：{r.json()}"
+
+
+def test_trusted_entry_rejects_forged_sender(tmp_path):
+    """缺口那一格：trusted 下 senderId 与证书 peer 不符 ⇒ -32009，不许降级成"看起来成功"。"""
+    client = _trusted_client(tmp_path, peer_aic=CALLER)
+    r = _rpc(client, json.dumps({"tool": "list_tools", "args": {}}), sender=FORGED)
+    err = r.json().get("error") or {}
+    assert err.get("code") == -32009, f"伪造 senderId 没被拒成 -32009，实得 {err}｜整包 {r.json()}"
+    assert "does not match peer AIC" in str(err.get("data") or ""), f"码对了但理由不是身份不符：{err}"
+    assert r.json().get("result") is None, f"被拒的那一支还是把 result 吐出去了：{r.json().get('result')}"
+
+
+def test_trusted_entry_rejects_missing_peer_certificate(tmp_path):
+    """无证书（request.state.peer_aic 缺失）是"认证缺失"，与"身份不符"分两个码：-32008。"""
+    client = _trusted_client(tmp_path, peer_aic=None)
+    r = _rpc(client, json.dumps({"tool": "list_tools", "args": {}}))
+    err = r.json().get("error") or {}
+    assert err.get("code") == -32008, f"无证书没被拒成 -32008，实得 {err}｜整包 {r.json()}"
+
+
+def test_the_two_audited_entries_share_one_fail_closed_default():
+    """两颗默认值必须一致且是 True：`partner_base.add_audited_rpc_router` 一直是 True，
+    而 `tool_rpc.install` 过去是 False —— 今天不被坑只因 `leader.py` 那行显式传了
+    `_identity_binding()`，下一个调用方漏传就会在"唯一一条被审计的入口"上静默关掉身份绑定。
+    """
+    import inspect
+
+    import partner_base
+
+    mine = inspect.signature(tool_rpc.install).parameters["identity_binding_enabled"].default
+    theirs = inspect.signature(partner_base.add_audited_rpc_router).parameters[
+        "identity_binding_enabled"].default
+    assert mine is True, f"这条入口的默认值不是 fail-closed：{mine!r}"
+    assert mine == theirs, f"两颗默认值不一致（迟早骗到下一个人）：tool_rpc={mine!r} partner_base={theirs!r}"
 
 
 def test_leader_actually_exposes_the_audited_entry():

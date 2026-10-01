@@ -78,7 +78,10 @@ async def call_tool(name: str, args: dict[str, Any], table: dict[str, Callable[.
 
 def install(app: FastAPI, *, routes: Iterable[Any], aic: str, name: str, log_dir: Path,
             emitter: AccessEmitter | None = None,
-            identity_binding_enabled: bool = False) -> dict[str, Callable[..., Any]]:
+            # 默认与 `partner_base.add_audited_rpc_router` 对齐（True＝fail-closed）：
+            # 过去这里是 False，漏传参数就等于在"唯一一条被审计的入口"上静默关掉身份绑定，
+            # 今天没被坑只因 leader.py 显式传了 `_identity_binding()`。两边各有一道用例钉住这颗默认值。
+            identity_binding_enabled: bool = True) -> dict[str, Callable[..., Any]]:
     table = tools.dispatchable(routes)
     if not table:
         raise LookupError("可派发工具集合是空的 —— 认知层路由没挂上或那张表漂了，不在空集合上开这条入口")
