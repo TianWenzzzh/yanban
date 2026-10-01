@@ -43,3 +43,28 @@ def source_label(kind: str, detail: dict | None) -> str:
         return f"{who}：「{str(d['text'])[:60]}」"
     return who
 
+# 界面上那颗短徽标：面板与「这轮参考了哪几条」两处共用同一张表（轮 192 之前前端另有一份 6 个键的
+# KIND_LABEL，措辞与这张不一致、还漏了 3 个 kind ⇒ 同一行里两种口径）。
+# 不在表里的 kind 一律退回原始 kind：那是库里真有的字符串，不算编。
+SOURCE_TAG = {
+    "user_note": "你让我记住",
+    "paper_feedback": "论文标记",
+    "assumption_feedback": "理解纠正",
+    "intent_updated": "意图更新",
+    "profile_learned": "画像",
+    "state_change": "阶段切换",
+    "commitment": "台账",
+    "project_created": "新建项目",
+}
+# 没有 "search_error" 这一项——它**不是** events.kind（只出现在 messages 的 detail 与 intent.extra 里，
+# 实测 events 表 0 行）。旧前端表里那颗死条目别抄回来。
+# 召回还会取到 messages 表的行（没有 kind，只有 role）：那两句必须分得开是谁说的
+ROLE_TAG = {"user": "你说过的话", "assistant": "研伴说过的话"}
+
+
+def source_tag(kind: str, role: str = "") -> str:
+    """kind 优先（事件行），没有 kind 才按 role 翻（聊天记录行）；两个都没有就返回空串。"""
+    if kind:
+        return SOURCE_TAG.get(kind, kind)
+    return ROLE_TAG.get(role, role or "")
+

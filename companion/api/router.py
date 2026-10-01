@@ -495,6 +495,7 @@ def list_memories(project_id: str, limit: int = 40) -> dict:
     out = [{"id": r["id"], "kind": r["kind"], "text": r["summary"][:200], "created_at": r["created_at"],
             "blocked": any(b in r["summary"] for b in block),
             "source": episodic_memory.source_label(r["kind"], json.loads(r["detail_json"] or "{}")),
+            "tag": episodic_memory.source_tag(r["kind"]),
             "deletable": r["kind"] == "user_note"} for r in rows]
     return {"memories": out, "blocked": block, "total": len(out)}
 
