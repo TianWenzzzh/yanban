@@ -80,7 +80,7 @@
 ### U10 写报告前先讨论两个编号问题 —— 借鉴了（B6，轮 186 实现）
 - 落点：`companion/conversation/report_brief.py` + `GET/POST /companion/report/{pid}/brief`。两颗问题（用途：找 gap / 比方法；范围：只写这批 / 允许点到相邻方向），**每颗选项必须自带 effect 且 effect 被逐字拼进 `report.build_prompt`**——所以这张卡里没有一颗装饰开关；没答过 ⇒ `prompt_block` 返回空串，不拿默认偏好冒充学生说的话。
 - 跳过走 `note_skip` 记 `skipped=True`，与"从没问过"（extra 里没这颗键）是两种状态；答过再跳过会清掉旧答案——最后一次动作说了算。
-- 〔实测〕验收①：`tests2/test_report_brief.py`（每颗选项都点名一节、同题两颗选项不许说同一句话、回答真的改变发出去的提示词、五节契约在两条路径都不破、三态可区分、跳过幂等、预览与记账零模型调用）；12 条植入 `输出/_scratch/plant_r186_brief.py`（PLANT_RESULT=PASS）；CDP 判据在网络层看得见"先 POST /brief 再 POST /stream"（`输出/scripts/ui_verify_r186_brief.mjs`，第 4 跑 24 条判据全绿）。
+- 〔实测〕验收①：`tests2/test_report_brief.py`（每颗选项都点名一节、同题两颗选项不许说同一句话、回答真的改变发出去的提示词、五节契约在两条路径都不破、三态可区分、跳过幂等、预览与记账零模型调用）；13 条植入（实测 输出/_scratch/r186_plant_run2.log） `输出/_scratch/plant_r186_brief.py`（PLANT_RESULT=PASS）；CDP 判据在网络层看得见"先 POST /brief 再 POST /stream"（`输出/scripts/ui_verify_r186_brief.mjs`，第 4 跑 27 条判据全绿（实测 输出/_scratch/r186_cdp_run4.log））。
 - 验收②（改前/改后各 6 份报告同口径比"分节接地中位"与"相反证据率"）：〔实测，读数另立文件〕跑法与预登记判据写在 `输出/scripts/probe_b6_paired_r188b.py` 文件头；逐对读数在 `输出/_scratch/r188b_b6_paired.jsonl`，汇总与 CI 在 `输出/_scratch/r188b_b6_paired.log`。**本文不抄这份数（抄本必漂）**；结论口径按预登记：CI 含 0 就写"未证明"，点估计偏向哪边都不算变好。
 
 ### U11 composer 上的工具可见可摘除 —— 没借鉴外观，借鉴契约（B7，轮 187）
@@ -96,7 +96,7 @@
 
 ### U14 软删除（View deleted items / View deleted chats）—— 写侧 + 读侧都有了（轮 190）
 - 〔实测，指现状〕`paper_memory.record_feedback` 支持 `rejected`，`list_papers(status=)` 与 `paper_export` 都能按状态取——"排除后还能捞回来"的**数据层**具备。
-- 〔实测，轮 190〕**读侧补上了**：`Companion.tsx` 的 `loadExcluded()` 向后端要 `?status=rejected` 那份名单（计数**不从 papers 前端自己数**——换一轮 done 事件那批就可能不再回来，自己数会数出 0），开关 `已排除 N 篇 · 查看/收起`、回收站框里逐条给「标题 +（当时写的：理由）+ 恢复」，卡片按状态换按钮（rejected → 恢复）。判据 7 条 `tests2/test_trash_view.py`、植入 5 枚全开火、CDP 21 条判据 VERIFY_RC=0，图 `docs/screenshots/r190_trash_1280.png`／`r190_trash_restored_1280.png`／`r190_trash_390.png`。🔴 没有做成「另一个视图」：被排除的论文仍留在结果表里（带 `rejected` 徽章），回收站是**入口**不是**过滤**——轮 190b 把这句话量实了：排序那条真的排掉了（0.05 分 +「已降权」），导出/导图/报告池没排掉，逐条读数见未决第 3 条。
+- 〔实测，轮 190〕**读侧补上了**：`Companion.tsx` 的 `loadExcluded()` 向后端要 `?status=rejected` 那份名单（计数**不从 papers 前端自己数**——换一轮 done 事件那批就可能不再回来，自己数会数出 0），开关 `已排除 N 篇 · 查看/收起`、回收站框里逐条给「标题 +（当时写的：理由）+ 恢复」，卡片按状态换按钮（rejected → 恢复）。判据 7 条 `tests2/test_trash_view.py`、植入 5 枚全开火、CDP 24 条判据 VERIFY_RC=0（第 1 跑 21 通过 + 2 不成立 ⇒ RC=3，读数 输出/_scratch/r190_ui_verify.log；改后第 2 跑 24 全绿 ⇒ RC=0，读数 输出/_scratch/r190_ui_verify2.log），图 `docs/screenshots/r190_trash_1280.png`／`r190_trash_restored_1280.png`／`r190_trash_390.png`。🔴 没有做成「另一个视图」：被排除的论文仍留在结果表里（带 `rejected` 徽章），回收站是**入口**不是**过滤**——轮 190b 把这句话量实了：排序那条真的排掉了（0.05 分 +「已降权」），导出/导图/报告池没排掉，逐条读数见未决第 3 条。
 
 ---
 
