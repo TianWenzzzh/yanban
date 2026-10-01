@@ -205,3 +205,21 @@
   按字节还原 mtime 留下的；本轮按规矩**真跑一次** `npm run build`（BUILD_RC=0，✓ built in 36.08s），
   ⚠️ 归零且 `check_cloud_drift.py` 仍 DRIFT_RC=0「逐文件一致」——说明重出的包与线上那份内容相同，没重部署也没漂移。
   读数 `输出/_logs/r229_build_fresh.log`。
+
+## 轮 230 追加：线上形态回合第一次判绿 + 一条读数通道缺口
+
+- 〔实测〕起跑前置：`输出/scripts/probe_provider_supply.py` 从 `code/yanban` 起 ⇒ **SUPPLY_RC=0**
+  （活的源 3 个 crossref/arxiv/openalex，semantic_scholar HTTP 429；4 包 = 每源一次）。
+  上一场那次 RC=2 是我从包根起它（"找不到含 companion/ 的仓根"），不是供给不足。
+- 〔实测〕线上浏览器一轮真调用（`输出/scripts/ui_verify_r210_shape_live.mjs`）⇒ **LIVE_RC=0**：
+  学生点名"用一句话…不要展开"，屏上正文只剩一句（句数=2、字数=73、清单=0），
+  同屏「这轮你勾掉了检索，下面的话没有文献依据」提示条在场，两档截图横向溢出 0
+  （`docs/screenshots/r230_shape_1280.png`、`docs/screenshots/r230_narrow_390.png`，两张都亲眼看过）。
+  读数 `输出/_logs/r230_shape_live_after_gate.log`。
+- 〔实测·新缺口〕归因取不到：屏上折叠条「上一版（按核对结果改写过）」只证明**发生过重写**，不证明是 `over_shape` 触发的。
+  只读探针 `输出/scripts/probe_r230_gate_fires.py` 实测：那条正文在库里（msg#2573、34 字、pid 436003cf），
+  而往回 12 行 `research_intents` 里**带 `gate_fires` 的 0 行** ⇒ PROBE_RC=2。
+  也就是说轮 180 建的那份"哪条规则开过火"台账只活在内存里的 `intent.extra`，**没随 intent_json 落库**（或落库早于写台账），
+  线上这一路事后答不出归因。修法要么在 `save_intent` 前记账、要么把 `gate_fires` 挂进 SSE `done` 事件——都要先量受影响面，登记为未修。
+- 〔未测〕S3b 双号子判据本轮**未触发**（模型这轮没写清单，列表元素=0）⇒ 未决 22 后半那格仍缺"原文带双号 + 屏上只有一个号"的同框图。
+- 因此未决 20 只关掉一半：**屏面效果=实测**（形状被接住了），**闸门归因=未证**（要先修上面那条读数通道）。
