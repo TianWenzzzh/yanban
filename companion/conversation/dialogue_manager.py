@@ -295,6 +295,8 @@ def run_search(turn: dict[str, Any], no_search: bool = False) -> dict[str, Any]:
         diag["search_error"] = err
         diag["search_exc_type"] = exc_type
     _diagnose(intent, **diag)
+    # 这一轮真发过一次检索（哪怕抛了也算发过：那五个数是真的读数，不是抄来的）
+    turn["search_ran"] = True
     turn["papers"] = papers
     turn["gaps"] = []
     transition(project_id, State.SCREEN if papers else State.DELIVER,
@@ -392,6 +394,11 @@ def _feedback_effects(turn: dict[str, Any]) -> list[str]:
     return out[:6]
 
 
+# 只有「这一轮真发过检索」才存在的五个读数；与下面那两颗项目级计数分开对待。
+ROUND_KEYS = ("search_engine_returned", "search_stored", "off_topic_dropped",
+              "query_variants", "search_ms")
+
+
 def evidence_basis(turn: dict[str, Any]) -> dict[str, Any]:
     """对话区顶部那条「证据底座」——这一轮的回答踩在多少料上，每个数都由后端算。
 
@@ -401,12 +408,10 @@ def evidence_basis(turn: dict[str, Any]) -> dict[str, Any]:
     extra = turn["intent"].extra or {}
     from companion.memory import paper_memory
     lib = paper_memory.library_counts(turn["project_id"])
+    # 🔴 轮 199：这一轮没查（用户勾掉、或还在反问）时，extra 里躺着的是**上一轮**的读数。
+    # 直接抄给前台，会让「本轮没有文献依据」与「引擎返回 2 · 入库 2」出现在同一屏上。
     return {
-        "search_engine_returned": extra.get("search_engine_returned"),
-        "search_stored": extra.get("search_stored"),
-        "off_topic_dropped": extra.get("off_topic_dropped"),
-        "query_variants": extra.get("query_variants"),
-        "search_ms": extra.get("search_ms"),
+        **{k: (extra.get(k) if turn.get("search_ran") else None) for k in ROUND_KEYS},
         "library_pdfs": lib["pdfs"],
         "library_abstracts": lib["abstracts"],
     }

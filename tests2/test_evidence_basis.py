@@ -197,3 +197,33 @@ def test_the_pre_change_shape_would_have_been_caught():
     found = problems(OLD_SHAPE)
     assert any("absorb" in p for p in found), f"接线那条没开火：{found}"
     assert any("没有计数条" in p for p in found), f"缺条那条没开火：{found}"
+
+def test_a_round_without_search_does_not_report_the_previous_round(isolated, monkeypatch):
+    """查过一轮之后再勾掉：那五个数这一轮**没有**，不许把上一轮的读数摆在这一行上。
+
+    轮 198 看图（`docs/screenshots/r187_declined_1280.png`）抓到的正是这条：同一屏上
+    「这轮你勾掉了检索，下面的话没有文献依据」与「引擎返回 2 · 入库 2」并存。
+    上面那条反问轮用例只覆盖了「新项目 extra 本来就空」，没覆盖「先查一轮、再没查」。
+    """
+    monkeypatch.setattr(engine, "search_for_intent", _stub_search(2, 1, 0))
+    pid = dm.create_project(name="计数条本轮语义")
+    first = dm.evidence_basis(dm.prepare_turn(SAY, pid))
+    assert first["search_engine_returned"] == 2, "正向对照：第一轮真查过，这一格必须有数"
+
+    def no_call(intent, limit=8):
+        raise AssertionError("勾掉之后还发外呼 ⇒ 这一轮的读数不是「没查」造成的")
+
+    monkeypatch.setattr(engine, "search_for_intent", no_call)
+    declined = dm.evidence_basis(dm.prepare_turn(SAY, pid, no_search=True))
+    for key in ("search_engine_returned", "search_stored", "off_topic_dropped",
+                "query_variants", "search_ms"):
+        assert declined[key] is None, f"{key} 这一轮没查却读成 {declined[key]!r}：那是上一轮的数"
+    # 项目级那两格是真读出来的，不许被一起抹平（否则「踩在多少料上」会连库里的料一起报没）
+    assert isinstance(declined["library_pdfs"], int), "库内那一格被抹成 None ⇒ 项目级的料也没了"
+    assert isinstance(declined["library_abstracts"], int), "同上，摘要那一格"
+    assert (declined["library_pdfs"], declined["library_abstracts"]) == \
+        (first["library_pdfs"], first["library_abstracts"])
+    # 形状对照：库里的 extra 此时确实还留着上一轮那两个数——判据靠的是「这一轮发没发」，
+    # 不是「extra 空不空」。少这一句，把标记删掉时没人看得见。
+    assert dm.load_intent(pid).extra.get("search_engine_returned") == 2
+
