@@ -2111,6 +2111,56 @@ def test_the_honesty_gates_do_not_yield_to_the_shape_request():
         "no_citation"], "没给论文卡却要求挂角标"
 
 
+class _TraceIntent:
+    """只要 `.extra` 是个字典就够——`note_deletions` 走的就是这条最窄的口。"""
+
+    def __init__(self):
+        self.extra = {}
+        self.topic = "图神经网络"
+        self.stage = "追问"
+
+
+_NL = chr(10)   # 用 chr(10) 而不是 \n：这段文本由补丁脚本落盘，转义层会把它吃成真换行（本轮真踩过）
+_FAB = ("我建议你先跑一个基线：用 PyG，两周内出 F1，这一版先不看别的。" + _NL +
+        "【本轮检索统计】" + _NL + "命中论文：9 篇" + _NL + "年跨度：2019-2024。" + _NL + _NL +
+        "另外 Cora 有 2,708 个节点、5,429 条边，够你第一天用。")
+_CLEAN_OK = ("你说要做异常检测的基线，最相关的是 Graph Convolutional Networks，它做的是半监督分类 [1]。"
+             "建议先跑 2 周基线，用 PyG，把 F1 记进表；再对照 CiteSeer，两组差值写清楚；"
+             "最后记 10 条失败案例，列进下一轮的表里，这样下个月就有可比的东西。")
+
+
+def test_a_block_the_gate_deleted_is_recorded_under_the_gate_own_name():
+    """闸门真删了东西 ⇒ 按它自己的函数名记下删掉的字数——这才是"看得见它开过火"。"""
+    it = _TraceIntent()
+    out = mentor.strip_chain(_FAB, intent=it, papers=[], user_text="给我三条建议")
+    got = it.extra["clean_deletions"]
+    assert got.get("strip_fabricated_search_stats", 0) > 0, got
+    assert "【本轮检索统计" not in out and "2,708" not in out, (out[:120], got)
+
+
+def test_a_round_that_deleted_nothing_still_records_an_empty_dict():
+    """一条都没删也要记：空字典＝"这轮没开火"，缺键＝"这条路没记账"，两者必须分得开。"""
+    it = _TraceIntent()
+    papers = [{"title": "Graph Convolutional Networks", "abstract": "semi-supervised classification",
+               "year": 2017, "citation_count": 40000}]
+    mentor.strip_chain(_CLEAN_OK, intent=it, papers=papers, user_text="给我三条建议")
+    assert it.extra["clean_deletions"] == {}, it.extra
+
+
+def test_the_key_is_the_gate_function_name_so_a_rename_cannot_silently_desync_it():
+    """键名取自函数本身：这几道闸门的名字必须在册（写死的字符串会在改名那天脱钩）。"""
+    names = [f.__name__ for f in (mentor.strip_unverified, mentor.strip_ungrounded_numbers,
+                                  mentor.strip_dangling_citations, mentor.strip_empty_numbering,
+                                  mentor.strip_fabricated_search_stats, mentor.strip_ungrounded_scale)]
+    it = _TraceIntent()
+    mentor.strip_chain(_FAB, intent=it, papers=[], user_text="给我三条建议")
+    assert set(it.extra["clean_deletions"]) <= set(names), (it.extra, names)
+    assert set(it.extra["clean_deletions"]) - {"strip_unverified", "strip_ungrounded_numbers",
+                                               "strip_dangling_citations", "strip_empty_numbering",
+                                               "strip_fabricated_search_stats",
+                                               "strip_ungrounded_scale"} == set(), it.extra
+
+
 def _shape_priority_line(system: str):
     """取 SYSTEM 里那句「以 ta 说的为准」的整行；没有就返回 None（三条判据共用，不各抄一份）。"""
     for ln in system.splitlines():
