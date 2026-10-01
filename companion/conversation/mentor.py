@@ -385,6 +385,61 @@ def note_plan(intent: Any, plan: dict | None) -> None:
         pass
 
 
+def strip_chain(text: str, *, intent: Any, papers: list[dict], user_text: str,
+                history: list[dict] | None = None, memory_ctx: str = "", gaps: list[str] | None = None,
+                plan: dict | None = None, followup_ctx: str = "", profile_ctx: str = "") -> str:
+    """确定性删除尾链：重采样挡不住的东西在这里剪掉，每一步删了多少字各记一笔。
+
+    为什么从 `repair()` 里抽出来：整条链一次模型调用都不做，抽出来才不必拿桩去测它——
+    而"闸门到底有没有删过"这个问题，只有这条链自己带读数才答得上来（见 `note_deletions`）。
+    顺序与抽取前逐字相同：先改指角标，再 假标题→无依据数字→越界角标→空编号；
+    零证据那一轮再补 伪造检索统计→无依据规模（后者必须拿到喂给模型的上下文当"已知数"，
+    否则它复述我们自己给的数会被删空整条回复）。
+    """
+    from functools import partial
+
+    from companion.literature import evidence
+    # 先把"论文是真的、这句不是它说的"的角标改指到撑得住的那篇，再删越界角标
+    text = evidence.renumber_citations(text, papers)[0]
+    steps = [partial(strip_unverified, papers=papers),
+             partial(strip_ungrounded_numbers, papers=papers),
+             partial(strip_dangling_citations, papers=papers),
+             partial(strip_empty_numbering)]
+    # 零证据那一轮：编造的具体规模（"2,708 个节点"）不在 RESULT_RE 的语境里，上面那几道看不见它。
+    if not papers:
+        steps.append(partial(strip_fabricated_search_stats, papers=papers))
+        steps.append(partial(strip_ungrounded_scale, papers=papers, user_text=user_text,
+                             history=history,
+                             context=build_prompt(user_text=user_text, intent=intent, history=history,
+                                                  memory_ctx=memory_ctx, papers=papers, gaps=gaps,
+                                                  plan=plan, followup_ctx=followup_ctx,
+                                                  profile_ctx=profile_ctx)))
+    drops = {}
+    for step in steps:
+        before = text
+        text = step(text)
+        if text != before:      # 只记真动过手的；一条没动也要写空字典，见 note_deletions
+            drops[step.func.__name__] = len(before) - len(text)
+    note_deletions(intent, drops)
+    return text
+
+
+def note_deletions(intent: Any, drops: dict) -> None:
+    """记下"确定性删除这一趟真删了什么、各删掉多少字"。
+
+    为什么单独记：重采样类闸门有 `gate_fires`，删除类没有 ⇒ 屏上"没有那个块"既可能是模型没写、
+    也可能是被删掉，事后永远分不清（未决 19 后半截与未决 20 撞的是同一堵墙）。
+    `intent.extra` 随 `model_dump()` 进 meta 事件，所以这条读数线上直接读得到，不需要新管道。
+    空字典也要写：读的人要分得清"这轮一条没删"与"这条路没记账"。
+    """
+    try:
+        extra = getattr(intent, "extra", None)
+        if isinstance(extra, dict):
+            extra["clean_deletions"] = dict(drops)
+    except Exception:      # 读数记不上不能拖累回复
+        pass
+
+
 def note_gates(intent: Any, rounds: int, by_rule: dict) -> None:
     """记下"这条回复被闸门退回过几次、各是哪条规则"——没有它，重采样的代价只能靠现场盯着看。
 
@@ -1040,20 +1095,9 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
         except LLMError:
             break   # 通道挂了就用手上的原文，下面的确定性兜底照做
     note_gates(intent, rounds, by_rule)
-    from companion.literature import evidence
-    # 先把"论文是真的、这句不是它说的"的角标改指到撑得住的那篇，再删越界角标
-    text = evidence.renumber_citations(text, papers)[0]
-    text = strip_empty_numbering(strip_dangling_citations(
-        strip_ungrounded_numbers(strip_unverified(text, papers), papers), papers))
-    # 零证据那一轮：编造的具体规模（"2,708 个节点"）不在 RESULT_RE 的语境里，上面那道看不见它。
-    # 必须把喂给模型的上下文一起交给它当"已知数"，否则它复述我们自己的数（理解度 0.31）会被删空整条回复。
-    if not papers:
-        text = strip_fabricated_search_stats(text, papers)
-        text = strip_ungrounded_scale(
-            text, papers, user_text=user_text, history=history,
-            context=build_prompt(user_text=user_text, intent=intent, history=history,
-                                 memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
-                                 followup_ctx=followup_ctx, profile_ctx=profile_ctx))
+    text = strip_chain(text, intent=intent, papers=papers, user_text=user_text, history=history,
+                       memory_ctx=memory_ctx, gaps=gaps, plan=plan, followup_ctx=followup_ctx,
+                       profile_ctx=profile_ctx)
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得
 
 
