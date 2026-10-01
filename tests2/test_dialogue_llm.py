@@ -1928,3 +1928,56 @@ def test_plan_quota_fits_the_token_budget_it_asks_for():
     plan = mentor.normalize_plan(long_bucket, 0)
     assert len(plan["situation"]) <= mentor.PLAN_BUDGET["situation"]
     assert len(plan["actions"][0]["check"]) <= mentor.PLAN_BUDGET["check"]
+
+
+def test_zero_evidence_turn_strips_invented_scale_statistics():
+    """轮 204：零证据那一轮不许把编造的规模数字留在正文里。
+
+    线上截图（docs/screenshots/r203b_live_after_deploy_1280.png）里同一屏写着
+    「这轮你勾掉了检索，下面的话没有文献依据」，正文却给出 Cora 2,708 个节点／5,429 条边。
+    现有的 strip_ungrounded_numbers 管不到：它只审「带 ASCII 角标且命中 RESULT_RE 性能词表」的句子，
+    而零证据轮在交付前角标已被剪光、"节点/边数"也不在那张词表里（轮 204 探针量的分布见
+    输出/_logs/r204_probe_zero_evidence.log：149 句里 RESULT_RE 一条都不命中）。
+    """
+    say = "用一句话说明图神经网络在异常检测里最常用的一个公开数据集是什么，不要展开。"
+    reply = ('1. "Cora"：这是一个用于节点分类的图数据集，包含27个类别的2,708个节点和5,429条边。'
+             '2. "CiteSeer"：这是一个用于文档分类的图数据集，包含331个类别的4,328个节点和4,732条边。')
+    out = mentor.strip_ungrounded_scale(reply, [], user_text=say)
+    for fab in ("2,708", "5,429", "4,328", "4,732"):
+        assert fab not in out, f"编造的规模数字仍然出厂：{fab}"
+
+
+def test_zero_evidence_scale_gate_keeps_proper_names_and_student_numbers():
+    """误删的代价比漏删大：`CIFAR-100` 是专名、3080/161 是学生自己给过的量，两句都不许动。"""
+    say = "实验室只有两块 3080，我手上标好的数据只有 161 条。"
+    keep = "可以先在 CIFAR-100 上跑一遍，再对照你那 161 条与两块 3080 的显存。"
+    assert mentor.strip_ungrounded_scale(keep, [], user_text=say) == keep
+    # 手里有论文卡时这条完全不动手——那是 strip_ungrounded_numbers 的领地，两道闸门不抢活
+    papers = [{"title": "Cora", "abstract": "2,708 nodes and 5,429 edges"}]
+    assert mentor.strip_ungrounded_scale(keep, papers, user_text=say) == keep
+
+
+def test_scale_gate_keeps_numbers_we_handed_the_model():
+    """复述我们喂给它的数不算"编造"：轮 204 第一次上真通道就误删过整条回复（提示词里那行 0.31）。
+
+    同屏对照：同一句不带 context 时照删——证明放行它的是"这个数在我们给它的料里"，不是闸门坏了。
+    """
+    sent = "这一轮我对你的任务理解度只有 0.31，先把范围收窄。"
+    ctx = "【这个学生目前的研究状态】\n我对这次任务的理解度：0.31（1.00 为充分）\n"
+    assert mentor.strip_ungrounded_scale(sent, [], user_text="随便聊聊", context=ctx) == sent
+    assert mentor.strip_ungrounded_scale(sent, [], user_text="随便聊聊") != sent
+    # 千分位的上下文数也要认：料里写 "2,708" 而模型复述成 "2708" 是同一个数
+    assert mentor.strip_ungrounded_scale("图数据一般是 2708 个节点。", [], context="规模：2,708 个节点") \
+        == "图数据一般是 2708 个节点。"
+
+
+def test_scale_gate_is_wired_into_the_reply_backstop(monkeypatch):
+    """判据必须接在真出口上：走 ask() 一次，编造规模不该到用户眼前（留着能站住的那半句）。"""
+    async def fake_chat(prompt, **kw):
+        return "最常用的公开数据集是 Cora。它包含27个类别的2,708个节点和5,429条边，适合做异常检测的基线。"
+
+    monkeypatch.setattr(mentor, "chat", fake_chat)
+    text, degraded = mentor.ask(user_text="用一句话说明最常用的公开数据集，不要展开。",
+                                intent=_intent(), papers=[])
+    assert not degraded, text
+    assert "Cora" in text and "2,708" not in text and "5,429" not in text

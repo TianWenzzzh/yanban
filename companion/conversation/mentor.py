@@ -829,6 +829,60 @@ def strip_ungrounded_numbers(text: str, papers: list[dict]) -> str:
     return out.strip() if out != text else out
 
 
+_SCALE_NUM = re.compile(r"\d{1,3}(?:,\d{3})+|\d{3,}(?:\.\d+)?|\d+\.\d+")
+# 字母-数字专名（CIFAR-100、ResNet-50、YOLOv8）里的数字是名字的一部分，不是"这篇报的规模"
+_NAMED_NUM = re.compile(r"[A-Za-z]+[-–_]\d+|[A-Za-z]\d+")
+
+
+def ungrounded_scale_sentences(text: str, *, user_text: str = "",
+                               history: list[dict] | None = None,
+                               context: str = "") -> list[str]:
+    """零证据那一轮里，"报了具体规模但手上没有任何东西支撑"的句子。
+
+    为什么不复用 `RESULT_RE`：那张词表管的是"准确率/性能/达到"这类语境，而线上真实编造是
+    数据集规模（"2,708 个节点和 5,429 条边"），轮 204 在 149 句上一句都不命中——所以那条路
+    走不通，判据得换成"数字本身的形状"（千分位、≥3 位、带小数）。
+    学生自己说过的量不算：`no_echo` 要求接住它们（"两块 3080""n=161"），删了就是两道闸门互斥。
+    我们喂给模型的上下文里的数也不算它编的（`context`）：实测过一次真误杀——提示词里那行
+    "我对这次任务的理解度：0.31" 被复述回来，闸门把整条回复删空。
+    """
+    known = set()
+    for src in [*(student_quantables(user_text, history) or []), context or ""]:
+        known.update(re.findall(r"\d+(?:\.\d+)?", str(src).replace(",", "")))
+    bad: list[str] = []
+    for sent in SENT_SPLIT.split(text or ""):
+        s = sent.strip()
+        if not s:
+            continue
+        body = _NAMED_NUM.sub(" ", s)
+        body = re.sub(r"\[\d{1,2}\]|【\d{1,2}】", " ", body)   # 角标不是统计量
+        for tok in _SCALE_NUM.findall(body):
+            flat = tok.replace(",", "")
+            if "." not in tok and 1900 <= float(flat) <= 2099:
+                continue                                       # 年份本来就不是编造
+            if flat in known:
+                continue
+            bad.append(sent)
+            break
+    return list(dict.fromkeys(bad))
+
+
+def strip_ungrounded_scale(text: str, papers: list[dict], *, user_text: str = "",
+                           history: list[dict] | None = None, context: str = "") -> str:
+    """手里没有候选论文卡时，删掉报规模的句子——宁可少一句，也不能把编造的统计量说成事实。
+
+    只在 `papers` 为空时动手：有卡的时候"这句的数字是不是这篇说的"归 `strip_ungrounded_numbers` 管，
+    两道闸门各管一段，不抢活也不留缝（轮 203 那条"只认半种括号"就是留缝的代价）。
+    """
+    if papers:
+        return text
+    out = text or ""
+    for sent in ungrounded_scale_sentences(out, user_text=user_text, history=history,
+                                           context=context):
+        out = out.replace(sent, "")
+    return out.strip() if out != text else out
+
+
 def strip_dangling_citations(text: str, papers: list[dict]) -> str:
     """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。
 
@@ -945,6 +999,14 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     text = evidence.renumber_citations(text, papers)[0]
     text = strip_empty_numbering(strip_dangling_citations(
         strip_ungrounded_numbers(strip_unverified(text, papers), papers), papers))
+    # 零证据那一轮：编造的具体规模（"2,708 个节点"）不在 RESULT_RE 的语境里，上面那道看不见它。
+    # 必须把喂给模型的上下文一起交给它当"已知数"，否则它复述我们自己的数（理解度 0.31）会被删空整条回复。
+    if not papers:
+        text = strip_ungrounded_scale(
+            text, papers, user_text=user_text, history=history,
+            context=build_prompt(user_text=user_text, intent=intent, history=history,
+                                 memory_ctx=memory_ctx, papers=papers, gaps=gaps, plan=plan,
+                                 followup_ctx=followup_ctx, profile_ctx=profile_ctx))
     return text if history else rewrite_false_memory(text)   # 改写兜底：重采样也挡不住时至少不假称记得
 
 
