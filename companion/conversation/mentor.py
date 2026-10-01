@@ -225,7 +225,7 @@ def search_stats_block(papers: list[dict]) -> str:
     lines.append(f"最高被引 {hi}（《{hi_title[:38]}》）；被引 ≥50 的 {sum(1 for c, _ in cits if c >= 50)} 篇")
     oa = sum(1 for p in ps if p.get("open_access"))
     lines.append(f"Provider 标注为开放获取的 {oa} 篇")
-    return "【本轮检索统计，引用数字只能从这里取，不得自造】\n" + "；".join(lines) + "。"
+    return f"{SEARCH_STATS_MARK}，引用数字只能从这里取，不得自造】\n" + "；".join(lines) + "。"
 
 
 def grounded_facts_block(matrix: dict | None) -> str:
@@ -884,6 +884,35 @@ def strip_ungrounded_scale(text: str, papers: list[dict], *, user_text: str = ""
     return out.strip() if out != text else out
 
 
+SEARCH_STATS_MARK = "【本轮检索统计"
+
+
+def fabricated_stats_blocks(text: str) -> list[str]:
+    """列出正文里每一个「【本轮检索统计】…」块（从块头到下一个空行，或到结尾）。"""
+    src = text or ""
+    out, i = [], src.find(SEARCH_STATS_MARK)
+    while i >= 0:
+        j = src.find("\n\n", i)
+        out.append(src[i:j] if j >= 0 else src[i:])
+        i = src.find(SEARCH_STATS_MARK, j if j >= 0 else len(src))
+    return out
+
+
+def strip_fabricated_search_stats(text: str, papers: list[dict]) -> str:
+    """本轮没给候选论文时，删掉正文里那些「本轮检索统计」块。
+
+    注入侧已经保证「有论文才给这个块」（`build_prompt` 只在 papers 非空时拼它），所以 `papers` 为空
+    时屏上出现的块只可能是模型照 SYSTEM 第 3 条点过的块名自己编的——块里每个数都没有来源。
+    有论文时整块原样放过（那是真统计，删它才是丢信息）。
+    """
+    if papers:
+        return text
+    out = text or ""
+    for seg in fabricated_stats_blocks(out):
+        out = out.replace(seg, "")
+    return re.sub(r"\n{3,}", "\n\n", out).strip() if out != text else out
+
+
 def strip_dangling_citations(text: str, papers: list[dict]) -> str:
     """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。
 
@@ -1003,6 +1032,7 @@ def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None
     # 零证据那一轮：编造的具体规模（"2,708 个节点"）不在 RESULT_RE 的语境里，上面那道看不见它。
     # 必须把喂给模型的上下文一起交给它当"已知数"，否则它复述我们自己的数（理解度 0.31）会被删空整条回复。
     if not papers:
+        text = strip_fabricated_search_stats(text, papers)
         text = strip_ungrounded_scale(
             text, papers, user_text=user_text, history=history,
             context=build_prompt(user_text=user_text, intent=intent, history=history,
