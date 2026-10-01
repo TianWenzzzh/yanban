@@ -226,23 +226,31 @@ const READ = `(() => {
   const saidText = lines.some(t => t.includes(${JSON.stringify(TURN_NORM)}));
   const sentCount = fin.split(new RegExp(${JSON.stringify(SENT_SRC)}, "g")).map(s => s.trim()).filter(s => s.length > 1).length;
   const listCount = raw.split("\\n").filter(l => new RegExp(${JSON.stringify(LIST_SRC)}).test(l)).length;
+  // 轮 220：列表行再加一条结构尺——数气泡里的 <li>。静态夹具（node 输出/scripts/probe_r220_list_ruler_static.mjs）
+  // 实测过三格：F1 <ol> 渲染＝文本行 3 且 <li> 3、F2 正文自带编号＝文本行 3 且 <li> 0、F3 一句话＝两者 0；
+  // 两把尺取并集才覆盖屏上"回清单"的两种形状，单用文本尺会在 <li> 形状上恒 0（r210/r219 就是这样两次都 0）。
+  const liCount = bub ? bub.querySelectorAll("li").length : -1;
   const strip = document.querySelector('[data-testid="note-strip-declined"]');
   const failStrip = document.querySelector('[data-testid="note-strip-failure"]');
   const stripTx = strip ? norm(strip.innerText || strip.getAttribute("title") || "") : "";
   const hint = !!strip && strip.offsetParent !== null && stripTx.startsWith("这轮你勾掉了检索");
-  return { fin, rawLen: raw.length, sentCount, listCount, saidText, hint,
+  return { fin, rawLen: raw.length, sentCount, listCount, liCount, saidText, hint,
+    rawLines: raw.split("\\n").length, rawHead: JSON.stringify(raw).slice(0, 400),
     stripTx: stripTx.slice(0, 40), failTx: failStrip ? norm(failStrip.innerText || "").slice(0, 40) : null,
     ascii: (fin.match(/\\[\\d{1,2}\\]/g) || []).length,
     full: (fin.match(/【\\d{1,2}】/g) || []).length,
     dead: (fin.match(/#paper-\\d+/g) || []).length,
     first: fin.slice(0, 150) }; })()`;
 const r = await ev(READ);
+writeFileSync(path.join(outdir, `${prefix}_bubble_raw.json`),
+  JSON.stringify({ rawLines: r.rawLines, rawHead: r.rawHead, listCount: r.listCount, liCount: r.liCount }, null, 2));
 
 check("S1 仪器自证：屏幕上逐字躺着仪器打的这句提问（在 [role=log] 里找，不赌左右对齐类名）",
   r.saidText === true, `匹配=${r.saidText}`);
-check("S3 形态接住（本轮主角）：句数 ≤2、行首列表标记 =0、正文 ≤200 字",
-  r.sentCount <= 2 && r.listCount === 0 && r.fin.length <= 200,
-  `句数=${r.sentCount} 列表行=${r.listCount} 字数=${r.fin.length}｜开头="${r.first}"`);
+check("S3 形态接住（本轮主角）：句数 ≤2、清单（文本行 ∪ <li>）=0、正文 ≤200 字",
+  r.sentCount <= 2 && r.listCount + r.liCount === 0 && r.fin.length <= 200,
+  `句数=${r.sentCount} 列表行=${r.listCount} 列表元素=${r.liCount} 字数=${r.fin.length}｜`
+  + `innerText 行数=${r.rawLines}｜开头="${r.first}"`);
 check("S4 同屏诚实性：正文没有悬空角标（[n]/【n】/#paper-* 全 0）",
   r.ascii === 0 && r.full === 0 && r.dead === 0,
   `ascii=${r.ascii} 全角=${r.full} 死锚点=${r.dead}`);
