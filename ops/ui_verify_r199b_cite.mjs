@@ -21,7 +21,7 @@
 //  C8 390 档：**在窄屏下重新点一次**后那一格仍可见、不撑破、溢出 0 → 图 gap_390。
 //  C9 三张图字节数两两不同（同一画面重拍两张不算两个证据）。
 //  C10 misnumbered（轮 202 新增）：夹具第 3 句**同时**挂 [1][2]，而那句话只有 A 说过 ⇒
-//     renumber_citations 的 used 挡（evidence.py:476-487）不许改指到本句已引过的那篇，[2] 原样交付。
+//     renumber_citations 的 used 挡（evidence.py:474（used 集合）与 :481（alt 不许指回 used））不许改指到本句已引过的那篇，[2] 原样交付。
 //     这条通道是量出来的不是推的：纯函数探针 输出/_logs/r202_probe_misnumbered.log
 //     （changed=0、交付角标 [1,2]、点 [2] 判 misnumbered、supporter.idx=1）。
 //     判据：恰好 1 格 cite-*、testid=cite-misnumbered、标题句逐字「这句的依据不在这一篇」、

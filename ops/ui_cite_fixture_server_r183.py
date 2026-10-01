@@ -68,7 +68,7 @@ engine.search_for_intent = stub_search
 # 三句各带一个角标（分句按 。！？ 切，所以每句都得自带句号）：
 #  第 2 句引对了（grounded）。
 #  第 3 句**同时**挂 [1][2]，而那句话只有 A 说过：`renumber_citations` 的改指目标不许是本句
-#  已经引过的那篇（evidence.py:476-487 的 `used` 挡），于是 [2] 无处可去、原样交付 ⇒
+#  已经引过的那篇（evidence.py:474（used 集合）与 :481（alt 不许指回 used） 的 `used` 挡），于是 [2] 无处可去、原样交付 ⇒
 #  点它就是后端意义上的 misnumbered。轮 183 那句注释（"三颗角标全是 [1]，misnumbered 拿不到
 #  live 截图"）把"单颗错角标会被改指"错写成了"这一态不可达"，轮 202 用纯函数探针推翻了它
 #  （读数 输出/_logs/r202_probe_misnumbered.log：changed=0、交付 [1][2]、点 [2] 判 misnumbered）。
