@@ -830,17 +830,19 @@ def strip_ungrounded_numbers(text: str, papers: list[dict]) -> str:
 
 
 def strip_dangling_citations(text: str, papers: list[dict]) -> str:
-    """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。"""
+    """删掉指向不存在论文卡的角标：本轮没给候选、或编号超出候选数量，都是模型幻觉。
+
+    🔴 两种括号都得剪。`_CITE_TRACE` 认 [n]、【n】、《》 三种痕迹，而这里过去只认 ASCII 那一种：
+    模型把角标写成全角【1】，一句"本轮没有文献依据"的话就照样带着三个看起来能点的编号出厂
+    （轮 203 从线上截图里看到的，图 docs/screenshots/r203_live_declined_1280.png）。
+    """
     n = len(papers or [])
 
     def keep(m):
-        try:
-            k = int(m.group(1))
-        except ValueError:
-            return ""
+        k = int(m.group(1) or m.group(2))
         return m.group(0) if 1 <= k <= n else ""
 
-    return re.sub(r"\[(\d{1,2})\]", keep, text or "")
+    return re.sub(r"\[(\d{1,2})\]|【(\d{1,2})】", keep, text or "")
 
 
 REPAIR_ROUNDS = 2

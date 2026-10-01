@@ -294,9 +294,10 @@ def test_adjacent_markers_do_not_collapse_the_claim_to_a_digit():
 BRACKETLESS_SHAPE = 'const linkifyCitations = (t: string) => t.replace(/\\[(\\d{1,2})\\]/g, "[$1](#paper-$1)");'
 
 
-def test_markers_stay_bracketed_on_screen():
+def test_marker_link_text_keeps_its_brackets_in_the_source():
     """两颗角标连着写时，裸数字会连读成一个数（「这组数据 12。」）。
 
+    这条只钉**源码形状**（不执行函数、不渲染）；屏上那一面由 CDP 仪器的 C12 与渲染层植入 R2 负责。
     先正向对照（现役那份必须闭嘴），再喂改前那一行，它必须咬。
     """
     live = TSX.read_text(encoding="utf-8")

@@ -860,6 +860,23 @@ def test_dangling_citation_markers_are_stripped():
     assert not degraded and not re.search(r"\[\d{1,2}\]", text)   # MOCK 标记 [MOCK-LLM] 不算角标
 
 
+def test_fullwidth_bracket_markers_are_stripped_too():
+    """轮 203 在线上截图里看到的：勾掉检索那一轮，正文写着「常用数据集【1】【2】【3】」。
+
+    同一件事的另一半形状。`_CITE_TRACE`（mentor.py:849）认 [n]、【n】、《》 三种写法，
+    而确定性兜底 `strip_dangling_citations`（:843）只删 ASCII 那一种 ⇒ 模型换成全角括号，
+    一句"没有文献依据"的话照样带着三个看起来能点的编号出厂。
+    """
+    import re
+    live = "我建议你先阅读至少5篇关于图神经网络在异常检测中应用的论文，更好地理解常用数据集【1】【2】【3】。"
+    assert mentor._CITE_TRACE.search(live), "闸门认不出全角角标 ⇒ 这条测试的前提变了"
+    assert mentor.strip_dangling_citations(live, []) == live.replace("【1】【2】【3】", "")
+    two = [{"title": "A"}, {"title": "B"}]
+    assert mentor.strip_dangling_citations("1. A【1】 2. B【2】 3. C【7】", two) == "1. A【1】 2. B【2】 3. C"
+    out = mentor.strip_dangling_citations("混着写 [1] 和【2】都越界", [])
+    assert not re.search(r"\[\d{1,2}\]|【\d{1,2}】", out), f"两种形状要一起剪，剩下：{out}"
+
+
 async def test_dead_provider_is_tripped_and_skipped(monkeypatch):
     """必然失败的源不该每轮检索都拖一次超时：首次判定不可用后进入熔断。"""
     from companion.literature.providers import base
