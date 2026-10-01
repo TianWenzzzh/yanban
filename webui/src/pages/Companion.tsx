@@ -201,6 +201,8 @@ export default function Companion() {
   const [usedMem, setUsedMem] = useState<{ source: string; tag: string; event_id?: number | null;
     text: string; score?: number }[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
+  // 「看这一条」的落点：记忆面板要高亮的那条 events 行 id（聊天行没有 id ⇒ 那颗按钮不出现，不拿 0 冒充）
+  const [memFocus, setMemFocus] = useState<number | null>(null);
   const [flow, setFlow] = useState("DISCOVER");
   // 右栏进度卡要的三样，全部来自 meta 事件（后端派生，前端不定义常量）
   const [gapLabels, setGapLabels] = useState<GapLabel[]>([]);
@@ -853,6 +855,14 @@ export default function Companion() {
                 {usedMem.map((m, i) => (
                   <li key={i} className="flex items-start gap-1.5">
                     <span className="flex-1" data-testid={`used-memory-${i}`}>· [{m.tag}] {m.text}</span>
+                    {typeof m.event_id === "number" && (
+                      <button onClick={() => { setMemFocus(m.event_id ?? null); setTab("memory"); }}
+                        data-testid={`used-memory-jump-${i}`}
+                        data-event-id={m.event_id ?? undefined}
+                        className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10.5px] text-gray-500 hover:bg-gray-50">
+                        看这一条
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         if (!projectId) return;
@@ -1376,7 +1386,7 @@ export default function Companion() {
             </div>
           )}
 
-          {tab === "memory" && projectId && <MemoryPanel projectId={projectId} onCount={setMemCount} />}
+          {tab === "memory" && projectId && <MemoryPanel projectId={projectId} onCount={setMemCount} focusId={memFocus} />}
           {tab === "memory" && !projectId && (
             <div className="space-y-2.5">
               {progress}{followup}
