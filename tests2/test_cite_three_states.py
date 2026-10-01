@@ -97,6 +97,10 @@ TRUE_GAP_TEXT_BOUND = re.compile(r'citeEvidence\.status === "true_gap" \? "这�
 # 轮 200：同一族缺陷的镜像面。轮 198 只把 true_gap 那句绑死了，misnumbered 的文案仍只查"在场"——
 # 把「这句的依据不在这一篇」挂到别的 status 上，旧判据一个字都不会红。
 MISNUMBERED_TEXT_BOUND = re.compile(r'citeEvidence\.status === "misnumbered" \? "这句的依据不在这一篇"')
+# 轮 201：前两条管的是"文案挂错了 status"，这一条管剩下的那只手——三元的**兜底支**。
+# 改前 else 直接给「撑住上面那句话的原文」，于是后端一旦给出第四个（未知）status，
+# 那一格就自己宣布"有原文依据"，而同处的 <mark> 只认 grounded ⇒ 标题说有、正文拿不出＝最难发现的那种假象。
+GROUNDED_TEXT_BOUND = re.compile(r'citeEvidence\.status === "grounded" \? "撑住上面那句话的原文"')
 # 旧写法：在整个 msg.text 里找第一条含 [n] 的句子。同一个编号用两次时必拿错句子。
 CLAIM_FROM_FIRST_MATCH = re.compile(r"text\.split\([^\)]*\)\.find\([^)]*\[[^)]*\]")
 
@@ -111,6 +115,11 @@ def problems(text: str) -> list[str]:
     if "这句的依据不在这一篇" in text and not MISNUMBERED_TEXT_BOUND.search(text):
         out.append("misnumbered 的「依据不在这一篇」没有锁在 status === \"misnumbered\" 上 ⇒ "
                    "挂错编号那句可能被画成接地（与 true_gap 那条同族，轮 198 只堵了一半）")
+    # 判据之间的措辞不许共享子串（轮 200 的教训：共享会让植入红在不该红的那条上、失去归因），
+    # 所以这条用的令牌是「兜底支」，与上面两条的「没有绑在」「没有锁在」都不同形。
+    if "撑住上面那句话的原文" in text and not GROUNDED_TEXT_BOUND.search(text):
+        out.append("接地的标题句坐在 else 兜底支上 ⇒ 后端给出未知/第四个 status 时那一格会自己宣布"
+                   "「有原文依据」，而同处的 <mark> 只认 grounded＝标题说有、正文拿不出（§4 B2 验收③ 剩的那一半）")
 
     if re.search(r"status:\s*\w+\.spans\.length", text):
         out.append("status 由 spans.length 推出来：那是把「没找到」与「没查」合并的老毛病")
@@ -215,3 +224,24 @@ def test_claim_taken_from_the_clicked_marker_not_the_first_match():
     assert live.count(NEW_CLAIM) == 1, f"claim 取值那行的形状变了，判据要跟着改（命中 {live.count(NEW_CLAIM)} 次）"
     assert any("被点的那颗角标" in p for p in problems(live.replace(NEW_CLAIM, OLD_CLAIM))), \
         "把 claim 还原成「第一条含 [n] 的句子」时判据没开火 ⇒ 这条抓不住回归"
+
+
+# 轮 201 之前的现役形状：三元的兜底支直接给接地标题句（未知 status 就落在这里）
+ELSE_IS_GROUNDED_SHAPE = '''
+  {citeEvidence.status === "true_gap" ? "这句目前没有文献支撑"
+    : citeEvidence.status === "misnumbered" ? "这句的依据不在这一篇"
+    : "撑住上面那句话的原文"}
+'''
+
+
+def test_a_status_the_backend_never_emits_does_not_claim_to_have_evidence():
+    """兜底支决定"第四个值长什么样"。今天只出三态，但改口那天它不该自己宣布有依据。
+
+    先正向对照（现役那份必须对这条闭嘴——判据写错成恒红也会"看起来在咬人"），
+    再喂改前那个形状，它必须咬。
+    """
+    live = TSX.read_text(encoding="utf-8")
+    found = problems(live)
+    assert not any("兜底支" in p for p in found), f"接地的标题句还坐在 else 兜底支上：{found}"
+    bitten = problems(ELSE_IS_GROUNDED_SHAPE)
+    assert any("兜底支" in p for p in bitten), f"改前那个形状都没被抓到 ⇒ 这条判据是装饰：{bitten}"
