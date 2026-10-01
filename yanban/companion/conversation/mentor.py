@@ -42,6 +42,9 @@ CORRECTIVE_K = (
 CORRECTIVE_C = ("\n\n注意：你上一版一处来源都没挂，而这一轮上面明明给了论文卡。"
                 "重写时至少两处把给出的判断落到具体论文上（句末写 [编号]，编号取上面论文卡的序号）；"
                 "宁可少说一句判断，也不要把没挂来源的话当结论写。")
+CORRECTIVE_O = ("\n\n注意：学生这轮明确说了要什么形状（一句话／不要展开／就给几条），你上一版超出了那个形状。"
+                "请重写：按 ta 说的形状给——没点条数就压到两句以内，点了条数就正好不超过那条数。"
+                "只删铺垫、复述和重复，已经写进去的依据、角标、学生给过的量一个都不许丢，也不许新增没出现过的数字。")
 
 
 
@@ -1003,10 +1006,50 @@ def thin_citation(text: str, papers: list[dict] | None) -> bool:
 # 学生这轮自己说了要什么形状（“一句话”“不要展开”“就给三条”…）。只认显式说法，宁可漏判不误判：
 # 它让位的是「多给几条／多给点量／把清单每条写成一句」这三条**生成类**闸门；
 # 诚实性闸门（假标题、无引用、回声接住学生给过的量、长度上限）一概不让位。
-_SHAPE_REQUEST = re.compile(
-    r"一句话|一句就|简单说|简短说|长话短说|别展开|不要展开|不用展开|别多说|不要多说|"
-    r"只给\s*[一二三四五六七八九十\d]+\s*条|给\s*[一二三四五六七八九十\d]+\s*条就[行好够]|"
-    r"用表格|别引用|不要引用|不用引用")
+# 三段各自命名，是因为「超形状」那道闸门（over_shape）只对前两段有可核对的上界：
+# 短式段的上界是句数，条数段的上界是学生自己说的那个数，而"用表格/别引用"只约束呈现方式、没有数量界。
+_SHAPE_TERSE = r"一句话|一句就|简单说|简短说|长话短说|别展开|不要展开|不用展开|别多说|不要多说"
+# 注意 "给 N 条" 单独不算（必须是"只给 N 条"或"给 N 条就行/好/够"）——这是轮 215 定下的口径，改它要先有读数
+_SHAPE_NCOUNT = r"只给\s*([一二三四五六七八九十\d]+)\s*条|给\s*([一二三四五六七八九十\d]+)\s*条就[行好够]"
+_SHAPE_FORM = r"用表格|别引用|不要引用|不用引用"
+_SHAPE_REQUEST = re.compile(f"{_SHAPE_TERSE}|{_SHAPE_NCOUNT}|{_SHAPE_FORM}")
+_SHAPE_NCOUNT_RE = re.compile(_SHAPE_NCOUNT)
+
+# 「一句话／不要展开」那一族的句数上界。2 不是整数偏好，是轮 227 从线上分布取的：
+# 学生点名形状的那 23 轮里，回复句数中位=6、超过 2 句占 0.61（14/23）——也就是说提示词第 131 行
+# 那句"以 ta 说的为准"实测守不住，而"两句以内"是既不把一句正常追问一起咬掉、又能把中位 6 句判下来的界。
+SHAPE_MAX_SENTENCES = 2
+_SENTENCE_END = re.compile(r"[。！？!?]+")
+_LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+·]|\d+[.、)])[ \t]+", re.M)
+_CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+           "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def sentence_count(text: str) -> int:
+    """正文有几句话：按终止标点切段，认不出标点的碎片不算。"""
+    return len([s for s in _SENTENCE_END.split(text or "") if s.strip()])
+
+
+def over_shape(text: str, user_text: str) -> bool:
+    """学生点名了形状，正文却超出那个形状。
+
+    为什么不只看字数：轮 227 量到形状轮的问题不是"长"（那是 `too_long` 管的 1200 字），
+    而是"说好一句话却写了六句"——长度闸门够不着这种。
+    已知限制：只在终止标点（。！？）上切句，所以一整篇没有句号的清单式回复会漏判；
+    这是"宁可漏判不误判"的代价，与上面形态尺同一条口径。
+    """
+    if not shape_requested(user_text):        # 学生没说形状 ⇒ 一律不判（§5.1：不为好看压长度）
+        return False
+    if re.search(_SHAPE_TERSE, user_text):
+        return sentence_count(text) > SHAPE_MAX_SENTENCES
+    m = _SHAPE_NCOUNT_RE.search(user_text)
+    if m:
+        raw = m.group(1) or m.group(2)
+        n = int(raw) if raw.isdigit() else _CN_NUM.get(raw, 0)
+        if not n:
+            return False      # "只给十二行"这类认不出的数不判，别拿猜出来的界去重采样
+        return len(_LIST_ITEM.findall(text or "")) > n
+    return False
 
 
 def shape_requested(user_text: str) -> bool:
@@ -1041,6 +1084,9 @@ def violations(text: str, *, papers: list[dict] | None = None,
     v["bad_axes"] = bool(axes_problems(plan)) and not any(v.values())
     # 排在 bad_axes 之后：它进 `any(v.values())` 会让 bad_axes 少开火，先算完那条再挂它
     v["no_citation"] = thin_citation(text, papers) and not thin
+    # 轮 228：学生点名形状而正文超形状。排在 bad_axes 之后算，和 no_citation/too_long 同一个理由——
+    # 它进了 `any(v.values())` 会让 bad_axes 在超形状的回复上闭嘴，而分类线错了这件事跟长短无关。
+    v["over_shape"] = over_shape(text, user_text)
     # 放在最后：它进 `any(v.values())` 会让 bad_axes 在长回复上闭嘴，先算完那条再挂它
     v["too_long"] = len(text) > MAX_REPLY_CHARS
     # 键必须**永远存在**（不传 open_items 时是 False）：调用方按字典取键，缺键就是 KeyError
@@ -1056,7 +1102,8 @@ _REPAIR_SUFFIX = {"fake_title": CORRECTIVE, "multi_question": CORRECTIVE_Q,
                   "false_memory": CORRECTIVE_M, "no_substance": CORRECTIVE_S,
                   "no_quantity": CORRECTIVE_N, "plan_dropped": CORRECTIVE_P,
                   "no_echo": CORRECTIVE_E, "bad_axes": CORRECTIVE_A, "too_long": CORRECTIVE_L,
-                  "no_citation": CORRECTIVE_C, "false_completion": CORRECTIVE_K}
+                  "no_citation": CORRECTIVE_C, "false_completion": CORRECTIVE_K,
+                  "over_shape": CORRECTIVE_O}
 
 
 def repair(text: str, *, user_text: str, intent: Any, history: list[dict] | None = None,
