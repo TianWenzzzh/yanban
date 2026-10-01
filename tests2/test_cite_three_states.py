@@ -103,6 +103,14 @@ MISNUMBERED_TEXT_BOUND = re.compile(r'citeEvidence\.status === "misnumbered" \? 
 GROUNDED_TEXT_BOUND = re.compile(r'citeEvidence\.status === "grounded" \? "撑住上面那句话的原文"')
 # 旧写法：在整个 msg.text 里找第一条含 [n] 的句子。同一个编号用两次时必拿错句子。
 CLAIM_FROM_FIRST_MATCH = re.compile(r"text\.split\([^\)]*\)\.find\([^)]*\[[^)]*\]")
+# 轮 202：CDP 想把 misnumbered 那一态驱动出来才发现的缺陷——相邻两颗角标（"…这组数据 [1][2]。"）
+# 之间**没有文本节点**，旧写法只读紧邻的那一个兄弟节点，第二颗的 claim 就退化成「2。」。
+# 实测（输出/_logs/r202_cite_runA_before_fix.log 的 C10/C11）：那一格因此把**真有依据**的句子
+# 报成「这句目前没有文献支撑」——与轮 198 那条相反的假诚实方向。
+CLAIM_SIBLING_WALK = re.compile(r"a\.previousSibling[\s\S]{0,120}?SENT\.test\(head\)")
+# 轮 202 看图抓到的第二处：markdown 的链接文字会吃掉方括号，`[1](#paper-1)` 在屏上只剩「1」，
+# 于是一句末尾的 [1][2] 连读成「12」。链接文字必须自己把括号带回来（`\[n\]`）。
+BRACKETLESS_MARKER = re.compile(r'"\[\$1\]\(#paper-\$1\)"')
 
 
 def problems(text: str) -> list[str]:
@@ -126,6 +134,12 @@ def problems(text: str) -> list[str]:
     if CLAIM_FROM_FIRST_MATCH.search(text):
         out.append("claim 取的是「正文里第一条含 [n] 的句子」而不是被点的那颗角标所在句 ⇒ "
                    "同一个编号出现两次时（一句引对、一句其实没依据），第二次的依据会被错算到第一次头上")
+    if "sentenceOfAnchor" in text and not CLAIM_SIBLING_WALK.search(text):
+        out.append("claim 只认紧邻的那一颗兄弟节点 ⇒ 相邻两颗角标（…[1][2]。）之间没有文本节点，"
+                   "第二颗的 claim 会退化成「2。」——拿一句空话问后端，那一格就把**真有依据**的句子说成没依据")
+    if "linkifyCitations" in text and BRACKETLESS_MARKER.search(text):
+        out.append("角标的链接文字没把方括号带回来 ⇒ markdown 吃掉 [ ] 之后，一句末尾的两颗角标"
+                   "在屏上连读成一个数（「这组数据 12。」），读者数不清这句引了几篇，也点不准是哪一颗")
     for need, why in [
         ('data-testid={`cite-${citeEvidence.status}`}', "三态没有各自可定位的容器（判据只能靠文案猜）"),
         ("这句目前没有文献支撑", "true_gap 的文案没了：空位会被看起来像依据的东西糊上"),
@@ -245,3 +259,49 @@ def test_a_status_the_backend_never_emits_does_not_claim_to_have_evidence():
     assert not any("兜底支" in p for p in found), f"接地的标题句还坐在 else 兜底支上：{found}"
     bitten = problems(ELSE_IS_GROUNDED_SHAPE)
     assert any("兜底支" in p for p in bitten), f"改前那个形状都没被抓到 ⇒ 这条判据是装饰：{bitten}"
+
+
+# 轮 202 改前的取句形状（逐字从提交里抄回来，不是我编的"旧写法"）：
+# 只读紧邻的那一个兄弟节点，且只认文本节点。
+SINGLE_SIBLING_SHAPE = '''
+const sentenceOfAnchor = (a: Element, fallback: string): string => {
+  const tv = (n: Node | null) => (n?.nodeType === 3 ? n.textContent || "" : "");
+  const head = tv(a.previousSibling);
+  const joined = head + (a.textContent || "") + tv(a.nextSibling);
+  return fallback.slice(0, 300);
+};
+'''
+
+
+def test_adjacent_markers_do_not_collapse_the_claim_to_a_digit():
+    """多头引用（一句末尾连着写 [1][2]）里两颗角标之间没有文本节点。
+
+    这条不是"为了让 misnumbered 出图"顺手加的：CDP 把它驱动出来时实测到 claim 只剩「2。」，
+    后端对这种空 claim 只能判 true_gap ⇒ 屏上把**真有依据**的句子报成「没有文献支撑」。
+    先正向对照（现役那份必须对这条闭嘴），再喂改前那份，它必须咬。
+    """
+    live = TSX.read_text(encoding="utf-8")
+    assert "sentenceOfAnchor" in live, "取句函数没了 ⇒ 这条判据失去被测对象"
+    assert not any("只认紧邻的那一颗" in p for p in problems(live)), \
+        "现役代码被自己的新判据咬了 ⇒ 判据形状与代码不一致"
+    found = problems(SINGLE_SIBLING_SHAPE)
+    assert any("只认紧邻的那一颗" in p for p in found), \
+        f"还原成「只读紧邻那一个节点」都没抓到 ⇒ 这条判据是装饰：{found}"
+    assert "sentenceOfAnchor" in SINGLE_SIBLING_SHAPE, "合成串少了取句函数，测的就不是 claim 而是别的"
+
+
+# 轮 202 改前的角标链接（逐字）：markdown 的链接文字吃掉方括号，屏上只剩裸数字。
+BRACKETLESS_SHAPE = 'const linkifyCitations = (t: string) => t.replace(/\\[(\\d{1,2})\\]/g, "[$1](#paper-$1)");'
+
+
+def test_markers_stay_bracketed_on_screen():
+    """两颗角标连着写时，裸数字会连读成一个数（「这组数据 12。」）。
+
+    先正向对照（现役那份必须闭嘴），再喂改前那一行，它必须咬。
+    """
+    live = TSX.read_text(encoding="utf-8")
+    assert not any("连读成一个数" in p for p in problems(live)), \
+        "现役代码被自己的新判据咬了 ⇒ 链接文字又不带括号了"
+    found = problems(BRACKETLESS_SHAPE)
+    assert any("连读成一个数" in p for p in found), \
+        f"还原成不带方括号的链接文字都没抓到 ⇒ 这条判据是装饰：{found}"
