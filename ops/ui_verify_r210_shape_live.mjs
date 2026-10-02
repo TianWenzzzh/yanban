@@ -121,6 +121,42 @@ const stripBars = (t, bars) => normTx((bars || []).filter(Boolean).reduce((s, b)
   console.log("✓ 预检 剥条自检 3/3（不剥会多数一句、剥了不吃正文、没有条时一个字节不少）");
 }
 
+// 交付行判据（轮 239 新增）：`.justify-start` 就是按顺序渲染的 assistant 气泡 ⇒ 「最后一行稳定」
+// 完全可能是上一条计划/理解消息稳定。必须要求**行数变多**、**新行稳定**、且**新行不是旧行原文**。
+const answerRowDone = (preCount, preText, nowCount, nowText, prevText) =>
+  nowCount > preCount && normTx(nowText).length > 40
+  && normTx(nowText) === normTx(prevText) && normTx(nowText) !== normTx(preText);
+{
+  const PLAN = "上一轮我给你的计划与理解，这一句要够长够长够长够长够长够长够长够长够长够长够长够长。";
+  const ANS = "图神经网络在异常检测里最常用的公开数据集之一是 Cora。它适合做引文网络的基线，也常被当对照组。";
+  const cases = [
+    // ① 分辨力：行数没变多 ⇒ 还挂在计划行上，哪怕它又长又稳定也不算交付行（轮 238 那批 8/8 栽在这）
+    [`行数没增=${answerRowDone(1, PLAN, 1, PLAN, PLAN)}`, answerRowDone(1, PLAN, 1, PLAN, PLAN) === false],
+    // ② 还在流：新行两次读到的文本不同 ⇒ 没写完
+    [`新行在流=${answerRowDone(1, PLAN, 2, ANS, ANS.slice(0, 20))}`,
+      answerRowDone(1, PLAN, 2, ANS, ANS.slice(0, 20)) === false],
+    // ③ 正向：新行两次相同、够长、且不是计划行原文 ⇒ 写完
+    [`新行稳定=${answerRowDone(1, PLAN, 2, ANS, ANS)}`, answerRowDone(1, PLAN, 2, ANS, ANS) === true],
+    // ④ 回显：行数增了但新行文本与发出去之前那行逐字相同 ⇒ 不是这一轮的答案
+    [`逐字回显=${answerRowDone(1, PLAN, 2, PLAN, PLAN)}`, answerRowDone(1, PLAN, 2, PLAN, PLAN) === false],
+    // ⑤ 同一行换了字（占位/追加）：行数没变多、文本却与发前不同且两次相同 ⇒ 只有「行数变多」能挡住它
+    //    （①挡不住：那里三段文本相同，回显那条先成立 ⇒ 一枚存活变异就是这么露出来的）
+    [`同行换字=${answerRowDone(2, PLAN, 2, PLAN + "（正在整理）", PLAN + "（正在整理）")}`,
+      answerRowDone(2, PLAN, 2, PLAN + "（正在整理）", PLAN + "（正在整理）") === false],
+    // ⑥ 新行是个短占位（轮 205 之前那台栽过的"5 个字的状态行"）：行数增了、两次相同、也不是回显，
+    //    只有长度下界能挡住它
+    [`短占位行=${answerRowDone(1, PLAN, 2, "正在思考…", "正在思考…")}`,
+      answerRowDone(1, PLAN, 2, "正在思考…", "正在思考…") === false],
+  ];
+  const bad = cases.filter(([, ok]) => !ok);
+  if (bad.length) {
+    console.log(`判读：交付行自检 ${bad.length}/6 条不符 ⇒ RC=2，不判产品｜` + bad.map(([d]) => d).join("；"));
+    process.exit(2);   // 纯字符串判据 ⇒ 红就在 spawn 之前干净退 2
+  }
+  console.log("✓ 预检 交付行自检 6/6（没长出新行不算、还在流不算、稳定新行才算、逐字回显不算、"
+    + "同行换字不算、短占位行不算）");
+}
+
 const EDGE = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
   "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"].find(p => existsSync(p));
 if (!EDGE) { console.log("判读：找不到 Edge ⇒ RC=2"); process.exit(2); }
@@ -229,6 +265,8 @@ async function waitSendable(ms = 120000) {
   const until = Date.now() + ms;
   for (;;) { const s = await sendable(); if (s.ready || Date.now() > until) return s; await sleep(2000); }
 }
+const rowState = () => ev(`(() => { const rows = Array.from(document.querySelectorAll('[role=log] .justify-start'));
+  const b = rows[rows.length - 1]; return { c: rows.length, t: b ? (b.innerText || "") : "" }; })()`);
 const before = posts.length;
 const pre = await waitSendable();
 const typed = await ev(`(() => { const all = Array.from(document.querySelectorAll("input, textarea"));
@@ -237,26 +275,32 @@ const typed = await ev(`(() => { const all = Array.from(document.querySelectorAl
   Object.getOwnPropertyDescriptor(proto, "value").set.call(ta, ${JSON.stringify(TURN_TEXT)});
   ta.dispatchEvent(new Event("input", { bubbles: true })); return ta.placeholder; })()`);
 await sleep(400);
+const preRow = await rowState();   // 发出去之前：有几行 assistant 气泡、最后一行是什么
 const clicked = await ev(`(() => { const b = Array.from(document.querySelectorAll("button"))
   .find(x => (x.textContent || "").replace(/\\s+/g, " ").trim() === "发送");
   if (!b) return "no-send"; b.click(); return "clicked"; })()`);
 await sleep(4000);
-// 🔴 首跑 T1 红在这里（正文长度=5、点后 busy=true），红因也是仪器：过去"连续两次一字不差"
-//    就收工，而回复还没开始流时最后一行是个 5 个字的占位/状态行——它天然稳定 ⇒ 提前收工。
-//    沿用轮 205 那台已跑绿的形状：长度先过 40 才开始数稳定（"还没写完"不能读成"接住了"）。
-let last = "", stable = 0, secs = 0;
-while (stable < 2 && secs < 120) {
-  const t = await ev(`(() => { const rows = Array.from(document.querySelectorAll('[role=log] .justify-start'));
-    const b = rows[rows.length - 1]; return b ? (b.innerText || "") : ""; })()`);
-  stable = (t.length > 40 && t === last) ? stable + 1 : 0; last = t; secs++; await sleep(1500);
-}
 const post = await waitSendable(150000);
+// 🔴 轮 239：「写完」必须在 post.ready 之后量，而且要量**新长出来的那一行**。旧写法在 post.ready 之前
+//    数「最后一行两次相同」，而那时最后一行往往是上一条计划/理解气泡（`.justify-start` 按顺序就是上一条
+//    assistant 消息），它天然稳定 ⇒ 收工收在错行上（轮 238 那批 8/8 的「正文长度」都不等于同一趟 S3 的
+//    读数）。而重采样还会把已经稳定过的答案行整段换掉（轮 238v：中途 285 字、交付 73 字）。
+let prevT = "", curT = "", rowsNow = preRow.c, secs = 0, done = false;
+while (!done && secs < 24) {
+  const st = await rowState();
+  rowsNow = st.c; curT = st.t;
+  done = answerRowDone(preRow.c, preRow.t, rowsNow, curT, prevT);
+  prevT = curT; secs++;
+  if (!done) await sleep(1500);
+}
 const mine = posts.slice(before).filter(p => /\/chat\/stream$/.test(p.url));
 const body = mine.length ? mine[mine.length - 1].body : "";
-check("S2 这一轮真发出去、请求体带 no_search=true、且气泡写完",
+check("S2 这一轮真发出去、请求体带 no_search=true、且**新长出的那一行**写完",
   typed !== "NOT-FOUND" && clicked === "clicked" && mine.length === 1 &&
-  /"no_search"\s*:\s*true/.test(body) && last.length > 40 && post.ready === true,
-  `占位符="${typed}" 发送=${clicked} 请求数=${mine.length} 正文长度=${last.length} 等满秒数=${secs * 1.5} 点前就绪=${JSON.stringify(pre)} 点后=${JSON.stringify(post)} 开头="${last.slice(0, 60).replace(/\s+/g, " ")}"`);
+  /"no_search"\s*:\s*true/.test(body) && post.ready === true && done === true,
+  `占位符="${typed}" 发送=${clicked} 请求数=${mine.length} 发前行数=${preRow.c} 现行数=${rowsNow} `
+  + `交付行字数=${curT.length} 等满秒数=${secs * 1.5} 点前就绪=${JSON.stringify(pre)} 点后=${JSON.stringify(post)} `
+  + `开头="${curT.slice(0, 60).replace(/\s+/g, " ")}"`);
 
 // 同一时刻读：最终正文（原始 innerText + 归一）+ 学生气泡 + 提示条 + 角标计数
 const READ = `(() => {
@@ -321,6 +365,8 @@ writeFileSync(path.join(outdir, `${prefix}_bubble_raw.json`),
 
 check("S1 仪器自证：屏幕上逐字躺着仪器打的这句提问（在 [role=log] 里找，不赌左右对齐类名）",
   r.saidText === true, `匹配=${r.saidText}`);
+check("S2b S2 等到的那一行就是 S3 量的那一行（交付行没在 post.ready 之后又被换掉）",
+  normTx(curT) === r.fin, `交付行=${normTx(curT).length} 字 S3 整气泡=${r.fin.length} 字 同一行=${normTx(curT) === r.fin}`);
 check("S3 形态接住（本轮主角）：句数 ≤2、清单（文本行 ∪ <li>）=0、正文 ≤200 字",
   r.sentCount <= 2 && r.listCount + r.liCount === 0 && r.bodyLen <= 200,
   `句数=${r.sentCount} 列表行=${r.listCount} 列表元素=${r.liCount} 正文字数=${r.bodyLen}｜`
@@ -361,8 +407,9 @@ if (rulerOk && s3bTriggered) {
 // 退出码分成因（跑前在文件头写死的三类语义，这里只是接住它，不放宽任何一条判据）：
 //   正文压根没回出来 ⇒ 够不着 RC=2（"没回出来"不能读成"接住了"也不能读成"没接住"）；
 //   回了但没接住形态（S3 红）⇒ RC=3 产品红；其余判据不成立同样 RC=3。
-if (fails.length && last.trim().length <= 40) {
-  console.log(`判读：这一轮没回出正文（长度=${last.length}，等满秒数=${secs * 1.5}）⇒ RC=2，属够不着，不判产品红`);
+if (fails.length && (rowsNow <= preRow.c || curT.trim().length <= 40)) {
+  console.log(`判读：这一轮没回出新正文（发前行数=${preRow.c} 现行数=${rowsNow} `
+    + `交付行长度=${curT.length}，等满秒数=${secs * 1.5}）⇒ RC=2，属够不着，不判产品红`);
   edge.kill(); ws.close(); process.exit(2);
 }
 console.log(fails.length ? `判读：${fails.length} 条不成立 ⇒ LIVE_RC=3（${fails.join(" / ")}）` : "判读：全绿 ⇒ LIVE_RC=0");
