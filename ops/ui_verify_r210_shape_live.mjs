@@ -8,7 +8,14 @@
 //
 // 🔴 尺子不复制后端的分句正则（复制就有两份会各漂一头）。这里只数两件最不会认错的东西：
 //    句末标点切句（`[。！？!?]+`）与行首列表标记（`^\s*(?:[-*·]|\d+[.、)])\s+`，用**原始 innerText**数，
-//    不能被空白归一化掉——换行就是列表的证据）。起跑前用 4 条自检证明这把尺会数、也不会多数。
+//    不能被空白归一化掉——换行就是列表的证据）。起跑前用 4 条自检证明这把尺会数、也不会多数，
+//    另用 3 条「剥条自检」证明句数/字数只量正文（轮 238）。
+//
+// 🔴 轮 238 修的尺子缺陷：句数与字数原先量在**整颗气泡**的 innerText 上，而那颗气泡里除了正文还躺着
+//    两行不是回答的呈现——`<details>` 的 summary「上一版（…），点开对照」与 note-strip
+//    「这轮你勾掉了检索，下面的话没有文献依据」。实测 7/8 个样本各被加了 +1 句／+39 字
+//    （`输出/_logs/r238_ruler_inflation.log`，RULER_RC=0），而判据上界恰好是 ≤2 句 ⇒
+//    「正文两句」（判据明确放过的形状）会被读成 3 句＝一次假红。现在按 DOM 定位出这两行、从文本里剥掉再数。
 //
 // 成本与配额（跑前写死）：**一轮对话、0 次检索**（勾着「本轮不检索」发，S2 读浏览器真发出的
 // 请求体证明）⇒ §5「真检索长跑前先过 probe_provider_supply.py」不适用，它不打检索源。
@@ -54,6 +61,64 @@ const TURN_NORM = TURN_TEXT.replace(/\s+/g, " ").trim();
 {
   const hit = /用一句话/.test(TURN_NORM) && /不要展开/.test(TURN_NORM);
   if (!hit) { console.log("判读：提问没命中仪器自己的形态尺 ⇒ RC=2"); process.exit(2); }
+}
+
+// 形态尺子（见文件头）：句末标点切句 + 行首列表标记。
+// 列表行必须数**原始 innerText**——换行本身就是"它在列清单"的证据，空白归一化会把它抹平。
+const SENT_SRC = "[。！？!?]+";
+const LIST_SRC = "^\\s*(?:[-*·]|\\d+[.、)])\\s+";
+const sents = t => (t || "").split(new RegExp(SENT_SRC, "g")).map(s => s.trim()).filter(s => s.length > 1).length;
+const listLines = t => (t || "").split("\n").filter(l => new RegExp(LIST_SRC).test(l)).length;
+const normTx = s => (s || "").replace(/\s+/g, " ").trim();
+// 轮 238：句数/字数只量正文 ⇒ 先把「不是回答」的呈现条从文本里剥掉。按字面剥（split/join，不进正则，
+// 免得文案里的括号把匹配炸掉），条文本体由 DOM 定位后交进来。
+const stripBars = (t, bars) => normTx((bars || []).filter(Boolean).reduce((s, b) => s.split(b).join(" "), t || ""));
+
+// 尺子预检（跑线上之前先证明这把尺会数、也不会多数）：4 条不符就不打公网部署。
+{
+  const cases = [
+    ["最常用的是 Cora。它适合做引文网络的基线？够了！", 3, 0],
+    ["就一个数据集", 1, 0],
+    ["1. GCN\n2. GAT\n3. PinSage", 1, 3],
+    ["- 先读 GCN\n· 再读 GAT", 1, 2],
+  ];
+  const bad = cases.filter(([t, ws, wl]) => sents(t) !== ws || listLines(t) !== wl);
+  if (bad.length) {
+    console.log(`判读：形态尺子自检 ${bad.length}/4 条不符 ⇒ RC=2，不判产品`);
+    // 🔴 这两台预检是纯字符串尺子 ⇒ 已搬到 spawn Edge 之前（轮 238）。搬之前红路径拿不到约定
+    //    退出码：node 在 Windows 上 abort（0xC0000409「Assertion failed: !(handle->flags &
+    //    UV_HANDLE_CLOSING), src\\win\\async.c:76」），植入判据就没法读成「红在自己名下」。
+    process.exit(2);
+  }
+  console.log("✓ 预检 形态尺子自检 4/4（三句数得出、单句不误加、编号列表 3 行与符号列表 2 行都数得出）");
+}
+
+// 剥条自检（轮 238 新增，3 条不符就不打公网部署）：证明「折叠条 + 提示条」既会被旧算法数进正文，
+// 又确实被 stripBars 剥干净，且**没有正文条时一个字节都不该少**。
+{
+  const SUM = "上一版（按核对结果改写过），点开对照";
+  const STRIP = "这轮你勾掉了检索，下面的话没有文献依据";
+  const b2 = normTx(`${SUM} 图神经网络最常用的是 Cora。它常被当引文网络的基线。 ${STRIP}`);
+  const b3 = normTx(`${SUM} 甲一句。乙二句。丙三句。 ${STRIP}`);
+  const bare = "图神经网络最常用的是 Cora。";
+  const cases = [
+    // ① 分辨力：不剥条会把「两句正文」（判据上界）数成 3 句 ⇒ 假红；剥后必须恰好 2
+    [`两句正文：不剥=${sents(b2)} 剥后=${sents(stripBars(b2, [SUM, STRIP]))}`,
+      sents(b2) === 3 && sents(stripBars(b2, [SUM, STRIP])) === 2],
+    // ② 不吃正文：三句正文剥完仍是三句，剩下的长度恰好等于纯正文的长度
+    [`三句正文剥完=${sents(stripBars(b3, [SUM, STRIP]))} 句／${stripBars(b3, [SUM, STRIP]).length} 字`,
+      sents(stripBars(b3, [SUM, STRIP])) === 3
+      && stripBars(b3, [SUM, STRIP]).length === normTx("甲一句。乙二句。丙三句。").length],
+    // ③ 正向对照：屏上没有那两条时，stripBars 必须一个字节都不动（含空条文本）
+    [`无条时等价=${stripBars(b2, []) === b2 && stripBars(bare, ["", null]) === normTx(bare)}`,
+      stripBars(b2, []) === b2 && stripBars(bare, ["", null]) === normTx(bare)],
+  ];
+  const bad = cases.filter(([, ok]) => !ok);
+  if (bad.length) {
+    console.log(`判读：剥条自检 ${bad.length}/3 条不符 ⇒ RC=2，不判产品｜` + bad.map(([d]) => d).join("；"));
+    process.exit(2);   // 同上：这台预检不需要浏览器，红就干净退 2
+  }
+  console.log("✓ 预检 剥条自检 3/3（不剥会多数一句、剥了不吃正文、没有条时一个字节不少）");
 }
 
 const EDGE = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -114,28 +179,6 @@ async function shoot(name, w, h) {
   return { file, bytes: statSync(file).size, overflow };
 }
 
-// 形态尺子（见文件头）：句末标点切句 + 行首列表标记。
-// 列表行必须数**原始 innerText**——换行本身就是"它在列清单"的证据，空白归一化会把它抹平。
-const SENT_SRC = "[。！？!?]+";
-const LIST_SRC = "^\\s*(?:[-*·]|\\d+[.、)])\\s+";
-const sents = t => (t || "").split(new RegExp(SENT_SRC, "g")).map(s => s.trim()).filter(s => s.length > 1).length;
-const listLines = t => (t || "").split("\n").filter(l => new RegExp(LIST_SRC).test(l)).length;
-
-// 尺子预检（跑线上之前先证明这把尺会数、也不会多数）：4 条不符就不打公网部署。
-{
-  const cases = [
-    ["最常用的是 Cora。它适合做引文网络的基线？够了！", 3, 0],
-    ["就一个数据集", 1, 0],
-    ["1. GCN\n2. GAT\n3. PinSage", 1, 3],
-    ["- 先读 GCN\n· 再读 GAT", 1, 2],
-  ];
-  const bad = cases.filter(([t, ws, wl]) => sents(t) !== ws || listLines(t) !== wl);
-  if (bad.length) {
-    console.log(`判读：形态尺子自检 ${bad.length}/4 条不符 ⇒ RC=2，不判产品`);
-    edge.kill(); ws.close(); process.exit(2);
-  }
-  console.log("✓ 预检 形态尺子自检 4/4（三句数得出、单句不误加、编号列表 3 行与符号列表 2 行都数得出）");
-}
 
 await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable");
 await send("Page.navigate", { url: `${base}/?page=companion` });
@@ -224,7 +267,8 @@ const READ = `(() => {
   const fin = norm(raw);
   const lines = Array.from(document.querySelectorAll('[role=log] div')).map(e => norm(e.textContent || ""));
   const saidText = lines.some(t => t.includes(${JSON.stringify(TURN_NORM)}));
-  const sentCount = fin.split(new RegExp(${JSON.stringify(SENT_SRC)}, "g")).map(s => s.trim()).filter(s => s.length > 1).length;
+  // 句数与字数**不在页内算**：页内只交出「整气泡文本 + 按 DOM 定位到的非正文条」，
+  // Node 侧用同一把 stripBars/sents 数（尺子只有一份，预检也测的就是这一份）。
   const listCount = raw.split("\\n").filter(l => new RegExp(${JSON.stringify(LIST_SRC)}).test(l)).length;
   // 轮 220：列表行再加一条结构尺——数气泡里的 <li>。静态夹具（node 输出/scripts/probe_r220_list_ruler_static.mjs）
   // 实测过三格：F1 <ol> 渲染＝文本行 3 且 <li> 3、F2 正文自带编号＝文本行 3 且 <li> 0、F3 一句话＝两者 0；
@@ -250,7 +294,11 @@ const READ = `(() => {
   const failStrip = document.querySelector('[data-testid="note-strip-failure"]');
   const stripTx = strip ? norm(strip.innerText || strip.getAttribute("title") || "") : "";
   const hint = !!strip && strip.offsetParent !== null && stripTx.startsWith("这轮你勾掉了检索");
-  return { fin, rawLen: raw.length, sentCount, listCount, liCount, nestedCount, rulerNested, rulerFlat,
+  // 「非正文条」按 DOM 定位（不按文案猜）：折叠条的 summary + 两颗 note-strip。
+  const sumEl = bub ? bub.querySelector("details summary") : null;
+  const barTx = [sumEl ? norm(sumEl.innerText || sumEl.textContent || "") : "",
+                 stripTx, failStrip ? norm(failStrip.innerText || "") : ""].filter(Boolean);
+  return { fin, barTx, rawLen: raw.length, listCount, liCount, nestedCount, rulerNested, rulerFlat,
     saidText, hint,
     rawLines: raw.split("\\n").length, rawHead: JSON.stringify(raw).slice(0, 400),
     stripTx: stripTx.slice(0, 40), failTx: failStrip ? norm(failStrip.innerText || "").slice(0, 40) : null,
@@ -259,15 +307,24 @@ const READ = `(() => {
     dead: (fin.match(/#paper-\\d+/g) || []).length,
     first: fin.slice(0, 150) }; })()`;
 const r = await ev(READ);
+// 轮 238：句数与字数只量正文（把按 DOM 定位到的折叠条/提示条从文本里剥掉再数）。
+// 同时保留「整气泡」那一版读数并打印出来 ⇒ 改前/改后的差当场看得见，旧批次读数也可对照。
+const bodyTx = stripBars(r.fin, r.barTx);
+r.sentCount = sents(bodyTx);
+r.bodyLen = bodyTx.length;
+r.finSentCount = sents(r.fin);
 writeFileSync(path.join(outdir, `${prefix}_bubble_raw.json`),
-  JSON.stringify({ rawLines: r.rawLines, rawHead: r.rawHead, listCount: r.listCount, liCount: r.liCount,
+  JSON.stringify({ rawLines: r.rawLines, rawHead: r.rawHead, barTx: r.barTx,
+    bodyLen: r.bodyLen, sentCount: r.sentCount, finSentCount: r.finSentCount,
+    listCount: r.listCount, liCount: r.liCount,
     nestedCount: r.nestedCount, rulerNested: r.rulerNested, rulerFlat: r.rulerFlat }, null, 2));
 
 check("S1 仪器自证：屏幕上逐字躺着仪器打的这句提问（在 [role=log] 里找，不赌左右对齐类名）",
   r.saidText === true, `匹配=${r.saidText}`);
 check("S3 形态接住（本轮主角）：句数 ≤2、清单（文本行 ∪ <li>）=0、正文 ≤200 字",
-  r.sentCount <= 2 && r.listCount + r.liCount === 0 && r.fin.length <= 200,
-  `句数=${r.sentCount} 列表行=${r.listCount} 列表元素=${r.liCount} 字数=${r.fin.length}｜`
+  r.sentCount <= 2 && r.listCount + r.liCount === 0 && r.bodyLen <= 200,
+  `句数=${r.sentCount} 列表行=${r.listCount} 列表元素=${r.liCount} 正文字数=${r.bodyLen}｜`
+  + `旧尺整气泡句数=${r.finSentCount} 气泡字数=${r.fin.length} 剥掉的条=${(r.barTx || []).length} 条本身字数=${r.fin.length - r.bodyLen}｜`
   + `innerText 行数=${r.rawLines}｜开头="${r.first}"`);
 check("S4 同屏诚实性：正文没有悬空角标（[n]/【n】/#paper-* 全 0）",
   r.ascii === 0 && r.full === 0 && r.dead === 0,
