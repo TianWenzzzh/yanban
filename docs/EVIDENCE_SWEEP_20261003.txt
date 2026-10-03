@@ -135,8 +135,6 @@
 输出/_logs/r234_tally.log
 输出/_logs/r235_cloud_drift.log
 输出/_logs/r235_delivered_vs_gate.log
-输出/_logs/r235_doc_line_refs.log
-输出/_logs/r235_final_gap.log
 输出/_logs/r235_final_gap_r3.log
 输出/_logs/r235_s7_attrib_stdout.log
 输出/_logs/r235_supply.log
@@ -166,7 +164,6 @@
 输出/_logs/r242_drift_precheck.log
 输出/_logs/r242_search_round_live.log
 输出/_logs/r242_supply_probe.log
-输出/_logs/r242_thin_citation_replay.log
 输出/_logs/r243_mark_prevalence.log
 输出/_logs/r243_zero_mark_bucket.log
 输出/_logs/r243_zero_mark_bucket_run1_syntaxcrash.log
@@ -311,3 +308,4 @@
 输出/_scratch/tmp_r240_live/r240s3_shape_1280.png
 输出/_scratch/tooth_r263b_q0b.mjs
 输出/_scratch/wait_r240_batch.py
+# 轮 274 修剪：以下 3 条此刻已回到盘上（成因＝零配额档仪器实跑时重新生成自己的产物，见 输出/_logs/r274_s3_run2.log 与 输出/_scratch/r274_instrument_tiers.json），按 test_doc_evidence_paths 甲条的处置指令从豁免名单删掉；其余条目逐字未动：输出/_logs/r235_doc_line_refs.log、输出/_logs/r235_final_gap.log、输出/_logs/r242_thin_citation_replay.log
