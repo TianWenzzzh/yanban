@@ -248,6 +248,24 @@
     证据：`输出/_logs/r247_table_narrow5.log`、`输出/_scratch/r247_table_narrow.json`、三张图
     `docs/screenshots/r247_table_1280.png`／`docs/screenshots/r247_table_390.png`／
     `docs/screenshots/r247_table_390_fixed.png`。
+37. **面板列出的每条记忆，与实际注入模型的那段不是同一串（轮 250 看到，未拍板）**：
+    `_used_memory`（`companion/conversation/dialogue_manager.py:383`）取 `raw.strip()[:160]`，
+    `memory_ctx`（`:344`）取 `raw[:160]`（少一个 `.strip()`）⇒ 当某条记录**以空白开头且够长**时，
+    面板显示的那串不是喂进去那串的子串（头部空白被剥、尾部反而多出若干字）。
+    〔实测〕机制在：`输出/scripts/probe_r250_used_memory_reach_v2.py` 的 Z5 用「2 空格 + 200 字」那型
+    植入，走产品自己的两处截断，面板文本确实没出现在 prompt 里（缺 1 条）。
+    〔实测〕**本地后果为零**：真库只读 `events.summary` 537 行 / `messages.content` 43 行里
+    没有任何一行同时满足"首字符是空白"与"够长"⇒ 分岔候选 0 条（Z6）。覆盖面那一格另判干净
+    （Z3 实测 5/5 命中，且 Z4a 抽一行必被抓、Z4b 等价重写不报）。
+    🔴 另有一格**申报为差异、不判缺陷**：`plan_prompt`（`companion/conversation/mentor.py:504`）只带
+    `memory_ctx[:400]` ⇒ 同一份记忆正文阶段带 5/5、规划阶段带 2/5，而面板只有一个 N（本轮不修、也
+    不许下一场把 2/5 读成"漏了 3 条"）。
+    **两条处置都合理，不许由你静默选**：①不修（种群实测 0，差的是尾部若干字，"参考过哪几条"这一格已实测成立）；
+    ②把两处截断对齐（`memory_ctx` 那行加同一个 `.strip()`，一行）并配「前导空白+超长」用例＋植入（§0.7）——
+    修的是"显示的文本==喂进去的文本"，**不动面板计数**。
+    **先量再选**的下一格只能是云端库分母（前置：`输出/scripts/check_cloud_drift.py` 连得上；
+    连不上就写未测，**不要在本地重跑第二遍**，本地这条已经量到底）。
+
 ## 已完成的收尾链（本轮）
 - 轮 218（把删除链读数从澄清轮挪到交付轮，并修掉仪器自己的一处假红；零产品代码改动）：〔实测·线上〕`输出/scripts/probe_r218_delivery_round_live.py`：同一句话里给足主题＋「直接给结果，别问了」（`interview_agent.py:15` 的 `WANTS_RESULTS` 认这个短语，`dialogue_manager.py:191` 据此把 `still_clarifying` 关掉），配请求体 `no_search=true`，n=3 全部落到 `state=DISCOVER`、`papers=0` 的交付轮；正文 41/33/42 字、换行 0 次，`clean_deletions` 键 3/3 在场、3/3 为空，`gate_fires` 显示「多给东西」那三条一条没开火（两趟各因 `false_memory` 重采样 1 轮），`search_note` 3/3 等于产品常量 ⇒ LIVE_RC=2（判读行写明：读到交付轮、没抓到统计块开火）。⇒ 未决 20 缺的那格第一次有了线上 API 层的 n=3 正面证据：**短答案是模型本来一句就说完，不是闸门删短、也不是闸门拉长**（轮 217 那三趟停在澄清轮、回的是三条清单，两者不是一回事）。🔴 仪器事故（同一轮内改口并复跑）：第一版把 L4 写成「正文里要含那句诚实提示」，3/3 判红并打出 RC=3 的「交付面坏了」——重读代码后确认那条提示落在**独立字段** `search_note`（`dialogue_manager.py:444`，值＝`NO_SEARCH_NOTE`），正文本来就不含它，红的是判据拿错键，不是产品坏；改判字段后 3/3 ✓。两份原始响应落 `输出/_scratch/r218_sample_1.json` 等三份供复核。🔴 仍未闭合：① 统计块那道 `strip_fabricated_search_stats` 至今没在线上开火过一次（这几轮模型压根没吐块，开火是概率事件，轮 207 量到四次只中一次）；② 「屏上那一格」指浏览器渲染面，本轮读的是后端响应字段，浏览器面仍是轮 210 的 n=1（且那是形态让位上线前）。零产品代码 ⇒ 不 `sync_cloud`；仪器与文档走镜像推送。
 - 轮 223（未决 22 后半的**修与闸门**齐，屏面读数补到轮 226：屏上「1. 1.」的双重编号在 webui 修掉，闸门 6 条 + 植入三枚各红名下）：〔读代码 + 实测〕根因不是「marker 与正文叠加」这么简单——`marked` 把 `1. 1. X` 解析成**列表套列表**（`<li><ol><li>X</li></ol></li>`），外层 `<ol>` 与内层 `<ol>` 各出一个号，屏上就是两个号。〔改产品〕`webui/src/components/Markdown.tsx`：新增 `DUP_LIST_MARKER` + `dedupeListMarkers`，在 `marked.parse` 之前折掉「列表项行首紧跟的第二个标记」；第二个标记要求后跟空白，所以 `3.14`、句中出现的 `1. 1.` 都不受影响（夹具四格逐条钉住）。〔构建〕`输出/_scratch/build_webui_r223.py` ⇒ `BUILD_RC=0`，日志有 `✓ built in 34.48s`、dist 变新。〔闸门〕`tests2/test_markdown_list_marker_dedupe.py` 6 条：正则只有一份 / 调用点接线 / 四格夹具跑真 marked 并断言**列表项里不许再套列表**。〔植入〕`输出/_scratch/plant_r223_double_marker.py` ⇒ `PLANT_RC=0`：M1 摘调用点、M2 正则永不匹配、M3 摘掉 g 各红在自己名下那条，P 等价改写静默，植入前后 sha 一致。🔴 过程如实记：第一版判据只看 `<li>` 文本，M2 当时没红在名下（`PLANT_RC=3`）——因为嵌套把第二个号藏进了内层列表，外层文本看着干净；是**这次植入把判据的形状逼出来的**，不是先想对再写对。本轮改了产品（webui）⇒ 走 `sync_cloud` + `check_cloud_drift.py`，屏面复验（看图确认只剩一个号）留到下一次线上跑（本轮没发对话请求，不新增探针项目）。
@@ -463,6 +481,40 @@
 - 本轮**零产品代码**（只动 docs 与 `输出/` 下的仪器）⇒ 显式跳过 `sync_cloud`；另记一条口径：新仪器住在 `输出/scripts/`，
   不在 `sync_cloud` 的打包清单里，所以它压根不进云端集合（drift 比对集合是从那份清单解析的，见 §6 那条「漏加就是重启即挂而 drift 全绿」）。
 
+
+## 轮 250 追加（2026-10-03 06:1x–06:2x，可追溯轴第三格：面板那句「参考了 N 条记录」逐条对账到 prompt，零模型调用）
+
+1. **量什么、为什么不是恒等式**：面板分子来自 `companion/conversation/dialogue_manager.py:378 _used_memory`
+   （前 5 条、每条 `.strip()[:160]`，`Companion.tsx:863` 打的就是它的长度），同一个 `turn["memory_items"]` 在
+   `_mentor_kwargs`（`:343-345`）里拼成 `memory_ctx`（每条 `[:160]`、**少一个 `.strip()`**），再喂
+   `mentor.build_prompt`（`companion/conversation/mentor.py:308-309` 整段塞入）。⇒「面板说参考过」与
+   「模型真看到」之间有两条可分岔的缝：覆盖面（少带一条）与文本（两处截断不等）。本轮各量一格。
+2. 〔实测〕**覆盖面这一格是干净的**：`输出/scripts/probe_r250_used_memory_reach_v2.py` ⇒ `USED_RC=0`
+   （日志 `输出/_logs/r250_used_memory_reach_v2.log`，逐例数据 `输出/_scratch/r250_used_memory_reach_v2.json`）。
+   夹具 5 条 ×159 字，面板列 5 条**逐条**都能在正文 prompt 里找到（Z3，prompt 974 字、缺 0 条）；
+   这把尺量过牙：抽掉第 3 条再拼 prompt，判据**恰好**抓到那一条（Z4a），把 ctx 逐字等价重写再拼则一条都不报（Z4b）。
+3. 〔实测〕**文本那一格确实有一型会分岔，但本地后果为零**：面板 `.strip()[:160]` 对 ctx `[:160]` ⇒
+   「首字符是空白 ∧ 够长」那条记录，面板显示的串不是注入串的子串（Z5 预测命中：植入 2 空格+200 字那型，缺 1 条）。
+   真库只读分母（Z6，`mode=ro` 打开被跟踪的 `data/yanban.db`，一行不写）：`events.summary` 537 行
+   （>160 字 **0**、首字符空白 **0**）、`messages.content` 43 行（>160 字 6、首字符空白 **0**）
+   ⇒ 候选 0、按产品原式真分岔 **0 条**。机制在、种群 0 ⇒ 登记为未决 37，**处置交回拍板**，本轮不改产品代码。
+4. 〔实测·申报，不是缺陷〕**同一份记忆在两个阶段的覆盖面不同**：`plan_prompt`（`mentor.py:503-504`）写的是
+   `memory_ctx[:400]`，夹具 5×159 字（ctx 全长 849 字）时正文 prompt 带 5/5、规划 prompt 只带 **2/5**，
+   而界面上只有**一个** N。面板那句说的是"这一轮"、正文阶段确实全带 ⇒ 本轮判它**不是**缺陷，只把差异写下来；
+   🔴 不许下一场拿这个 2/5 去当"漏了 3 条"的读数——它量的不是同一个阶段。
+5. **仪器自纠两格（都是判据被实测驳回，不回头放宽，改的是判据形状）**：
+   · `输出/scripts/probe_r250_used_memory_reach.py`（v1）首跑 `USED_RC=2`：🔴「植一条 prompt 里必然不存在的记录」
+     这一支**恒不红**——面板与 ctx 同源，改 `memory_items` 必然同时改两边，植入串于是也进了 prompt
+     （日志 `输出/_logs/r250_used_memory_reach.log` 留着）。正解＝植入改走**输入形态**（前导空白+超长），
+     让分岔由产品自己的两次截断造出来。
+   · v2 首跑打了一句"规划 prompt 带 0 条"，实为 `TypeError: plan_prompt() got an unexpected keyword
+     argument 'gaps'` 被 except 吞掉的**假读数**（作废日志留档
+     `输出/_logs/r250_used_memory_reach_v2_run1_falsezero.log`）⇒ "调不通"与"带 0 条"在读数里同形；
+     kwargs 改按 `inspect.signature` 筛，并把"调用成功"自占一格。**这是「键在≠值非空」的第三个变体**。
+6. **本轮的边界（不许越界读）**：零产品代码、零新用例、零模型调用、零真检索、零配额 ⇒ 全量 `pytest -q`
+   不跑（权威行不动，现读 `^G1 pytest=`）、无新图（呈现轴本轮没动，§0.8 不适用）。
+   `check_cloud_drift.py` 仍按轮 245—247 的止损**不试第四次** ⇒ 线上 build 与未决 34/35/37 的**云端分母都记未测**；
+   未决 21/23/25/26/27/28/29/31/32/33/34/35/36/37 的处置全部仍交拍板。
 
 ## 轮 249 追加（2026-10-03 05:4x–05:5x UTC+8，呈现轴第五格：把「删完越界角标留下的两型残迹，读者看得见哪一型」从〔推断〕换成现役构建上的屏面实测）
 
