@@ -41,9 +41,29 @@
 //      三条处置（加载未完成时两支都不画／只挡「还没有记忆」那一支／认它无所谓）**全部交回拍板**；
 //    那一帧**没有**那两句（面板挂载了但提示没画）⇒ 公开撤回未决 45 那句推断，并把标题里的状态字一起改。
 // 退出码：0 读数成立（判线两头都算成立）／2 拦截没生效、非零几何不过、两颗牙没咬住、加载没完成。
-// 用法（逐字，两臂各一条，先各起一份夹具服务）：
-//   PYTHONUTF8=1 code/yanban/.venv/Scripts/python.exe -u 输出/scripts/ui_state_missing_server_r265.py --tag r266m --port 8241
-//   node 输出/scripts/ui_verify_r266_first_frame_hint.mjs --base http://127.0.0.1:8241 --port 9761 --prefix r266m --width 1280
+//
+// ===== 轮 267 追加档 `--open-drawer`（v26 §2 预登记的 S2＋S3：补「窄屏学生实际看不看得见这一帧」那一格）=====
+//   为什么加这一档：轮 266 的 390 臂抽屉默认收起 ⇒ 首帧照片拍不到面板，那一格**未量**（写进了天花板③）。
+//   这一档＝同一台仪器、同一套判据，只在**尚未放行**的那一帧多点一次「论文·知识库」把抽屉开出来
+//   （仪器侧一次交互，不改产品代码），然后量那两句在不在屏上、rect 是否非零，并真的拍到照片里。
+//   🔴 延迟必须加长（`--delay 4000`）：开抽屉＋等重排要 ~700ms，1800ms 的窗口不够；分母仍是**注入延迟下的采样帧**。
+//   G1 抽屉真开：点「论文·知识库」必须返回 true，且盒子 `boxClientH` 从 0 变非 0（拿不到＝交互没生效，不是产品没画）。
+//   G2 开完抽屉两句**仍在场**且各自 rect 高度 >0（`missingRect`／新增的 `emptyRect`），且 `rowCount` 仍是 0；
+//      🔴 零几何不算「看得见」（轮 264/265 各踩过一次的那一族）。
+//   G3 这一拍必须仍在放行之前：`intercepts[0].releasedAt` 此刻必须还是 null（否则照片拍的又不是首帧）。
+//   🔴 轮 267 首跑更正（`--open-drawer` 第一次跑 RC=2，留档 `输出/_logs/r267_n_open_run1.log`）：
+//      G1 原本拿「盒子 `boxClientH` 从 0 变非 0」当「抽屉真开」的权威，而那个盒子是 `uniq[0].closest("div.overflow-y-auto")`
+//      ——**清单没有行时它按构造就是 null**，而本轮量的恰恰是 `rowCount==0` 那一帧 ⇒ 判据永远取不到值。
+//      红的是我的取数层级（轮 266 自错①的同一族：权威没取在真正持有它的那一层），不是产品。
+//      改法＝权威换成**抽屉按钮文案翻转**（「论文·知识库」→「收起面板」，就是 `panelOpen` 的直接读数），
+//      `boxClientH` 降级为申报值并写明「rows==0 时为 null」。判据实质（「抽屉真开」）一个字没放宽。
+//      同一次失败读数里 G2 已给出非零 rect（miss h=36／empty h=19，视口 390x1400）——抽屉其实开了，只是我当时没拿对证据。
+//   S3 两颗牙（沿用 F5/F6，互斥）：甲＝G1＋G2 成立（窄屏这一帧真看得见）；乙＝放行加载完之后两句都消失、
+//      焦点行仍在（F6/F6b）——拿不到就说明是定位器被我改坏了。判线：甲成立 ⇒ 窄屏可见性从「未量」变〔实测〕；
+//      甲不成立 ⇒ 分清「抽屉没开」（RC=2，尺子问题）与「开了但屏上没这两句」（读数成立，收窄轮 266 那句呈现）。
+//   用法（逐字，两档）：
+//     node 输出/scripts/ui_verify_r266_first_frame_hint.mjs --base http://127.0.0.1:8241 --port 9761 --prefix r266m --width 1280
+//     node 输出/scripts/ui_verify_r266_first_frame_hint.mjs --base … --port … --prefix r267n --width 390 --open-drawer --delay 4000
 import { mkdirSync, writeFileSync, mkdtempSync, statSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -52,7 +72,14 @@ import path from "node:path";
 const argv = {};
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (a.startsWith("--")) argv[a.slice(2)] = process.argv[++i];
+  if (!a.startsWith("--")) continue;
+  const key = a.slice(2), next = process.argv[i + 1];
+  // 🔴 轮 267 首跑更正：原来无条件 `argv[key] = process.argv[++i]`，于是布尔开关 `--open-drawer`
+  //    把后面那个真参数 `--delay` 当成自己的值吃掉 ⇒ `--delay 4000` 被静默丢弃、实跑标称 1800ms
+  //    （日志 `输出/_logs/r267_n_open_run2.log` 里「标称 1800ms」就是这件事的凭据）。
+  //    改法：下一个 token 以 `--` 开头（或没有下一个）就当布尔 true，不吃参数。
+  if (next === undefined || next.startsWith("--")) { argv[key] = true; }
+  else { argv[key] = next; i++; }
 }
 const base = argv.base || "http://127.0.0.1:8241";
 const cdpPort = argv.port || "9761";
@@ -68,7 +95,8 @@ const TOKEN = "紫色香蕉光谱";
 const CHAT_TEXT = `${TOKEN}这个方向我还没看完，再帮我补几篇`;
 const EMPTY_TXT = "还没有记忆";            // MemoryPanel.tsx:150 那句的开头一截
 const HEAD_TXT = "系统记得的";             // MemoryPanel.tsx:140 那一行＝面板已挂载的旁证
-const DELAY_MS = 1800;                     // 拦下来之后压多久再放行（预登记 ≥1500）
+const OPEN = "open-drawer" in argv;         // 轮 267 档：在未放行那一帧把抽屉点开（仪器侧一次交互，不改产品代码）
+const DELAY_MS = parseInt(argv.delay || "1800", 10);  // 拦下来之后压多久再放行（预登记 ≥1500；开抽屉那一档用 4000）
 const MIN_HOLD_MS = 1200;                  // 实测放行间隔地板（比标称留余量）
 
 const sha16 = p => createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 16);
@@ -78,7 +106,8 @@ const sha16 = p => createHash("sha256").update(readFileSync(p)).digest("hex").sl
   const bad = [];
   if (WIDTH !== 390 && WIDTH !== 1280) bad.push(`宽度只允 390／1280，收到 ${WIDTH}`);
   if (!existsSync(HANDOFF)) bad.push(`handoff 不在盘上：${HANDOFF}（夹具服务没起或 --tag 与 --prefix 不同名）`);
-  for (const t of ["frame", "after"])
+  if (OPEN && WIDTH !== 390) bad.push(`--open-drawer 只配 390（宽屏抽屉不收起，那一格没意义），收到 ${WIDTH}`);
+  for (const t of (OPEN ? ["frame_open", "after"] : ["frame", "after"]))
     if (existsSync(path.join(outdir, `${prefix}_${t}_${WIDTH}.png`))) bad.push(`图名已存在，会覆盖旧图：${t}_${WIDTH}.png`);
   if (bad.length) { console.log(`判读：F0 不过 ⇒ RC=2：${bad.join("；")}`); process.exit(2); }
   console.log("✓ F0 纯字符串自检 + handoff 在场 + 不覆盖旧图（在 spawn 之前）");
@@ -170,7 +199,10 @@ const READ = `(() => {
     missingRect: hint.length ? rect(hint[0]) : null,
     emptyN: empty.length,
     emptyText: empty.length ? (empty[0].textContent || "").trim().slice(0, 40) : null,
+    emptyRect: empty.length ? rect(empty[0]) : null,
     focusN: qa('[data-testid="memory-focus"]').length,
+    drawerLabel: (() => { const d = qa("button").find(x => ["论文·知识库", "收起面板"].includes((x.textContent || "").trim()));
+      return d ? (d.textContent || "").trim() : null; })(),
     umFound: !!um, umOpen: um ? !!um.open : null,
     jumpIds: qa('[data-testid^="used-memory-jump-"]').map(b => parseInt(b.getAttribute("data-event-id"), 10))
   };
@@ -283,12 +315,37 @@ const frames = [];
 const t0 = Date.now();
 let released = false;
 let shotFrame = null;
-while (Date.now() - t0 < 9000) {
+let openRead = null;
+const wantShot = OPEN ? true : WIDTH !== 390;
+while (Date.now() - t0 < 12000) {
   const f = await ev(READ);
   frames.push(f);
-  if (!released && shotFrame === null && WIDTH !== 390 &&
-      f.missingN >= 1 && f.emptyN >= 1 && f.rowCount === 0 && f.headPresent)
-    shotFrame = await shoot("frame", f);
+  if (!released && shotFrame === null && wantShot &&
+      f.missingN >= 1 && f.emptyN >= 1 && f.rowCount === 0 && f.headPresent) {
+    let fr = f;
+    if (OPEN) {
+      const clicked = await ev(clickByText("button", "论文·知识库"));
+      await sleep(700);
+      openRead = await ev(READ);
+      check("G1 抽屉真开：按钮文案从「论文·知识库」翻到「收起面板」（＝panelOpen 的直接读数）",
+        clicked === true && f.drawerLabel === "论文·知识库" && !!openRead && openRead.drawerLabel === "收起面板",
+        `clicked=${clicked}｜label ${f.drawerLabel}→${openRead && openRead.drawerLabel}` +
+        `｜boxClientH ${f.boxClientH}→${openRead && openRead.boxClientH}（rows==0 时那个盒子按构造不存在＝null，见头里首跑更正）`);
+      check("G2 开完抽屉两句仍在场、rowCount 仍为 0，且各自 rect 高度 >0（零几何不算「看得见」）",
+        !!openRead && openRead.missingN >= 1 && openRead.emptyN >= 1 && openRead.rowCount === 0 &&
+        !!openRead.missingRect && openRead.missingRect.h > 0 && !!openRead.emptyRect && openRead.emptyRect.h > 0,
+        openRead ? `miss=${openRead.missingN} empty=${openRead.emptyN} rows=${openRead.rowCount} ` +
+          `missRect=${JSON.stringify(openRead.missingRect)} emptyRect=${JSON.stringify(openRead.emptyRect)} ` +
+          `视口=${openRead.innerW}x${openRead.innerH}` : "没读到");
+      check("G3 这一拍仍在放行之前（否则照片拍的又不是首帧）",
+        intercepts.length > 0 && intercepts[0].releasedAt === null,
+        `now=${Date.now()} releasedAt=${intercepts.length ? intercepts[0].releasedAt : null}`);
+      if (clicked !== true || !openRead || openRead.drawerLabel !== "收起面板")
+        await die("G1 不过：抽屉没真开（文案没翻）⇒ 窄屏可见性这一格量不到（尺子问题，不是产品红）");
+      fr = openRead;
+    }
+    shotFrame = await shoot(OPEN ? "frame_open" : "frame", fr);
+  }
   if (intercepts.length && intercepts[0].releasedAt) released = true;
   if (released && f.rowCount > 0) break;
   await sleep(120);
@@ -318,8 +375,11 @@ note(`  F5 申报：面板已挂载（headPresent）的帧有 ${mountedFrames.le
   frames.filter(f => f.headPresent && f.rowCount === 0 && f.missingN >= 1).length} 帧、emptyN>=1 的 ${
   frames.filter(f => f.headPresent && f.rowCount === 0 && f.emptyN >= 1).length} 帧`);
 
-// 🔴 F7 的第二半：延迟帧那张照片必须真的在未放行时拍到（宽屏臂）；390 臂按头里的申报不拍。
-if (WIDTH === 390)
+// 🔴 F7 的第二半：延迟帧那张照片必须真的在未放行时拍到。轮 267 的 `--open-drawer` 档拍的是「开完抽屉的那一帧」。
+if (OPEN)
+  check("F7 开抽屉后的延迟帧照片拍到", shotFrame !== null && !!openRead,
+    shotFrame ? shotFrame.file : "循环里一次都没拍成");
+else if (WIDTH === 390)
   note("  F7 申报：390 抽屉默认收起、面板在照片里不可见 ⇒ 不拍 `_frame_`（那一拍必然与聊天面同图）；该臂延迟帧判据取自 DOM");
 else
   check("F7 延迟帧照片在放行之前拍到", shotFrame !== null, shotFrame ? shotFrame.file : "循环里一次都没拍成");
@@ -353,9 +413,9 @@ if (shaNow !== H.tracked_sha16_before) {
 const verdict = frameHit.length > 0
   ? "延迟帧里两句同时在场 ⇒ 未决 45 从〔推断〕升〔实测〕，记未修并把三条处置交回拍板"
   : "延迟帧里没有那两句（面板挂载了却没画）⇒ 公开撤回未决 45 那句推断";
-dump({ width: WIDTH, height: HEIGHT, delayMs: DELAY_MS, handoff: H, pickIn, pre,
+dump({ width: WIDTH, height: HEIGHT, delayMs: DELAY_MS, openDrawer: OPEN, handoff: H, pickIn, pre,
        intercepts, holds, maxHold, frames, frameHitCount: frameHit.length,
-       mountedFrames: mountedFrames.length, after: last, verdict,
+       mountedFrames: mountedFrames.length, openRead, after: last, verdict,
        tracked_sha16_after: shaNow, shots: [shotFrame, shotAfter].filter(Boolean) });
 note(`  判线读数：${verdict}`);
 
