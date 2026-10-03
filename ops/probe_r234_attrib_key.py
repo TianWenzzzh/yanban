@@ -41,9 +41,18 @@ GLOB = f"E:/AIC智能体迁移包/输出/_logs/{TAG}_s*_live.log"
 OUT = Path(f"E:/AIC智能体迁移包/输出/_logs/{TAG}_attrib_key.log")
 
 INNER = r'''
-import json
-from companion.conversation import dialogue_manager as dm
-conn = dm._conn()
+import json, sqlite3
+from companion import db as _dbmod
+# 轮 276 S2（未决 48）：连库方式换成物理只读，三件一起——mode=ro＋query_only＋当场验一次「写被拒」。
+# 只读打不开就 RC=2，绝不「顺手」退回写连接；写居然成功 ⇒ 这台不是只读，读数作废。
+conn = sqlite3.connect("file:" + str(_dbmod.DB_PATH).replace("\\", "/") + "?mode=ro", uri=True)
+conn.execute("PRAGMA query_only=ON")
+try:
+    conn.execute("CREATE TABLE _r276_ro_guard(x)")
+    print("RO_SELFTEST=FAIL（写居然成功了 ⇒ 这台不是只读，不读任何结论）")
+    raise SystemExit(2)
+except sqlite3.OperationalError:
+    print("RO_SELFTEST=OK｜mode=ro＋query_only＋SQLite 当场拒写 ⇒ 物理只读｜DB=" + str(_dbmod.DB_PATH))
 msg = conn.execute(
     "SELECT c.project_id, m.id, m.created_at, length(m.content), substr(m.content,1,40) "
     "FROM messages m JOIN conversations c ON c.id = m.conversation_id "
