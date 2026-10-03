@@ -121,7 +121,11 @@ button:not(:disabled):active {
 .report-prose ol { list-style: decimal; }
 .report-prose li { margin: 4px 0; }
 .report-prose li::marker { color: theme("colors.primary.500"); }
-.report-prose table { border-collapse: collapse; margin: 12px 0; }
+.report-prose table { border-collapse: collapse; margin: 12px 0; table-layout: fixed; width: 100%; }
+/* 首列定宽：轮 277 量尺实测 390 档「形状」2 字 2 行、「一句话」3 字 3 行（1280 档 0 枚）；6em＝81px 容得下
+   4 个 13.5px 汉字，7em 实测只让第二列多一行。屏面尺 ui_r277_table_fix_candidates.mjs，源码闸门 tests2/test_webui_table_narrow.py。 */
+.report-prose th:first-child,
+.report-prose td:first-child { width: 6em; }
 .report-prose th,
 .report-prose td {
   border: 1px solid theme("colors.gray.200");
