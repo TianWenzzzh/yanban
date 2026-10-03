@@ -52,6 +52,30 @@ def missing_paths(text: str) -> list[str]:
     return [p for p in evidence_paths(text) if not resolve(p).exists()]
 
 
+# 🔴 2026-10-03 21:29→21:51 之间，用户手工清理了 `输出/_scratch/`（整个目录）与 `输出/_logs/`（全部内容）
+#    ⇒ 数百条历史证据指针当场失效。处置＝**逐条冻结的名单豁免**，不是放宽判据：
+#    名单＝那一刻本闸门自己判红时打印的 missing 集（生成器 `输出/scripts/sweep_inventory_r264.py`，
+#    来源日志 `输出/_logs/r264_docpaths.log`），落在 git 受管的 `docs/EVIDENCE_SWEEP_20261003.txt`。
+#    豁免只认**逐字出现在名单里**的那一条：这两个前缀下轮 264 之后新增的任何文件名都不在名单里，
+#    照样判红 ⇒ 闸门对"未来的读数"不降级。名单自身的形状由下面两条新用例守。
+SWEEP = DOCS / "EVIDENCE_SWEEP_20261003.txt"
+SWEEP_PREFIXES = ("输出/_logs/", "输出/_scratch/")
+SWEEP_FLOOR = 300
+
+
+def swept_paths() -> set[str]:
+    return {ln.strip() for ln in SWEEP.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.startswith("#")}
+
+
+def unexempted(paths: list[str]) -> list[str]:
+    """豁免只发生在这一层，且**只认逐条命中名单**的那一条通道：主判据与下面那条对照用例
+    都走这里（轮 264 的植入 I3 抓到过一次：对照若直接测 `missing_paths`，就把"豁免有没有扩面"
+    测成了"提取器有没有报缺失"，改成按前缀豁免也不会红）。"""
+    swept = swept_paths()
+    return [p for p in paths if p not in swept]
+
+
 def test_docs_are_read_and_yield_a_real_population():
     """先证明仪器连上了被测物：读得到 23 份、总量过地板、地板点名的每一份都过自己的地板。
     没有这条，glob 或提取器坏掉会让下面那条恒绿。"""
@@ -67,7 +91,7 @@ def test_docs_are_read_and_yield_a_real_population():
 
 
 def test_every_evidence_path_named_in_the_docs_exists():
-    bad = {n: missing_paths(t) for n, t in doc_texts().items()}
+    bad = {n: unexempted(missing_paths(t)) for n, t in doc_texts().items()}
     bad = {n: m for n, m in bad.items() if m}
     assert not bad, "文档点了不存在的证据文件（这就是'说做了没验了'）：" + "；".join(
         f"{n} → {'、'.join(m)}" for n, m in sorted(bad.items()))
@@ -93,3 +117,30 @@ def test_cross_repo_path_resolves_against_the_named_repo_and_still_bites():
     d = pathlib.PurePosixPath(good)
     bogus = f"{d.parent}/r000_这条本来不存在.{d.suffix.lstrip('.')}"
     assert missing_paths(f"读数见 {bogus}") == [bogus], "跨仓路径改个名没抓到 ⇒ 那一支语法是装饰"
+
+
+def test_sweep_exemption_is_narrow_and_load_bearing():
+    """清扫豁免自己得被守住——它是一条**会让闸门少判红**的口子，所以三件事都得有牙：
+      甲 形状：名单非空且过地板、每条都在两个前缀下、且**此刻确实不在盘上**
+         （名单里出现一个还存在的路径 ⇒ 它在宣布没丢的东西丢了；出现前缀外的一条 ⇒ 豁免在偷偷扩面）。
+      乙 承重：从名单里拿掉任意一条，那一条必须重新判红（证明闸门真的在读这份名单，不是摆设）。
+      丙 不扩面：同样在 `输出/_logs/` 下、但**不在名单里**的一个不存在文件名，必须照旧判红
+         （证明豁免是"逐条"而不是"按前缀"——轮 264 之后的新读数仍然受这条闸门保护）。
+    """
+    swept = swept_paths()
+    assert len(swept) >= SWEEP_FLOOR, f"名单只有 {len(swept)} 条（地板 {SWEEP_FLOOR}）⇒ 名单被截断或读错文件"
+    outside = sorted(p for p in swept if not p.startswith(SWEEP_PREFIXES))
+    assert not outside, f"名单里有 {len(outside)} 条不在两个前缀下（前 3：{outside[:3]}）⇒ 豁免面被扩大，先收窄"
+    alive = sorted(p for p in swept if resolve(p).exists())
+    assert not alive, f"名单里有 {len(alive)} 条此刻又在盘上（前 3：{alive[:3]}）⇒ 名单过期，把回来的那些删掉"
+
+    listed = sorted(swept)[0]
+    assert missing_paths(f"读数见 {listed}") == [listed], "名单里这一条没被判成缺失 ⇒ 提取器与名单不同形，豁免无从生效"
+    assert unexempted([listed]) == [], "名单内这条没被豁免掉 ⇒ 豁免没接上"
+    test_every_evidence_path_named_in_the_docs_exists()   # 乙 承重：名单在盘上却判红 ⇒ 主判据没在用豁免
+    d = pathlib.PurePosixPath(listed)
+    unlisted = f"{d.parent}/r000_这条本来不存在.log"
+    assert unlisted not in swept, "合成的那条恰好撞进名单 ⇒ 换名字再测"
+    assert missing_paths(f"读数见 {unlisted}") == [unlisted], "名单外的路径连提取都没抓到 ⇒ 后面那步无从判起"
+    assert unexempted(missing_paths(f"读数见 {unlisted}")) == [unlisted], \
+        "前缀内、名单外的路径没被判红 ⇒ 豁免按前缀生效了（判据已废）"

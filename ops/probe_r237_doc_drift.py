@@ -138,6 +138,49 @@ def live_max_tally() -> int:
     return max(rs) if rs else -1
 
 
+# 轮 264 加：`输出/_logs` 被手工清空之后（未决 44），盘上一份 tally 都没有，F4 会永远取不到而把整支
+# 回扫仪器变成"永久红"。退回的权威**不是**新造的数，就是 `tests2/test_doc_evidence_paths.py` 用的那份
+# 逐条冻结名单里 `输出/_logs/` 前缀下的最大 tally —— 名单里若一条 tally 都没有 ⇒ 照旧返回 -1 ⇒ F4 判红，
+# 不许凭空造一个轮号。（两侧共用名单的风险：闸门拿它「只申报不判红」，这里拿它「取一个数」，
+# 维度不同；且这份退回是**响亮失败**的——名单缺 tally 就红，不会静默变绿。）
+SWEEP = YANBAN / "docs" / "EVIDENCE_SWEEP_20261003.txt"
+SWEEP2 = PKG / "输出" / "EVIDENCE_SWEEP_20261003_输出层.txt"
+SWEEP_LOG_PREFIX = "输出/_logs/"
+SWEEP_PREFIXES = ("输出/_logs/", "输出/_scratch/")
+
+
+def swept_paths() -> set[str]:
+    """两份逐条冻结名单的并集：docs 闸门那份（308 条）＋本仪器自己那次判红那份。
+    都只认这两个前缀；形状由 `tests2/test_doc_evidence_paths.py` 与本文件 S4 两颗牙守着。"""
+    out: set[str] = set()
+    for f in (SWEEP, SWEEP2):
+        if not f.exists():
+            continue
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            p = ln.strip()
+            if p and not p.startswith("#") and p.startswith(SWEEP_PREFIXES):
+                out.add(p)
+    return out
+
+
+def tally_authority() -> tuple[int, bool]:
+    """(tally 轮号, 是否来自冻结名单)。两边都取不到 ⇒ (-1, False)。"""
+    live = live_max_tally()
+    if live >= 0:
+        return live, False
+    if not SWEEP.exists():
+        return -1, False
+    rs = []
+    for ln in SWEEP.read_text(encoding="utf-8").splitlines():
+        p = ln.strip()
+        if not p.startswith(SWEEP_LOG_PREFIX):
+            continue
+        m = TALLY_RE.search(p.split("/")[-1])
+        if m:
+            rs.append(int(m.group(1)))
+    return (max(rs), True) if rs else (-1, False)
+
+
 def live_head_round() -> int:
     try:
         r = subprocess.run(["git", "-C", str(YANBAN), "log", "-1", "--format=%s"],
@@ -205,17 +248,25 @@ def grep_commands(text: str) -> list[tuple[str, str]]:
 
 
 def check_one(text: str, *, title_round: bool, head_round: int, tally_max: int,
-              undrej_live: int, undrej_entries: int, handoff: bool) -> list[str]:
+              undrej_live: int, undrej_entries: int, handoff: bool,
+              declared_sink: list | None = None) -> list[str]:
     bad: list[str] = []
+    swept = swept_paths()
     paths = sorted(set(PATH_RE.findall(text)))
     for p in paths:
         kind, _hits = classify(p)
         if kind == "absent":
+            # 🔴 豁免是**逐条**的（路径必须原样出现在冻结名单里），不是按前缀放过整棵目录；
+            #    放过的那一条要进 declared_sink 打印出来，不许静默消失（S4 两颗牙守这里）。
+            if p in swept:
+                if declared_sink is not None:
+                    declared_sink.append(p)
+                continue
             bad.append(f"C1 点名的路径在任何一根下都不存在：{p}")
     if handoff:
         for n in latest_pointers(text):
             if n != tally_max:
-                bad.append(f"C2「最近一次」指针指向 r{n}_tally.log，盘上最大是 r{tally_max}")
+                bad.append(f"C2「最近一次」指针指向 r{n}_tally.log，权威 tally 是 r{tally_max}")
         if title_round:
             r = max_round(text.splitlines()[0] if text else "")
             if r is None:
@@ -250,7 +301,7 @@ def check_one(text: str, *, title_round: bool, head_round: int, tally_max: int,
 def selfcheck() -> list[str]:
     """S1 三态 / S2 负控 / S3 等价对照。返回失败原因列表，非空 ⇒ RC=2（判读作废）。"""
     fail: list[str] = []
-    tm, hr, ul = live_max_tally(), live_head_round(), live_max_undrej()
+    tm, hr, ul = tally_authority()[0], live_head_round(), live_max_undrej()
     if tm < 0 or hr < 0 or ul < 0:
         return [f"F4 权威现读取不到（tally={tm} HEAD轮={hr} 未决={ul}）"]
 
@@ -294,6 +345,29 @@ def selfcheck() -> list[str]:
                      undrej_entries=ent, handoff=True)
     if got2:
         fail.append(f"S3 等价对照本该全放过却报了 {len(got2)} 条：{got2[:2]}")
+
+    # S4 🔴 轮 264 新加的「逐条冻结豁免」两颗牙（缺任何一颗，豁免就是放宽判据）：
+    #     甲＝名单内、此刻确实缺席的一条必须**只申报不判红**，且必须落到 declared_sink；
+    #     乙＝名单外、同一前缀下的一条必须照旧判红（否则豁免就退化成「放过整棵 _logs」）。
+    swept = swept_paths()
+    listed = next((x for x in sorted(swept) if classify(x)[0] == "absent"
+                   and PATH_RE.findall("读数见 " + x + "；")), None)
+    if listed is None:
+        fail.append(f"S4 牙甲缺夹具：名单里取不到「此刻确实缺席、且 PATH_RE 认得」的一条（名单 {len(swept)} 条）")
+    else:
+        sink_a: list[str] = []
+        ga = check_one(f"# 研伴 2.0 · 轮 {hr} 后交接\n读数见 {listed}；未决 {ul} 见台账\n",
+                       title_round=True, head_round=hr, tally_max=tm, undrej_live=ul,
+                       undrej_entries=ent, handoff=True, declared_sink=sink_a)
+        if [x for x in ga if x.startswith("C1")] or sink_a != [listed]:
+            fail.append(f"S4 牙甲：名单内缺席的一条应当申报而非判红，实得 C1={[x for x in ga if x.startswith('C1')]} sink={sink_a}")
+    unlisted = "输出/_logs/r0000_名单外的假日志.log"
+    sink_b: list[str] = []
+    gb = check_one(f"# 研伴 2.0 · 轮 {hr} 后交接\n读数见 {unlisted}；未决 {ul} 见台账\n",
+                   title_round=True, head_round=hr, tally_max=tm, undrej_live=ul,
+                   undrej_entries=ent, handoff=True, declared_sink=sink_b)
+    if not any(x.startswith("C1") and unlisted in x for x in gb) or sink_b:
+        fail.append(f"S4 牙乙：名单外、同前缀的一条必须判红（前缀级豁免＝放宽判据），实得 {[x for x in gb if x.startswith('C1')]} sink={sink_b}")
     return fail
 
 
@@ -301,7 +375,9 @@ def main() -> int:
     if len(sys.argv) > 1:
         print(f"判读不吃参数，收到 {sys.argv[1:]} ⇒ 先确认仪器版本，判读作废")
         return 2
-    print(f"权威现读：盘上最大 tally=r{live_max_tally()}｜git HEAD 轮={live_head_round()}"
+    tm0, declared = tally_authority()
+    src = "（盘上现读）" if not declared else "（盘上 0 份 *_tally.log ⇒ 退回 20261003 冻结名单）"
+    print(f"权威现读：tally=r{tm0}{src}｜git HEAD 轮={live_head_round()}"
           f"｜现读最大未决={live_max_undrej()}")
     bad = selfcheck()
     if bad:
@@ -309,15 +385,17 @@ def main() -> int:
         for x in bad:
             print(f"  · {x}")
         return 2
-    print("自检：S1 三态（歧义/命中/缺失）、S2 负控 C1–C5 各抓到、S3 等价对照全放过 ⇒ 尺子会红")
+    print("自检：S1 三态（歧义/命中/缺失）、S2 负控 C1–C5 各抓到、S3 等价对照全放过、"
+          "S4 冻结豁免两颗牙（名单内只申报／名单外同前缀照旧判红）⇒ 尺子会红")
 
     items, notes = verdict_set()
     if len(items) < DOC_FLOOR:
         print(f"F1 地板不过：在册判红集只取到 {len(items)} 份（地板 {DOC_FLOOR}）⇒ {notes}，判读作废")
         return 2
-    head_round, tally_max, undrej_live = live_head_round(), live_max_tally(), live_max_undrej()
+    head_round, tally_max, undrej_live = live_head_round(), tally_authority()[0], live_max_undrej()
     undrej_entries = undrej_section()[0]
     total = 0
+    declared: list[str] = []
     findings: list[str] = []
     for tag, p in items:
         text = read(p)
@@ -332,9 +410,11 @@ def main() -> int:
         print(f"{tag} {rel}\t路径={n} 歧义={amb}")
         for f in check_one(text, title_round=(tag == "V1接棒件"), head_round=head_round,
                            tally_max=tally_max, undrej_live=undrej_live,
-                           undrej_entries=undrej_entries, handoff=(tag == "V1接棒件")):
+                           undrej_entries=undrej_entries, handoff=(tag == "V1接棒件"),
+                           declared_sink=declared):
             findings.append(f"{tag}: {f}")
             print(f"    🔴 {f}")
+    print(f"逐条申报的已冻结缺席指针（不判红，但计数在场）：合计 {len(declared)} 条")
     if total < TOTAL_FLOOR:
         print(f"F2 地板不过：在册合计只提取到 {total} 条（地板 {TOTAL_FLOOR}）⇒ 判读作废")
         return 2
