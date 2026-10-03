@@ -54,8 +54,21 @@ ROOT = pathlib.Path(r"E:\AIC智能体迁移包")
 REPO = ROOT / "code" / "yanban"
 TRK = REPO / "data" / "yanban.db"
 SCR = ROOT / "输出" / "_scratch"
-COPY = SCR / "r259_copy.db"
-HANDOFF = SCR / "r259_handoff.json"
+
+
+def flag(name, default):
+    """轮 260 加的开关：`--pair-index 1` 拍种群里的第二个项目，`--tag r260` 换落点名。
+    默认值就是轮 259 那一跑，不加参数 ⇒ 旧读数可复现。"""
+    for i, a in enumerate(sys.argv):
+        if a == name and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+
+TAG = flag("--tag", "r259")
+PAIR_INDEX = int(flag("--pair-index", "0"))
+COPY = SCR / (TAG + "_copy.db")
+HANDOFF = SCR / (TAG + "_handoff.json")
 PAIRS = SCR / "r257_transition_pair.json"
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
@@ -104,7 +117,9 @@ def dup_ids(pid: str) -> list:
 missing = [p for p in pair_projects if p not in projects]
 if missing:
     bail("RC=2 副本里找不到 pair_projects 这些项目：" + str(missing))
-TARGET = pair_projects[0]
+if PAIR_INDEX >= len(pair_projects):
+    bail("RC=2 --pair-index 越界：" + str(PAIR_INDEX) + "／种群只有 " + str(len(pair_projects)) + " 个项目")
+TARGET = pair_projects[PAIR_INDEX]
 target_groups = dup_ids(TARGET)
 if not target_groups:
     bail("RC=2 副本里 TARGET 项目已经没有同文组了 ⇒ 这一腿没有对象，先量副本为什么变了")
@@ -169,7 +184,7 @@ HANDOFF.write_text(json.dumps({
     ensure_ascii=False, indent=2), "utf-8")
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8197
+    port = int(flag("--port", sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else "8197"))
     print(f"[r259-state-pair] LLM_MOCK={os.environ['LLM_MOCK']} 副本={COPY} 主库跑前 sha16={sha0} "
           f"TARGET={TARGET}（同文组 {len(target_groups)} 个，行 id {state_change_ids}）CONTROL={CONTROL} "
           f"端口 {port}｜桩＝prepare_context 的 pid 一处（handoff: {HANDOFF.name}）", flush=True)

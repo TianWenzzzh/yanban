@@ -46,7 +46,7 @@ const cdpPort = argv.port || "9667";
 const outdir = argv.outdir || "code/yanban/docs/screenshots";
 const prefix = argv.prefix || "r259";
 const ROOT = "E:/AIC智能体迁移包";
-const HANDOFF = path.join(ROOT, "输出/_scratch/r259_handoff.json");
+const HANDOFF = path.join(ROOT, `输出/_scratch/${prefix}_handoff.json`);
 const CHAT_TEXT = "这个方向我还想再看一下，帮我补充几篇";
 const NOTE_PH = "例如：我导师只认中文核心期刊";
 const CHAT_PH = "说说你想研究什么…";
@@ -115,7 +115,7 @@ const check = (name, ok, detail = "") => {
   if (!ok) fails.push(name);
 };
 const note = s => console.log(s);
-const dump = obj => writeFileSync(path.join(ROOT, "输出/_scratch/r259_state_pair.json"),
+const dump = obj => writeFileSync(path.join(ROOT, `输出/_scratch/${prefix}_state_pair.json`),
   JSON.stringify(obj, null, 2), "utf-8");
 const die = async msg => {
   console.log(`判读：${msg} ⇒ RC=2（读数作废）`);
@@ -285,7 +285,7 @@ check("W7 390 档无横向溢出", narrow.overflowX <= 1,
   `scrollWidth-innerWidth=${narrow.overflowX} innerW=${narrow.innerW} 面板盒 ${narrow.boxW}`);
 
 dump({ handoff: H, w3, w3n, w4, r1280, narrow, toggled, shots: [shot1, shot2] });
-note("W8 原始读数已落 输出/_scratch/r259_state_pair.json");
+note("W8 原始读数已落 输出/_scratch/" + prefix + "_state_pair.json");
 
 edge.kill();
 const hard = fails.filter(x => !x.startsWith("V6 图落盘") && !x.startsWith("W7") && !x.startsWith("W3 读数"));
