@@ -50,6 +50,16 @@
 //   V6 的"未滚动时判读必须与档位读数一致"因此破了。这条红是仪器的红不是产品的红：主读数（V3 三档全部实测
 //   scrollTop=0，且有"哪一档红了就作废"的硬自证）与两颗牙的结论都不受影响。
 //   🔴 顺带一条形状：**同一份 DOM 里"测量"与"还原/操纵"必须走同一条定位链**，否则操纵打在别的元素上还会静默成功。
+// 首跑更正④（轮 262 加；🔴 起因是一次 **VP_RC=0 的假绿**，留档 输出/_logs/r262_w390.log，
+//   诊断读数 输出/_logs/r262_w390_geometry_probe.log）：给本文件加 `--width 390` 之后，三档几何全读成 0
+//   ——面板在 DOM 里但 `display:none`，因为窄屏（<lg=1024）时整棵右栏是**抽屉**：
+//   `Companion.tsx:230` 默认 `panelOpen=false`、`:746-749` 那颗 `lg:hidden` 的「论文·知识库」才展开、
+//   `:1044` 是 `hidden … lg:static lg:flex`。而 V2 的"完整可见"＝`row.bottom<=box.bottom 且 row.top>=box.top`
+//   在零几何上**空真通过**，两颗牙又因"没有 false 档"双双跳过 ⇒ 什么都没量到却报了 RC=0 与"两条同屏并列"。
+//   🔴 本轮据此往严加三条：V1b（量之前必须证明盒子几何非零，抽屉没收就先点开）、V2b（零几何那一档 vis=null，
+//   不派"看得见"）、V5c（两颗牙至少真施加过一颗）、V6b（两张图字节必须不同）。
+//   顺带一条产品事实：窄屏下**这份清单默认根本不在屏上**，先看得到它的前提是点开抽屉——
+//   这把轮 259/260 那句"窄屏那两行相同读数来自 DOM innerText 而不是像素"补全了机制（那确实是隐藏子树里的文本）。
 // 退出码：0 = 读数成立（true/false 都算成立，具体结论写进 V7 与判读行）
 //        ／2 = 夹具没接上、落点不对、旋钮没分辨力、或某颗牙没咬住（读数作废）
 // 用法（逐字）：
@@ -76,6 +86,9 @@ const CHAT_PH = "说说你想研究什么…";
 const CHAT_TEXT = "这个方向我还想再看一下，帮我补充几篇";
 const ARMS = [620, 1400, 2400];                     // V3 的三档可用高度（视口高度）
 const NEEDLE = 400;                                 // V5 那颗牙的位移量（像素）
+// 🔴 轮 262 追加（v21 §2 的 S2：宽度这一维）：`--width` 只是把原来写死的 1280 提成参数，
+//   **不传就还是 1280**，V0—V7 的判据实质、档位、两颗牙一条都没动。
+const WIDTH = parseInt(argv.width || "1280", 10);
 
 // ---- V0 ----
 {
@@ -104,7 +117,7 @@ const { spawn } = await import("node:child_process");
 const profile = mkdtempSync(path.join(tmpdir(), "r261vp-"));
 const edge = spawn(EDGE, ["--headless=new", `--remote-debugging-port=${cdpPort}`,
   `--user-data-dir=${profile}`, "--disable-gpu", "--hide-scrollbars", "--no-first-run",
-  "--window-size=1280,1400", "about:blank"], { stdio: "ignore" });
+  "--window-size=" + WIDTH + ",1400", "about:blank"], { stdio: "ignore" });
 
 let version = null;
 for (let i = 0; i < 40; i++) {
@@ -177,7 +190,7 @@ const MEASURE = `(() => {
 })()`;
 
 async function setVp(h) {
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: h, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: h, deviceScaleFactor: 1, mobile: false });
   await sleep(1100);
 }
 
@@ -186,14 +199,17 @@ function verdict(m) {
   const want = new Set(IDS);
   const tgt = m.rows.filter(r => want.has(r.dbid)).sort((a, b) => a.top - b.top);
   const later = tgt.length === 2 ? tgt[1] : null;         // 屏上靠后那行＝"第二次出现"
-  const vis = (!later || !m.box) ? null : (later.bottom <= m.box.bottom && later.top >= m.box.top);
+  // 🔴 V2b（轮 262 加，首跑更正④）：零几何＝没渲染，不许读成"完整可见"。原来 `0<=0 && 0>=0` 会空真通过。
+  const unrendered = (!m.box) || (m.box.clientH === 0 && m.box.scrollH === 0) ||
+    !m.rows.length || m.rows.some(r => r.h === 0);
+  const vis = (unrendered || !later || !m.box) ? null : (later.bottom <= m.box.bottom && later.top >= m.box.top);
   // marginPx＞0＝那行下沿还在容器内留这么多像素；＝0 是压线（改口的话要连"压线"一起报）
   const margin = (!later || !m.box) ? null : (m.box.bottom - later.bottom);
   const offs = m.rows.map(r => r.offsetTop).sort((a, b) => a - b);
   const pitches = [];
   for (let i = 1; i < offs.length; i++) pitches.push(offs[i] - offs[i - 1]);
   const distinct = Array.from(new Set(pitches));
-  return { tgtIds: tgt.map(r => r.dbid), later, vis, marginPx: margin,
+  return { tgtIds: tgt.map(r => r.dbid), later, vis, unrendered, marginPx: margin,
            clipped: (!m.box) ? null : (m.box.clientH < m.box.scrollH),
            pitches: { n: pitches.length, distinct,
                       mode: distinct.length === 1 ? distinct[0] : null } };
@@ -249,6 +265,30 @@ const onScreen = first.rows.map(r => r.dbid).filter(x => typeof x === "number");
 check("V1 落点自证：屏上看得到那两枚库内行 id", IDS.every(x => onScreen.includes(x)),
   `要 ${JSON.stringify(IDS)}｜屏上 ${JSON.stringify(onScreen)}`);
 if (!IDS.every(x => onScreen.includes(x))) await die("V1 落点不对：拍的不是那两行");
+
+// 🔴 轮 262 首跑更正④：窄屏（<lg=1024）时整棵右栏是**抽屉**，默认收起（Companion.tsx:230 / :746-749 / :1044），
+//   面板在 DOM 里但 `display:none` ⇒ 零几何。量之前先证明渲染了；没收取就先点那颗「论文·知识库」再量。
+{
+  const probe = `(() => { const s = document.querySelector('[data-testid^="mem-source-"]');
+    const b = s ? s.closest("div.overflow-y-auto") : null;
+    const t = Array.from(document.querySelectorAll("button")).find(x => (x.textContent || "").trim() === "论文·知识库");
+    return { boxH: b ? Math.round(b.getBoundingClientRect().height) : null,
+             toggleInDom: !!t, toggleVisible: t ? Math.round(t.getBoundingClientRect().height) > 0 : false }; })()`;
+  let p = await ev(probe);
+  const opened = [];
+  for (let i = 0; i < 3 && p.boxH === 0; i++) {
+    if (!p.toggleInDom) break;
+    await ev(`(() => { const t = Array.from(document.querySelectorAll("button")).find(x => (x.textContent || "").trim() === "论文·知识库");
+      if (t) t.click(); return !!t; })()`);
+    opened.push(i + 1);
+    await sleep(1200);
+    p = await ev(probe);
+  }
+  check("V1b 面板这一档是真渲染的（盒子几何非零；窄屏时先点开抽屉）", !!p && p.boxH > 0,
+    `boxH=${p && p.boxH} 点过抽屉=${JSON.stringify(opened)} 那颗按钮在场=${p && p.toggleInDom}`);
+  if (!p || p.boxH === null || p.boxH <= 0) await die("V1b 不过：整棵面板没渲染（抽屉没开或窄屏不出这一栏）⇒ 零几何不能读成\"看得见\"");
+  if (opened.length) first = await ev(MEASURE);
+}
 
 // ---- V3 三档 ----
 const arms = {};
@@ -368,6 +408,13 @@ if (hiddenArms.length) {
   if (!(vb.vis === false && va.vis === true)) await die("V5 乙没咬住 ⇒ " + '"' + "看不见" + '"' + "读不出" + '"' + "要滚" + '"');
 }
 
+// 🔴 V5c（轮 262 加）：两颗牙必须至少真施加过一颗。原来「三档同形」这一支会让甲记"不可施"、
+//   乙因为没有 false 档而整条跳过，于是**一次什么都没量到的跑照样 RC=0**。
+const teethRun = [toothA, toothB].filter(t => !!t && typeof t.arm === "number").length;
+check("V5c 两颗牙里至少一颗真施加过（不是双双跳过）", teethRun >= 1,
+  `执行过的牙数=${teethRun}｜甲=${JSON.stringify(toothA)} 乙=${JSON.stringify(toothB)}`);
+if (teethRun < 1) await die("V5c 不过：没有一颗牙施加过 ⇒ 这把尺子没有分辨力，读数作废");
+
 // ---- V6 出图（一 hidden 一 shown，都未滚动）----
 mkdirSync(outdir, { recursive: true });
 async function shoot(name, h) {
@@ -387,9 +434,18 @@ const shotHidden = await shoot("vp_hidden", hiddenArms.length ? hiddenArms[0] : 
 const shownForShot = armA !== undefined ? armA : (shownArms.length ? shownArms[0] : ARMS[ARMS.length - 1]);
 const shotShown = await shoot("vp_shown", shownForShot);
 
+// 🔴 V6b（轮 262 加）：两张图不能是同一份字节。轮 262 那次窄屏跑，两档拍到的是同一个隐藏面板，
+//   字节逐字相同（39795 B 两张）——这种"一对"根本没有"看得见/看不见"的分辨力。
+{
+  const { createHash } = await import("node:crypto");
+  const hs = [shotHidden, shotShown].map(f => createHash("sha256").update(readFileSync(f)).digest("hex").slice(0, 12));
+  check("V6b 两张图字节不同（相同＝这一对撑不起任何\"看得见/看不见\"的读法）", hs[0] !== hs[1], JSON.stringify(hs));
+  if (hs[0] === hs[1]) await die("V6b 不过：两张图字节相同 ⇒ 读数作废");
+}
+
 const mainVis = arms[1400] ? arms[1400].vis : visByArm[0];
 dump({ handoff: H, arms, visByArm, viewportIsKnob, clientHs, toothA, toothB,
-       mainArm: 1400, mainVis, shots: [shotHidden, shotShown],
+       width: WIDTH, mainArm: 1400, mainVis, shots: [shotHidden, shotShown],
        rowPitchMode: ref.pitches.mode });
 note("V7 原始读数已落 输出/_scratch/" + prefix + "_viewport.json");
 
