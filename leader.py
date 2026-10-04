@@ -151,6 +151,21 @@ _RUBRIC_CN = {"rigor": "严谨性", "coverage": "覆盖度", "citation": "引用
 _WELL_KNOWN = ("/.well-known/agent-card.json", "/.well-known/agent.json")  # 与 bridge_a2a 双路径一致
 
 
+async def agent_card() -> dict:
+    """Leader 自己发 ACS：平台照登记的公网入口来取卡时不再 404，取到的永远是代码现造的当前版本。
+
+    为什么挂在 Leader 而不是只靠网关：登记 URL（`https://47.114.38.125.sslip.io/rpc`）经 caddy 落到
+    leader:18031，而发卡原本是网关 A2A 面的事 ⇒ 实测两条 well-known 都 404（轮 298 只读勘察）。
+    """
+    import leader_card
+
+    return leader_card.build(aic=(orch.leader_aic if orch else None) or leader_card.LEADER_AIC)
+
+
+for _p in _WELL_KNOWN:  # 注册与发现共用同一份常量 ⇒ 不可能只挂上一条路径
+    app.add_api_route(_p, agent_card, methods=["GET"])
+
+
 @app.get("/stats/bench")
 async def stats_bench() -> dict:
     """解析 bench-results-20260917.md（固定格式行）→ 诚实四指标 + Partner 耗时表。"""
