@@ -20,7 +20,7 @@
   },
   "endPoints": [
     {
-      "url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_{AIC}",
+      "url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.1.YNBAN1.REV001.1.0000",
       "transport": "AMQP",
       "security": [
         {

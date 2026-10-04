@@ -179,10 +179,12 @@ handlers = CommandHandlers(
 from identity_mode import identity_binding_enabled as _identity_binding  # noqa: E402
 # 🔴 不能用 SDK 的 add_aip_rpc_router：它不写 AMP access 日志 ⇒ 被调用多少次都数不出来
 # （2026-09-30 实测本智能体正是走裸路由，容器内打一次 /rpc，access 记录 +0）。
-from partner_base import add_audited_rpc_router  # noqa: E402
+from partner_base import add_audited_rpc_router, add_partner_card_routes  # noqa: E402
 
 add_audited_rpc_router(app, "/rpc", handlers, aic=PARTNER_AIC, name=PARTNER_NAME,
                        emitter=access_emitter, identity_binding_enabled=_identity_binding())
+# 轮 299：公网登记的 URL 经 caddy 就落到本应用（18031→8031），不发卡平台就没法自助取/刷新卡。
+add_partner_card_routes(app, name=PARTNER_NAME, aic=PARTNER_AIC)
 
 
 # ─────────────────────────────────────────────────────────────

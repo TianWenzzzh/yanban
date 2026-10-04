@@ -33,6 +33,48 @@ from fastapi import FastAPI, Request
 
 from acps_sdk.aip.access_status import status_from_rpc_response
 from acps_sdk.aip.aip_rpc_model import RpcResponse
+
+# ── 智能体卡（ACS）对外发放：登记入口经 caddy 落到 Partner 应用本身（轮 299 主机实证
+#    `47.114.38.125.sslip.io` → `127.0.0.1:18031` = yanban-literature-1:8031），
+#    所以发卡必须挂在 Partner 应用上，挂 Leader 不解决平台取卡（那一条 404 已实测）。
+#    卡内容以**平台已登记的那张**为源（`acs/acs-<slug>.json`），此处只做两件事：
+#    ① endPoints 按代码常量重算（防文件里留下未插值占位符或过期入口）；
+#    ② 运行时 aic 与卡内 aic 不一致 ⇒ 503 拒发，🔴 绝不发一张身份错位的卡冒充别的智能体。
+WELL_KNOWN_PATHS = ("/.well-known/agent-card.json", "/.well-known/agent.json")
+PUBLIC_RPC_URL = "https://47.114.38.125.sslip.io/rpc"
+
+
+def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | None:
+    """读该 Partner 的卡材料并校正入口；缺文件或身份不符返回 None（由路由转 503）。"""
+    f = (acs_dir or Path(__file__).resolve().parent / "acs") / ("acs-%s.json" % name.replace("yanban-", "", 1))
+    if not f.exists():
+        return None
+    card = json.loads(f.read_text(encoding="utf-8"))
+    if card.get("aic") != aic:
+        return None
+    card["endPoints"] = [
+        {"url": PUBLIC_RPC_URL, "transport": "JSONRPC", "security": [{"mtls": []}]},
+        {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % aic, "transport": "AMQP",
+         "security": [{"mtls": []}]},
+    ]
+    card["active"] = True
+    return card
+
+
+def add_partner_card_routes(app: FastAPI, *, name: str, aic: str,
+                           acs_dir: Path | None = None) -> None:
+    from fastapi.responses import JSONResponse
+
+    async def _card():
+        card = partner_card(name, aic, acs_dir=acs_dir)
+        if card is None:
+            return JSONResponse(status_code=503, content={"error": "card_unavailable",
+                                                          "reason": "卡材料缺失或 aic 与运行时不一致"})
+        return JSONResponse(content=card)
+
+    for p in WELL_KNOWN_PATHS:  # 两条同函数＝逐字同卡，且不会只挂一条
+        app.add_api_route(p, _card, methods=["GET"])
+
 from acps_sdk.aip.aip_rpc_server import handle_rpc_request
 
 AMP_LOG_DIR = Path(__file__).parent / "logs"
