@@ -1,0 +1,86 @@
+"""轮 299 契约（第二刀）：**登记入口真正指向的是 Partner 应用**，所以发卡必须落在 partner_base 上。
+
+现读依据（`输出/_logs/r299_d7..d8` 与主机勘察）：caddy `47.114.38.125.sslip.io` → `127.0.0.1:18031`
+= `yanban-literature-1:8031`（`docker ps` 实证），而它的 `/.well-known/agent-card.json` 现在是 **404**。
+⇒ 第一轮把卡加在 leader（8041）上并不解决平台取卡——那一处已当场改口。
+
+卡的内容不另造：以**平台已登记的那张**为源（`acs/acs-literature.json` 由
+`输出/证据/平台接入/E6_平台发现/discover_v13_hit_20260920.json` 的 acsMap 落盘，只把 endPoints
+换成真实入口），服务端再按运行时的 aic 强制校验——🔴 aic 对不上就 503，绝不发一张身份错位的卡。
+
+判据形状：双路径逐字同卡、官方 schema 的 required 清单硬判（venv 没装 jsonschema，
+写成「有才判」＝装饰）、endPoint 不留 `{AIC}` 占位符、身份不匹配必须 503。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import partner_base
+
+WELL_KNOWN = ("/.well-known/agent-card.json", "/.well-known/agent.json")
+ACS_DIR = Path(__file__).resolve().parents[1] / "acs"
+SCHEMA = (Path(__file__).resolve().parents[2] / "ACPs-community"
+          / "registry-server" / "app" / "agent" / "acsSchema.json")
+LIT_AIC = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"   # = literature_partner.PARTNER_AIC
+
+
+def _app(name: str, aic: str) -> TestClient:
+    app = FastAPI()
+    partner_base.add_partner_card_routes(app, name=name, aic=aic)
+    return TestClient(app)
+
+
+def test_both_paths_serve_the_identical_card():
+    c = _app("yanban-literature", LIT_AIC)
+    a, b = c.get(WELL_KNOWN[0]), c.get(WELL_KNOWN[1])
+    assert a.status_code == 200 and b.status_code == 200, f"{a.status_code}/{b.status_code}"
+    assert a.content == b.content, "两条 well-known 不逐字同卡（发现侧走回退，只挂一条就是半个 bug）"
+    assert json.loads(a.content)["aic"] == LIT_AIC
+
+
+def test_aic_mismatch_refuses_to_serve_rather_than_misidentify():
+    """身份对不上宁可 503：发一张别人 aic 的卡＝对外谎报身份，比 404 更坏。"""
+    c = _app("yanban-literature", "1.2.156.3088.1.9999.WRONG000.BAD001.0000")
+    r = c.get(WELL_KNOWN[0])
+    assert r.status_code == 503, f"错位身份本该 503，实得 {r.status_code}"
+
+
+def test_served_card_carries_the_official_required_fields():
+    if not SCHEMA.exists():
+        pytest.fail(f"官方 schema 不在场：{SCHEMA} ⇒ 这条门没有分母，不许默默放过")
+    required = list(json.loads(SCHEMA.read_text(encoding="utf-8")).get("required") or [])
+    assert required, "官方 schema 没给 required 清单 ⇒ 分母为空，这一格不算验过"
+    card = _app("yanban-literature", LIT_AIC).get(WELL_KNOWN[0]).json()
+    missing = [k for k in required if k not in card]
+    assert not missing, f"卡缺官方必需字段：{missing}（required 共 {len(required)} 项）"
+    assert card["skills"] and all({"id", "name", "description"} <= set(s) for s in card["skills"])
+
+
+def test_endpoints_are_real_entries_with_no_placeholder():
+    urls = [e["url"] for e in _app("yanban-literature", LIT_AIC).get(WELL_KNOWN[0]).json()["endPoints"]]
+    assert urls and all("{" not in u for u in urls), f"endPoint 有未插值占位符：{urls}"
+    assert any(u.startswith("https://") and u.endswith("/rpc") for u in urls), f"缺公网 JSONRPC 入口：{urls}"
+    assert all(LIT_AIC in u for u in urls if u.startswith("amqps://")), f"AMQP 收件箱名与 aic 不一致：{urls}"
+
+
+def test_every_partner_ships_its_own_card_file():
+    """五颗 Partner 都必须有自己的 acs 文件，且收件箱名已插值（缺文件＝上线后 503，占位符＝假卡）。
+
+    🔴 判据修过一次：原来写 `"{" not in json.dumps(endPoints)`——那必然为假（dict 序列化就带大括号），
+    是一条**永远红的坏判据**；要查的是 URL 字符串里有没有 `{AIC}`。
+    """
+    for name in ("yanban-literature", "yanban-experiment", "yanban-analysis", "yanban-writing", "yanban-review"):
+        f = ACS_DIR / ("acs-%s.json" % name.replace("yanban-", ""))
+        assert f.exists(), f"缺卡材料：{f.name}"
+        card = json.loads(f.read_text(encoding="utf-8"))
+        assert card.get("aic"), f"{f.name} 没有 aic 字段"
+        urls = [e.get("url", "") for e in (card.get("endPoints") or [])]
+        assert urls, f"{f.name} 没有 endPoints"
+        assert not any("{" in u for u in urls), f"{f.name} 的入口 URL 留了未插值占位符：{urls}"
+        assert all(("inbox_" + card["aic"]) in u for u in urls if u.startswith("amqps://")), \
+            f"{f.name} 的收件箱名与自身 aic 不一致：{urls}"
