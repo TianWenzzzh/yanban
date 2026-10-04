@@ -105,6 +105,8 @@ services:
       YANBAN_NET: compose
       YANBAN_REVIEW_ENDPOINT: http://review:8035/rpc
     volumes:
+      - leader-data:/app/data
+      - leader-companion-data:/app/companion/data
       - shared-logs:/app/logs
     ports:
       - "8041:8041"
@@ -120,3 +122,5 @@ services:
 
 volumes:
   shared-logs:
+  leader-data:
+  leader-companion-data:
