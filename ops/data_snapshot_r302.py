@@ -40,6 +40,10 @@ ROOT = "/root/backup"
 DATA_DIRS = [("/app/data", "data"), ("/app/companion/data", "companion_data")]
 # compose 顶层键 → 实际卷名（项目前缀 yanban_，与现读的 yanban_shared-logs 同一规则）
 VOLUMES_KEY = {"data": "yanban_leader-data", "companion_data": "yanban_leader-companion-data"}
+# 🔴 已知缺口（申报而不偷偷扩）：这是一份**钉住的名单** ⇒ 名单外的新 pip 包会被**静默漏抓**
+#    （漏抓的那件不在 docker cp 里，回滚时才发现就晚了）。正解＝按 `docker diff` 里
+#    site-packages 顶层条目**派生**集合（本轮通道不可用，派生版无法验证，先不盲改）。
+#    现有护栏：名单里任一件抓不到 ⇒ capture_sp 返回 False ⇒ 快照不自证 ⇒ 前置门 G3 拒绝部署（红是响的）。
 SP_PKGS = ["pymupdf", "fitz", "pymupdf-1.28.2.dist-info", "pip"]
 # 对账轴 =（文件数, 逻辑字节数）。🔴 不用 `du -sb`：轮 302 实测同一棵 /app/data 在容器里 du 报
 # 13542531、宿主机报 16667779（overlayfs 与 ext4 的块/稀疏算法不同），跨侧比会**每轮都假红**；
