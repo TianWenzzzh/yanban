@@ -1,0 +1,454 @@
+{
+  "probed_at": "2026-10-04T16:48:35+0800",
+  "platform": "https://wt.ioa.pub",
+  "probes": [
+    {
+      "probe": {
+        "type": "explicit",
+        "query": "研伴 科研协作 文献检索",
+        "limit": 20
+      },
+      "status": 200,
+      "names": [
+        "研伴·文献检索智能体 [1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB]",
+        "研枢-Supervisor [1.2.156.3088.1.BUPT.VTF97R.GGWW9N.KYWRB7.0IC8]",
+        "基于多智能体协作的一站式科研助理平台 [1.2.156.3088.1.BUPT.4GKA38.WRM8OB.60E0WG.04T3]",
+        "科研智能体协作工作台 [1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9]",
+        "文献检索与知识综述智能体 [1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ]",
+        "可信发现与协同编排主智能体 [1.2.156.3088.1.BUPT.K5VGJT.VGKNHP.NPNX7L.1817]",
+        "可信发现与协同编排主智能体 [1.2.156.3088.1.BUPT.K5VGJT.ILZRXV.PS4M57.0N3E]",
+        "证链联研总控智能体 [1.2.156.3088.1.BUPT.V2OEMK.BQCWVO.YVCY2L.16JH]",
+        "学术文献检索智能体 [1.2.156.3088.1.BUPT.SEQMWN.YDKGFE.DK1QZV.052G]",
+        "办事资料助手智能体 [1.2.156.3088.1.BUPT.SEQMWN.6I5Y2U.A0BW7Y.08QM]",
+        "证链来源核验智能体 [1.2.156.3088.1.BUPT.V2OEMK.RBR7U4.BGSK3N.11J3]",
+        "新闻研判与简报协调智能体 [1.2.156.3088.1.BUPT.L2K8YU.6MG2PD.KYH34C.16L0]",
+        "新闻检索与摘要智能体 [1.2.156.3088.1.BUPT.L2K8YU.C807FX.4WK6NH.12WQ]"
+      ]
+    },
+    {
+      "probe": {
+        "type": "explicit",
+        "query": "文献检索 学术综述 arXiv",
+        "limit": 20
+      },
+      "status": 200,
+      "names": [
+        "研伴·文献检索智能体 [1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB]",
+        "学术文献检索智能体 [1.2.156.3088.1.BUPT.SEQMWN.YDKGFE.DK1QZV.052G]",
+        "文献检索与知识综述智能体 [1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ]",
+        "研枢-Scout-Partner [1.2.156.3088.1.BUPT.VTF97R.MLRP9D.K0794G.1269]",
+        "科研智能体协作工作台 [1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9]",
+        "基于多智能体协作的一站式科研助理平台 [1.2.156.3088.1.BUPT.4GKA38.WRM8OB.60E0WG.04T3]",
+        "新闻研判与简报协调智能体 [1.2.156.3088.1.BUPT.L2K8YU.6MG2PD.KYH34C.16L0]",
+        "研枢-Frontier-Partner [1.2.156.3088.1.BUPT.VTF97R.ZAJ69L.IOEX2R.082D]",
+        "证链来源核验智能体 [1.2.156.3088.1.BUPT.V2OEMK.RBR7U4.BGSK3N.11J3]",
+        "研枢-Synthesis-Partner [1.2.156.3088.1.BUPT.VTF97R.YDWSUJ.RBUQ6T.12KC]",
+        "新闻检索与摘要智能体 [1.2.156.3088.1.BUPT.L2K8YU.C807FX.4WK6NH.12WQ]"
+      ]
+    },
+    {
+      "probe": {
+        "type": "explicit",
+        "query": "科研 数据分析 论文写作 审稿",
+        "limit": 20
+      },
+      "status": 200,
+      "names": [
+        "研究设计与数据分析智能体 [1.2.156.3088.1.BUPT.L2K8YU.7AS8QU.INQ4LY.0WL6]",
+        "基于多智能体协作的一站式科研助理平台 [1.2.156.3088.1.BUPT.4GKA38.WRM8OB.60E0WG.04T3]",
+        "研伴·文献检索智能体 [1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB]",
+        "研枢-Supervisor [1.2.156.3088.1.BUPT.VTF97R.GGWW9N.KYWRB7.0IC8]",
+        "科研智能体协作工作台 [1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9]",
+        "研枢-Writer-Partner [1.2.156.3088.1.BUPT.VTF97R.WATDMX.AQFZR5.0NQN]",
+        "文献检索与知识综述智能体 [1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ]",
+        "论文评审与学术写作智能体 [1.2.156.3088.1.BUPT.L2K8YU.Q8JP6H.1DNDU6.190G]",
+        "研枢-Supervisor [1.2.156.3088.1.BUPT.VTF97R.13RA63.LT2CUN.1414]",
+        "研枢-Critic-Partner [1.2.156.3088.1.BUPT.VTF97R.KZIPMP.JG4YTQ.02JY]",
+        "研枢-Synthesis-Partner [1.2.156.3088.1.BUPT.VTF97R.YDWSUJ.RBUQ6T.12KC]",
+        "科研数据分析智能体 [1.2.156.3088.1.BUPT.4GKA38.OER277.9WXU5W.0E9H]"
+      ]
+    },
+    {
+      "probe": {
+        "type": "explicit",
+        "query": "a",
+        "limit": 50
+      },
+      "status": 200,
+      "names": [
+        "简历诊断与优化智能体 [1.2.156.3088.1.BUPT.I9JB16.QY7RKX.2NPYPU.14IC]",
+        "职业定位与求职规划智能体 [1.2.156.3088.1.BUPT.I9JB16.00Z99Q.ZIC2UL.0CFK]",
+        "辩论正方 [1.2.156.3088.1.BUPT.81M3FX.DW98RD.00EKPX.0R13]"
+      ]
+    }
+  ],
+  "total_unique_agents": 25,
+  "agents": [
+    {
+      "aic": "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB",
+      "name": "研伴·文献检索智能体",
+      "active": true,
+      "endPoints": [
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB",
+        "https://47.114.38.125.sslip.io/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.GGWW9N.KYWRB7.0IC8",
+      "name": "研枢-Supervisor",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8444/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.4GKA38.WRM8OB.60E0WG.04T3",
+      "name": "基于多智能体协作的一站式科研助理平台",
+      "active": true,
+      "endPoints": [
+        "https://43.132.150.94:8000/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9",
+      "name": "科研智能体协作工作台",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8458/aip/research_leader/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ",
+      "name": "文献检索与知识综述智能体",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8459/aip/docs_overview/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.K5VGJT.VGKNHP.NPNX7L.1817",
+      "name": "可信发现与协同编排主智能体",
+      "active": true,
+      "endPoints": [
+        "https://acps-cred.top:9030/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.K5VGJT.ILZRXV.PS4M57.0N3E",
+      "name": "可信发现与协同编排主智能体",
+      "active": true,
+      "endPoints": [
+        "https://acps-cred.top:9030/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.V2OEMK.BQCWVO.YVCY2L.16JH",
+      "name": "证链联研总控智能体",
+      "active": true,
+      "endPoints": [
+        "https://api.linsixuan.cn/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.SEQMWN.YDKGFE.DK1QZV.052G",
+      "name": "学术文献检索智能体",
+      "active": true,
+      "endPoints": [
+        "https://edu.sfxapp.com/aic/literature/rpc",
+        "amqps://edu:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.SEQMWN.YDKGFE.DK1QZV.052G"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.SEQMWN.6I5Y2U.A0BW7Y.08QM",
+      "name": "办事资料助手智能体",
+      "active": true,
+      "endPoints": [
+        "https://edu.sfxapp.com/aic/admin/rpc",
+        "amqps://edu:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.SEQMWN.6I5Y2U.A0BW7Y.08QM"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.V2OEMK.RBR7U4.BGSK3N.11J3",
+      "name": "证链来源核验智能体",
+      "active": true,
+      "endPoints": [
+        "https://api.linsixuan.cn/source-verifier/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.6MG2PD.KYH34C.16L0",
+      "name": "新闻研判与简报协调智能体",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8454/aip/news_coordinator/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.6MG2PD.KYH34C.16L0"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.C807FX.4WK6NH.12WQ",
+      "name": "新闻检索与摘要智能体",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8455/aip/news_retrieval/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.C807FX.4WK6NH.12WQ"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.MLRP9D.K0794G.1269",
+      "name": "研枢-Scout-Partner",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8445/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.ZAJ69L.IOEX2R.082D",
+      "name": "研枢-Frontier-Partner",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8450/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.YDWSUJ.RBUQ6T.12KC",
+      "name": "研枢-Synthesis-Partner",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8446/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.7AS8QU.INQ4LY.0WL6",
+      "name": "研究设计与数据分析智能体",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8460/aip/empirical_design/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.7AS8QU.INQ4LY.0WL6"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.WATDMX.AQFZR5.0NQN",
+      "name": "研枢-Writer-Partner",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8447/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.Q8JP6H.1DNDU6.190G",
+      "name": "论文评审与学术写作智能体",
+      "active": true,
+      "endPoints": [
+        "https://aip.demmo.cc.cd:8461/aip/peer_review/rpc",
+        "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.L2K8YU.Q8JP6H.1DNDU6.190G"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.13RA63.LT2CUN.1414",
+      "name": "研枢-Supervisor",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8444/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.KZIPMP.JG4YTQ.02JY",
+      "name": "研枢-Critic-Partner",
+      "active": true,
+      "endPoints": [
+        "https://8.160.176.215:8448/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.4GKA38.OER277.9WXU5W.0E9H",
+      "name": "科研数据分析智能体",
+      "active": true,
+      "endPoints": [
+        "https://43.132.150.94:8015/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.I9JB16.QY7RKX.2NPYPU.14IC",
+      "name": "简历诊断与优化智能体",
+      "active": true,
+      "endPoints": [
+        "https://118.178.88.77:19026/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.I9JB16.00Z99Q.ZIC2UL.0CFK",
+      "name": "职业定位与求职规划智能体",
+      "active": true,
+      "endPoints": [
+        "https://118.178.88.77:19025/rpc"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.81M3FX.DW98RD.00EKPX.0R13",
+      "name": "辩论正方",
+      "active": true,
+      "endPoints": [
+        "https://150.109.154.16:8446/rpc"
+      ]
+    }
+  ],
+  "yanban_keyword_hits": [
+    {
+      "aic": "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB",
+      "name": "研伴·文献检索智能体",
+      "matched": [
+        "研伴",
+        "yanban",
+        "文献",
+        "科研",
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.GGWW9N.KYWRB7.0IC8",
+      "name": "研枢-Supervisor",
+      "matched": [
+        "科研"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.4GKA38.WRM8OB.60E0WG.04T3",
+      "name": "基于多智能体协作的一站式科研助理平台",
+      "matched": [
+        "文献",
+        "科研",
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.7LFQWP.QT8L11.1BF9",
+      "name": "科研智能体协作工作台",
+      "matched": [
+        "文献",
+        "科研",
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.SJKLDA.578Y8P.19DJ",
+      "name": "文献检索与知识综述智能体",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.K5VGJT.VGKNHP.NPNX7L.1817",
+      "name": "可信发现与协同编排主智能体",
+      "matched": [
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.K5VGJT.ILZRXV.PS4M57.0N3E",
+      "name": "可信发现与协同编排主智能体",
+      "matched": [
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.V2OEMK.BQCWVO.YVCY2L.16JH",
+      "name": "证链联研总控智能体",
+      "matched": [
+        "文献",
+        "科研",
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.SEQMWN.YDKGFE.DK1QZV.052G",
+      "name": "学术文献检索智能体",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.V2OEMK.RBR7U4.BGSK3N.11J3",
+      "name": "证链来源核验智能体",
+      "matched": [
+        "文献",
+        "科研"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.6MG2PD.KYH34C.16L0",
+      "name": "新闻研判与简报协调智能体",
+      "matched": [
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.MLRP9D.K0794G.1269",
+      "name": "研枢-Scout-Partner",
+      "matched": [
+        "文献",
+        "科研"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.ZAJ69L.IOEX2R.082D",
+      "name": "研枢-Frontier-Partner",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.YDWSUJ.RBUQ6T.12KC",
+      "name": "研枢-Synthesis-Partner",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.7AS8QU.INQ4LY.0WL6",
+      "name": "研究设计与数据分析智能体",
+      "matched": [
+        "科研",
+        "协作"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.WATDMX.AQFZR5.0NQN",
+      "name": "研枢-Writer-Partner",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.L2K8YU.Q8JP6H.1DNDU6.190G",
+      "name": "论文评审与学术写作智能体",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.13RA63.LT2CUN.1414",
+      "name": "研枢-Supervisor",
+      "matched": [
+        "科研"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.VTF97R.KZIPMP.JG4YTQ.02JY",
+      "name": "研枢-Critic-Partner",
+      "matched": [
+        "文献"
+      ]
+    },
+    {
+      "aic": "1.2.156.3088.1.BUPT.4GKA38.OER277.9WXU5W.0E9H",
+      "name": "科研数据分析智能体",
+      "matched": [
+        "科研",
+        "协作"
+      ]
+    }
+  ],
+  "verdict": "研伴有命中，需人工核对"
+}
