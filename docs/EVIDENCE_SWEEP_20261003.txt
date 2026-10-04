@@ -2,6 +2,10 @@
 # 本名单＝那一刻 `tests2/test_doc_evidence_paths.py` 判红时打印的 missing 集，逐条原样冻结；
 # 闸门对**名单内**的路径只申报不判红，名单外（含这两个前缀下轮 264 之后新增的任何一条）照旧判红。
 # 生成器＝输出/scripts/sweep_inventory_r264.py（S1–S4 判据在文件头），来源日志＝输出/_logs/r264_docpaths.log。
+# 源集冻结｜条数＝308｜来源日志＝输出/_logs/r264_docpaths.log｜来源 sha256[:12]＝6ed196bd10df
+#   ↑ 这两个数由轮 282 现读；守的守恒式＝「名单条数 ＋ 已申报被删条数 ＝＝ 源集条数」
+#     （tests2/test_doc_evidence_paths.py 的 test_sweep_trim_declarations_are_exact_and_alive）。
+#     源日志若被改写或换掉，这一行必须同轮换；日志不在盘上时那半条只申报不判，守恒式照判。
 
 输出/_logs/r192c_cloud_tag.log
 输出/_logs/r192c_cloud_tag2.log
