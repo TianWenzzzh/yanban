@@ -2322,3 +2322,32 @@ PYTHONUTF8=1 /d/anaconda/python.exe -u 输出/scripts/probe_r243_zero_mark_bucke
   读数用的是**同一个表达式**的最后一行（`输出/scripts/ui_verify_r210_shape_live.mjs`）。现象是真的，
   机制是「同一个选择器在时间轴上指向了不同的行」——量出来的分布与修法见下面「轮 239 追加」一节。
 - 本轮**零产品代码**（只动两份 docs 与 `输出/` 下的仪器）⇒ 显式跳过 `sync_cloud`；权威行不动（没有新增用例）。
+
+## 轮 286 追加（呈现轴：夹具**造不出**「clarify ∧ 带角标」这一形态 ⇒ 未决 56③ 记**未测**，零产品代码、零配额）
+
+> 本轮要做的是把轮 285 那条〔推断〕——「反问轮里那颗点不出的角标，学生点下去屏上印的是
+> 『这句目前没有文献支撑』」——量成〔实测〕。仪器＝`输出/scripts/ui_clarify_badge_server_r286.py`（夹具服务，
+> 库指临时目录，不碰被跟踪的 `data/yanban.db`）＋`输出/scripts/ui_verify_r286_clarify_badge_on_screen.mjs`
+> （CDP 无头 Edge，判据 K0—K5 跑前写死在文件头）。**结果：没量到。**
+① 屏侧读数两趟一致（`输出/_logs/r286_s2e_screen_1280.log`、`输出/_logs/r286_s2f_screen_1280.log`，两趟 RC=2＝仪器侧没过，不产产品结论）：
+   聊天框接线与「发送」按钮都绿（值写得进去且按钮由 disabled 翻成可用、按钮真点到），
+   第一轮也确实落了库并被产品自己判成 `kind=clarify`／`paper_count=0`，后端那颗的探测回 **HTTP=404**；
+   但 `a[href^="#paper-"]` 在屏上**一颗都没有**（K1 红），且 handoff 里那行的正文角标数＝0。
+② 🔴 成因（读码即得，不是"再修一次仪器"）：`LLM_MOCK=1` 时这一支的回复文本**不走 `mentor.chat_stream`**，
+   而走 `companion/conversation/dialogue_manager.py:315—318` 的 `_template_fallback`
+   （＝`DEGRADE_PREFIX + compose_interview_reply(intent)`）。本轮把**两条通道都桩上**（第二趟起加了
+   `dialogue_manager._template_fallback` 的桩，分流按产品自己的 `turn["still_clarifying"]`），
+   落库正文的角标数仍然是 0 ⇒ 夹具够不着线上那 36/736 行的形态，**"这格文案说什么"这一问本轮无读数**。
+   按 §0.1／§7.2：未决 56 的处置③ 记 **未测**，且要写明是**仪器够不着**而不是产品红。
+③ 顺带量到两条**可复用的仪器侧事实**（都已写进 .mjs 文件头，判据一字未放宽）：
+   一、只换文本通道的夹具服务，handoff 线程不能在产品惰性建库之前 `mode=ro` 打开不存在的文件
+   （容器侧 dump_error.txt＝`OperationalError('unable to open database file')`）；
+   二、`/cite/context` 挂在 `/companion` 前缀下（`companion/api/router.py:20`＋`webui/src/pages/Companion.tsx:71,669`），
+   不带前缀 POST 会被 `leader.py:380` 的 StaticFiles 接住回 **405**——那是"通道错了"，**绝不能读成"点不出"**。
+   屏面仪器还必须先自证"消息发出去了"（SPA 得打 `/?page=companion`，聊天框那个 `<input>` **没有 type 属性**，
+   `input[type="text"]` 选不到它，`Companion.tsx:1021`）。
+④ 只读与线上安全：全程零配额、零真模型调用、没连线上库、没碰被跟踪的 `data/yanban.db`；
+   本轮新增这两台仪器**没进分档池**（池＝轮 270 存档那 30 台 ⇒ 未决 53），这里显式申报。
+⑤ 这一格的下一手（写清楚，别让它重新被发现）：要问"反问轮那句带角标的话屏上印什么"，
+   先得回答**线上那 36 行的正文到底从哪个函数出去**——`_template_fallback` 与 `mentor.chat_stream` 都不是它；
+   拿到那条通道才有夹具。在那之前，未决 56 的处置③ 只能停在〔推断〕＋**未测**，本轮不新增台账条目（避免留下指向不存在条目的引用）。
