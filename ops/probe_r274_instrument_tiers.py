@@ -27,15 +27,34 @@
   T5 地板：零配额档 >= 3 台，否则 RC=3（这份「今天还能不能用」不充当读数）。
   T6 盘上变动申报：对 `输出/scripts`+`输出/_scratch`+`输出/_logs`+`code/yanban/docs` 全量 sha、
      `data/yanban.db` sha、两仓 `git status --porcelain` 做快照，且**每台北极一台前后各快照一次**——
-     申报集＝「这台的时间窗内动了哪些盘」实测集合 ∪ 本轮 `r274_*` 产物（🔴 不靠文件名猜归属：
+     申报集＝「这台的时间窗内动了哪些盘」实测集合 ∪ 本轮前缀产物（默认 `r274_*`，`--round N` ⇒ `rN_*`；🔴 不靠文件名猜归属：
      run1 就是拿「文件名含自身轮号」当尺，把 `probe_r264_pair_rederive` 写回 `r257_transition_pair.json`
      这件真事判成了未申报）。窗口外又无人认领的变动＝未申报 ⇒ RC=2；两仓 git 状态只要变了就一律未申报。
   T7 分类尺负控（不咬 ⇒ RC=2）：合成源码 ①`import paramiko`⇒「要线上通道」②`urllib.request.urlopen`⇒
      「要模型配额」③`import uvicorn`⇒「要本地服务」④只有 `import pathlib`⇒「零配额本地」
      ⑤等价对照：把 paramiko／8041 只写进 docstring ⇒ 必须仍判「零配额本地」（证明尺子没在读散文）。
+  T9 🔴 **第二根轴＝连库方式**（轮 275 审计那把尺并进来，未决 49）：每台再落一档，优先级
+     产品写连接 > 名义只读 > 物理只读 > 不碰库（危险的那一档赢）：
+       物理只读＝有 `sqlite3.connect` 且**同文件非 docstring 常量里**同时出现 `mode=ro` 与 `query_only`；
+       名义只读＝只满足其中一件（轮 275 实测过：只写 `mode=ro` 而没 `PRAGMA query_only=ON` 的，
+         一旦 URI 拼错就静默退回写连接）；
+       产品写连接＝调 `get_conn`／`_conn`，或有 `connect` 却没有 `mode=ro`（`db.get_conn` 会开写连接并跑 schema）；
+       不碰库＝以上全无（含全部 .mjs）。
+     恒等式：四档相加＝30＝存档台数；且**两轴交叉表**（取数面 × 连库方式）逐格打印，不许只给单轴汇总。
+  T10 🔴 连库轴自己的植入（不咬 ⇒ RC=2，§0.7）：合成 6 枚（🔴「产品写连接」有三个入口——调 `get_conn`、
+       调 `_conn()`、有 connect 却无 `mode=ro`——每个入口一枚牙；run1/run2 只认了前两个入口里的一个，
+       `dm._conn()` 被漏判成「不碰库」，S6 就是补这一入口的牙）＋真文件 2 枚，逐枚期望**改判**：
+       S1 有 mode=ro 无 query_only ⇒「名义只读」；S2 有 query_only 无 mode=ro ⇒「产品写连接」；
+         S5 只调 db.get_conn／S6 只调 dm._conn() ⇒「产品写连接」；
+       S3 三件齐 ⇒「物理只读」；S4 等价对照：两个串只写进 docstring ⇒「不碰库」（尺子不读散文）；
+       R1/R2 拿**真在盘上**的 `probe_r234_table_share.py` 字节改两刀（删 query_only 那行／删 mode=ro 那半句），
+         必须分别改判「名义只读」「产品写连接」；🔴 原字节先存内存，`finally` 写回并自证
+         （回读 sha==原 sha＋两串残留 False＋mtime_ns 差 0）——改完它必须回到「物理只读」。
 
-RC 语义：0＝读数成立／2＝分档与轮 270 漂了没申报、分类尺负控不咬、恒等式不成立、
+RC 语义：0＝读数成立／2＝分档与轮 270 漂了没申报、分类尺负控不咬、**连库轴植入不咬**、恒等式不成立、
   把「没跑起来」读成绿、写了盘却没申报／3＝零配额档 <3 台。
+用法：`python 输出/scripts/probe_r274_instrument_tiers.py`（轮 274 原形状，产物仍写 `r274_*`）；
+  加 `--round 279` ⇒ 产物前缀换成 `r279_s3_` 且**不覆盖轮 274 那份 JSON**（同一台仪器复跑不许把上轮读数冲掉）。
 """
 import ast
 import hashlib
@@ -55,6 +74,10 @@ YANBAN = ROOT / "code/yanban"
 ARCH = json.loads((SCRATCH / "r270_instrument_liveness.json").read_bytes().decode("utf-8"))
 VENV_PY = YANBAN / ".venv/Scripts/python.exe"
 TOUT = 150
+ROUND = 274
+if "--round" in sys.argv:
+    ROUND = int(sys.argv[sys.argv.index("--round") + 1])
+RP = "r%d" % ROUND
 
 QUOTA = re.compile(r"^(urllib\.request\.(urlopen|Request)|requests\.(get|post)|httpx\.)")
 CLOUD = re.compile(r"^(import paramiko|paramiko\..*|.*SSHClient|STR:.*8041|.*run_cloud_probe)")
@@ -195,6 +218,150 @@ for src, want, tag in FIX:
     got, _ = classify(tag, evidence_py(src))
     chk("T7 %s：合成源码判成「%s」" % (tag, want), got == want, "实判 %s" % got)
 
+# ---------------- T9 第二根轴＝连库方式（轮 275 那把尺并进同一台仪器，未决 49） ----------------
+RO_RX = re.compile(r"\?mode=ro")
+QO_RX = re.compile(r"query_only\s*=\s*ON", re.I)
+CONN_ORDER = ["产品写连接", "名义只读", "物理只读", "不碰库"]
+
+
+def code_haystack(src):
+    """只收代码节点：非 docstring 的字符串常量 + import 名 + 属性/调用全名。
+    🔴 探针常把真正跑在容器里的代码整段塞进一个 raw string（如 INNER），那一串不是 docstring，
+    所以它算代码证据；而散文（模块 docstring、注释）一律不进这把尺。"""
+    tree = ast.parse(src)
+    DS = docstring_consts(tree)
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in DS:
+            out.append(n.value)
+        elif isinstance(n, ast.Import):
+            out.extend(a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            mod = n.module or ""
+            for a in n.names:
+                out.append(mod + "." + a.name if mod else a.name)
+        elif isinstance(n, (ast.Attribute, ast.Call)):
+            t = dotted(n.func if isinstance(n, ast.Call) else n)
+            if t:
+                out.append(t)
+    return "\n".join(out)
+
+
+def conn_of(nm, src):
+    if not nm.endswith(".py"):
+        return "不碰库", ["非 .py⇒SQLite 不在这台的取数面里"]
+    h = code_haystack(src)
+    ro, qo = len(RO_RX.findall(h)), len(QO_RX.findall(h))
+    dbc, wc = h.count("sqlite3.connect"), len(re.findall(r"\bget_conn\b|\b_conn\b", h))
+    ev = []
+    if ro:
+        ev.append("?mode=ro×%d" % ro)
+    if qo:
+        ev.append("query_only=ON×%d" % qo)
+    if dbc:
+        ev.append("sqlite3.connect×%d" % dbc)
+    if wc:
+        ev.append("写连接函数 get_conn/_conn×%d" % wc)
+    cand = set()
+    if wc:
+        cand.add("产品写连接")
+    if dbc and not ro:
+        cand.add("产品写连接")
+    if dbc and ro and not qo:
+        cand.add("名义只读")
+    if dbc and ro and qo:
+        cand.add("物理只读")
+    if not cand:
+        cand.add("不碰库")
+    for k in CONN_ORDER:
+        if k in cand:
+            return k, ev
+    return "不碰库", ev
+
+
+CONN, CEV, CPARSE = {}, {}, []
+for nm in sorted(ARCH["instruments"]):
+    p = SCRIPTS / nm
+    if not p.exists():
+        continue
+    t = p.read_bytes().decode("utf-8", "replace")
+    try:
+        CONN[nm], CEV[nm] = conn_of(nm, t)
+    except SyntaxError as e:
+        CONN[nm], CEV[nm] = "解析失败", ["ast.parse SyntaxError：%s" % e]
+        CPARSE.append(nm)
+chk("T9 连库轴没有「解析失败」台（尺子瞎了不许冒充任何一档）", not CPARSE, str(CPARSE))
+CDIST = {}
+for nm, v in CONN.items():
+    CDIST[v] = CDIST.get(v, 0) + 1
+chk("T9 恒等式：连库四档相加＝30＝存档台数（每台一档、一台不漏）",
+    len(CONN) == 30 and sum(CDIST.get(k, 0) for k in CONN_ORDER) == 30,
+    "在表 %d｜%s" % (len(CONN), "｜".join("%s %d" % (k, CDIST.get(k, 0)) for k in CONN_ORDER)))
+chk("T9 危险档优先：一台同时命中多档时取最危险那档（构造一枚验尺子）",
+    conn_of("t.py", 'import sqlite3\nfrom companion.db import get_conn\nc = get_conn()\n'
+                    'c = sqlite3.connect("file:x?mode=ro", uri=True)\n'
+                    'c.execute("PRAGMA query_only=ON")\n')[0] == "产品写连接", "")
+
+# ---------------- T10 连库轴自己的植入（§0.7：这一档有两个入口，每个入口都得有自己的牙） --------
+SFIX = [('import sqlite3\nc = sqlite3.connect("file:x.db?mode=ro", uri=True)\nc.execute("SELECT 1")\n',
+         "名义只读", "S1 有 mode=ro 无 query_only"),
+        ('import sqlite3\nc = sqlite3.connect("x.db")\nc.execute("PRAGMA query_only=ON")\n',
+         "产品写连接", "S2 有 query_only 无 mode=ro（URI 拼错就静默退回可写连接）"),
+        ('import sqlite3\nc = sqlite3.connect("file:x.db?mode=ro", uri=True)\n'
+         'c.execute("PRAGMA query_only=ON")\n', "物理只读", "S3 三件齐"),
+        ('"""连库方式说明：?mode=ro 与 PRAGMA query_only=ON 与 sqlite3.connect 都只写在 docstring 里"""\n'
+         'import pathlib\n', "不碰库", "S4 等价对照：三串只在散文里 ⇒ 尺子不许读散文"),
+        ('from companion import db\nc = db.get_conn()\nc.execute("SELECT 1")\n',
+         "产品写连接", "S5 只调产品 get_conn（它开写连接并跑 schema）"),
+        ('from companion.conversation import dialogue_manager as dm\nc = dm._conn()\n'
+         'c.execute("SELECT 1")\n', "产品写连接",
+         "S6 只调产品 _conn()（盘上真实种群：probe_r236_plan_echo 的内层就是这一形）")]
+for src, want, tag in SFIX:
+    got, ev = conn_of("s.py", src)
+    chk("T10 %s：合成源码判成「%s」" % (tag, want), got == want, "实判 %s｜证据 %s" % (got, ev))
+
+REAL = SCRIPTS / "probe_r234_table_share.py"
+PROOF = {}
+if chk("T10 R1/R2 的真文件在盘上（不许拿内存副本改给自己看）", REAL.exists(), str(REAL.relative_to(ROOT))):
+    ORIG_B = REAL.read_bytes()
+    ST0 = REAL.stat()
+    SHA0 = hashlib.sha256(ORIG_B).hexdigest()[:12]
+    base = conn_of(REAL.name, ORIG_B.decode("utf-8", "replace"))[0]
+    chk("T10 基线：%s 未改时判「物理只读」（三件齐）" % REAL.name, base == "物理只读", "实判 %s" % base)
+    CUT = [("R1 摘掉 query_only 那一行", 'conn.execute("PRAGMA query_only=ON")', "pass  # R1IMPLANT", "名义只读"),
+           ("R2 把 ?mode=ro 换成 ?mode=rx", "?mode=ro", "?mode=rx", "产品写连接")]
+    for tag, old, new, want in CUT:
+        txt = ORIG_B.decode("utf-8", "replace")
+        n = txt.count(old)
+        if not chk("T10 %s：锚点在盘上原文恰好 1 处" % tag, n == 1, "命中 %d 处" % n):
+            continue
+        mut = txt.replace(old, new, 1)
+        try:
+            REAL.write_bytes(mut.encode("utf-8"))
+            got, ev = conn_of(REAL.name, REAL.read_bytes().decode("utf-8", "replace"))
+            chk("T10 %s：改后**从盘上读回**判「%s」" % (tag, want), got == want,
+                "实判 %s｜证据 %s" % (got, ev))
+        finally:
+            REAL.write_bytes(ORIG_B)
+            os.utime(str(REAL), ns=(ST0.st_atime_ns, ST0.st_mtime_ns))
+            b = REAL.read_bytes()
+            bt = b.decode("utf-8", "replace")
+            st1 = REAL.stat()
+            sha1 = hashlib.sha256(b).hexdigest()[:12]
+            ok = (sha1 == SHA0 and b == ORIG_B and st1.st_mtime_ns == ST0.st_mtime_ns
+                  and st1.st_atime_ns == ST0.st_atime_ns
+                  and ("R1IMPLANT" not in bt) and ("mode=rx" not in bt))
+            PROOF[tag] = {"sha_before": SHA0, "sha_after": sha1, "bytes_equal": b == ORIG_B,
+                          "mtime_delta_ms": round((st1.st_mtime_ns - ST0.st_mtime_ns) / 1e6, 3),
+                          "atime_delta_ms": round((st1.st_atime_ns - ST0.st_atime_ns) / 1e6, 3),
+                          "marker_residue": ("R1IMPLANT" in bt) or ("mode=rx" in bt),
+                          "mode_now": conn_of(REAL.name, bt)[0]}
+            chk("T10 %s：还原自证（sha 相等＋逐字节相等＋mtime_ns 差 0＋两枚植入串都不残留）" % tag,
+                ok, str(PROOF[tag]))
+    chk("T10 两枚真文件植入都留了还原自证", len(PROOF) == 2, str(list(PROOF)))
+    say("T10 还原自证逐枚：%s" % PROOF)
+# 🔴 硬杀兜底：这段跑在 T6 的全量 sha 快照之间——若没还原成功，收尾的变动申报会把它判成未申报（RC=2）。
+
 # ---------------- T1 分母与轮 270 逐值对账 ----------------
 missing = [n for n in ARCH["instruments"] if n not in TIERS]
 chk("T1 盘上台数：存档 30 台全部在盘且可解析", not missing, "缺/解析失败 %s" % missing)
@@ -237,6 +404,24 @@ say("T2 逐台分档（档名后＝判据证据行，零配额档「无外呼证
 for nm in sorted(TIERS, key=lambda x: (ORDER.index(TIERS[x]), x)):
     say("   [%s] %-44s %s" % (TIERS[nm], nm, "; ".join(EVIDENCE[nm]) or "无外呼证据"))
 
+say("T9 逐台连库档（证据＝命中的代码串与次数；「无 SQLite 取数证据」＝这台根本不碰库）：")
+for nm in sorted(CONN, key=lambda x: ((CONN_ORDER.index(CONN[x]) if CONN[x] in CONN_ORDER else 9), x)):
+    say("   [%-5s] %-44s %s" % (CONN[nm], nm, "; ".join(CEV[nm]) or "无 SQLite 取数证据"))
+say("T9 两轴交叉表（行＝取数面 × 列＝连库方式；🔴 逐格打印，不许只给单轴汇总）：")
+CROSS = {}
+for nm in TIERS:
+    if nm in CONN:
+        CROSS.setdefault(TIERS[nm], {}).setdefault(CONN[nm], 0)
+        CROSS[TIERS[nm]][CONN[nm]] += 1
+say("   连库轴汇总：" + "｜".join("%s %d" % (k, CDIST.get(k, 0)) for k in CONN_ORDER))
+say("   " + "｜".join("%-6s" % k for k in CONN_ORDER))
+for t in ORDER:
+    row = CROSS.get(t, {})
+    say("   [%-6s] " % t + "｜".join("%-6d" % row.get(k, 0) for k in CONN_ORDER))
+chk("T9 交叉表逐格相加＝30＝存档台数（两轴同池，不许漏台）",
+    sum(sum(r.values()) for r in CROSS.values()) == len(ARCH["instruments"]) == 30,
+    "现算 %d" % sum(sum(r.values()) for r in CROSS.values()))
+
 ZERO = sorted(n for n, t in TIERS.items() if t == "零配额本地")
 chk("T5 地板：零配额档 >= 3 台", len(ZERO) >= 3, "%d 台" % len(ZERO))
 
@@ -253,7 +438,7 @@ for nm in ZERO:
     src = p.read_bytes().decode("utf-8", "replace")
     cwd = str(YANBAN) if "Path.cwd()" in src else str(ROOT)
     interp = str(VENV_PY) if VENV_PY.exists() else sys.executable
-    out = LOGS / ("r274_s3_" + p.stem + ".log")
+    out = LOGS / ("%s_s3_" % RP + p.stem + ".log")
     cmd = [interp, "-u", str(p)]
     w0 = snap()
     t0 = time.time()
@@ -267,7 +452,7 @@ for nm in ZERO:
     out.write_bytes(("=== " + " ".join(cmd) + " ===\ncwd=" + cwd + "\n--- stdout ---\n" + so +
                      "\n--- stderr ---\n" + se + "\n=== RC=%s 用时 %ss ===\n" % (rc, dt)).encode("utf-8"))
     w1 = snap()
-    wrote = sorted(k for k in set(w0) | set(w1) if w0.get(k) != w1.get(k) and "r274_s3_" not in Path(k).name)
+    wrote = sorted(k for k in set(w0) | set(w1) if w0.get(k) != w1.get(k) and ("%s_s3_" % RP) not in Path(k).name)
     WRITES[nm] = [Path(k).name for k in wrote]
     lines = len([x for x in so.splitlines() if x.strip()])
     if rc == 0 and lines == 0:
@@ -336,8 +521,8 @@ for c in CHANGED:
     bn = Path(c).name
     if c.startswith("GIT:"):
         UNDECLARED.append(c + "（受跟踪树状态变了：跑前 %s → 跑后 %s）" % (SNAP0.get(c), SNAP1.get(c)))
-    elif "r274" in bn:
-        decl("盘上变动申报：%s（%s → %s，归因＝本轮 r274 前缀产物）" % (bn, SNAP0.get(c), SNAP1.get(c)))
+    elif RP in bn:
+        decl("盘上变动申报：%s（%s → %s，归因＝本轮 %s 前缀产物）" % (bn, SNAP0.get(c), SNAP1.get(c), RP))
     elif bn in OWNED:
         decl("盘上变动申报：%s（%s → %s，归因＝跑动窗口实测：写入者 %s）"
              % (bn, SNAP0.get(c), SNAP1.get(c), OWNED[bn]))
@@ -347,18 +532,20 @@ for c in CHANGED:
 for c in UNDECLARED:
     decl("🔴 未申报变动：" + c)
 chk("T6 变动集 ⊆ 申报集（未申报＝0；申报＝本轮前缀或跑动窗口实测写入者）", not UNDECLARED, str(UNDECLARED[:6]))
-NWRITE = {nm: len([w for w in WRITES[nm] if "r274" not in w]) for nm in WRITES}
+NWRITE = {nm: len([w for w in WRITES[nm] if RP not in w]) for nm in WRITES}
 say("T6 盘上变动共 %d 项（未申报 %d 项）｜被跟踪库 sha：%s → %s"
     % (len(CHANGED), len(UNDECLARED),
        SNAP0[str(YANBAN / "data/yanban.db")], SNAP1[str(YANBAN / "data/yanban.db")]))
-say("T6 逐台写盘计数（除本轮 r274 日志之外）：%s" % NWRITE)
-chk("T6 申报「除 r274 前缀外动了哪些盘」：写盘台数与文件数逐值落到 JSON",
-    sum(NWRITE.values()) == len([c for c in CHANGED if "r274" not in Path(c).name and not c.startswith("GIT:")]),
+say("T6 逐台写盘计数（除本轮 %s 日志之外）：%s" % (RP, NWRITE))
+chk("T6 申报「除 %s 前缀外动了哪些盘」：写盘台数与文件数逐值落到 JSON" % RP,
+    sum(NWRITE.values()) == len([c for c in CHANGED if RP not in Path(c).name and not c.startswith("GIT:")]),
     "窗口内 %d vs 全局 %d" % (sum(NWRITE.values()),
-                              len([c for c in CHANGED if "r274" not in Path(c).name and not c.startswith("GIT:")])))
+                              len([c for c in CHANGED if RP not in Path(c).name and not c.startswith("GIT:")])))
 
 # ---------------- 落盘 + 判定 ----------------
-PAYLOAD = {"round": 274, "arch_denominator": ARCH["denominator"], "tiers": TDIST, "tier_of": TIERS,
+PAYLOAD = {"round": ROUND, "arch_denominator": ARCH["denominator"], "tiers": TDIST, "tier_of": TIERS,
+           "conn_dist": CDIST, "conn_of": CONN, "conn_evidence": CEV, "conn_order": CONN_ORDER,
+           "cross": CROSS, "parse_fail": CPARSE, "implant_proof": PROOF,
            "evidence": EVIDENCE, "entry_now": entry_now, "drift_entry": EDRIFT, "arch_self":
            {k: ARCH[k] for k in ("a_count", "cfg_count", "doc_count", "evidence_files", "dist", "evidence_axis")},
            "zero_quota": ZERO, "runs": RESULTS, "states": ST, "items": ITEM,
@@ -366,7 +553,7 @@ PAYLOAD = {"round": 274, "arch_denominator": ARCH["denominator"], "tiers": TDIST
 BLOB = json.dumps(PAYLOAD, ensure_ascii=False, indent=1, sort_keys=True)
 BAD = sorted({k for k in re.findall(r'"(\w+)"\s*:', BLOB) if k in ("rate", "pass_rate", "green_rate")})
 chk("T3 反合并机械断言：JSON 顶层与嵌套都不含 rate/pass_rate/green_rate 键", not BAD, str(BAD))
-(SCRATCH / "r274_instrument_tiers.json").write_bytes(BLOB.encode("utf-8"))
+(SCRATCH / ("%s_instrument_tiers.json" % RP)).write_bytes(BLOB.encode("utf-8"))
 
 rc = 2 if FAILS else (3 if len(ZERO) < 3 else 0)
 for l in FAILS:
@@ -376,7 +563,7 @@ for l in NOTE:
     print(l)
 for l in DECL:
     print("申报｜" + l)
-print("落盘 输出/_scratch/r274_instrument_tiers.json")
+print("落盘 输出/_scratch/%s_instrument_tiers.json" % RP)
 print("四态并列（🔴 不相加成率、不互相替换；RC=3 是「本地没有自然对象」的设计态，不是坏）："
       "绿 %d｜红 %d｜没跑起来 %d｜设计态RC3 %d｜另 %d 台今天没跑（非零配额档）"
       % (ST.get("绿", 0), ST.get("红", 0), ST.get("没跑起来", 0), ST.get("设计态RC3", 0), 30 - len(ZERO)))
