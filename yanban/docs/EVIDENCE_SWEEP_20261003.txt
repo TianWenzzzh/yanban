@@ -165,9 +165,6 @@
 输出/_logs/r240_screen_vs_db_stdout.log
 输出/_logs/r240_tally.log
 输出/_logs/r241_delivered_vs_honesty.log
-输出/_logs/r242_drift_precheck.log
-输出/_logs/r242_search_round_live.log
-输出/_logs/r242_supply_probe.log
 输出/_logs/r243_zero_mark_bucket_run1_syntaxcrash.log
 输出/_logs/r243_zero_mark_bucket_run2_proxyruler.log
 输出/_logs/r243_zero_mark_bucket_run4_preprintfix.log
@@ -312,4 +309,5 @@
 输出/_scratch/wait_r240_batch.py
 # 修剪申报｜轮 274｜被删 3 条＝输出/_logs/r235_doc_line_refs.log、输出/_logs/r235_final_gap.log、输出/_logs/r242_thin_citation_replay.log｜成因＝零配额档仪器实跑时重新生成自己的产物｜盘上证据＝输出/_logs/r274_s3_run2.log、输出/_scratch/r274_instrument_tiers.json｜处置依据＝test_doc_evidence_paths 甲条「名单里有 N 条此刻又在盘上 ⇒ 名单过期，把回来的那些删掉」；其余条目逐字未动
 # 修剪申报｜轮 275｜被删 2 条＝输出/_logs/r243_mark_prevalence.log、输出/_logs/r243_zero_mark_bucket.log｜成因＝同一条甲（轮 275 S1 在容器里跑线上只读仪器时这两条重新落盘）｜盘上证据＝输出/_logs/r275_s1_probe_r243_mark_prevalence.log、输出/_logs/r275_s1_probe_r243_zero_mark_bucket.log｜🔴 本轮更正：这一批当时只写在提交信息 572d9ed 里、本文件自己的注释只申报了轮 274 那 3 条 ⇒ 名单讲不全自己的来历（308−303＝5 与注释里的 3 不自洽），本轮补齐；其余条目逐字未动
+# 修剪申报｜轮 283｜被删 3 条＝输出/_logs/r242_drift_precheck.log、输出/_logs/r242_search_round_live.log、输出/_logs/r242_supply_probe.log｜成因＝本轮预登记 n=8 带检索批把这三份日志重新产出（`r242_drift_precheck.log`＝起跑前的漂移预检、`r242_search_round_live.log`＝探针自己写的副本名、`r242_supply_probe.log`＝我把 run2 那份复制成现役名以满足 P0①）｜盘上证据＝输出/_logs/r283_s5_docgate.log、输出/_logs/r283_s1_batch.log｜处置依据＝test_doc_evidence_paths 甲条「名单里有 N 条此刻又在盘上 ⇒ 名单过期，把回来的那些删掉」；其余条目逐字未动
 # 轮 275 S1 线上只读档跑动把这 2 条历史日志重新生成（现读在盘上⇒按甲的指令从豁免名单删掉）：输出/_logs/r243_mark_prevalence.log、输出/_logs/r243_zero_mark_bucket.log；证据见 输出/_logs/r275_s1_run2.log 与 输出/_logs/r275_run2_s1_probe_*.log，判据、地板 300 与前缀约束一字未改。

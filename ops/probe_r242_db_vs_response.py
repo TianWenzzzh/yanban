@@ -18,9 +18,9 @@ assistant 正文取回来，与响应逐字对账，并同时核对 papers 数�
      （与 W1 成不成立无关），并保留一条同样的越界判别。
   W6 连库方式（轮 280 S1 加，未决 48）：内层**物理只读**三件齐——`?mode=ro` ＋ `PRAGMA query_only=ON`
      ＋当场 `CREATE TABLE` 必须被拒（打印 `RO_SELFTEST=OK`），库路径从产品常量 `companion.db.DB_PATH` 现读。
-     🔴 这一格本轮只有「形状」是实测（逐字派生自 `probe_r234_table_share.py:26-39`，且这台的分档由
-     `probe_r274_instrument_tiers.py --round 280` 现读）；**「线上真的拒写」未测**——它要
-     `输出/_scratch/tmp_r242_live/` 那批 n=8 清单才能跑，盘上没有（批次没跑），本轮没有为它重跑批次。
+     🔴 形状自证轮 280 就有（派生自 `probe_r234_table_share.py:26-39`，分档由 `probe_r274_instrument_tiers.py --round 280` 现读）；
+     **「线上真的拒写」轮 283 第一次实测**：批次 n=8 落盘后在容器里跑通，打印 `RO_SELFTEST=OK`（读数 `输出/_logs/r242_db_vs_response.log`，
+     同轮 DBRESP_RC=0）。🔴 上面的 W1–W6 判据一字未动，改的只是这句状态；证据与天花板见 `docs/UNDERMIND_BORROW.md` 的「## 轮 283 追加」。
   主判读：W1–W4 全过 ⇒ **DBRESP_RC=0**（P2 那格量的确实就是库里交付版，可以按「交付版」措辞写）；
      仅 W2 不等而 W3/W4 等 ⇒ RC=4（响应是中间态，措辞收窄成「响应版」）；
      W3/W4 不等 ⇒ RC=3（两把尺量的不是同一份东西，本轮不据响应下结论）。
