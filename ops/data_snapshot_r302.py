@@ -133,24 +133,6 @@ def main() -> int:
         out, _, rc = r("sha256sum " + path + "/yanban.db 2>/dev/null | cut -c1-12")
         return out if rc == 0 and re.fullmatch(r"[0-9a-f]{12}", out or "") else ""
 
-    live = {}
-    for p, name in DATA_DIRS:
-        s = stat_ctr(p)
-        if not s:
-            print("🔴 容器里没有 " + p + " ⇒ DATA_TOOL_RC=2")
-            return 2
-        live[name] = s
-    lsha = sha_ctr_12("/app/data")
-    if not lsha:
-        print("🔴 读不到 yanban.db 的 sha ⇒ DATA_TOOL_RC=2")
-        return 2
-    print("M0｜容器内现读：db_sha=" + lsha + "｜" + " ⏎ ".join(k + ":" + v for k, v in live.items()))
-
-    sproot, _, rc = via_stdin("import sysconfig;print(sysconfig.get_paths()['purelib'])")
-    if rc != 0 or not (sproot or "").startswith("/"):
-        print("🔴 推导 site-packages 落点失败 ⇒ DATA_TOOL_RC=2")
-        return 2
-
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot", action="store_true")
     ap.add_argument("--verify", action="store_true")
@@ -158,6 +140,40 @@ def main() -> int:
     ap.add_argument("--via-cp", action="store_true")
     ap.add_argument("--keep", type=int, default=8)
     a = ap.parse_args()
+
+    live = {}
+    lsha = ""
+    # 🔴 只有 snapshot/verify 需要「容器现读」——restore 常常跑在**已创建未启动**的容器上
+    #    （轮 302 的挂卷迁移就是这个形状：空卷必须在 app 起来之前灌满），那时 docker exec 必然失败，
+    #    把它当成 M0 前置条件会让恢复路径自己把自己判成 RC=2。
+    if a.snapshot or a.verify:
+        for p, name in DATA_DIRS:
+            s = stat_ctr(p)
+            if not s:
+                print("🔴 容器里没有 " + p + " ⇒ DATA_TOOL_RC=2")
+                return 2
+            live[name] = s
+        lsha = sha_ctr_12("/app/data")
+        if not lsha:
+            print("🔴 读不到 yanban.db 的 sha ⇒ DATA_TOOL_RC=2")
+            return 2
+        print("M0｜容器内现读：db_sha=" + lsha + "｜" + " ⏎ ".join(k + ":" + v for k, v in live.items()))
+
+    sproot = ""
+    if a.snapshot:
+        out, _, rc = via_stdin("import sysconfig;print(sysconfig.get_paths()['purelib'])")
+        sproot = out if rc == 0 and (out or "").startswith("/") else ""
+        if not sproot:
+            print("🔴 推导 site-packages 落点失败 ⇒ DATA_TOOL_RC=2")
+            return 2
+    elif a.restore:
+        # 恢复时从**快照自己的 manifest** 取落点（容器可能还没起，问不到它）
+        src0 = a.restore.rstrip("/")
+        out, _, _ = r("grep -o '\"sp_root\": *\"[^\"]*\"' " + src0 + "/manifest.json 2>/dev/null | head -1 | cut -d'\"' -f4")
+        sproot = out
+        if not sproot.startswith("/"):
+            print("🔴 快照 manifest 里没有 sp_root ⇒ 依赖安置无法定位 ⇒ DATA_TOOL_RC=2")
+            return 2
 
     if a.snapshot:
         ts = time.strftime("%Y%m%d%H%M%S")

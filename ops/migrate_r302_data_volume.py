@@ -46,9 +46,22 @@ import data_snapshot_r302 as ds  # noqa: E402  同一份快照/恢复实现，�
 CTR = ds.CTR
 COMPOSE_DIR = "/opt/yanban/yanban"
 COMPOSE = COMPOSE_DIR + "/docker-compose.yml"
-CAND = "/tmp/r302_compose_candidate.yml"
+# 🔴 候选必须落在**项目目录内**：`docker compose -f /tmp/x.yml config` 会把项目目录换成 /tmp，
+#    于是 `${GLM_API_KEY}` 那类插值解析成空串 ⇒ 两份解析结果差异一大半是 env，不是卷（轮 302 实跑抓到）。
+CAND = COMPOSE_DIR + "/docker-compose.r302candidate.yml"
 STATE = "/root/backup/r302_state.json"
 TABLES = ["projects", "tasks", "papers", "memories", "messages"]
+# 🔴 打印任何 compose 解析输出之前必须先过 redact()：轮 302 的 candidate 步骤把
+#    `docker compose config` 的行集合差直接打到 stdout，而线上 compose 里内联着 API key ⇒ 键值进过日志。
+#    正解不是"少打一点"，是**按键名整段遮盖**，并且只对「与卷无关」的行打计数不打原文。
+KEYISH = re.compile(r"(?i)(api[_-]?key|secret|token|password|passwd|credential|access[_-]?key)")
+
+
+def redact(line):
+    if KEYISH.search(line) and ":" in line:
+        head = line.split(":")[0]
+        return head + ": <已脱敏>"
+    return line
 VOL_KEYS = ["leader-data", "leader-companion-data"]
 
 
@@ -93,30 +106,19 @@ def save_file(ssh, path, payload):
     return chan.recv_exit_status()
 
 
-def _call_ds(argv, r_out):
-    """在进程内调用 data_snapshot 的 main（同一份实现），stdout 既透传也留一份给解析。"""
+def _call_ds(argv):
+    """在进程内调用 data_snapshot 的 main（同一份实现）。
+
+    🔴 不要拿 `redirect_stdout` 包住它再在包装器里 `print`：那样 print 写到的是**被重定向后的**
+    stdout，也就是包装器自己 ⇒ 无限递归，轮 302 的 restore 步就是被这个 RecursionError 打断的
+    （当时容器已创建未启动、卷是空的，恢复没跑成）。要留文本就去读日志文件，别在 write() 里 print。
+    """
     old = sys.argv
-    sys.argv = ["data_snapshot_r302.py"] + argv
-    buf = io.StringIO()
+    sys.argv = ["data_snapshot_r302.py"] + list(argv)
     try:
-        with contextlib.redirect_stdout(_Tee(buf)):
-            rc = ds.main()
+        return ds.main()
     finally:
         sys.argv = old
-    r_out.append(buf.getvalue())
-    return rc
-
-
-class _Tee:
-    def __init__(self, buf):
-        self.buf = buf
-
-    def write(self, s):
-        print(s, end="")
-        self.buf.write(s)
-
-    def flush(self):
-        pass
 
 
 def main() -> int:
@@ -243,21 +245,40 @@ def main() -> int:
             print("🔴 构造候选失败（leader 段或顶层 volumes 块形状与预期不符）⇒ MIGRATE_RC=2")
             return 2
         rcw = save_file(c, CAND, cand)
-        print("C1 候选=%s（写入 rc=%d，比原文多 %d 行）" % (CAND, rcw, cand.count("\n") - live.count("\n")))
-        o, e, rc2 = r("cd " + COMPOSE_DIR + " && docker compose -f " + CAND + " config --quiet 2>&1 | head -5; echo DONE")
-        print("C2 候选可解析：rc=%d %s" % (rc2, (o + e)[:220]))
-        o1, _, _ = r("cd " + COMPOSE_DIR + " && docker compose -f " + COMPOSE + " config 2>/dev/null | awk '/^  leader:/,/^  [a-z_-]+:/'")
-        o2, _, _ = r("cd " + COMPOSE_DIR + " && docker compose -f " + CAND + " config 2>/dev/null | awk '/^  leader:/,/^  [a-z_-]+:/'")
-        a1, a2 = o1.splitlines(), o2.splitlines()
-        only_new = [l for l in a2 if l not in a1]
-        lost = [l for l in a1 if l not in a2]
-        print("C3 解析后的 leader 段：候选比原文多 %d 行、少 %d 行" % (len(only_new), len(lost)))
-        for l in only_new:
-            print("    +%s" % l)
+        print("C1 候选=%s（写入 rc=%d，原文 %d 行 → 候选 %d 行）"
+              % (CAND, rcw, live.count("\n"), cand.count("\n")))
+        # 🔴 C2 用 `config --quiet` 的**退出码**判可解析；C3 早先那版拿 awk 区间去截 leader 段，
+        #    两侧都截成空串 ⇒ 打出「多 0 行、少 0 行」这种看着像自证、其实什么都没比的读数（本轮实跑抓到）。
+        #    改成直接比两份**解析后**的行集合：少一行就拒，多的行必须只和卷有关。
+        o1, e1, rc1 = r("cd " + COMPOSE_DIR + " && docker compose -f " + COMPOSE + " config 2>/dev/null")
+        o2, e2, rc2 = r("cd " + COMPOSE_DIR + " && docker compose -f " + CAND + " config 2>/dev/null")
+        print("C2 解析退出码：原文=%d 候选=%d（原文 stderr=%s｜候选 stderr=%s）"
+              % (rc1, rc2, (e1 or "无")[:60], (e2 or "无")[:60]))
+        if rc1 or rc2 or not o1 or not o2:
+            print("🔴 任一份解析不了或输出为空 ⇒ 不比较（这是仪器/文件坏了，不是判红）⇒ MIGRATE_RC=2")
+            return 2
+        s1, s2 = o1.splitlines(), o2.splitlines()
+        added = [l for l in s2 if l not in s1]
+        lost = [l for l in s1 if l not in s2]
+        ALLOWED = ("leader-data", "leader-companion-data", "/app/data", "/app/companion/data",
+                   "volumes:", "type: volume", "source:", "target:", "volume: {}")
+        offlist = [l for l in added if not any(k in l for k in ALLOWED)]
+        for l in added:
+            if any(k in l for k in ("leader-data", "leader-companion-data", "/app/data", "/app/companion/data")):
+                print("    +%s" % redact(l).strip()[:90])
         for l in lost:
-            print("    -%s" % l)
-        ok = (rcw == 0 and rc2 == 0 and not lost and len(only_new) == 2)
-        print("判读｜忠实超集（不丢既有行、只多两条挂载）=%s ⇒ MIGRATE_RC=%d" % (ok, 0 if ok else 1))
+            print("    -%s" % redact(l).strip()[:90])
+        if offlist:
+            # 与卷无关的差分行：只报条数与**键名**，原文一律不落 stdout（键值可能就在里面）
+            print("    与卷无关的差分行=%d 条，键名=%s"
+                  % (len(offlist), " ".join(sorted({x.split(":")[0].strip(" -\t") for x in offlist}))[:200]))
+        # 🔴 判据落在「候选解析后**多出来的行**」上，而不是「原文里有没有这个字符串」——
+        #    后者会被别处同名字样（别的挂载、env）造成假红/假绿。
+        got = [t for t in ("target: /app/data", "target: /app/companion/data")
+               if any(t in l for l in added)]
+        ok = (rcw == 0 and not lost and not offlist and len(got) == 2)
+        print("判读｜忠实超集=%s（候选多 %d 行、少 %d 行、与卷无关的多行 %d 条、新挂载齐=%s/%d）"
+              " ⇒ MIGRATE_RC=%d" % (ok, len(added), len(lost), len(offlist), got, len(got), 0 if ok else 1))
         return 0 if ok else 1
 
     if a.step == "stop":
@@ -307,8 +328,7 @@ def main() -> int:
         if not snap:
             print("🔴 state 里没有快照目录名 ⇒ MIGRATE_RC=2")
             return 2
-        buf = []
-        rc = _call_ds(["--restore", snap], buf)
+        rc = _call_ds(["--restore", snap])
         print("R1｜按卷恢复 rc=%d" % rc)
         return rc
 
@@ -373,8 +393,7 @@ def main() -> int:
         print("X2 按原文起容器：%s" % (o + e).replace("\n", " ")[:200])
         snap = st.get("final_snapshot") or st.get("last_snapshot")
         if snap:
-            buf = []
-            rc = _call_ds(["--restore", snap, "--via-cp"], buf)
+            rc = _call_ds(["--restore", snap, "--via-cp"])
             print("X3 按 cp 恢复数据 rc=%d" % rc)
         print("X4 依赖与读数：mods=%s｜counts=%s" % (probe_mods(["pymupdf"]), counts()))
         return 0
@@ -427,7 +446,15 @@ def snapshot_stopped(r, st):
     if pre:
         pre_sha = r("sha256sum " + pre + "/data/yanban.db 2>/dev/null | cut -c1-12")[0]
     print("Z3｜db sha 终版=%s 停前快照=%s ⇒ 窗口内无新写入=%s" % (sha_now, pre_sha, sha_now == pre_sha))
-    ok = (not bad) and nsp and integ and rc == 0 and bool(sha_now)
+    # 🔴 停机态写不出 manifest 就等于把「恢复要靠问容器」这条死路留给下一次（轮 302 的 restore
+    #    就是被这个缺字段挡住的：容器已创建未启动 ⇒ 问不到 purelib）。这里必须落一份。
+    mf = {"ts": ts, "mode": "stopped", "db_sha": sha_now, "integrity": integ,
+          "sp_root": sproot, "dirs": {n: (r("cd " + dst + "/" + n + " && " + ds._SH_STAT)[0]) for _, n in DATA_DIRS},
+          "pre_snapshot": pre}
+    mfrc = save_file(_SSH, dst + "/manifest.json", json.dumps(mf, ensure_ascii=False, indent=1))
+    back, _, _ = r("head -c 80 " + dst + "/manifest.json")
+    print("Z4｜manifest.json rc=%d 回读=%s" % (mfrc, (back or "(空)")[:60]))
+    ok = (not bad) and nsp and integ and rc == 0 and bool(sha_now) and mfrc == 0 and bool(back) and sproot.startswith("/")
     print(("✅ 终版快照就绪：%s" % dst) if ok else "🔴 终版快照不自证 ⇒ 不往下走（leader 只是停着，compose 未动）")
     return dst if ok else None
 
