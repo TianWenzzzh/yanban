@@ -6,6 +6,12 @@
      （denominator=14、30 台、dist D22/B8、a_count 71、cfg_count 35、doc_count 24、
       evidence_files 296、证据轴三档相加=30、入口档 argparse=0／argv-only=13／无入口=17）。
      漂了**必须逐值申报**（申报了可以继续，没申报＝RC=2）。
+  T1b 🔴 入口档的**声明式漂移白名单**（轮 280 起；起因：本轮给 `probe_r236_plan_echo.py` 加了 argv
+     参数化（复跑不覆盖上轮读数），它从「无入口」变「argv-only」⇒ T1 判红。那是**真的改了盘**，
+     不是尺子坏了，也不是产品坏了；但直接把 13/17 改成 14/16 就是把判据改松）。正解：名单写死在代码里
+     （不在命令行现抄，否则下一场可以随便 --allow），每台逐字申报「改前→改后＋为什么＋盘上证据」，
+     且观测漂移集合必须与名单**恰好相等**——多一台没申报＝红；申报了却没漂＝红；漂的方向与申报不同＝红。
+     逐值那条期望＝**存档分布按名单平移**现算，不钉新字面量（改名单自动跟着动，钉死的数会静默过期）。
   T2 取数面分档（只认代码节点：ast.Import/ImportFrom/Attribute/Call 与非 docstring 的字符串常量；
      .mjs 只认非注释行的 import/spawn/createServer）。一台只落一档，优先级
      要模型配额 > 要线上通道 > 要本地服务 > 零配额本地：
@@ -41,17 +47,38 @@
        产品写连接＝调 `get_conn`／`_conn`，或有 `connect` 却没有 `mode=ro`（`db.get_conn` 会开写连接并跑 schema）；
        不碰库＝以上全无（含全部 .mjs）。
      恒等式：四档相加＝30＝存档台数；且**两轴交叉表**（取数面 × 连库方式）逐格打印，不许只给单轴汇总。
-  T10 🔴 连库轴自己的植入（不咬 ⇒ RC=2，§0.7）：合成 6 枚（🔴「产品写连接」有三个入口——调 `get_conn`、
+  T10 🔴 连库轴自己的植入（不咬 ⇒ RC=2，§0.7）：合成 7 枚（🔴「产品写连接」有三个入口——调 `get_conn`、
        调 `_conn()`、有 connect 却无 `mode=ro`——每个入口一枚牙；run1/run2 只认了前两个入口里的一个，
        `dm._conn()` 被漏判成「不碰库」，S6 就是补这一入口的牙）＋真文件 2 枚，逐枚期望**改判**：
        S1 有 mode=ro 无 query_only ⇒「名义只读」；S2 有 query_only 无 mode=ro ⇒「产品写连接」；
          S5 只调 db.get_conn／S6 只调 dm._conn() ⇒「产品写连接」；
+         S7（轮 280 补）写连接函数名出现在**非 docstring 的字符串常量**里 ⇒「产品写连接」：
+           内层程序就是一枚这样的串，它整块会被送进容器执行，所以里面的"注释"必须是代码证据；
+           🔴 这一枚是**边界往另一个方向**的牙——把尺子改成"跳过字符串里的 #"才会真瞎（轮 280 实测踩过）；
        S3 三件齐 ⇒「物理只读」；S4 等价对照：两个串只写进 docstring ⇒「不碰库」（尺子不读散文）；
        R1/R2 拿**真在盘上**的 `probe_r234_table_share.py` 字节改两刀（删 query_only 那行／删 mode=ro 那半句），
          必须分别改判「名义只读」「产品写连接」；🔴 原字节先存内存，`finally` 写回并自证
          （回读 sha==原 sha＋两串残留 False＋mtime_ns 差 0）——改完它必须回到「物理只读」。
+  T11 🔴 危险格升成机器闸门（轮 280 S2，把未决 48 的「要么改要么永久不在线上跑」变成会红的东西）：
+       危险＝**两轴同时**成立（取数面＝要线上通道 ∧ 连库档 ∈ {名义只读, 产品写连接}）⇒ 必须为空，非空即 RC=2 并逐台点名。
+       🔴 不是「凡非物理只读都算危险」：`ui_state_missing_server_r265.py` 判「产品写连接」是对的，
+         但它写的是 `sqlite3.backup` 出来的副本（:85-95 先把 DB_PATH 钉到 COPY）且造夹具必须写 ⇒
+         它取数面＝要本地服务，不进危险集。这条边界**写成一条断言**（三件同时验：连库档／取数面／不在集内），
+         免得下一场有人为了让某格绿去把连库档改窄。
+  T12 🔴 危险格自己的牙（不咬 ⇒ RC=2，§0.7）：正向两枚**复用 T10 那两刀真文件植入**（同一次盘上读回里
+       现算危险集，必须恰好＝[该台]——多一枚＝尺子漏改，空＝闸门没接线）；另配一枚纯函数反向对照
+       （把**所有台**的取数面都当作「要线上通道」时，危险集台数必须等于连库轴分布里「名义只读＋产品写连接」
+       之和——期望值取自**另一条路径**现算的 CDIST；🔴 不写与 danger_cells 同式的恒等式（那种写法对
+       "漏数一整档"是盲的），也不写「换成零配额本地时必须有内容」——那是把判据改严，恒 0 什么也证明不了）。
+       🔴 基线一条前提：真文件夹具的取数面必须是「要线上通道」，否则这两刀割不到危险格、T12 会假绿。
+  T13 🔴 T1b 白名单自己的牙（不咬 ⇒ RC=2，§0.7）：判定抽成纯函数 `entry_drift_verdict`，五枚合成（都不碰盘）：
+       K1 有一台漂了但没申报 ⇒ 必须红（这条挡"名单变成万能豁免"）；K2 按真实名单造的合法漂移 ⇒ 必须绿
+       （同时证明名单自己形状完整、不是空壳）；K3 申报了但那台其实没漂 ⇒ 必须红（挡"留着过期豁免"）；
+       K4 漂的方向与申报相反 ⇒ 必须红（挡"只比台名不比改前改后"）；K5 等价对照：无漂移＋空白名单 ⇒ 必须绿
+       （挡"白名单机制自己造红"）。
 
-RC 语义：0＝读数成立／2＝分档与轮 270 漂了没申报、分类尺负控不咬、**连库轴植入不咬**、恒等式不成立、
+RC 语义：0＝读数成立／2＝分档与轮 270 漂了**没按 T1b 名单逐字申报**、分类尺负控不咬、**连库轴植入不咬**、
+  **T1b 名单与观测漂移不相等或 T13 五枚牙不咬**、恒等式不成立、
   把「没跑起来」读成绿、写了盘却没申报／3＝零配额档 <3 台。
 用法：`python 输出/scripts/probe_r274_instrument_tiers.py`（轮 274 原形状，产物仍写 `r274_*`）；
   加 `--round 279` ⇒ 产物前缀换成 `r279_s3_` 且**不覆盖轮 274 那份 JSON**（同一台仪器复跑不许把上轮读数冲掉）。
@@ -302,6 +329,16 @@ chk("T9 危险档优先：一台同时命中多档时取最危险那档（构造
                     'c = sqlite3.connect("file:x?mode=ro", uri=True)\n'
                     'c.execute("PRAGMA query_only=ON")\n')[0] == "产品写连接", "")
 
+# 🔴 T11 的判据本体：危险＝**两轴同时**成立（会去线上取数 ∧ 连库方式没到物理只读）。
+#    单看连库轴会把「写落在 sqlite backup 副本上」的本地夹具也算成危险——那是换假设不是收窄。
+SAFE_CONN = ("物理只读", "不碰库")
+DANGER_TIER = "要线上通道"
+
+
+def danger_cells(conn_map, tier_map):
+    return sorted(n for n in conn_map
+                  if tier_map.get(n) == DANGER_TIER and conn_map[n] not in SAFE_CONN)
+
 # ---------------- T10 连库轴自己的植入（§0.7：这一档有两个入口，每个入口都得有自己的牙） --------
 SFIX = [('import sqlite3\nc = sqlite3.connect("file:x.db?mode=ro", uri=True)\nc.execute("SELECT 1")\n',
          "名义只读", "S1 有 mode=ro 无 query_only"),
@@ -315,7 +352,13 @@ SFIX = [('import sqlite3\nc = sqlite3.connect("file:x.db?mode=ro", uri=True)\nc.
          "产品写连接", "S5 只调产品 get_conn（它开写连接并跑 schema）"),
         ('from companion.conversation import dialogue_manager as dm\nc = dm._conn()\n'
          'c.execute("SELECT 1")\n', "产品写连接",
-         "S6 只调产品 _conn()（盘上真实种群：probe_r236_plan_echo 的内层就是这一形）")]
+         "S6 只调产品 _conn()（这一形以前由盘上真种群 probe_r236_plan_echo 的内层守着，轮 280 S1 "
+         "把它改成物理只读了 ⇒ 现在只剩这枚合成夹具在守）"),
+        ("import pathlib\nDATA = '改前这里调的是 dm._conn()，注释是散文但整串会送进容器执行'\n",
+         "产品写连接",
+         "S7 🔴 **边界往另一个方向的一颗牙**：写连接函数名出现在**非 docstring 的字符串常量**里（内层程序"
+         "就是一枚这样的串）⇒ 必须仍算代码信号。轮 280 实测：护栏加完却在 INNER 的注释里留了那句原话，"
+         "档位没变——这不是尺子的错，把尺子改成「跳过字符串里的 # 行」才会真瞎")]
 for src, want, tag in SFIX:
     got, ev = conn_of("s.py", src)
     chk("T10 %s：合成源码判成「%s」" % (tag, want), got == want, "实判 %s｜证据 %s" % (got, ev))
@@ -328,6 +371,9 @@ if chk("T10 R1/R2 的真文件在盘上（不许拿内存副本改给自己看�
     SHA0 = hashlib.sha256(ORIG_B).hexdigest()[:12]
     base = conn_of(REAL.name, ORIG_B.decode("utf-8", "replace"))[0]
     chk("T10 基线：%s 未改时判「物理只读」（三件齐）" % REAL.name, base == "物理只读", "实判 %s" % base)
+    # T12 的前提：这枚真文件夹具必须落在「要线上通道」那一行，否则它的刀割不到危险格（闸门会假绿）
+    chk("T12 基线：真文件夹具这台的取数面＝要线上通道（危险格＝两轴交集，单轴不够）",
+        TIERS.get(REAL.name) == DANGER_TIER, "现读取数面 %s" % TIERS.get(REAL.name))
     CUT = [("R1 摘掉 query_only 那一行", 'conn.execute("PRAGMA query_only=ON")', "pass  # R1IMPLANT", "名义只读"),
            ("R2 把 ?mode=ro 换成 ?mode=rx", "?mode=ro", "?mode=rx", "产品写连接")]
     for tag, old, new, want in CUT:
@@ -341,6 +387,11 @@ if chk("T10 R1/R2 的真文件在盘上（不许拿内存副本改给自己看�
             got, ev = conn_of(REAL.name, REAL.read_bytes().decode("utf-8", "replace"))
             chk("T10 %s：改后**从盘上读回**判「%s」" % (tag, want), got == want,
                 "实判 %s｜证据 %s" % (got, ev))
+            # T12 的正向牙（同一枚植入、同一次盘上读回，不另起一套还原代码）：这台取数面是「要线上通道」，
+            # 把它降到非物理只读之后，危险集必须**恰好**只有它——多一枚＝尺子漏改，空＝闸门没接线。
+            DC = danger_cells({REAL.name: got}, {REAL.name: TIERS[REAL.name]})
+            chk("T12 %s：危险集恰好＝[%s]（这颗牙只归这一枚植入）" % (tag, REAL.name),
+                DC == [REAL.name], "实数 %s｜取数面 %s｜连库档 %s" % (DC, TIERS[REAL.name], got))
         finally:
             REAL.write_bytes(ORIG_B)
             os.utime(str(REAL), ns=(ST0.st_atime_ns, ST0.st_mtime_ns))
@@ -381,12 +432,66 @@ cnt = {}
 for v in entry_now.values():
     cnt[v] = cnt.get(v, 0) + 1
 EDRIFT = sorted(nm for nm in ARCH["instruments"] if entry_now.get(nm) != ARCH["instruments"][nm]["entry"])
-chk("T1 入口档逐值＝轮 270 申报（argparse 0／argv-only 13／无入口 17）",
-    (cnt.get("argparse", 0), cnt.get("argv-only", 0), cnt.get("无入口", 0)) == (0, 13, 17) and not EDRIFT,
-    "现读 argparse=%d｜argv-only=%d｜无入口=%d｜漂动台 %s"
-    % (cnt.get("argparse", 0), cnt.get("argv-only", 0), cnt.get("无入口", 0), EDRIFT))
+# ---------------- T1b 入口档的声明式漂移白名单（轮 280 起） ----------------
+# 🔴 名单写死在代码里（不靠命令行现抄 --allow），每台逐字申报「改前→改后＋为什么＋盘上证据」；
+#    观测漂移必须与名单**恰好相等**：多一台没申报＝红、申报了却没漂＝红、漂向与申报不同＝红。
+ENTRY_DRIFT_DECL = {
+    "probe_r236_plan_echo.py": ("无入口", "argv-only",
+        "轮 280 S1：给它加 argv 参数化（--tag/--n 让复跑不覆盖上轮读数）⇒ 入口档从「无入口」变「argv-only」"
+        "｜盘上证据 输出/scripts/probe_r236_plan_echo.py:47 `_A = sys.argv[1:]`"),
+}
+ARCH_ENTRY = {nm: v["entry"] for nm, v in ARCH["instruments"].items()}
+
+
+def entry_drift_verdict(a_entry, n_entry, decl_map):
+    """入口档漂移判定 ⇒ (通过?, 未申报台, 申报未漂台, 漂向不符台)。只比台名不够，改前改后逐字比。"""
+    undecl = sorted(n for n in n_entry if a_entry.get(n) != n_entry.get(n) and n not in decl_map)
+    idle = sorted(n for n in decl_map if a_entry.get(n) == n_entry.get(n))
+    wrong = sorted(n for n in decl_map if n in n_entry and a_entry.get(n) != n_entry.get(n)
+                   and (a_entry.get(n), n_entry.get(n)) != decl_map[n][:2])
+    return not (undecl or idle or wrong), undecl, idle, wrong
+
+
+def _nz(d):
+    return {k: v for k, v in d.items() if v}
+
+
+OK_ED, UNDECL, EIDLE, EWRONG = entry_drift_verdict(ARCH_ENTRY, entry_now, ENTRY_DRIFT_DECL)
+chk("T1b 入口档漂移集合＝白名单（未申报 0｜申报未漂 0｜漂向不符 0）——名单是豁免的唯一通道",
+    OK_ED, "未申报 %s｜申报未漂 %s｜漂向不符 %s" % (UNDECL, EIDLE, EWRONG))
+E_BASE = {}
+for v in ARCH_ENTRY.values():
+    E_BASE[v] = E_BASE.get(v, 0) + 1
+chk("T1 存档自身入口档逐值＝轮 270 申报（argparse 0／argv-only 13／无入口 17）——钉的是**存档**，白名单动不了它",
+    (E_BASE.get("argparse", 0), E_BASE.get("argv-only", 0), E_BASE.get("无入口", 0)) == (0, 13, 17),
+    "存档现算 argparse=%d｜argv-only=%d｜无入口=%d"
+    % (E_BASE.get("argparse", 0), E_BASE.get("argv-only", 0), E_BASE.get("无入口", 0)))
+E_EXP = dict(E_BASE)
+for nm in sorted(ENTRY_DRIFT_DECL):
+    a, b = ENTRY_DRIFT_DECL[nm][0], ENTRY_DRIFT_DECL[nm][1]
+    E_EXP[a] = E_EXP.get(a, 0) - 1
+    E_EXP[b] = E_EXP.get(b, 0) + 1
+chk("T1 入口档逐值：现读＝存档分布按名单平移后的期望（🔴 期望由存档现算＋名单推得，不钉新字面量）",
+    _nz(cnt) == _nz(E_EXP), "现读 %s｜期望 %s" % (_nz(cnt), _nz(E_EXP)))
+say("T1b 白名单逐台：%s" % {n: "%s→%s" % (v[0], v[1]) for n, v in sorted(ENTRY_DRIFT_DECL.items())})
 if EDRIFT:
     decl("入口档漂移逐台申报：%s" % EDRIFT)
+# ---------------- T13 T1b 白名单自己的牙（合成五枚，不碰盘） ----------------
+DN_TEST = "probe_k_synthetic.py"
+K1 = entry_drift_verdict({DN_TEST: "无入口"}, {DN_TEST: "argv-only"}, {})
+chk("T13 K1 漂了没申报 ⇒ 必须红（挡「名单变成万能豁免」）", not K1[0] and K1[1] == [DN_TEST], str(K1))
+K2 = entry_drift_verdict({n: v[0] for n, v in ENTRY_DRIFT_DECL.items()},
+                         {n: v[1] for n, v in ENTRY_DRIFT_DECL.items()}, ENTRY_DRIFT_DECL)
+chk("T13 K2 按真实名单造的合法漂移 ⇒ 必须绿（顺带证明名单不是空壳：每台改前≠改后且都写了为什么）",
+    K2[0] and len(ENTRY_DRIFT_DECL) >= 1 and all(v[0] != v[1] and v[2] for v in ENTRY_DRIFT_DECL.values()),
+    str(K2))
+K3 = entry_drift_verdict({DN_TEST: "无入口"}, {DN_TEST: "无入口"}, {DN_TEST: ("无入口", "argv-only", "x")})
+chk("T13 K3 申报了但那台其实没漂 ⇒ 必须红（挡「过期豁免一直挂着」）", not K3[0] and K3[2] == [DN_TEST], str(K3))
+K4 = entry_drift_verdict({DN_TEST: "argv-only"}, {DN_TEST: "无入口"}, {DN_TEST: ("无入口", "argv-only", "x")})
+chk("T13 K4 漂的方向与申报相反 ⇒ 必须红（挡「只比台名不比改前改后」）", not K4[0] and K4[3] == [DN_TEST], str(K4))
+K5 = entry_drift_verdict({DN_TEST: "无入口", "probe_y.py": "argv-only"},
+                         {DN_TEST: "无入口", "probe_y.py": "argv-only"}, {})
+chk("T13 K5 等价对照：无漂移＋空白名单 ⇒ 必须绿（挡「白名单机制自己造红」）", K5[0], str(K5))
 chk("T1 存档自身计数自洽（a 71／cfg 35／doc 24／证据文件 296／证据轴相加 30）",
     (ARCH["a_count"], ARCH["cfg_count"], ARCH["doc_count"], ARCH["evidence_files"]) == (71, 35, 24, 296)
     and sum(ARCH["evidence_axis"].values()) == len(ARCH["instruments"]),
@@ -421,6 +526,29 @@ for t in ORDER:
 chk("T9 交叉表逐格相加＝30＝存档台数（两轴同池，不许漏台）",
     sum(sum(r.values()) for r in CROSS.values()) == len(ARCH["instruments"]) == 30,
     "现算 %d" % sum(sum(r.values()) for r in CROSS.values()))
+
+# ---------------- T11 危险格＝「要线上通道」∧ 连库档未到物理只读（未决 48 升成机器闸门，轮 280 S2） ----
+DANG = danger_cells(CONN, TIERS)
+say("T11 危险格逐台（两轴都现读盘上代码）：%s" % (DANG or "空"))
+chk("T11 危险格必须为空：会去线上取数的仪器一台都不许停在名义只读／产品写连接（未决 48 的机器化）",
+    not DANG, str(DANG))
+LOCAL_WRITE = "ui_state_missing_server_r265.py"
+chk("T11 边界对照（不许为了绿而放宽）：%s 判「产品写连接」是**对的**——它写的正是 sqlite3.backup "
+    "出来的副本（:85-95 先把 DB_PATH 钉到 COPY），且造夹具必须写；它取数面＝要本地服务 ⇒ 不进危险集"
+    % LOCAL_WRITE,
+    CONN.get(LOCAL_WRITE) == "产品写连接" and TIERS.get(LOCAL_WRITE) == "要本地服务"
+    and LOCAL_WRITE not in DANG,
+    "连库档 %s｜取数面 %s" % (CONN.get(LOCAL_WRITE), TIERS.get(LOCAL_WRITE)))
+ALT = danger_cells(CONN, {k: DANGER_TIER for k in CONN})
+# 🔴 期望值取**连库轴自己那一份分布**（CDIST 由逐台分类循环现算，与 danger_cells 是两条路径），
+#    不写 `len(ALT) == sum(... for n in CONN ...)` 那种与 danger_cells 同式的恒等式——那种写法对
+#    「危险集漏了名义只读这一档」是盲的（恒真＝装饰）。
+EXP_ALT = CDIST.get("名义只读", 0) + CDIST.get("产品写连接", 0)
+chk("T12 反向对照：把所有台的取数面都当作「要线上通道」时，危险集台数必须等于连库轴分布里"
+    "「名义只读＋产品写连接」之和（证明 T11 的红来自连库档、且这两档都被数到）",
+    EXP_ALT > 0 and len(ALT) == EXP_ALT,
+    "危险集 %d｜CDIST 现算 %d（名义只读 %d＋产品写连接 %d）"
+    % (len(ALT), EXP_ALT, CDIST.get("名义只读", 0), CDIST.get("产品写连接", 0)))
 
 ZERO = sorted(n for n, t in TIERS.items() if t == "零配额本地")
 chk("T5 地板：零配额档 >= 3 台", len(ZERO) >= 3, "%d 台" % len(ZERO))
@@ -545,8 +673,11 @@ chk("T6 申报「除 %s 前缀外动了哪些盘」：写盘台数与文件数�
 # ---------------- 落盘 + 判定 ----------------
 PAYLOAD = {"round": ROUND, "arch_denominator": ARCH["denominator"], "tiers": TDIST, "tier_of": TIERS,
            "conn_dist": CDIST, "conn_of": CONN, "conn_evidence": CEV, "conn_order": CONN_ORDER,
-           "cross": CROSS, "parse_fail": CPARSE, "implant_proof": PROOF,
-           "evidence": EVIDENCE, "entry_now": entry_now, "drift_entry": EDRIFT, "arch_self":
+           "cross": CROSS, "parse_fail": CPARSE, "implant_proof": PROOF, "danger_set": DANG,
+           "evidence": EVIDENCE, "entry_now": entry_now, "drift_entry": EDRIFT,
+           "entry_declared_drift": {n: list(v) for n, v in sorted(ENTRY_DRIFT_DECL.items())},
+           "entry_expect": _nz(E_EXP), "entry_undeclared": UNDECL, "entry_idle": EIDLE,
+           "entry_wrong_dir": EWRONG, "arch_self":
            {k: ARCH[k] for k in ("a_count", "cfg_count", "doc_count", "evidence_files", "dist", "evidence_axis")},
            "zero_quota": ZERO, "runs": RESULTS, "states": ST, "items": ITEM,
            "declared": DECL, "changed": CHANGED, "undeclared": UNDECLARED}

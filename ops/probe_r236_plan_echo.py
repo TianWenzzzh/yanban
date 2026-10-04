@@ -22,11 +22,18 @@
          （第一版尺子就是缺这条：r235 样本3/4 屏上明摆着是计划复读，字面匹配却漏了。）
   E3 交叉：每条正文配"该会话最后一条学生消息"，用产品函数 `mentor.shape_requested()` 判这轮有没有点形状。
   E4 逐条打印 (mid, pid, created_at, 字段数, 是否形状轮, 开头 46 字) ⇒ 可与轮 235 的 pid 对表。
+  E5 连库方式（轮 280 S1 加，未决 48）：内层必须**物理只读**三件齐——`?mode=ro` ＋ `PRAGMA query_only=ON`
+     ＋当场 `CREATE TABLE` 必须被 SQLite 拒（打印 `RO_SELFTEST=OK`）。写居然成功 ⇒ 这台不是只读 ⇒ 内层 RC=2、
+     不读任何结论。🔴 改前这里是产品 `dm._conn()`（每次连库还跑一遍建表脚本）＝在生产库上开写连接；
+     库路径也从产品常量 `companion.db.DB_PATH` 现读，不写死。
 
 退出码：
   RC=0 自证三条全过 且 取到 ≥20 行 ⇒ 这份占比充当读数
-  RC=2 自证不过 或 够不着（取不到行/异常）⇒ 分布作废，不读成"没有复读"
+  RC=2 自证不过 或 够不着（取不到行/异常/只读护栏没成立）⇒ 分布作废，不读成"没有复读"
   RC=3 取到行数 <20 ⇒ 样本不足，这份分布不充当读数（既不读成"没问题"也不读成"有问题"）
+用法：`PYTHONUTF8=1 /d/anaconda/python -u 输出/scripts/probe_r236_plan_echo.py [--tag r280] [--n 80]`
+     🔴 `--tag` 同时换日志名与容器内/本机内层副本名（默认 `r236`＝复现轮 236 那一跑；
+     复跑**不许**把上一轮的读数文件冲掉）。
 """
 import json
 import sys
@@ -37,12 +44,19 @@ import paramiko
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_blind_eval import HOST, password
 
-N = 80
-OUT = Path("E:/AIC智能体迁移包/输出/_logs/r236_plan_echo.log")
+_A = sys.argv[1:]
+_BAD = [x for i, x in enumerate(_A)
+        if x not in ("--tag", "--n") and (i == 0 or _A[i - 1] not in ("--tag", "--n"))]
+if _BAD:
+    print("🔴 未知参数 %s（只认 --tag/--n）⇒ 不猜，RC=2" % _BAD)
+    sys.exit(2)
+TAG = _A[_A.index("--tag") + 1] if "--tag" in _A else "r236"
+N = int(_A[_A.index("--n") + 1]) if "--n" in _A else 80
+OUT = Path("E:/AIC智能体迁移包/输出/_logs/%s_plan_echo.log" % TAG)
 
 INNER = r'''
-import json
-from companion.conversation import dialogue_manager as dm
+import json, sqlite3
+from companion import db as _dbmod
 from companion.conversation import mentor
 
 FIELDS = {"做": ("做的是：", "做："), "用": ("用的是：", "用："),
@@ -70,7 +84,19 @@ one = "这一步的完成判据：你能独立复述一遍。"
 selfcheck = {"plan_block 判复读": echo(block), "正常回答不判": (not echo(good)),
              "单字段不判": (not echo(one)), "加粗残留形态仍判复读": echo(bold)}
 
-conn = dm._conn()
+# 🔴 轮 280 S1（未决 48）：这里原来用的是产品那个「会开写连接、每次连库还跑一遍建表脚本」的取数函数，
+#    而这段 SQL 只有 SELECT ⇒ 等于在生产库上开写连接。三件一起改物理只读，形状逐字派生自
+#    现役模板 probe_r234_table_share.py:26-39；只读连不上就退出，绝不「顺手」退回写连接。
+#    🔴 这段注释里**不许出现那个函数的名字**：内层程序整体是一枚字符串常量，分档尺（probe_r274 的
+#       code_haystack）把非 docstring 字符串常量一律当代码 ⇒ 注释里的函数名会被算成写连接信号（轮 280 实测）。
+conn = sqlite3.connect("file:" + str(_dbmod.DB_PATH).replace("\\", "/") + "?mode=ro", uri=True)
+conn.execute("PRAGMA query_only=ON")
+try:
+    conn.execute("CREATE TABLE _r280_ro_guard(x)")
+    print("RO_SELFTEST=FAIL（写居然成功了 ⇒ 这台不是只读，不读任何结论）")
+    raise SystemExit(2)
+except sqlite3.OperationalError:
+    print("RO_SELFTEST=OK｜mode=ro＋query_only＋SQLite 当场拒写 ⇒ 物理只读｜DB=" + str(_dbmod.DB_PATH))
 rows = conn.execute(
     "SELECT m.id, c.project_id, m.created_at, m.content, "
     "(SELECT m2.content FROM messages m2 WHERE m2.conversation_id=c.id AND m2.role='user' "
@@ -88,8 +114,14 @@ print("PROBE_JSON=" + json.dumps({"selfcheck": selfcheck, "rows": out}))
 
 
 def main() -> int:
-    local = Path("E:/AIC智能体迁移包/输出/_scratch/r236_inner_plan_echo.py")
+    local = Path("E:/AIC智能体迁移包/输出/_scratch/%s_inner_plan_echo.py" % TAG)
     local.write_text(INNER.replace("LIMIT 80", f"LIMIT {N}"), encoding="utf-8")
+    try:
+        compile(INNER.replace("LIMIT 80", f"LIMIT {N}"), "<inner %s>" % TAG, "exec")
+    except SyntaxError as ex:
+        # 🔴 内层是字符串，外层 py_compile 看不见它的语法错——不先本地 compile，语法错要到容器里才炸且零读数
+        print("🔴 内层脚本语法不过 ⇒ RC=2（没送上线）：%s" % ex)
+        return 2
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     c.connect(HOST, username="root", password=password(), timeout=30)
@@ -105,10 +137,10 @@ def main() -> int:
         return 2
     print(f"容器（按端口 8041 现认，不猜名字）：{cname}")
     sftp = c.open_sftp()
-    sftp.put(str(local), "/tmp/r236_inner_plan_echo.py")
+    sftp.put(str(local), "/tmp/%s_inner_plan_echo.py" % TAG)
     sftp.close()
-    o, e = sh(f"docker cp /tmp/r236_inner_plan_echo.py {cname}:/tmp/r236_inner_plan_echo.py && "
-              f"docker exec {cname} python /tmp/r236_inner_plan_echo.py; echo RC=$?")
+    o, e = sh(f"docker cp /tmp/{TAG}_inner_plan_echo.py {cname}:/tmp/{TAG}_inner_plan_echo.py && "
+              f"docker exec {cname} python /tmp/{TAG}_inner_plan_echo.py; echo RC=$?")
     OUT.write_text(o + ("\n[stderr]\n" + e if e.strip() else ""), encoding="utf-8")
     line = next((ln for ln in o.splitlines() if ln.startswith("PROBE_JSON=")), "")
     if not line:

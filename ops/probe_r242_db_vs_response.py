@@ -16,6 +16,11 @@ assistant 正文取回来，与响应逐字对账，并同时核对 papers 数�
      ②`marks_live` 的基准取自**库里那行正文**——W1 不成立时它是空集，`same_marks([], [])` 与
      `not same_marks([], [9999])` 双双通过 ⇒ 一次"没牙却报过"的假绿。现基准改取**响应正文**的角标集
      （与 W1 成不成立无关），并保留一条同样的越界判别。
+  W6 连库方式（轮 280 S1 加，未决 48）：内层**物理只读**三件齐——`?mode=ro` ＋ `PRAGMA query_only=ON`
+     ＋当场 `CREATE TABLE` 必须被拒（打印 `RO_SELFTEST=OK`），库路径从产品常量 `companion.db.DB_PATH` 现读。
+     🔴 这一格本轮只有「形状」是实测（逐字派生自 `probe_r234_table_share.py:26-39`，且这台的分档由
+     `probe_r274_instrument_tiers.py --round 280` 现读）；**「线上真的拒写」未测**——它要
+     `输出/_scratch/tmp_r242_live/` 那批 n=8 清单才能跑，盘上没有（批次没跑），本轮没有为它重跑批次。
   主判读：W1–W4 全过 ⇒ **DBRESP_RC=0**（P2 那格量的确实就是库里交付版，可以按「交付版」措辞写）；
      仅 W2 不等而 W3/W4 等 ⇒ RC=4（响应是中间态，措辞收窄成「响应版」）；
      W3/W4 不等 ⇒ RC=3（两把尺量的不是同一份东西，本轮不据响应下结论）。
@@ -56,7 +61,7 @@ def collect() -> list[dict]:
 
 
 INNER = r'''
-import json, re, sqlite3
+import json, re, sqlite3, sys
 MAN = json.loads(r"""__MANIFEST__""")
 MARK = re.compile(r"\[(\d{1,3})\]|【(\d{1,3})】|#paper-(\d{1,3})")
 
@@ -77,7 +82,20 @@ def same_marks(a, b):
     return sorted(set(a)) == sorted(set(b))
 
 
-conn = sqlite3.connect("file:/app/data/yanban.db?mode=ro", uri=True)
+# 🔴 轮 280 S1（未决 48）：三件一起＝物理只读，形状逐字派生自现役模板 probe_r234_table_share.py:26-39。
+#    改前只有 mode=ro 而**没有 query_only**（URI 一拼错就静默退回写连接），且库路径写死
+#    /app/data/yanban.db ⇒ 改成从产品常量 companion.db.DB_PATH 现读；只读连不上就退出，
+#    绝不「顺手」退回写连接（sys.path 那一行照 probe_r243_zero_mark_bucket.py:60 的现役形状）。
+sys.path.insert(0, "/app")
+from companion import db as _dbmod
+conn = sqlite3.connect("file:" + str(_dbmod.DB_PATH).replace("\\", "/") + "?mode=ro", uri=True)
+conn.execute("PRAGMA query_only=ON")
+try:
+    conn.execute("CREATE TABLE _r280_ro_guard(x)")
+    print("RO_SELFTEST=FAIL（写居然成功了 ⇒ 这台不是只读，不读任何结论）")
+    raise SystemExit(2)
+except sqlite3.OperationalError:
+    print("RO_SELFTEST=OK｜mode=ro＋query_only＋SQLite 当场拒写 ⇒ 物理只读｜DB=" + str(_dbmod.DB_PATH))
 conn.row_factory = sqlite3.Row
 out = []
 for m in MAN:
