@@ -81,6 +81,68 @@ run("mkdir -p /root/backup && for f in yanban.db yanban.db-wal yanban.db-shm; do
 cnt_sql = "python3 -c \"import sqlite3;print(sqlite3.connect('/app/data/yanban.db').execute('select count(*) from projects').fetchone()[0])\""
 _, before = run("docker exec %s %s" % (leader, cnt_sql), label="改造前项目数")
 
+
+# 🔴 部署前置门（轮 302）：备份必须**自证且新鲜**，否则拒绝注入、拒绝重启。
+#    为什么单独设一道：上面那句"备份线上 SQLite"历史上只是 `docker cp ... 2>/dev/null`——
+#    cp 失败、拷出空文件、快照是几小时前的，它都不会拦，然后照样 docker cp 注入＋docker restart。
+#    未决 63 已经量过后果：生产 /app/data 只在可写层，一次失手就是整棵没掉。
+SNAP_FRESH_S = 45 * 60
+
+
+def precheck_gate():
+    ok, why = True, []
+    ec, live = run("docker exec %s sha256sum /app/data/yanban.db | cut -c1-12" % leader, label="前置门：容器内现读 sha")
+    ec, hostsha = run("sha256sum /root/backup/yanban.db.%s 2>/dev/null | cut -c1-12" % TS, label="前置门：刚才那份备份的 sha")
+    same = bool(live.strip()) and live.strip() == hostsha.strip()
+    why.append("G1 本次备份与容器逐字相等=%s（容器 %s / 备份 %s）" % (same, live.strip() or "空", hostsha.strip() or "空"))
+    ec, newest = run("for d in /root/backup/yanban_data_*; do [ -d \"$d/data\" ] && echo \"$d\"; done | tail -1",
+                     label="前置门：整棵快照（只要目录）")
+    newest = newest.strip()
+    if not newest:
+        ok = False
+        why.append("G2 没有任何**含 data/ 的**整棵快照目录（跑 data_snapshot_r302.py --snapshot）⇒ 拒绝部署")
+    else:
+        ec, st = run("stat -c %%Y %s" % newest, label="前置门：快照年龄")
+        try:
+            age = int(time.time() - int(st.strip()))
+        except Exception:
+            age = 10 ** 9
+        ec, nstat = run("stat -c %%s %s/data/yanban.db 2>/dev/null" % newest, label="前置门：快照里的库大小")
+        nbytes = int(nstat.strip() or "0")
+        ec, nsha = run("sha256sum %s/data/yanban.db 2>/dev/null | cut -c1-12" % newest, label="前置门：快照内 sha")
+        # G3 🔴 回滚包必须**三件齐**：轮 302 实测两棵数据目录都只在可写层（/app/companion/data 那棵
+        #    是后来才发现的），而清单外依赖（pymupdf 等）一旦随 recreate 销毁，服务会**静默**少掉 PDF 能力
+        #    ——drift 与 pytest 都看不见 site-packages。缺任何一件就不是回滚点。
+        ec, chk = run("for x in data/yanban.db companion_data sp_pymupdf sp_fitz sp_pymupdf-1.28.2.dist-info sp_pip; do "
+                      '[ -e "%s/$x" ] && echo "$x=OK" || echo "$x=NO"; done | tr "\\n" " "' % newest,
+                      label="前置门：回滚包三件齐（两棵数据 + 清单外依赖）")
+        pieces = dict(re.findall(r"(\S+?)=(OK|NO)", chk))
+        complete = all(v == "OK" for v in pieces.values()) and len(pieces) == 6
+        fresh, hasdb = (age <= SNAP_FRESH_S), (nbytes > 100000)
+        ok = fresh and hasdb and complete
+        # 🔴 空 sha 不当结论用：上面三行只要有一条不成立就拒绝；sha 那栏只报"等/不等"，
+        #    绝不写成"库已写入"那种推断（轮 302 首跑就把 ls 选中 .tar.gz 导致的空 sha 印成了那种话）。
+        why.append("G2 快照=%s｜年龄=%ds（窗口 %ds）=%s｜其中 yanban.db=%dB 可用=%s｜db sha %s vs 容器 %s ⇒ %s"
+                   % (newest, age, SNAP_FRESH_S, fresh, nbytes, hasdb, nsha.strip() or "(空)",
+                      live.strip() or "(空)",
+                      "逐字相等" if nsha.strip() and nsha.strip() == live.strip() else "不等（只报事实，不推断原因）"))
+        why.append("G3 回滚包件数=%d/6 齐=%s 缺=%s"
+                   % (len(pieces), complete,
+                      " ".join(k for k, v in pieces.items() if v != "OK") or "无"))
+    for line in why:
+        print("  " + line)
+    return ok
+
+
+if not precheck_gate():
+    print("前置门不过 ⇒ 不注入、不重启（SYNC_RC=1）；先跑 data_snapshot_r302.py --snapshot 再来")
+    raise SystemExit(1)
+print("前置门通过 ⇒ 允许注入与重启")
+if "--precheck-only" in sys.argv:
+    print("只跑前置门（--precheck-only），不碰云端（SYNC_RC=0）")
+    raise SystemExit(0)
+
+
 # 2) 打包本地改动
 tar_path = os.path.join(os.environ.get("TEMP", "/tmp"), "yanban_sync_%s.tgz" % TS)
 with tarfile.open(tar_path, "w:gz") as tf:

@@ -25,8 +25,14 @@ D5 🔴 悬崖申报（轮 299 实测；措辞已被备份台 E3 与资产台 W2
    而启动日志看着是干净的。每次运行都现读 Mounts 里有没有 `/app/data`，缺就大声报。
    另申报：在册伙伴 `yanban-literature-1` 容器与镜像都**没有** `/app/data`（它不带库），
    它的风险形状是 D4 那种「cp 进去的代码被 recreate 退回镜像版」，与 leader 的「数据整棵消失」不同因。
-退出码：0=在册伙伴逐文件一致｜1=在册伙伴与本地不一致（线上≠仓）**或 leader 的 /app/data 不在卷上**｜
-  2=通道没连上（测不了不是线上坏）。
+D6 🔴 companion 树的**集合**对账（轮 302 加，根因来自轮 301 那次线上事故）：逐文件 sha 只盯得住
+   「同名文件内容不一样」，盯不住「容器里整棵树少 14 个 .py」——那次 `docker cp` 单个
+   `literature_partner.py` 进 33 个文件的旧树，`from companion.intent.extractor import capture_topic`
+   直接 ImportError，服务反复重启。⇒ 这台把本地 `companion/**/*.py` 与容器同名集合作差。
+退出码（轮 302 拆因，之前"漂移"和"隐患未修"共用 1 会让下一轮误读）：
+   0=在册伙伴逐文件一致且无隐患申报｜1=**漂移**：线上字节≠仓里那份（要立刻部署）｜
+   3=**隐患未修**：数据面没在卷上或 companion 树有缺口（要的是挂卷/补树，不是部署）｜
+   2=通道没连上或读不到挂载表（测不了不是线上坏）。
 """
 from __future__ import annotations
 
@@ -36,9 +42,10 @@ import pathlib
 import sys
 
 REPO = pathlib.Path("E:/AIC智能体迁移包/code/yanban")
-WATCH = ["partner_base.py", "gateway_compat.py", "literature_partner.py", "acs/acs-literature.json"]
+WATCH = ["partner_base.py", "gateway_compat.py", "literature_partner.py", "acs/acs-literature.json",
+         "companion/intent/extractor.py"]
 CONTAINERS = {"yanban-literature-1": ["partner_base.py", "gateway_compat.py", "literature_partner.py",
-                                      "acs/acs-literature.json"],
+                                      "acs/acs-literature.json", "companion/intent/extractor.py"],
               "yanban-experiment-1": ["partner_base.py", "gateway_compat.py"],
               "yanban-analysis-1": ["partner_base.py", "gateway_compat.py"],
               "yanban-writing-1": ["partner_base.py", "gateway_compat.py"],
@@ -103,16 +110,45 @@ def main() -> int:
         c.close()
         return 2
     data_on_volume = "/app/data" in dests
-    print("D5｜leader 的 Mounts 目的地=%s ⇒ /app/data 在卷上=%s"
-          % (sorted(x for x in dests if x), data_on_volume))
-    if not data_on_volume:
-        print("D5｜🔴 leader 的 /app/data 整棵（现读 17M：yanban.db 13,332,480 字节 + knowledge/ 757 项）"
-              "只活在容器**可写层**，而镜像里**根本没有 /app/data**（资产台 W2 现读 NO_DATA_DIR）"
-              "⇒ 一次 --force-recreate = 整棵消失，随后 companion/db.py:107/112 会 mkdir+executescript"
-              " 静默建一份**空库**（启动日志看着干净）⇒ 判红，直到把它挪上命名卷。")
+    comp_on_volume = "/app/companion/data" in dests
+    print("D5｜leader 的 Mounts 目的地=%s ⇒ /app/data 在卷上=%s｜/app/companion/data 在卷上=%s"
+          % (sorted(x for x in dests if x), data_on_volume, comp_on_volume))
+    if not (data_on_volume and comp_on_volume):
+        print("D5｜🔴 悬崖未闭合：`/app/data`（17M：yanban.db 13,332,480 字节 + knowledge/ 757 项）与"
+              " 轮 302 新量的 `/app/companion/data`（17M：matrix/ + papers/ 现读 29 个文件）都只在容器**可写层**，"
+              "而镜像里**根本没有这两个目录**（W2 现读 NO_DATA_DIR；轮 302 现读同一形状）"
+              "⇒ 一次 recreate = 整棵消失，随后 companion/db.py:107/112 mkdir+executescript 静默建空库"
+              "（启动日志看着干净）。此项属**隐患未修**（RC=3），与「线上字节≠仓里那份」的漂移（RC=1）分档。")
+
+    # D6 🔴 整棵 companion 树的**集合**对账（轮 301 事故根因：容器里 33 个 .py、本地 47 个，
+    #    单文件 cp 一个依赖就 ImportError 反复重启；逐文件 sha 那几台看不见这种缺口）。
+    loc_tree = sorted(str(p.relative_to(REPO / "companion")).replace("\\", "/")
+                      for p in (REPO / "companion").rglob("*.py"))
+    _, o, e = c.exec_command("docker exec %s sh -c 'cd /app/companion 2>/dev/null && find . -name \"*.py\" "
+                             "| sed \"s|^\\./||\" | sort'" % LIVE, timeout=90)
+    ctr_tree = sorted(x.strip() for x in (o.read().decode("utf-8", "replace") + "\n"
+                                          + e.read().decode("utf-8", "replace")).splitlines() if x.strip())
+    missing = [f for f in loc_tree if f not in ctr_tree]
+    extra = [f for f in ctr_tree if f not in loc_tree]
+    print("D6｜%s 的 companion 树：本地 %d 个 .py｜容器 %d 个｜容器缺 %d｜容器多 %d"
+          % (LIVE, len(loc_tree), len(ctr_tree), len(missing), len(extra)))
+    if missing:
+        print("      缺=" + " ".join(missing[:12]) + (" …" if len(missing) > 12 else ""))
+    if extra:
+        print("      多=" + " ".join(extra[:12]) + (" …" if len(extra) > 12 else ""))
+    tree_bad = bool(missing)
     c.close()
-    rc = 1 if (live_bad or not data_on_volume) else 0
-    print("PARTNER_DRIFT_RC=%d（live_bad=%d data_on_volume=%s）" % (rc, live_bad, data_on_volume))
+    # 🔴 RC 分两档（轮 302 拍板）：漂移与隐患混在一个 1 里，下一轮就分不清"线上又漂了"和
+    #    "那格悬崖还没修"——前者要立刻部署，后者要的是那次挂卷。
+    hazard = not (data_on_volume and comp_on_volume) or tree_bad
+    if live_bad:
+        rc = 1
+    elif hazard:
+        rc = 3
+    else:
+        rc = 0
+    print("PARTNER_DRIFT_RC=%d（漂移 live_bad=%d｜companion 树缺=%d｜隐患=%s 其中数据在卷=%s/%s）"
+          % (rc, live_bad, len(missing), hazard, data_on_volume, comp_on_volume))
     return rc
 
 
