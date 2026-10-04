@@ -877,6 +877,34 @@ def test_fullwidth_bracket_markers_are_stripped_too():
     assert not re.search(r"\[\d{1,2}\]|【\d{1,2}】", out), f"两种形状要一起剪，剩下：{out}"
 
 
+def test_dangling_anchor_removal_leaves_no_gate_ledger_r288():
+    """轮 287/288 实测的四条读数钉成回归：角标是清洗链摘的，而闸门**只看得到摘完之后**的那句。
+
+    - `带角标的原文 ∧ papers=[]` ⇒ 不开任何键（＝未决 56 那族的结构性失明，现状不是认可）；
+    - `摘完角标的成品 ∧ papers=[]` ⇒ 开 `no_substance`（轮 288 首跑量到的新格：盲区只在"带着角标"那一侧，
+      摘掉之后这句反而被"只承诺不给东西"那族看见了 ⇒ 「删除不记账」不许引申成「出厂没人管」）；
+    - 删除本身必须真的发生（`strip_dangling_citations` 改成 no-op 时这里要红）；
+    - 两条**分辨力牙**（`no_substance`／`no_citation`）：同一个 `violations` 必须对别的形状开火，
+      否则"判空"什么也不说——轮 287 的 `thin_citation` 按错签名调、两形状都返回空串，就是这么把
+      尺子故障读成产品行为的。
+    """
+    text = ("先别急着查文献——「图异常检测」这个题目太大了，我暂时没法确定该给你哪一类东西[1]。"
+            "你先告诉我两件事：打算投哪个会议或期刊，以及手上有没有已标注的数据集。")
+    cleaned = mentor.clean(text)
+    assert "[1]" in cleaned                         # 前提：角标确实进到了清洗链（不是"压根没写进去"）
+    # 先判"带角标的原文"：这句必须在 repair 之前测——摘掉角标之后闸门反而看见了（下面第 4 行）
+    assert not any(mentor.violations(text, papers=[]).values()), \
+        "反问轮带角标这一族本应判不出（现状＝闸门结构性看不见）"
+    out = mentor.repair(cleaned, plan=None, papers=[], gaps=[],
+                        user_text="在吗，我有件事想请教", intent=None)
+    assert "[1]" not in out and len(out) < len(cleaned), f"角标没被摘：{out}"
+    assert mentor.violations(out, papers=[])["no_substance"] is True, \
+        "摘完角标的成品应被 no_substance 看见（轮 288 实测）"
+    assert mentor.violations("我这就去查几篇相关的论文，给你一些建议。", papers=[])["no_substance"] is True
+    assert mentor.violations("1. An effective detection approach for phishing",
+                             papers=[{"title": "A"}])["no_citation"] is True
+
+
 async def test_dead_provider_is_tripped_and_skipped(monkeypatch):
     """必然失败的源不该每轮检索都拖一次超时：首次判定不可用后进入熔断。"""
     from companion.literature.providers import base
