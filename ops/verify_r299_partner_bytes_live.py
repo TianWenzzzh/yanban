@@ -13,11 +13,25 @@ r"""轮 299 伙伴容器字节核对：本地仓里的 partner 代码 vs **容�
      （线上不是仓里那份，读数一律要带这条）；非在册伙伴不一致只申报不判红（RC=0）——
      🔴 不为了全绿把范围放宽：把"在册"那颗单独钉住才是打分相关的那一格。
   D4 顺带申报脆弱性：每次运行都打印「cp 通道＝recreate 会退回镜像版」这一句，防止下次忘记。
-退出码：0=在册伙伴逐文件一致｜1=在册伙伴与本地不一致（线上≠仓）｜2=通道没连上（测不了不是线上坏）。
+D5 🔴 悬崖申报（轮 299 实测；措辞已被备份台 E3 与资产台 W2 **改口**过一次，别再抄回旧那句）：
+   leader 的 `/app/data` 整棵**只活在容器可写层**——现读 17M：`yanban.db` 13,332,480 字节
+   （sha c6c4bf659cd8）+ `-wal` 0 + `-shm` 32,768 + `knowledge/` 757 项 3.3M，`docker inspect
+   yanban-leader-1` 的 Mounts 却只有 `yanban_shared-logs -> /app/logs`。
+   🔴 而**镜像里根本没有 /app/data**（资产台 W2 现读 `NO_DATA_DIR`；build context 现算出
+   `/opt/yanban`，其中 `yanban/data` 不存在，且 `/opt/yanban` 不是 git 仓 ⇒ 仓里被跟踪的
+   `data/yanban.db` 从没进过镜像）。⇒ 一次 `--force-recreate` 的后果**不是**「退回镜像里那份开发库」，
+   而是整棵消失，随后 `companion/db.py:107 path.parent.mkdir(parents=True, exist_ok=True)` +
+   `:112 conn.executescript(SCHEMA)` 会**静默建一份空库**：890 项目／2,709 消息／3,852 篇全清零，
+   而启动日志看着是干净的。每次运行都现读 Mounts 里有没有 `/app/data`，缺就大声报。
+   另申报：在册伙伴 `yanban-literature-1` 容器与镜像都**没有** `/app/data`（它不带库），
+   它的风险形状是 D4 那种「cp 进去的代码被 recreate 退回镜像版」，与 leader 的「数据整棵消失」不同因。
+退出码：0=在册伙伴逐文件一致｜1=在册伙伴与本地不一致（线上≠仓）**或 leader 的 /app/data 不在卷上**｜
+  2=通道没连上（测不了不是线上坏）。
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import pathlib
 import sys
 
@@ -76,13 +90,34 @@ def main() -> int:
             print("      %s 容器=%s 本地=%s" % (f, got.get(f), loc.get(f)))
         if ctr == LIVE and bad:
             live_bad = len(bad)
+    _, o, _ = c.exec_command("docker inspect yanban-leader-1 --format '{{json .Mounts}}'", timeout=40)
+    raw = o.read().decode("utf-8", "replace").strip()
+    try:
+        dests = {m.get("Destination") for m in json.loads(raw)}
+        if not dests:
+            raise ValueError("空 Mounts")
+    except Exception as ex:
+        # 🔴 读不到挂载表 ⇒ 测不了（RC=2），绝不能让它顺着走到「不在卷上」那条判红里。
+        print("D5｜🔴 Mounts 读不到（%s: %r，原文前 120=%r）⇒ PARTNER_DRIFT_RC=2（测不了≠悬崖不存在）"
+              % (type(ex).__name__, str(ex)[:80], raw[:120]))
+        c.close()
+        return 2
+    data_on_volume = "/app/data" in dests
+    print("D5｜leader 的 Mounts 目的地=%s ⇒ /app/data 在卷上=%s"
+          % (sorted(x for x in dests if x), data_on_volume))
+    if not data_on_volume:
+        print("D5｜🔴 leader 的 /app/data 整棵（现读 17M：yanban.db 13,332,480 字节 + knowledge/ 757 项）"
+              "只活在容器**可写层**，而镜像里**根本没有 /app/data**（资产台 W2 现读 NO_DATA_DIR）"
+              "⇒ 一次 --force-recreate = 整棵消失，随后 companion/db.py:107/112 会 mkdir+executescript"
+              " 静默建一份**空库**（启动日志看着干净）⇒ 判红，直到把它挪上命名卷。")
     c.close()
-    print("D4｜脆弱性申报：在册伙伴是 **docker cp 注入 + restart** 生效的，镜像里还是旧字节 ⇒ "
-          "任何 compose recreate 会退回镜像版；这台核对器就是那件事的哨兵。")
-    rc = 1 if live_bad else 0
-    print("PARTNER_DRIFT_RC=%d" % rc)
+    rc = 1 if (live_bad or not data_on_volume) else 0
+    print("PARTNER_DRIFT_RC=%d（live_bad=%d data_on_volume=%s）" % (rc, live_bad, data_on_volume))
     return rc
 
 
+
 if __name__ == "__main__":
-    main()
+    # 🔴 必须把返回值交给进程：首跑判定行印的是 PARTNER_DRIFT_RC=1，而外层拿到的 RC 是 0
+    #    —— 因为 main() 的返回值被丢了。这类「判红但退出码绿」正是本项目 §0.1 要防的。
+    raise SystemExit(main())

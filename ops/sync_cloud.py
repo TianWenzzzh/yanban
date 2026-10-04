@@ -131,16 +131,34 @@ for i in range(45):
     time.sleep(4)
 print("健康:", "OK" if ok else "FAILED")
 # 部署后的自检：新代码真的在容器里吗？（sources.py 曾被整个漏打包，线上一跑就回到旧行为）
+hits = {}
 for probe, why in (("grep -c ABSTRACT_FILTERS /app/sources.py", "Crossref 摘要阶梯"),
                    ("grep -c _cite_missing_sections /app/companion/conversation/report.py", "综述引用闸门"),
-                   ("grep -c 'def build' /app/leader_card.py", "Leader 发卡模块（轮 299 漏注入过一次）")):
+                   ("grep -c 'def build' /app/leader_card.py", "Leader 发卡模块（轮 299 漏注入过一次）"),
+                   ("grep -c 'def add_partner_card_routes' /app/partner_base.py", "伙伴发卡函数（轮 299 drift 抓到线上是旧版）")):
     ec2, o2 = run("docker exec %s %s" % (leader, probe), label="自检：" + why)
+    hits[why] = o2.strip()
     print(f"自检 {why}: {'命中 ' + o2.strip() if o2.strip() not in ('0', '') else '❌ 容器里没有这段代码'}")
-# 🔴 行为级自检（文件在≠路由通）：登记入口的卡路径必须 200，404/5xx 都当场报出来。
-_, ocard = run("docker exec %s curl -s -o /dev/null -w 'card=%%{http_code}\\n' -m 6 "
-               "http://127.0.0.1:8041/.well-known/agent-card.json" % leader, label="自检：登记入口取卡")
-print("自检 登记入口取卡:", ocard.strip() or "❌ 没拿到 HTTP 码")
+# 🔴 行为级自检（文件在≠路由通）：登记入口的卡路径必须 200。
+#    首版这里用 `docker exec <leader> curl`——**镜像里没有 curl**（python:3.14-slim 只 apt 装了 git），
+#    于是这条每次都只把 `OCI runtime exec failed: exec: "curl": ... not found` 当读数打出来，
+#    既不判红也不影响退出码（装饰）。改用容器内的 http.client（python 一定在），并把结果并进 RC。
+CARD_PY = ("import http.client as h;"
+           "c=h.HTTPConnection('127.0.0.1', 8041, timeout=6);"
+           "c.request('GET', '/.well-known/agent-card.json');"
+           "print('card=' + str(c.getresponse().status))")
+_, ocard = run('docker exec %s python -c "%s"' % (leader, CARD_PY), label="自检：登记入口取卡（容器内 http.client）")
+card_read = (ocard.strip().splitlines() or [""])[-1].strip()
+card_ok = card_read == "card=200"
+print("自检 登记入口取卡: %s%s" % (card_read or "(空读数)",
+                                  "" if card_ok else "  ❌ 期望 card=200，原文=%r" % ocard.strip()[:140]))
 _, after = run("docker exec %s %s" % (leader, cnt_sql), label="改造后项目数")
 _, logtail = run("docker logs --tail 12 %s 2>&1" % leader, label="容器日志")
 print("项目数对账: %s -> %s" % (before, after))
 ssh.close()
+# 🔴 部署的退出码要能真的红：健康、四条在场自检、取卡 200 三件合取，缺任一 ⇒ RC=1。
+missing = [w for w, v in hits.items() if v in ("0", "")]
+if not ok or missing or not card_ok:
+    print("SYNC_RC=1｜健康=%s｜在场自检缺=%s｜取卡=%s" % (ok, missing or "无", card_read or "(空)"))
+    raise SystemExit(1)
+print("SYNC_RC=0｜在场自检 %d 条全命中，取卡 %s" % (len(hits), card_read))
