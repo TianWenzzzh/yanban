@@ -6,8 +6,14 @@
 
 口径（跑前写死，打印时逐条说明）：
   V1 外部 = caller AIC 含平台前缀 `BUPT`（平台分配的正式 AIC 才带），或 caller 是别的服务名；
-     内部 = caller ∈ {yanban-leader, leader, a2a-client} 或 AIC 含自指派段 `.1.1.YNBAN1`。
+     内部 = caller ∈ {yanban-leader, leader, a2a-client} **或 caller 命中"自家 AIC 集合"**
+     （集合从运行时现读：`partners.toml` 里的 aic 字段 ∧ `leader_card.LEADER_AIC`，见 self_aics()）；
+     未知 = 其余（🔴 别的团队的自指派段也会落这里，所以"未知"不许被并进"内部"，也不许当外部）。
      🔴 未登录平台时无法核对对方身份，这里只按 AIC 命名空间判，报告里必须把这条口径写出来。
+     🔴 轮 300 实测的旧洞：旧尺只认 `.1.1.YNBAN1`，而 leader 那颗是 `…1.1.LDR001…` ⇒
+     一次自测调用（P2/P3）被数进「未知」而不是「内部」，读起来像"来了三个不明来源的调用方"。
+     方向安全性检查过：这条修法**只会把未知挪进内部**，永不调高「外部」；反过来把非 BUPT 整片判成
+     内部会吞掉别的团队的真实调用 ⇒ 所以按"现读的自家集合"点名，不按段式规律放宽。
   V2 按日期分组（官方说"从公告发出之后开始计算"，所以日期是唯一切片）。
   V3 按被调方分组，并点名"注册在平台上的那个智能体"（literature）有没有被调到。
   V4 一条记录都没有 ⇒ 打印 RC=3 并明写"没有证据，不等于没有调用"（可能是审计路由还没上线）。
@@ -20,16 +26,47 @@ import collections
 import glob
 import json
 import os
+import re
 import sys
 
 INTERNAL_NAMES = {"yanban-leader", "leader", "a2a-client"}
-SELF_PREFIX = ".1.1.YNBAN1"
+SELF_PREFIX = ".1.1.YNBAN1"      # 兼容旧读数：伙伴那几颗都带这一段
+TOML_CANDIDATES = ("/app/partners.toml", "partners.toml",
+                   "E:/AIC智能体迁移包/code/yanban/partners.toml")
 
 
-def classify(caller: str) -> str:
+def self_aics():
+    """自家 AIC 集合从运行时现读，不抄字面量（轮 300：leader 那颗 LDR001 不在旧尺里）。
+    取到多少算多少，一个都没取到就返回空集合并打印申报——空集只会把自队读成「未知」，
+    方向上不会调高「外部」，所以宁可少认不可多认。"""
+    s = set()
+    for p in TOML_CANDIDATES:
+        if os.path.exists(p):
+            try:
+                s |= set(re.findall(r'aic\s*=\s*"([^"]+)"',
+                                    open(p, encoding="utf-8", errors="replace").read()))
+            except Exception as e:
+                print("  · partners.toml 读失败 %s: %s" % (p, type(e).__name__))
+            break
+    for mod, attr in (("/app", "leader_card"), ("", "leader_card")):
+        try:
+            if mod and mod not in sys.path:
+                sys.path.insert(0, mod)
+            import importlib
+            m = importlib.import_module(attr)
+            s.add(getattr(m, "LEADER_AIC"))
+            break
+        except Exception:
+            continue
+    return {x for x in s if x}
+
+
+def classify(caller: str, mine=None) -> str:
     if not caller or caller == "?":
         return "未知"
     if caller in INTERNAL_NAMES or SELF_PREFIX in caller:
+        return "内部"
+    if mine and caller in mine:
         return "内部"
     return "外部" if "BUPT" in caller.upper() else "未知"
 
@@ -48,10 +85,21 @@ def selfcheck() -> int:
         if got != want:
             print(f"SELF-FAIL caller={caller!r}: 期望 {want} 实得 {got}")
             bad += 1
+    # 🔴 轮 300 新增三例：自家集合命中/未命中，以及"别人团队的自指派段不许被吞进内部"
+    LDR = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
+    OTHER = "1.2.156.3088.1.9999.SOMECOLLEGE.XXXX.0001"
+    for caller, want, m, why in [
+            (LDR, "未知", set(), "自家集合取不到时宁可落「未知」——不许放宽成整片自指派段"),
+            (LDR, "内部", {LDR}, "命中现读的自家集合（旧尺把 leader 那颗读成未知，轮 300 实测）"),
+            (OTHER, "未知", {LDR}, "别的团队的自指派段不许被并进「内部」，否则真外部调用会被吞")]:
+        got = classify(caller, m)
+        if got != want:
+            print("SELF-FAIL(自家集合档) caller=%r 期望 %s 实得 %s｜%s" % (caller[:34], want, got, why))
+            bad += 1
     if bad:
         print("判读：分桶自检未过 ⇒ RC=1，不出调用量数")
         return 1
-    print(f"selfcheck：{len(cases)} 例分桶与手算一致（内部/外部/未知 三态都能落对）")
+    print(f"selfcheck：{len(cases) + 3} 例分桶与手算一致（内部/外部/未知 三态都能落对，含自家集合两侧）")
     return 0
 
 
@@ -71,6 +119,11 @@ def main() -> int:
     by_day: collections.Counter = collections.Counter()
     by_class: collections.Counter = collections.Counter()
     by_callee: collections.Counter = collections.Counter()
+    migrated: collections.Counter = collections.Counter()
+    mine = self_aics()
+    print("S0｜自家 AIC 集合现读 %d 颗（来源＝partners.toml 的 aic 字段 ∧ leader_card.LEADER_AIC；"
+          "伙伴那几颗走 `.1.1.YNBAN1` 段规则，不在这个集合里）尾段=%s"
+          % (len(mine), sorted(x[-13:] for x in mine)))
     ext_rows = []
     total = skipped = 0
     for p in files:
@@ -88,7 +141,13 @@ def main() -> int:
                 continue
             total += 1
             b = d.get("body") or {}
-            cls = classify(((b.get("caller") or {}).get("aic")) or "")
+            caller = ((b.get("caller") or {}).get("aic")) or ""
+            cls = classify(caller, mine)
+            # 🔴 口径变更的迁移对账（跑前写死的方向）：新尺**只许**把「未知」改判成「内部」，
+            #    任何一条从 未知/内部 迁进「外部」都＝把自家或不明流量读成加分项 ⇒ 当场判红。
+            old = classify(caller)
+            if old != cls:
+                migrated[(old, cls)] += 1
             by_class[cls] += 1
             by_day[ts or "?"] += 1
             by_callee[((b.get("callee") or {}).get("serviceName")) or "?"] += 1
@@ -98,7 +157,15 @@ def main() -> int:
     print(f"读取 {len(files)} 个文件｜计入 {total} 条｜解析失败 {skipped} 条"
           + (f"｜切片 since={args.since}" if args.since else "｜未做日期切片"))
     print("\nV1 按调用方类别：", dict(by_class.most_common()))
-    print("   口径：外部=caller AIC 含平台前缀 BUPT；内部=yanban-leader/leader/a2a-client 或自指派段 .1.1.YNBAN1；其余=未知")
+    print("   口径：外部=caller AIC 含平台前缀 BUPT；内部=yanban-leader/leader/a2a-client 或自指派段 .1.1.YNBAN1"
+          "或命中现读的自家 AIC 集合；其余=未知（别的团队的自指派段也落这里，不并入内部）")
+    bad_dir = {k: v for k, v in migrated.items() if k[1] == "外部" and k[0] != "外部"}
+    print("\nV1b 口径迁移（旧尺→新尺，只申报改判过的条数）：",
+          {"%s→%s" % (a, b): n for (a, b), n in migrated.most_common()} or "无一条改判")
+    if bad_dir:
+        print("🔴 有条目被**改判进「外部」**（%s）＝把自家/不明流量读成加分项 ⇒ 这台判红，读数作废" % bad_dir)
+        return 1
+    print("   方向自证：没有任何一条迁进「外部」（外部=%d 只可能不变或少）⇒ 这次改口径不会把分数读高" % by_class.get("外部", 0))
     print("\nV2 按日期：")
     for k in sorted(by_day):
         print(f"   {k}  {by_day[k]}")
