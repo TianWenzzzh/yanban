@@ -61,10 +61,60 @@ def _input_text(command: TaskCommand) -> str:
     return ""
 
 
-def _extract_topic(text: str) -> str:
-    """从自然语言输入提取研究主题（去指令词，保留核心）。"""
+def _strip_candidate(text: str) -> str:
+    """剥掉指令词后的**候选**主题——它只是候选，能不能当主题要过产品自己的谓词（见 `_extract_topic`）。"""
     t = re.sub(r"帮我|请|检索|查找|搜索|调研|梳理|整理|一下|关于|方向的|文献|论文|综述|框架|开题|报告|近?五?三?年|\d+\s*篇", "", text)
     return re.sub(r"\s+", " ", t).strip()
+
+
+# 🔴 主题提取一律走产品自己的尺子（`companion/intent/extractor.py`），partner 不再自成一派：
+#    轮 301 实测（`输出/_logs/r301_a4b_topic_dist.log`）老形状在 1403 条真实 user 行上 **100% 非空**，
+#    于是"我编程还行但没跑过模型"这种整句残片被当主题送进 Crossref，捞回观影/科普类垃圾条目，
+#    再以「主题「…」多源检索结果」的形式交给外部调用方（未决 64(a) 的形状）。
+#    也不能整体换成 `capture_topic`：它在这批语料上只命中 38.6%，会把 61.4% 的输入掐成"请补充主题"
+#    （同一份日志的 M2 行）⇒ 现在的形状是**两条规则通道各出一枚候选，过筛者取最短**：
+#      · 过筛 = 产品的 `_topic_ok` ∧ 中间不带标点（标点那道是线上 A2 实测补的，见 `_usable_topic`）；
+#      · 取最短 = 实测 `capture_topic("检索多智能体协作方向的文献")` 给带动词的「检索多智能体协作」，
+#        而剥词给「多智能体协作」——名词短语才是好检索式。
+#    🔴 不接产品的 LLM 兜底通道 `llm_topic`：真 GLM 在场时它会把能力问句编成一句"合法主题"
+#      （本地用空桩测不到这层，是部署后 A/B 抓出来的，`输出/_logs/r301_a23_before_after2.log`），
+#      外部调用方于是拿到"被造出来的主题 + 一列论文"。宁缺毋造：抽不出规则可认的主题就回「请补充研究主题」。
+#      已知代价（普查 `输出/_logs/r301_a7_llm_census.log`：12 条含真请求词的候选里 LLM 能救回 10）
+#      ⇒ 这 10 条现在会被反问主题而不是给结果；要不要接回来是**产品口径**，等拍板（未决 64 未关闭）。
+from companion.intent.extractor import _topic_ok, capture_topic  # noqa: E402
+
+
+_PUNCT_IN_TOPIC = re.compile("[，。,、！!？?；;：:/\\\\]")
+
+
+def _usable_topic(cand: str) -> bool:
+    """一把尺抽出来的字符串能不能当检索主题：产品谓词 + 「中间不带标点」两道。
+
+    🔴 标点那道是轮 301 线上实测补的：`检索多智能体协作方向的文献，给 5 篇` 的剥词结果是
+    「多智能体协作，给」——`_topic_ok` 只看长度/代词/壳词，放过它，结果调用方拿到的主题里
+    挂着一个"给"字（`输出/_logs/r301_a19_before_after.log` 的 A2 读数）。
+    """
+    return bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
+
+
+async def _extract_topic(text: str) -> str:
+    t = (text or "").strip()
+    if not t:
+        return ""
+    # 两条规则通道都过筛时取**最短**的那个：实测 `capture_topic("检索多智能体协作方向的文献")`
+    # 给带动词的「检索多智能体协作」，而剥词给「多智能体协作」——名词短语才是好检索式。
+    valid = [x for x in (capture_topic(t), _strip_candidate(t)) if _usable_topic(x)]
+    if valid:
+        return min(valid, key=len)
+    # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
+    #    「只回一句：你现在能正常工作吗？不要检索。」编成一句合法主题（本地用空桩测不到这一层，
+    #    是部署后 A/B 才抓出来的，`输出/_logs/r301_a23_before_after2.log`），于是外部调用方
+    #    拿到的是"一个被造出来的主题 + 一列论文"。对一次性外部调用，宁缺毋造：
+    #    抽不出规则可认的主题就回「请补充研究主题」。
+    #    已知代价（普查 `输出/_logs/r301_a7_llm_census.log`）：12 条含真请求词、规则通道抽不出主题的
+    #    候选里，LLM 能救回 10 条 ⇒ 这 10 条现在会被反问主题。要不要接回来是**产品口径**问题，等拍板。
+    return ""
+    return got if _usable_topic(got) else ""
 
 
 async def _search(topic: str, limit: int) -> str:
@@ -115,7 +165,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
         return _with_sender(task)
 
     raw = _input_text(command)
-    topic = _extract_topic(raw)
+    topic = await _extract_topic(raw)
     is_review = any(k in raw for k in REVIEW_KEYWORDS)
 
     lowered = raw.strip().lower()
@@ -154,7 +204,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
 async def on_continue(command: TaskCommand, task: TaskResult) -> TaskResult:
     TaskManager.add_command_to_history(task.taskId, command)
     raw = _input_text(command)
-    topic = _extract_topic(raw)
+    topic = await _extract_topic(raw)
     if len(topic) < 2:
         return _with_sender(task)
     # 复用 on_start 的执行逻辑（continue 视为补充后的重试）
@@ -200,7 +250,7 @@ group_clients: dict[str, GroupPartnerMqClient] = {}
 
 async def _run_capability(raw: str) -> tuple[str, str]:
     """复用现有能力执行群组任务。返回 (产物内容, 技能id)。"""
-    topic = _extract_topic(raw)
+    topic = await _extract_topic(raw)
     is_review = any(k in raw for k in REVIEW_KEYWORDS)
     if not topic or len(topic) < 2:
         raise ValueError("请补充研究主题")
