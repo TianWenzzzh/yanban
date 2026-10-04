@@ -92,6 +92,10 @@ with tarfile.open(tar_path, "w:gz") as tf:
     #    文件，部署"RC=0 + drift 逐文件一致"却仍然把旧版留在云上——因为 drift 的比对清单是**从本
     #    脚本的 tf.add 行现读**的，清单里没有的文件它永远看不见（轮 103 的 sources.py 同一类事故）。
     tf.add(os.path.join(LOCAL_ROOT, "leader.py"), arcname="sync/leader.py")
+    # 轮 299：leader.py 的 /.well-known/agent-card.json 走 `import leader_card`（函数内延迟导入）。
+    # 🔴 漏了这一行就会是「线上取卡 500 而 drift 全绿」——drift 的比对集合从本清单现读，
+    #    清单里没有的文件它永远看不见（同一类事故：轮 103 的 sources.py、轮 142 的 leader.py）。
+    tf.add(os.path.join(LOCAL_ROOT, "leader_card.py"), arcname="sync/leader_card.py")
     tf.add(os.path.join(LOCAL_ROOT, "orchestrator.py"), arcname="sync/orchestrator.py")
     # 轮 197：leader.py `import tool_rpc`，tool_rpc `from partner_base import add_audited_rpc_router`。
     # 这两颗留在清单外就是：线上 leader 一重启就 ModuleNotFoundError（整站没），而 drift 因为清单
@@ -109,7 +113,10 @@ run("rm -rf /opt/yanban/sync && mkdir -p /opt/yanban/sync && tar xzf /root/yanba
     label="解包")
 CP_SINGLE = [("llm.py", "/app/llm.py"), ("sources.py", "/app/sources.py"),
              ("leader.py", "/app/leader.py"), ("orchestrator.py", "/app/orchestrator.py"),
-             ("tool_rpc.py", "/app/tool_rpc.py"), ("partner_base.py", "/app/partner_base.py")]
+             ("tool_rpc.py", "/app/tool_rpc.py"), ("partner_base.py", "/app/partner_base.py"),
+             # 🔴 这份名单与上面的 tf.add 是**两处**真源（轮 299 实测：只加 tf.add 会「打包了但没注入」，
+             #    线上取卡 500 而 drift 只报「线上缺失一个文件」）。新文件必须两处一起加，下面还有一条会开火的自检。
+             ("leader_card.py", "/app/leader_card.py")]
 cp = " && ".join("docker cp /opt/yanban/sync/sync/%s %s:%s" % (n, leader, p) for n, p in CP_SINGLE)
 cp += (" && docker cp /opt/yanban/sync/sync/companion/. %s:/app/companion/"
        " && docker cp /opt/yanban/sync/sync/dist/. %s:/app/webui/dist/" % (leader, leader))
@@ -125,9 +132,14 @@ for i in range(45):
 print("健康:", "OK" if ok else "FAILED")
 # 部署后的自检：新代码真的在容器里吗？（sources.py 曾被整个漏打包，线上一跑就回到旧行为）
 for probe, why in (("grep -c ABSTRACT_FILTERS /app/sources.py", "Crossref 摘要阶梯"),
-                   ("grep -c _cite_missing_sections /app/companion/conversation/report.py", "综述引用闸门")):
+                   ("grep -c _cite_missing_sections /app/companion/conversation/report.py", "综述引用闸门"),
+                   ("grep -c 'def build' /app/leader_card.py", "Leader 发卡模块（轮 299 漏注入过一次）")):
     ec2, o2 = run("docker exec %s %s" % (leader, probe), label="自检：" + why)
     print(f"自检 {why}: {'命中 ' + o2.strip() if o2.strip() not in ('0', '') else '❌ 容器里没有这段代码'}")
+# 🔴 行为级自检（文件在≠路由通）：登记入口的卡路径必须 200，404/5xx 都当场报出来。
+_, ocard = run("docker exec %s curl -s -o /dev/null -w 'card=%%{http_code}\\n' -m 6 "
+               "http://127.0.0.1:8041/.well-known/agent-card.json" % leader, label="自检：登记入口取卡")
+print("自检 登记入口取卡:", ocard.strip() or "❌ 没拿到 HTTP 码")
 _, after = run("docker exec %s %s" % (leader, cnt_sql), label="改造后项目数")
 _, logtail = run("docker logs --tail 12 %s 2>&1" % leader, label="容器日志")
 print("项目数对账: %s -> %s" % (before, after))
