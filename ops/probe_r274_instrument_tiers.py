@@ -76,9 +76,27 @@
        （同时证明名单自己形状完整、不是空壳）；K3 申报了但那台其实没漂 ⇒ 必须红（挡"留着过期豁免"）；
        K4 漂的方向与申报相反 ⇒ 必须红（挡"只比台名不比改前改后"）；K5 等价对照：无漂移＋空白名单 ⇒ 必须绿
        （挡"白名单机制自己造红"）。
+  T14 🔴 **已被取代的旧尺：申报通道（轮 281 起，起因＝`probe_r250_used_memory_reach.py` 每轮报红，
+       但它的 Z4 结构上恒不红——植入串与面板、`memory_ctx` 同源，改 `memory_items` 必然同时改两侧；
+       v2 文件头 :12-13 已把这写成实测结论并换成"抽掉喂进 prompt 那一行 ctx"的单侧植入）**。
+       一台可以登记为"已被某台取代"，但豁免**只认四件同时成立**：① 它本轮仍被实跑（不许拿豁免逃跑）；
+       ② 它本轮仍判**红**（一旦它不红＝有人修好了或成因变了 ⇒ 豁免立刻过期，判红）；③ 替代者**可核对**；
+       ④ 核对得到的东西就在盘上。四态计数**不因豁免改变**（恒等式照 T4），豁免只多打一行申报。
+       🔴 替代者两形（第二条登记 `sweep_inventory_r264.py` 时实测逼出来的）：`by`＝池内另一台仪器；
+       `gate`+`anchor`＝一把闸门文件里**恰好出现 1 次**的那段判据原文。为什么必须有第二形：分档池＝轮 270
+       存档那 30 台（`for nm in sorted(ARCH["instruments"])`），**新建的仪器进不了这台尺的视野**——所以
+       "被一把 pytest 闸门取代"在 `by` 形里无处安放，不是没有替代物，是尺子看不见替代物（这条已登记成未决）。
+  T15 🔴 T14 自己的牙（不咬 ⇒ RC=2，§0.7）：判定抽成纯函数 `superseded_verdict`，八枚合成＋一枚等价对照：
+       M1 名单那台本轮判绿 ⇒ 必须红（挡"豁免顺手把红洗成绿"）；M2 名单那台没跑 ⇒ 必须红（挡"拿豁免逃跑"）；
+       M3 替代者不在池里 ⇒ 必须红（挡"指向一把没人管的尺"）；M4 名单为空且池里没有红 ⇒ 必须绿（不造红）；
+       M5 等价对照：真实名单形状＋那台仍红＋替代者在池在盘 ⇒ 必须绿（证明这枚豁免不是装饰）；
+       M6 替代闸门文件不在盘上 ⇒ 必须红（挡"指一个已经不存在的文件当替代"）；
+       M7 闸门在盘上但锚点那段原文不是恰好 1 次 ⇒ 必须红（挡"只指到文件、没指到那半句判据"）；
+       M8 条目既没 `by` 也没 `gate` ⇒ 必须红（申报形状自己得能被核对）；
+       M9 等价对照：`gate` 形且锚点逐字命中一次 ⇒ 必须绿（证明第二形不是只会红）。
 
 RC 语义：0＝读数成立／2＝分档与轮 270 漂了**没按 T1b 名单逐字申报**、分类尺负控不咬、**连库轴植入不咬**、
-  **T1b 名单与观测漂移不相等或 T13 五枚牙不咬**、恒等式不成立、
+  **T1b 名单与观测漂移不相等或 T13 五枚牙不咬**、**T14 豁免不满足四件或 T15 九枚牙不咬**、恒等式不成立、
   把「没跑起来」读成绿、写了盘却没申报／3＝零配额档 <3 台。
 用法：`python 输出/scripts/probe_r274_instrument_tiers.py`（轮 274 原形状，产物仍写 `r274_*`）；
   加 `--round 279` ⇒ 产物前缀换成 `r279_s3_` 且**不覆盖轮 274 那份 JSON**（同一台仪器复跑不许把上轮读数冲掉）。
@@ -620,6 +638,115 @@ chk("T3 非零配额档一台都没跑（不越档）", all(n not in RESULTS for
 RC3 = sorted(n for n in RESULTS if RESULTS[n]["state"] == "设计态RC3")
 say("T3 🔴 设计态 RC=3 单独列（读数是「本地没有自然对象」，不是坏也不是过）：%s" % RC3)
 
+# ---------------- T14 已被取代的旧尺：申报通道（轮 281 起） ----------------
+# 🔴 豁免只认四件同时成立：这台仍被实跑 ∧ 仍判红 ∧ 替代者可核对 ∧ 可核对的东西就在盘上。
+#    替代者两形（轮 281 实测逼出来的）：①`by`＝另一台在分档池里的仪器；②`gate`＋`anchor`＝一把闸门
+#    文件（相对 yanban 根）里**恰好出现 1 次**的那段判据原文。为什么要有 ②：池子＝轮 270 存档的 30 台
+#    （`for nm in sorted(ARCH["instruments"])`），**新建的仪器根本进不了这台尺的视野**，所以「被一把
+#    pytest 闸门取代」在 ① 里没有通道——不是没有替代品，是尺子看不见替代品。
+#    四态计数**不因豁免改变**（恒等式照 T4），这里只多打一行申报；任何一件不成立 ⇒ RC=2。
+SUPERSEDED = {
+    "probe_r250_used_memory_reach.py": {
+        "by": "probe_r250_used_memory_reach_v2.py",
+        "why": "v1 的 Z4 结构上恒不红：植入串与面板、memory_ctx 同源（改 memory_items 必然同时改两侧）"
+               "⇒「植一条 prompt 里必然不存在的记录」不成立；v2 文件头 :12-13 已把这写成实测结论，"
+               "并换成「抽掉喂进 prompt 的那一行 ctx」的单侧植入（Z4a）。两台量同一格，留一把有牙的就够。",
+    },
+    "sweep_inventory_r264.py": {
+        "gate": "tests2/test_doc_evidence_paths.py",
+        "anchor": "此刻又在盘上",
+        "why": "这台是一次性生成器，产物 docs/EVIDENCE_SWEEP_20261003.txt 已在盘上（S4 见它存在就 RC=4 不覆盖），"
+               "所以它**结构上不可能再判绿**；而它的 S3 拿的期望是「264 那批 missing 集此刻还不在盘上」——"
+               "轮 274/275 按闸门自己的处置指令把 5 条已回盘的路径删出名单（现算 源集 308 − 名单 303 ＝ 5，"
+               "逐值＝本轮申报的修剪集），删掉的那些当然在盘上 ⇒ S3 从此每轮必红，红的是工装口径过期，不是世界坏了。"
+               "它还有意义的那半（名单里不许留着活在盘上的条目）由闸门甲条守着：同一条 assert、同一个 resolve()、"
+               "且甲条自己配了乙/丙两枚牙（拿掉一条就重新判红），比这台生成器的 S3 更严 ⇒ 留一把有牙的就够。",
+    },
+}
+
+
+def gate_probe(rel, anchor):
+    p = YANBAN / rel
+    if not p.exists():
+        return "文件不在盘上"
+    if not anchor:
+        return "没给锚点（只指文件不等于指到那条判据）"
+    n = p.read_bytes().decode("utf-8", "replace").count(anchor)
+    return "OK" if n == 1 else "锚点在盘上出现 %d 次（要求恰好 1）" % n
+
+
+def superseded_verdict(res, decl, pool, on_disk, gprobe):
+    """⇒ (通过?, 问题逐条)。只认「还在跑、仍然红、替代者核对得过」；不成立就是豁免过期。"""
+    bad = []
+    for nm in sorted(decl):
+        st = (res.get(nm) or {}).get("state")
+        if st is None:
+            bad.append(nm + "：这台根本没跑 ⇒ 豁免不许用来逃跑")
+        elif st != "红":
+            bad.append(nm + f"：本轮判「{st}」不是红 ⇒ 豁免过期（要么撤销登记，要么另找成因）")
+        if nm not in pool:
+            bad.append(nm + "：不在分档池里（名单与池子不同源）")
+        d = decl[nm]
+        if "by" in d:
+            rep = d["by"]
+            if rep not in pool:
+                bad.append(nm + f"：替代者 {rep} 不在池里（指向一把没人管的尺）")
+            if rep not in on_disk:
+                bad.append(nm + f"：替代者 {rep} 不在盘上")
+        elif "gate" in d:
+            v = gprobe(d["gate"], d.get("anchor", ""))
+            if v != "OK":
+                bad.append(nm + "：替代闸门 %s 核对不过（%s）" % (d["gate"], v))
+        else:
+            bad.append(nm + "：条目既没有 by 也没有 gate ⇒ 申报形状不对，无从核对")
+    return not bad, bad
+
+
+POOL = set(TIERS)
+ONDISK = {n for n in POOL if (SCRIPTS / n).exists()}
+OK_SUP, SUP_BAD = superseded_verdict(RESULTS, SUPERSEDED, POOL, ONDISK, gate_probe)
+chk("T14 「已被取代」名单每台都必须仍满足四件（仍实跑∧仍判红∧替代者可核对∧在盘上）", OK_SUP, str(SUP_BAD))
+for nm, d in sorted(SUPERSEDED.items()):
+    say("T14 申报｜%s 的红已登记为「被 %s 取代」：%s" % (nm, d.get("by") or "闸门 " + d["gate"], d["why"]))
+chk("T14 计数不因豁免改变：红台数仍等于实测红台数（豁免不是消音）",
+    sum(1 for r in RESULTS.values() if r["state"] == "红") == ST.get("红", 0),
+    "实测红 %d｜ST 红 %d" % (sum(1 for r in RESULTS.values() if r["state"] == "红"), ST.get("红", 0)))
+# ---------------- T15 T14 自己的牙（合成，不碰盘） ----------------
+MN = "probe_m_old.py"
+MR = "probe_m_new.py"
+MPOOL = {MN, MR, "probe_other.py"}
+MDISK = {MR, "probe_other.py"}
+MRED = {MN: {"state": "红"}}
+MG_OK = lambda rel, anchor: "OK"
+M1 = superseded_verdict({MN: {"state": "绿"}}, {MN: {"by": MR, "why": "x"}}, MPOOL, MDISK, MG_OK)
+chk("T15 M1 名单那台本轮判绿 ⇒ 必须红（挡「豁免顺手把红洗成绿」）", not M1[0] and len(M1[1]) == 1, str(M1))
+M2 = superseded_verdict({}, {MN: {"by": MR, "why": "x"}}, MPOOL, MDISK, MG_OK)
+chk("T15 M2 名单那台根本没跑 ⇒ 必须红（挡「拿豁免逃跑」）", not M2[0] and "没跑" in M2[1][0], str(M2))
+M3 = superseded_verdict(MRED, {MN: {"by": "probe_ghost.py", "why": "x"}}, MPOOL, MDISK, MG_OK)
+chk("T15 M3 替代者不在池里 ⇒ 必须红（挡「指向一把没人管的尺」）",
+    not M3[0] and any("不在池里" in s for s in M3[1]), str(M3))
+M4 = superseded_verdict({"probe_other.py": {"state": "绿"}}, {}, MPOOL, MDISK, MG_OK)
+chk("T15 M4 等价对照：名单为空 ⇒ 必须绿（这条牙不自己造红）", M4[0] and not M4[1], str(M4))
+MDISK2 = {MN, MR}
+M5 = superseded_verdict(MRED, {MN: {"by": MR, "why": "x"}}, MPOOL, MDISK2, MG_OK)
+chk("T15 M5 对照真实名单形状：仍红＋替代者在池在盘 ⇒ 必须绿（证明 T14 不是装饰）", M5[0], str(M5))
+MG_BAD = lambda rel, anchor: "文件不在盘上" if rel != "tests2/real_gate.py" else (
+    "OK" if anchor == "A" else "锚点在盘上出现 0 次（要求恰好 1）")
+M6 = superseded_verdict(MRED, {MN: {"gate": "tests2/ghost_gate.py", "anchor": "A", "why": "x"}},
+                        MPOOL, MDISK, MG_BAD)
+chk("T15 M6 替代闸门不在盘上 ⇒ 必须红（挡「指一个已经不存在的文件当替代」）",
+    not M6[0] and any("核对不过" in s and "文件不在盘上" in s for s in M6[1]), str(M6))
+M7 = superseded_verdict(MRED, {MN: {"gate": "tests2/real_gate.py", "anchor": "B", "why": "x"}},
+                        MPOOL, MDISK, MG_BAD)
+chk("T15 M7 闸门在盘上但那段判据原文不是恰好 1 次 ⇒ 必须红（挡「指到文件却没指到那半句」）",
+    not M7[0] and any("锚点在盘上出现 0 次" in s for s in M7[1]), str(M7))
+M8 = superseded_verdict(MRED, {MN: {"why": "x"}}, MPOOL, MDISK, MG_OK)
+chk("T15 M8 条目既没 by 也没 gate ⇒ 必须红（申报形状本身要能被核对）",
+    not M8[0] and any("无从核对" in s for s in M8[1]), str(M8))
+M9 = superseded_verdict(MRED, {MN: {"gate": "tests2/real_gate.py", "anchor": "A", "why": "x"}},
+                        MPOOL, MDISK, MG_BAD)
+chk("T15 M9 等价对照：闸门形式＋锚点逐字命中一次 ⇒ 必须绿（gate 形不是只会红）", M9[0], str(M9))
+
 # ---------------- T8 未决 46 仪器侧：14 条屏面条逐条落点 ----------------
 CODE = {"绿": "green", "红": "red", "没跑起来": "dead", "设计态RC3": "rc3"}
 ITEM = {}
@@ -680,6 +807,8 @@ PAYLOAD = {"round": ROUND, "arch_denominator": ARCH["denominator"], "tiers": TDI
            "entry_wrong_dir": EWRONG, "arch_self":
            {k: ARCH[k] for k in ("a_count", "cfg_count", "doc_count", "evidence_files", "dist", "evidence_axis")},
            "zero_quota": ZERO, "runs": RESULTS, "states": ST, "items": ITEM,
+           "superseded": {k: v for k, v in sorted(SUPERSEDED.items())},
+           "superseded_bad": SUP_BAD,
            "declared": DECL, "changed": CHANGED, "undeclared": UNDECLARED}
 BLOB = json.dumps(PAYLOAD, ensure_ascii=False, indent=1, sort_keys=True)
 BAD = sorted({k for k in re.findall(r'"(\w+)"\s*:', BLOB) if k in ("rate", "pass_rate", "green_rate")})
