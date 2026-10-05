@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -32,7 +34,7 @@ from acps_sdk.amp import (
 from fastapi import FastAPI, Request
 
 from acps_sdk.aip.access_status import status_from_rpc_response
-from acps_sdk.aip.aip_rpc_model import RpcResponse
+from acps_sdk.aip.aip_rpc_model import RpcResponse, JSONRPCError
 
 # ── 智能体卡（ACS）对外发放：登记入口经 caddy 落到 Partner 应用本身（轮 299 主机实证
 #    `47.114.38.125.sslip.io` → `127.0.0.1:18031` = yanban-literature-1:8031），
@@ -80,6 +82,61 @@ from acps_sdk.aip.aip_rpc_server import handle_rpc_request
 AMP_LOG_DIR = Path(__file__).parent / "logs"
 AMP_LOG_DIR.mkdir(parents=True, exist_ok=True)
 
+# ── 计数面（轮 306）：一条入站通道要么"装了就会落账"，要么被显式声明"为什么不算被调用"。
+# 谁装了计数由安装器自己登记在这里（不靠注释、不靠人记得），闸门
+# `tests2/test_counting_surface.py` 拿它与每个 app 真实的 `app.routes` 对账 ⇒
+# 以后加功能新开一条入站路而没人决定它算不算"被调用"，那道闸门当场红。
+# 这条对账存在的原因不是洁癖：轮 306 现读线上账本 route 值只有 `/rpc` 与 `/`，
+# 而 `/group/rpc`（别人把我拉进群组）与群组 MQ 里下发的任务指令**一条都没落过账**
+# ⇒ 平台真走群组那条路调用我们时，"被调用次数"数出来是 0。
+COUNTED_ROUTES: dict[str, set[str]] = {}
+
+
+def mark_counted(service: str, route: str) -> None:
+    COUNTED_ROUTES.setdefault(service, set()).add(route)
+
+
+async def note_access(emitter: AccessEmitter, *, callee_aic: str, callee_name: str, route: str,
+                      caller: str, code: int, raw_len: int, resp_len: int = 0,
+                      duration_ms: int = 0, method: str = "rpc",
+                      error: ErrorInfo | None = None) -> None:
+    """把"被人调用了一次"写成一条 AMP access 记录——`/rpc` 之外的通道都走这一个函数。
+
+    🔴 计数与业务不能互相拖：落账坏了绝不许把这次调用本身也弄失败（所以不 re-raise），
+    但也绝不许静默——它会在 stderr 印 `AMP-EMIT-FAIL`，因为这条通道就是分数来源，
+    哑掉必须能被看见（轮 181c 那次是整条路由没 emit，静默了两周）。
+    """
+    try:
+        await emitter.emit(AccessBody(
+            request=AccessRequest(method=method, url=route, route=route, bodySizeBytes=raw_len),
+            response=AccessResponse(statusCode=code, bodySizeBytes=resp_len),
+            caller=AccessParticipant(aic=caller or "unknown", serviceName=caller or "unknown"),
+            callee=AccessParticipant(aic=callee_aic, serviceName=callee_name),
+            error=error,
+            durationMs=duration_ms,
+        ))
+    except Exception as exc:  # noqa: BLE001 — 记账失败不许多烧掉一次调用
+        print("AMP-EMIT-FAIL %s %s: %s" % (route, type(exc).__name__, str(exc)[:160]),
+              file=sys.stderr)
+
+
+def _task_id_tolerant(handlers: CommandHandlers) -> CommandHandlers:
+    """`start` 不带 taskId 是手搓调用方的常见形状（SDK 允许不带，我们的 `on_start` 却要拿它建任务）。
+
+    在这里补一颗，比在每颗 `on_start` 里各补一次少一处会漏的地方：轮 306 外部实测，缺它时
+    SDK 的兜底会拿 `task_id=None` 去 `update_task_status` 再抛一次 ⇒ 端点回 HTTP 500 崩栈。
+    """
+    inner = handlers
+
+    async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
+        if not command.taskId:
+            command.taskId = "task-" + str(uuid.uuid4())
+        return await inner.on_start(command, task)
+
+    return CommandHandlers(on_start=on_start, on_get=inner.on_get, on_cancel=inner.on_cancel,
+                           on_complete=inner.on_complete, on_continue=inner.on_continue,
+                           on_message=inner.on_message)
+
 
 def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandlers, *,
                            aic: str, name: str, emitter: AccessEmitter,
@@ -92,6 +149,9 @@ def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandler
     而平台侧那句"非平台上注册的智能体无法形成可对接的调用记录"意味着**没有记录就没有分数**。
     调用方身份取 `TaskCommand.senderId`（写死成本队 leader 的话，日志答不出"被谁调用"）。
     """
+
+    mark_counted(name, endpoint)
+    handlers = _task_id_tolerant(handlers)
 
     @app.post(endpoint, response_model=RpcResponse)
     async def rpc_endpoint(request: Request) -> RpcResponse:
@@ -108,8 +168,13 @@ def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandler
             )
             code = status_from_rpc_response(resp)
         except Exception as exc:  # noqa: BLE001
+            # 🔴 不许多穿到 FastAPI：轮 306 外部实测，SDK 的兜底在"任务还不存在"时自己再抛一次
+            # （`update_task_status(None, …)`）⇒ 调用方收到 HTTP 500 崩栈、拿不到任何可解析的回答。
+            # 计数不受它影响（账照落），但别人第一次手搓调用撞上的就是这个 ⇒ 换成 JSON-RPC 错误体。
             error_info = ErrorInfo(code=500, message=str(exc))
-            raise
+            resp = RpcResponse(id=None, error=JSONRPCError(
+                code=-32603, message="Internal error", data=str(exc)[:300]))
+            code = status_from_rpc_response(resp)
         finally:
             caller = _caller_of(raw)
             with contextlib.suppress(Exception):

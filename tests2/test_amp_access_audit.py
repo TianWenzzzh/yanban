@@ -82,15 +82,21 @@ def test_literature_partner_is_no_longer_on_the_bare_sdk_route(tmp_path, monkeyp
 
 def test_a_failing_call_still_leaves_a_record(partner_client, monkeypatch):
     """处理里抛异常时，finally 要读的那个状态码以前没初始化 ⇒ UnboundLocalError 被 suppress 咽掉，
-    失败的调用一条都不留。现在先兜底 500：调了没成功也要数得出来（"健壮性"本身就是排名口径之一）。"""
+    失败的调用一条都不留。现在先兜底 500：调了没成功也要数得出来（"健壮性"本身就是排名口径之一）。
+
+    🔴 轮 306 改了这条的**出口形状**：以前异常直接穿到 FastAPI ⇒ 调用方收到 HTTP 500 崩栈
+    （外部实测：缺 taskId 的 start 会撞进 SDK 自己的兜底再抛一次）。现在回 JSON-RPC 错误体，
+    计数口径不变（statusCode 仍是 500）。
+    """
     client, log = partner_client
 
     async def boom(*a, **kw):
         raise RuntimeError("通道炸了")
 
     monkeypatch.setattr(partner_base, "handle_rpc_request", boom)
-    with pytest.raises(RuntimeError):
-        client.post("/rpc", json=_body(CALLER_AIC))
+    r = client.post("/rpc", json=_body(CALLER_AIC))
+    assert r.status_code == 200, f"内部异常不该以崩栈面对调用方：{r.text[:160]}"
+    assert (r.json().get("error") or {}).get("code") == -32603, r.json()
     recs = _records(log)
     assert len(recs) == 1, f"失败的调用也该留一条记录，实得 {len(recs)}"
     b = recs[0]["body"]
