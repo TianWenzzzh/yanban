@@ -17,6 +17,9 @@
   每次跑都往 /root/backup/snapshot_cron.log 追加一行（rc + 两件读数），日志只保留 400 行。
 
 跑前判据（写死）：
+  N0 现读目标机（`ds.target()` 打印）并断言该机上 running 着 `yanban-leader-1` ⇒ 轮 304 之后
+     老机与新机**同时活着**，装错机器不会有任何报错，只能靠这一条拦（换机走
+     `YANBAN_SSH_HOST` + `YANBAN_SSH_KEY`，不设＝默认老机）
   N1 安装前后 `crontab -l`（或 timer）逐字对照 ⇒ 只多我们这一条，不碰别人的行
   N2 装完**立刻手跑一次**那条脚本，取 rc==0 且新目录里 4 件齐 + manifest 非空 ⇒ 不看"没报错"
   N3 服务在跑的证据用 `systemctl is-active crond|cron`；两者都不在 ⇒ RC=2 并写清"这条通道需要 systemd timer 或人工"
@@ -85,6 +88,12 @@ def main() -> int:
         chan.shutdown_write()
         return chan.recv_exit_status()
 
+    print("N0 目标机：%s" % ds.target())
+    o, _, _ = r("docker ps --format '{{.Names}}' | grep -c '^%s$'" % ds.CTR)
+    if o != "1":
+        print("🔴 这台机器上没有 running 的 %s（现读=%s）⇒ 拒绝安装（两台机都在跑，装错不报错）⇒ CRON_RC=2"
+              % (ds.CTR, o))
+        return 2
     o, _, _ = r("systemctl is-active crond 2>/dev/null; systemctl is-active cron 2>/dev/null; "
                 "command -v crontab || echo NO_CRONTAB")
     print("N3 定时器通道：%s" % " | ".join(x.strip() for x in o.splitlines() if x.strip()))

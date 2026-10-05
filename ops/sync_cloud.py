@@ -13,7 +13,14 @@ import time
 
 import paramiko
 
-HOST = "47.114.38.125"
+# 🔴 轮 304 迁移后生产机＝新机（密钥认证）；老机（47.114.38.125）是待下线的旧副本。
+# 目标机与认证方式只有一个权威 data_snapshot_r302.endpoint()，这里不再写死 IP：
+# 部署打错机器不会报错，只会让新机静默停在旧版（比红更贵）。
+# 临时打老机：YANBAN_SSH_HOST=47.114.38.125 YANBAN_SSH_KEY= （后者置空＝回口令认证）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import data_snapshot_r302 as ds  # noqa: E402
+
+HOST, KEY = ds.endpoint()
 # 部署哪个工作树：默认现在的 code/yanban。做 A/B 时要"部署上一个已测快照、同时在主树继续写"，
 # 就用 YANBAN_ROOT 指到 git worktree 快照目录，避免把未测量的改动一起推上线。
 LOCAL_ROOT = os.environ.get("YANBAN_ROOT") or r"E:\AIC智能体迁移包\code\yanban"
@@ -30,6 +37,7 @@ def _head(root: str) -> str:
         return "?"
 
 
+print(f"[sync] 部署目标 = {ds.target()}｜认证={'密钥' if KEY else '口令'}")
 print(f"[sync] 部署源 = {LOCAL_ROOT} @ {_head(LOCAL_ROOT)}")
 
 
@@ -51,7 +59,11 @@ def password():
 
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect(HOST, username="root", password=password(), timeout=40, banner_timeout=60)
+if KEY:
+    ssh.connect(HOST, username="root", key_filename=KEY, timeout=40, banner_timeout=60,
+                allow_agent=False, look_for_keys=False)
+else:
+    ssh.connect(HOST, username="root", password=password(), timeout=40, banner_timeout=60)
 
 
 def run(cmd, timeout=300, label=""):

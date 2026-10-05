@@ -18,6 +18,7 @@ dialogue_manager.py）。手比的问题是它只在"想起来比"的那一轮�
 from __future__ import annotations
 
 import hashlib
+import os
 import pathlib
 import posixpath
 import re
@@ -25,7 +26,12 @@ import sys
 
 import paramiko
 
-from run_blind_eval import HOST, password
+# 🔴 轮 304 之后"线上是哪台机"只有 data_snapshot_r302 一个权威（生产机＝新机）。
+# 这里再写一遍 IP 就是第二份抄本——两台机都在跑时，抄本会指着已经退役的那台报"线上无漂移"。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import data_snapshot_r302 as ds  # noqa: E402
+
+HOST, KEY = ds.endpoint()
 
 CONTAINER = "yanban-leader-1"
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "code" / "yanban"
@@ -85,9 +91,15 @@ def _client() -> paramiko.SSHClient:
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        c.connect(HOST, username="root", password=password(), timeout=25)
+        kw = {"timeout": 25}
+        if KEY:
+            kw.update(key_filename=KEY, allow_agent=False, look_for_keys=False)
+        else:
+            from run_blind_eval import password
+            kw["password"] = password()
+        c.connect(HOST, username="root", **kw)
     except Exception as exc:  # noqa: BLE001 — 连不上就是仪器不工作，别当成"没有漂移"
-        print(f"❌ 连不上 {HOST}：{exc}")
+        print(f"❌ 连不上 {HOST}（{ds.target()}）：{exc}")
         sys.exit(2)
     return c
 
@@ -167,6 +179,7 @@ def main() -> int:
     # 只在容器里的通常是镜像里带上的脚手架（scripts/、tests 之外的入口），列出来但不算错
     only_local = sorted(set(mine) - set(theirs))
     only_remote = sorted(set(theirs) - set(mine))
+    print(f"目标机 {ds.target()}｜容器 {CONTAINER}")
     print(f"本地待上线 {len(mine)} 个 .py｜容器现有 {len(theirs)} 个｜两边都有 {len(both)} 个")
     for k in diff:
         print(f"  ≠ {k}\n      本地 {mine[k][:12]}｜线上 {theirs[k][:12]}"

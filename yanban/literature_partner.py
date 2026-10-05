@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -229,10 +230,15 @@ handlers = CommandHandlers(
 from identity_mode import identity_binding_enabled as _identity_binding  # noqa: E402
 # 🔴 不能用 SDK 的 add_aip_rpc_router：它不写 AMP access 日志 ⇒ 被调用多少次都数不出来
 # （2026-09-30 实测本智能体正是走裸路由，容器内打一次 /rpc，access 记录 +0）。
-from partner_base import add_audited_rpc_router, add_partner_card_routes  # noqa: E402
+from partner_base import (  # noqa: E402
+    add_audited_rpc_router, add_partner_card_routes, mark_counted, note_access)
 
 add_audited_rpc_router(app, "/rpc", handlers, aic=PARTNER_AIC, name=PARTNER_NAME,
                        emitter=access_emitter, identity_binding_enabled=_identity_binding())
+# 轮 306：群组那两条入站通道（HTTP 邀约 + MQ 里下发的任务指令）现在各会落一条账；
+# 登记进计数面是给闸门 `tests2/test_counting_surface.py` 对账用的，不是注释。
+mark_counted(PARTNER_NAME, "/group/rpc")
+mark_counted(PARTNER_NAME, "mq:group")
 # 轮 299：公网登记的 URL 经 caddy 就落到本应用（18031→8031），不发卡平台就没法自助取/刷新卡。
 add_partner_card_routes(app, name=PARTNER_NAME, aic=PARTNER_AIC)
 
@@ -261,6 +267,24 @@ async def _run_capability(raw: str) -> tuple[str, str]:
 
 
 async def _on_group_task(command: TaskCommand, is_mentioned: bool) -> None:
+    """群组队列里收到的任务指令 —— 这是"别的智能体经平台 MQ 调我们"的那条路。
+
+    🔴 轮 306 之前这条路一条都不落账（现读线上账本 route 值只有 `/rpc` 与 `/`）：
+    平台真用群组方式调用我们时，我们这边数不出来、也就拿不出互联交互记录。
+    """
+    t0 = time.monotonic()
+    raw_len = len(command.model_dump_json())
+    code = 500
+    try:
+        await _on_group_task_inner(command, is_mentioned)
+        code = 200
+    finally:
+        await note_access(access_emitter, callee_aic=PARTNER_AIC, callee_name=PARTNER_NAME,
+                          method="mq", route="mq:group", caller=command.senderId or "unknown",
+                          code=code, raw_len=raw_len, duration_ms=int((time.monotonic() - t0) * 1000))
+
+
+async def _on_group_task_inner(command: TaskCommand, is_mentioned: bool) -> None:
     if not command.groupId or not command.taskId or not command.sessionId:
         return
     client = group_clients.get(command.groupId)
@@ -292,15 +316,35 @@ async def _on_group_result(result: TaskResult) -> None:
 
 @app.post("/group/rpc", response_model=RabbitMQResponse)
 async def handle_group_invite(request: RabbitMQRequest) -> RabbitMQResponse:
-    """接收 Leader 的群组邀请（RabbitMQRequest），加入平台 MQ 并开始消费。"""
-    group_id = request.params.group.groupId
-    client = GroupPartnerMqClient(partner_aic=PARTNER_AIC)
-    client.set_command_handler(_on_group_task)
-    client.set_task_result_handler(_on_group_result)
-    response = await client.join_group(request)
-    if response.result:
-        group_clients[group_id] = client
-    return response
+    """接收 Leader 的群组邀请（RabbitMQRequest），加入平台 MQ 并开始消费。
+
+    这也是一条"被调用"：邀请方身份取 `params.group.leader.aic`（写死成本队就把
+    "被谁拉进群组"这件事擦掉了，与 `/rpc` 那条同一套口径）。
+    """
+    t0 = time.monotonic()
+    raw_len = len(request.model_dump_json())
+    caller = request.params.group.leader.aic or "unknown"
+    code = 500
+    try:
+        group_id = request.params.group.groupId
+        client = GroupPartnerMqClient(partner_aic=PARTNER_AIC)
+        client.set_command_handler(_on_group_task)
+        client.set_task_result_handler(_on_group_result)
+        response = await client.join_group(request)
+        if response.result:
+            group_clients[group_id] = client
+            code = 200
+        return response
+    except Exception as exc:  # noqa: BLE001 — 连不上平台 MQ 也不许崩栈：调用方要拿到可解析的回答
+        from acps_sdk.aip.aip_group_model import RabbitMQResponseError, RabbitMQResponseErrorData
+        response = RabbitMQResponse(id=request.id, error=RabbitMQResponseError(
+            code=-32603, message="group join failed",
+            data=RabbitMQResponseErrorData(errorType="internal", details=str(exc)[:300])))
+        return response
+    finally:
+        await note_access(access_emitter, callee_aic=PARTNER_AIC, callee_name=PARTNER_NAME,
+                          route="/group/rpc", caller=caller, code=code, raw_len=raw_len,
+                          duration_ms=int((time.monotonic() - t0) * 1000))
 
 
 @app.get("/health")

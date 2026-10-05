@@ -60,24 +60,56 @@ _SH_STAT = ("echo files=$(find . -type f | wc -l) "
             "bytes=$(find . -type f -printf '%s\\n' | awk '{s+=$1} END {printf \"%d\", s}')")
 
 
+# 🔴 轮 304 迁移后"线上是哪台机"必须有唯一权威：生产机＝新机（同学 SWAS，密钥认证），
+# 老机（用户 ECS 试用，run_blind_eval.HOST）降级为"待下线的旧副本"。所有会碰云端的仪器
+# 都从这里取目标，不再各自写死 IP —— 两台机同时在跑时"打错机器不会报错"，抄第二份就是假绿通道。
+# 换机开关（环境变量，优先级最高）：YANBAN_SSH_HOST 改地址；YANBAN_SSH_KEY 改认证，
+# **显式置空**（YANBAN_SSH_KEY=）＝回到 run_blind_eval 的口令认证，那才是打老机的路。
+PROD_HOST = "47.95.252.83"
+PROD_KEY = "E:/AIC智能体迁移包/输出/_scratch/keys/r304_newbox_ed25519"
+
+
+def endpoint():
+    """(host, key) —— 只读环境变量，不开连接、不碰凭据值。"""
+    host = os.environ.get("YANBAN_SSH_HOST") or PROD_HOST
+    key = os.environ.get("YANBAN_SSH_KEY", PROD_KEY)
+    return host, key
+
+
 def _conn(retries=3):
     """连接要带 banner 预算与重试：轮 302 实测同一台机在连着跑了十几条命令后会返回
-    `Error reading SSH protocol banner`（sshd 侧慢），这不是"线上坏了"，别让它退化成 RC=2。"""
+    `Error reading SSH protocol banner`（sshd 侧慢），这不是"线上坏了"，别让它退化成 RC=2。
+
+    目标机与认证方式取自 `endpoint()`（唯一权威，见其上方注释）；`key` 为空时才回落到
+    `run_blind_eval.password()` 的口令通道（老机那条路）。
+    """
     import paramiko
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from run_blind_eval import HOST, password
+    host, key = endpoint()
     last = None
     for i in range(retries):
         try:
             c = paramiko.SSHClient()
             c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            c.connect(HOST, username="root", password=password(), timeout=40,
-                      banner_timeout=120 * (i + 1), auth_timeout=90)
+            kw = {"timeout": 40, "banner_timeout": 120 * (i + 1), "auth_timeout": 90}
+            if key:
+                kw.update(key_filename=key, allow_agent=False, look_for_keys=False)
+            else:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                from run_blind_eval import password
+                kw["password"] = password()
+            c.connect(host, username="root", **kw)
             return c
         except Exception as e:  # noqa: BLE001 — 交给调用方打 RC=2
             last = e
             time.sleep(3 * (i + 1))
     raise last
+
+
+def target():
+    """现在这台仪器会打到的机器（含"是默认还是被环境变量换过"，不打凭据）。"""
+    host, key = endpoint()
+    tag = "默认＝生产机" if host == PROD_HOST else "←YANBAN_SSH_HOST 指定"
+    return "%s（%s，认证=%s）" % (host, tag, "密钥" if key else "口令")
 
 
 def nums(t):

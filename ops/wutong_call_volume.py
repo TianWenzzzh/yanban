@@ -8,6 +8,8 @@
   V1 外部 = caller AIC 含平台前缀 `BUPT`（平台分配的正式 AIC 才带），或 caller 是别的服务名；
      内部 = caller ∈ {yanban-leader, leader, a2a-client} **或 caller 命中"自家 AIC 集合"**
      （集合从运行时现读：`partners.toml` 里的 aic 字段 ∧ `leader_card.LEADER_AIC`，见 self_aics()）；
+     自测 = caller 命中 `selftest_callers.txt`（轮 306 加，🔴 判定排在外部之前，
+        因为自测时填过含 BUPT 的自编 AIC；单列这一档就是为了让"外部"那个数不被自家测试冒充）；
      未知 = 其余（🔴 别的团队的自指派段也会落这里，所以"未知"不许被并进"内部"，也不许当外部）。
      🔴 未登录平台时无法核对对方身份，这里只按 AIC 命名空间判，报告里必须把这条口径写出来。
      🔴 轮 300 实测的旧洞：旧尺只认 `.1.1.YNBAN1`，而 leader 那颗是 `…1.1.LDR001…` ⇒
@@ -33,6 +35,8 @@ INTERNAL_NAMES = {"yanban-leader", "leader", "a2a-client"}
 SELF_PREFIX = ".1.1.YNBAN1"      # 兼容旧读数：伙伴那几颗都带这一段
 TOML_CANDIDATES = ("/app/partners.toml", "partners.toml",
                    "E:/AIC智能体迁移包/code/yanban/partners.toml")
+SELFTEST_CANDIDATES = ("/app/selftest_callers.txt", "selftest_callers.txt",
+                       "E:/AIC智能体迁移包/code/yanban/selftest_callers.txt")
 
 
 def self_aics():
@@ -61,14 +65,34 @@ def self_aics():
     return {x for x in s if x}
 
 
-def classify(caller: str, mine=None) -> str:
+def classify(caller: str, mine=None, selftest=None) -> str:
     if not caller or caller == "?":
         return "未知"
+    # 🔴 自测档排在外部判定**之前**：交付件自测时填过一颗 BUPT 段的自编 AIC
+    # （`1.2.156.3088.1.BUPT.TESTTEAM.…`，轮 306 实测），按 V1 的"含 BUPT 即外部"会直接把
+    # 自家测试读成"来了个外部团队"。名单见仓内 `selftest_callers.txt`。
+    if selftest and caller in selftest:
+        return "自测"
     if caller in INTERNAL_NAMES or SELF_PREFIX in caller:
         return "内部"
     if mine and caller in mine:
         return "内部"
     return "外部" if "BUPT" in caller.upper() else "未知"
+
+
+def selftest_ids():
+    """自测名单现读，取不到就返回空集合（空集合只会让自测落回原档，不会把外部数调低）。"""
+    for p in SELFTEST_CANDIDATES:
+        if os.path.exists(p):
+            ids = set()
+            for ln in open(p, encoding="utf-8", errors="replace"):
+                ln = ln.strip()
+                if ln and not ln.startswith("#"):
+                    ids.add(ln.split()[0])
+            return ids
+    print("  · 没读到 selftest_callers.txt（路径候选全 miss）⇒ 自测档为空，"
+          "名单里的流量会落回原档；报外部数前要确认这一点")
+    return set()
 
 
 def selfcheck() -> int:
@@ -96,10 +120,21 @@ def selfcheck() -> int:
         if got != want:
             print("SELF-FAIL(自家集合档) caller=%r 期望 %s 实得 %s｜%s" % (caller[:34], want, got, why))
             bad += 1
+    # 🔴 自测档三例（轮 306）：自测名单必须排在外部判定之前，且**永不**把自测读成外部
+    FAKE_BUPT = "1.2.156.3088.1.BUPT.TESTTEAM.XXXX1111.2222"
+    REAL_BUPT = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
+    for caller, want, st, why in [
+            (FAKE_BUPT, "自测", {FAKE_BUPT}, "含 BUPT 的自编测试 AIC 落在自测档，不许进外部"),
+            (FAKE_BUPT, "外部", set(), "名单取不到时它退回原口径＝外部（所以要申报名单是否读到，别静默）"),
+            (REAL_BUPT, "外部", {FAKE_BUPT}, "真实在册那颗不许被自测名单顺手吞掉")]:
+        got = classify(caller, None, st)
+        if got != want:
+            print("SELF-FAIL(自测档) caller=%r 期望 %s 实得 %s｜%s" % (caller[:40], want, got, why))
+            bad += 1
     if bad:
         print("判读：分桶自检未过 ⇒ RC=1，不出调用量数")
         return 1
-    print(f"selfcheck：{len(cases) + 3} 例分桶与手算一致（内部/外部/未知 三态都能落对，含自家集合两侧）")
+    print(f"selfcheck：{len(cases) + 6} 例分桶与手算一致（内部/外部/未知/自测 四态都能落对，含自测名单两侧）")
     return 0
 
 
@@ -121,9 +156,12 @@ def main() -> int:
     by_callee: collections.Counter = collections.Counter()
     migrated: collections.Counter = collections.Counter()
     mine = self_aics()
+    st = selftest_ids()
     print("S0｜自家 AIC 集合现读 %d 颗（来源＝partners.toml 的 aic 字段 ∧ leader_card.LEADER_AIC；"
           "伙伴那几颗走 `.1.1.YNBAN1` 段规则，不在这个集合里）尾段=%s"
           % (len(mine), sorted(x[-13:] for x in mine)))
+    print("S0｜自测名单现读 %d 颗（来源＝selftest_callers.txt）⇒ 这些 caller 单列「自测」，不计入外部"
+          % len(st))
     ext_rows = []
     total = skipped = 0
     for p in files:
@@ -142,7 +180,7 @@ def main() -> int:
             total += 1
             b = d.get("body") or {}
             caller = ((b.get("caller") or {}).get("aic")) or ""
-            cls = classify(caller, mine)
+            cls = classify(caller, mine, st)
             # 🔴 口径变更的迁移对账（跑前写死的方向）：新尺**只许**把「未知」改判成「内部」，
             #    任何一条从 未知/内部 迁进「外部」都＝把自家或不明流量读成加分项 ⇒ 当场判红。
             old = classify(caller)

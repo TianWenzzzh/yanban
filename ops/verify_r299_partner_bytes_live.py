@@ -58,7 +58,9 @@ def main() -> int:
     try:
         import paramiko
         sys.path.insert(0, "E:/AIC智能体迁移包/输出/scripts")
-        from run_blind_eval import HOST, password
+        # 轮 304：目标机唯一权威＝data_snapshot_r302（生产机＝新机），这里不写第二份 IP
+        import data_snapshot_r302 as ds
+        HOST, KEY = ds.endpoint()
     except Exception as e:
         print("🔴 通道不可用 %r ⇒ PARTNER_DRIFT_RC=2" % (e,))
         return 2
@@ -69,7 +71,13 @@ def main() -> int:
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        c.connect(HOST, username="root", password=password(), timeout=25)
+        kw = {"timeout": 25}
+        if KEY:
+            kw.update(key_filename=KEY, allow_agent=False, look_for_keys=False)
+        else:
+            from run_blind_eval import password
+            kw["password"] = password()
+        c.connect(HOST, username="root", **kw)
     except Exception as e:
         print("🔴 SSH 连不上 %s ⇒ PARTNER_DRIFT_RC=2" % type(e).__name__)
         return 2
