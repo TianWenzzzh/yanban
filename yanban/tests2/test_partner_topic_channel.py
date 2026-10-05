@@ -132,3 +132,49 @@ def test_comma_residue_is_rejected_even_if_length_is_ok(monkeypatch):
     monkeypatch.setattr(lp, "capture_topic", lambda t: "")
     monkeypatch.setattr(lp, "_strip_candidate", lambda t: "多智能体协作，给")
     assert _topic("检索多智能体协作方向的文献，给 5 篇") == ""
+
+
+def test_leading_punctuation_no_longer_bounces_a_normal_request(monkeypatch, clean):
+    """轮 307 线上实测的形状：`检索：RAG 与 Agent 方向的文献 5 篇` 与 `检索：图神经网络的文献`
+    都是正常请求，剥词通道留下 `：…` 后被「不带标点」那道屏整枚否掉 ⇒ 第一次调用只收到
+    「请补充研究主题」。修的是**两头**的标点，中间那道（`test_comma_residue_…`）一字未松。"""
+    got = asyncio.run(lp.on_start(_cmd("检索：RAG 与 Agent 方向的文献 5 篇"), None))
+    assert got.status.state.value == "awaiting-completion", got.status.state.value
+    topic = clean.called_topic()
+    assert topic == "RAG 与 Agent", f"主题该是修掉两头标点后那枚：{topic!r}"
+
+    clean.args.clear()
+    got2 = asyncio.run(lp.on_start(_cmd("检索：图神经网络的文献"), None))
+    assert got2.status.state.value == "awaiting-completion", got2.status.state.value
+    assert "：" not in clean.called_topic()
+
+
+def test_near_miss_echoes_the_candidate_and_still_does_not_search(monkeypatch, clean):
+    """该回弹的照旧回弹（宁缺毋造没被削弱），但**要说清**收到的是什么、卡在哪条尺上。"""
+    got = asyncio.run(lp.on_start(
+        _cmd("综述：多模态大模型在科研文献理解里的应用脉络 3 篇"), None))
+    assert got.status.state.value == "awaiting-input", got.status.state.value
+    assert clean.args == [], "回弹那一支不许把残片送去检索（未决 64(a) 的根因）"
+    text = got.status.dataItems[0].text
+    assert text.startswith("请补充研究主题"), f"轮 301 立的契约句不许换：{text[:40]}"
+    assert "科研" in text and "尺子" in text, text[:120]
+
+
+def test_a_full_sentence_is_never_echoed_as_a_candidate_topic(monkeypatch, clean):
+    """轮 307 第一版的错：把「只回一句：你现在能正常工作吗？不要」当成"我替你收的主题"印回调用方脸上。
+    整句（带疑问/指代或超 20 字）一律不回显，退回那句干净的建议。"""
+    got = asyncio.run(lp.on_start(_cmd("只回一句：你现在能正常工作吗？不要检索。"), None))
+    text = got.status.dataItems[0].text
+    assert "我把你说的收成" not in text, text[:120]
+    assert text.startswith("请补充研究主题"), text[:60]
+
+
+def test_trim_edges_only_touches_the_edges():
+    assert lp._trim_edges("：RAG 与 Agent。") == "RAG 与 Agent"
+    assert lp._trim_edges("多智能体协作，给") == "多智能体协作，给"   # 中间那道不归它管
+    assert lp._trim_edges("") == ""
+
+
+def test_punctuation_only_input_yields_no_topic(monkeypatch, clean):
+    """全是标点＝没有主题，宁可反问也不许把标点串当检索式发出去。"""
+    assert _topic("：，。、！") == ""

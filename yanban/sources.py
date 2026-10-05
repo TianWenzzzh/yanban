@@ -126,14 +126,44 @@ def _fmt(papers: list[dict], source: str) -> list[str]:
     return lines
 
 
-async def multi_source_search(topic: str, limit: int = 10) -> str:
-    """多源并发检索，聚合为 Markdown 清单；单源失败保留另一源结果。"""
+async def multi_source_search(topic: str, limit: int = 10,
+                              budget_s: "float | None" = 15.0) -> str:
+    """多源并发检索，聚合为 Markdown 清单；单源失败保留另一源结果。
+
+    `budget_s` 是整次检索的**墙钟预算**（默认 15 秒）。为什么默认要带预算而不是等两路都跑完：
+    Crossref 内部有四档放松重试（每档 httpx 30 秒）、arXiv 有三发退避（每发 45 秒），
+    源被限流时这一趟实测能拖到 **88.9 秒**（`docs/UNDERMIND_BORROW.md` 未决 64，审计 durationMs=88915），
+    而平台那侧用 `acps_sdk` 默认客户端的调用方 **30 秒就超时**（`aip_rpc_client.py` 里
+    `timeout=30.0` 是写死的）——我们答完了它也已经放弃，那次"被调用"就变成一次对方视角的失败。
+    超预算的那一支按「暂不可用（未在 N 秒预算内返回）」写进结果，另一支照发。
+    传 `budget_s=None` 回到旧形状（两路都等到底），留给离线仪器与批量跑用。
+    """
     per = max(limit // 2, 3)
-    results = await asyncio.gather(
-        crossref_search(topic, per),
-        arxiv_search_raw(topic, per),
-        return_exceptions=True,
-    )
+    if budget_s is None:
+        results = await asyncio.gather(
+            crossref_search(topic, per),
+            arxiv_search_raw(topic, per),
+            return_exceptions=True,
+        )
+    else:
+        tasks = [asyncio.create_task(crossref_search(topic, per), name="crossref"),
+                 asyncio.create_task(arxiv_search_raw(topic, per), name="arxiv")]
+        done, pending = await asyncio.wait(tasks, timeout=budget_s)
+        results = []
+        for t in tasks:
+            if t in pending:
+                results.append(RuntimeError(f"未在 {budget_s:.0f} 秒预算内返回，已跳过"))
+            elif t.cancelled():
+                results.append(RuntimeError("检索任务被取消"))
+            else:
+                try:
+                    results.append(t.result())
+                except Exception as exc:  # noqa: BLE001 — 与 gather(return_exceptions=True) 同形
+                    results.append(exc)
+        for t in pending:      # 取消掉没跑完的，别留悬挂任务（也别让它们的异常没人收）
+            t.cancel()
+        if pending:
+            await asyncio.wait(pending, timeout=2)
     crossref, arxiv = results
     sections = [f"主题「{topic}」多源检索结果（Crossref + arXiv 并发）：", ""]
 

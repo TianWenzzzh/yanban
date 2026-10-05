@@ -26,10 +26,23 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "code", "yanban"))
-FILES = ["partner_base.py", "literature_partner.py"]
+# 🔴 一颗都不能少：`literature_partner.py` 现在会带 `budget_s=` 去叫 `sources.multi_source_search`，
+# 而伙伴镜像里那棵 `sources.py` 是旧的、没有这个参数 —— 只送前两颗的结果是每次检索 TypeError，
+# 而且审计照样落账（statusCode 500），从读数上看像"被人调用失败了"而不是"包没送全"。
+# 同型事故见轮 301：往陈旧依赖树的伙伴容器只 cp 一个文件 ⇒ ImportError restarting。
+# 🔴 同理 `literature_partner` 还 `from companion.intent.extractor import _topic_ok, capture_topic`，
+# 而伙伴镜像里有**自己那份 companion 树**（sync_cloud 只往 leader 灌 companion）⇒ 改了主题尺子
+# 却只送根文件，线上读数的行为还是旧尺子。所以这里按相对路径送，包含那一条依赖。
+FILES = ["partner_base.py", "literature_partner.py", "sources.py",
+         os.path.join("companion", "intent", "extractor.py")]
 CONTAINER = os.environ.get("YANBAN_PARTNER_CONTAINER", "yanban-literature-1")
 HEALTH_PORT = int(os.environ.get("YANBAN_PARTNER_PORT", "8031"))
 HOST_DIR = "/root/yanban_sync306"
+
+
+def cpath(rel: str) -> str:
+    """容器里的落点：相对路径映射到 /app/ 下同一棵树。"""
+    return "/app/" + rel.replace(os.sep, "/")
 
 
 def out(s=""):
@@ -70,13 +83,13 @@ def main() -> int:
     os.makedirs(keep, exist_ok=True)
     originals = {}
     for f in FILES:
-        rc2, got, e2 = r("docker exec %s sh -c 'base64 /app/%s'" % (CONTAINER, f))
+        rc2, got, e2 = r("docker exec %s sh -c 'base64 %s'" % (CONTAINER, cpath(f)))
         if rc2 != 0 or not got.strip():
             out("S1|🔴 取不到容器内原始字节 %s（%s）⇒ INJECT_RC=2，不许在无回滚点的情况下安置" % (f, e2[:120]))
             return 2
         import base64
         originals[f] = base64.b64decode(got.replace("\n", ""))
-        with open(os.path.join(keep, f + ".orig"), "wb") as fh:
+        with open(os.path.join(keep, f.replace(os.sep, "_") + ".orig"), "wb") as fh:
             fh.write(originals[f])
         out("S1｜%s 容器内原始 %d 字节 sha=%s（已存 %s）" % (f, len(originals[f]), sha(originals[f]), keep))
         if sha(originals[f]) != sha(local[f]):
@@ -84,25 +97,26 @@ def main() -> int:
 
     sftp = conn.open_sftp()
     r("mkdir -p %s" % HOST_DIR)
-    for f in FILES:
-        sftp.put(os.path.join(REPO, f), posixpath.join(HOST_DIR, f))
+    stage = {os.path.basename(f.replace(os.sep, "_")): f for f in FILES}
+    for host_name, rel in stage.items():
+        sftp.put(os.path.join(REPO, rel), posixpath.join(HOST_DIR, host_name))
     sftp.close()
-    for f in FILES:
-        rc3, _, e3 = r("docker cp %s/%s %s:/app/%s" % (HOST_DIR, f, CONTAINER, f))
+    for host_name, rel in stage.items():
+        rc3, _, e3 = r("docker cp %s/%s %s:%s" % (HOST_DIR, host_name, CONTAINER, cpath(rel)))
         if rc3 != 0:
             out("S2|🔴 docker cp 失败 %s：%s ⇒ INJECT_RC=2（还没 restart，现役进程读的仍是旧字节）" % (f, e3[:160]))
             return 2
-    out("S2｜两颗已 cp 进 %s:/app/" % CONTAINER)
+    out("S2｜%d 颗已 cp 进 %s:/app/" % (len(FILES), CONTAINER))
 
     def rollback():
         for f in FILES:
-            p = os.path.join(keep, f + ".orig")
-            with open(p, "rb") as fh:
-                blob = fh.read()
-            tmp = posixpath.join(HOST_DIR, "rollback_" + f)
+            host_name = f.replace(os.sep, "_")
+            p = os.path.join(keep, host_name + ".orig")
+            blob = open(p, "rb").read()
+            tmp = posixpath.join(HOST_DIR, "rollback_" + host_name)
             with open(tmp, "wb") as fh:
                 fh.write(blob)
-            r("docker cp %s %s:/app/%s" % (tmp, CONTAINER, f))
+            r("docker cp %s %s:%s" % (tmp, CONTAINER, cpath(f)))
         r("docker restart %s" % CONTAINER, to=240)
         out("S3|↩︎ 已按 S1 保存的原始字节回滚并重启")
 
@@ -128,7 +142,7 @@ def main() -> int:
 
     bad = []
     for f in FILES:
-        rc6, got, _ = r("docker exec %s sha256sum /app/%s" % (CONTAINER, f))
+        rc6, got, _ = r("docker exec %s sha256sum %s" % (CONTAINER, cpath(f)))
         online = (got.split() or [""])[0][:12]
         want = hashlib.sha256(local[f]).hexdigest()[:12]
         out("S4｜%s 线上 sha=%s 本地 sha=%s ⇒ %s" % (f, online, want, "等" if online == want else "不等"))
@@ -138,9 +152,9 @@ def main() -> int:
         out("S4|🔴 这些文件上线后不等：%s ⇒ 回滚，INJECT_RC=3" % " ".join(bad))
         rollback()
         return 3
-    out("S5｜申报耐久：这两颗文件现在活在**容器可写层**，`docker compose ... --force-recreate` 会退回镜像里那份旧代码"
-        "⇒ 哨兵＝`verify_r299_partner_bytes_live.py`（ recreate 之后它会判红，不会静默）")
-    out("判读｜✅ 两颗逐文件等于本地、服务健康 ⇒ INJECT_RC=0")
+    out("S5｜申报耐久：这几颗文件现在活在**容器可写层**，`docker compose ... --force-recreate` 会退回镜像里那份旧代码"
+        "⇒ 哨兵＝`verify_r299_partner_bytes_live.py`（recreate 之后它会判红，不会静默）")
+    out("判读｜✅ %d 颗文件逐字节等于本地、服务健康 ⇒ INJECT_RC=0" % len(FILES))
     return 0
 
 

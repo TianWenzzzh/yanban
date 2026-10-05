@@ -64,7 +64,14 @@ def test_served_card_carries_the_official_required_fields():
 def test_endpoints_are_real_entries_with_no_placeholder():
     urls = [e["url"] for e in _app("yanban-literature", LIT_AIC).get(WELL_KNOWN[0]).json()["endPoints"]]
     assert urls and all("{" not in u for u in urls), f"endPoint 有未插值占位符：{urls}"
-    assert any(u.startswith("https://") and u.endswith("/rpc") for u in urls), f"缺公网 JSONRPC 入口：{urls}"
+    # 🔴 这条判据轮 307 改过形状：原来写死 `u.startswith("https://")`，是 443 还能用的日子立的。
+    # 现在那条 https 地址是被 ICP 按域名拦的死路（未决 67 有 403 拦截页原文），把 https 钉成要求
+    # 等于要求卡上广告一条打不通的地址——轮 307 改前的现读读数就是 CARD_RC=3（"卡上广告着已知死路"）。
+    # 卡的职责是"照着它调得通"，所以要求换成：**http(s) 皆可，但必须是可达那颗**（可达性由
+    # `输出/scripts/probe_r307_card_reach.py` 从公网逐条实测，不在这里靠字面量猜）。
+    # 等未决 65 那条 AIC 形态证书挂上 443，这一支该回到 https + mtls，届时这条判据同步收紧。
+    assert any(u.startswith(("http://", "https://")) and u.endswith("/rpc") for u in urls), \
+        f"缺公网 JSONRPC 入口：{urls}"
     assert all(LIT_AIC in u for u in urls if u.startswith("amqps://")), f"AMQP 收件箱名与 aic 不一致：{urls}"
 
 
