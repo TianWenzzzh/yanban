@@ -43,7 +43,11 @@ from acps_sdk.aip.aip_rpc_model import RpcResponse, JSONRPCError
 #    ① endPoints 按代码常量重算（防文件里留下未插值占位符或过期入口）；
 #    ② 运行时 aic 与卡内 aic 不一致 ⇒ 503 拒发，🔴 绝不发一张身份错位的卡冒充别的智能体。
 WELL_KNOWN_PATHS = ("/.well-known/agent-card.json", "/.well-known/agent.json")
-PUBLIC_RPC_URL = "https://47.114.38.125.sslip.io/rpc"
+# 🔴 轮 307 换成新机那条**实测可达**的地址。旧值 `https://47.114.38.125.sslip.io/rpc` 现在是一条死路：
+# 老机已是待下线副本，而那条域名在中国内地节点上按 ICP 拦 80/443（未决 67，实测拿到 403 拦截页）。
+# 为什么这条要紧：卡是发给**别人**照着调的——广告一个打不通的地址，等于给每个照卡调的人指一条死路，
+# 而"被调用次数"恰恰要从他们那一次点击来。哨兵＝`输出/scripts/probe_r307_card_reach.py`（现读卡片再逐条从公网打）。
+PUBLIC_RPC_URL = "http://47.95.252.83:8031/rpc"
 
 
 def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | None:
@@ -55,7 +59,10 @@ def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | 
     if card.get("aic") != aic:
         return None
     card["endPoints"] = [
-        {"url": PUBLIC_RPC_URL, "transport": "JSONRPC", "security": [{"mtls": []}]},
+        # 🔴 明文 http 的入口不许声明 mtls：那等于告诉照着卡来的调用方"请用 TLS 客户端证书"，
+        # 而这条地址上根本没有 TLS。等未决 65 那条 AIC 形态的证书挂上 443，这一支才该回到
+        # https + mtls 的形状（到时候这条也要一并改，别只改 URL）。
+        {"url": PUBLIC_RPC_URL, "transport": "JSONRPC", "security": []},
         {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % aic, "transport": "AMQP",
          "security": [{"mtls": []}]},
     ]

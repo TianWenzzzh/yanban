@@ -139,13 +139,18 @@ def _topic_is_shell(topic: str) -> bool:
     core = _TOPIC_SHELL.sub("", topic).strip(" ，,的")
     cjk = re.findall(r"[一-鿿]", core)
     latin = re.findall(r"[a-zA-Z]+", core)
+    # 有没有剩下"真术语"（不在水词表里的拉丁词）——这一条原来只在**一个汉字都没有**那一支用，
+    # 于是纯中文残渣被拦住了，中英混写的真术语（「RAG 与 Agent」「GNN 与 Transformer」）却照样被
+    # `len(cjk) < 2` 判成壳：轮 307 外部实测，`检索：RAG 与 Agent 方向的文献 5 篇` 的调用方
+    # 收到的正是「请补充研究主题」。这与下面注释里那条 GNN/CRISPR 的缺陷同源，只是隔了一层汉字。
+    has_real_latin = any(w.lower() not in _BOILER_LATIN for w in latin)
     if cjk:
-        return len(cjk) < 2
+        return len(cjk) < 2 and not has_real_latin
     # 一个汉字都没有：只有「拉丁词全是水词」或「什么都没剩下」才算壳。
     # 原来这里直接写 `len(cjk) < 2`，于是 GNN/CRISPR 这类真术语被整条判掉，
     # 而它下面那半句 `_BOILER_LATIN` 判定永远轮不到（轮 147 的 ast 变异体实测：
     # 只留前半句与原函数 0 处不同、只留后半句有 2 处不同）。
-    return not latin or all(w.lower() in _BOILER_LATIN for w in latin)
+    return not latin or not has_real_latin
 
 
 _TOPIC_RESIDUE = re.compile(r"^(?:否|是否|会不会|能不能|有没有|是不是)")

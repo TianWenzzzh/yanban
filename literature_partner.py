@@ -43,6 +43,10 @@ PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
 PARTNER_NAME = "yanban-literature"
 
 GLM_API_KEY = os.environ.get("GLM_API_KEY", "")
+# ── 外部调用方的时间预算（轮 307，两个数都要小于 SDK 客户端写死的 30 秒，
+#    这条由 `tests2/test_call_budget.py` 钉着；来历与实测见 `_await_within` 的说明）
+SEARCH_BUDGET_S = 15.0        # 单源超了就按「暂不可用」写进结果，另一支照发
+CAPABILITY_BUDGET_S = 20.0    # 整次能力调用的外墙
 GLM_BASE_URL = os.environ.get("GLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
 GLM_MODEL = os.environ.get("GLM_MODEL", "glm-4-flash")
 
@@ -86,16 +90,64 @@ from companion.intent.extractor import _topic_ok, capture_topic  # noqa: E402
 
 
 _PUNCT_IN_TOPIC = re.compile("[，。,、！!？?；;：:/\\\\]")
+_EDGES = "：:，,、；;。！!？?…·「」《》\"'()（）[]【】 \t"
+
+
+def _trim_edges(cand: str) -> str:
+    """去掉候选主题**两头**的标点/空白。
+
+    🔴 为什么要有这一步（轮 307 线上实测）：`综述：多模态大模型在科研文献理解里的应用脉络 3 篇`
+    这句子本身是正常请求，剥词通道把「综述」剥掉后留下 `：多模态大模型…脉络`，
+    而 `_usable_topic` 的「不带标点」那道屏（轮 301 为「多智能体协作，给」那种**中间**挂着残字的
+    结果补的）把它整枚否掉 ⇒ 外部调用方第一次调用就收到「请补充研究主题」，
+    主题它其实说清楚了。只修两头、不放松中间那道：`多智能体协作，给` 仍旧过不了屏（有回归用例钉住）。
+    """
+    return (cand or "").strip(_EDGES)
 
 
 def _usable_topic(cand: str) -> bool:
-    """一把尺抽出来的字符串能不能当检索主题：产品谓词 + 「中间不带标点」两道。
-
-    🔴 标点那道是轮 301 线上实测补的：`检索多智能体协作方向的文献，给 5 篇` 的剥词结果是
-    「多智能体协作，给」——`_topic_ok` 只看长度/代词/壳词，放过它，结果调用方拿到的主题里
-    挂着一个"给"字（`输出/_logs/r301_a19_before_after.log` 的 A2 读数）。
-    """
+    """一把尺抽出来的字符串能不能当检索主题：先修两头，再过产品谓词 + 「中间不带标点」那道。"""
+    cand = _trim_edges(cand)
     return bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
+
+
+def _near_miss(text: str) -> str:
+    """规则通道**差一点**过筛的那枚候选——只用来把"该怎么写"回给调用方，绝不送去检索。
+
+    🔴 为什么不在这里放宽尺子：产品谓词 `_topic_ok` 禁掉「科研/怎么/什么/这/那」这类泛指与疑问词、
+    并把长度压在 20 字内，是轮 179/301 拿实测语料定的（放宽任何一条都会把整句残片放回检索式，
+    那正是未决 64(a) 捞回观影/科普垃圾条目的根因）。所以这里**不改尺子**，只把被拦下的东西说清楚。
+    🔴 但也不许把一整句话当成"我替你收的主题"回显（轮 307 第一版就这么干过：
+    「只回一句：你现在能正常工作吗？不要」被原样印回调用方脸上）⇒ 带疑问/指代或超过 20 字的
+    候选一律不回显，退回那句干净的建议。
+    """
+    for c in (capture_topic(text or ""), _strip_candidate(text or "")):
+        t = _trim_edges(c)
+        if len(t) < 4 or len(t) > 20:
+            continue
+        if re.search(r"[你我他这那什么怎么吗呢？?！!]", t):
+            continue
+        return t
+    return ""
+
+
+def _topic_hint(raw: str) -> str:
+    """抽不出主题时回给调用方的话：**说清楚下一步发什么**，而不是让它猜。
+
+    🔴 括号里那几条要逐字对得上产品的尺（`companion/intent/extractor.py` 的 `_topic_ok` 与
+    `_topic_is_shell`），不许写成听着顺口的理由——写错理由会让下一个来改的人去放宽错的那一条。
+    🔴 两个分支都以「请补充研究主题」开头：那是轮 301 立下的对外契约（有用例钉着），
+    措辞可以加信息，不许把契约句换掉。
+    """
+    shape = ("长度 2—20 字、是名词短语（汉字不足 2 个又没有真术语的算壳）、"
+             "不含「你/我/他/这/那/什么/怎么/科研」这类指代与疑问词、中间不带标点")
+    near = _near_miss(raw)
+    if not near:
+        return (f"请补充研究主题：一个名词短语就行，例如「多智能体协作」「RAG 综述框架」。"
+                f"（主题的尺子：{shape}。也可以直接接着这条任务再补一句，不必重发。）")
+    return (f"请补充研究主题：我把你说的收成「{near}」，但它没通过检索主题的尺子（{shape}）。"
+            "换个更窄的名词短语就行，例如「多模态大模型 文献理解」；"
+            "也可以直接对着这条任务再补一句，不必重发。")
 
 
 async def _extract_topic(text: str) -> str:
@@ -106,7 +158,7 @@ async def _extract_topic(text: str) -> str:
     # 给带动词的「检索多智能体协作」，而剥词给「多智能体协作」——名词短语才是好检索式。
     valid = [x for x in (capture_topic(t), _strip_candidate(t)) if _usable_topic(x)]
     if valid:
-        return min(valid, key=len)
+        return _trim_edges(min(valid, key=len))
     # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
     #    「只回一句：你现在能正常工作吗？不要检索。」编成一句合法主题（本地用空桩测不到这一层，
     #    是部署后 A/B 才抓出来的，`输出/_logs/r301_a23_before_after2.log`），于是外部调用方
@@ -120,7 +172,22 @@ async def _extract_topic(text: str) -> str:
 
 async def _search(topic: str, limit: int) -> str:
     """多源学术检索（sources.py：Crossref 主力 + arXiv 并行补充），返回结构化 Markdown 清单。"""
-    return await multi_source_search(topic, limit=min(limit, 20))
+    return await multi_source_search(topic, limit=min(limit, 20), budget_s=SEARCH_BUDGET_S)
+
+
+async def _await_within(coro, budget: float, what: str) -> str:
+    """在预算内拿结果；超预算抛一句写明"是什么没跑完"的 TimeoutError。
+
+    🔴 为什么要主动收手而不是让对方等：平台那侧用 `acps_sdk` 默认客户端的调用方 **30 秒就超时**
+    （`aip_rpc_client.py` 里 `timeout=30.0` 是写死的），而我们最坏一趟检索实测拖过 88.9 秒
+    （未决 64，审计 durationMs=88915）——那种日子我们**答完了对方也已经放弃**，
+    一次"被调用"就变成调用方视角的一次失败，还白占着一个还在跑的检索任务。
+    """
+    try:
+        return await asyncio.wait_for(coro, timeout=budget)
+    except asyncio.TimeoutError as exc:
+        raise asyncio.TimeoutError(
+            f"{what}未在 {budget:.0f} 秒预算内完成，请直接重试一次（或把主题写窄一点）") from exc
 
 
 async def _glm_review(topic: str, purpose: str) -> str:
@@ -177,17 +244,19 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
         return _with_sender(TaskManager.create_task(
             command,
             initial_state=TaskState.AwaitingInput,
-            data_items=[TextDataItem(text="请补充研究主题。示例：'检索多智能体协作方向的文献' 或 '帮我整理RAG综述框架'。")],
+            data_items=[TextDataItem(text=_topic_hint(raw))],
         ))
 
     task = TaskManager.create_task(command, initial_state=TaskState.Working)
     try:
         if is_review:
-            content = await _glm_review(topic, purpose=raw[:30])
+            content = await _await_within(_glm_review(topic, purpose=raw[:30]),
+                                          CAPABILITY_BUDGET_S, "综述框架生成")
             skill = "yanban.literature.review-framework"
         else:
             m = re.search(r"(\d+)\s*篇", raw)
-            content = await _search(topic, limit=int(m.group(1)) if m else 10)
+            content = await _await_within(_search(topic, limit=int(m.group(1)) if m else 10),
+                                          CAPABILITY_BUDGET_S, "文献检索")
             skill = "yanban.literature.search"
     except Exception as exc:  # noqa: BLE001
         return _with_sender(TaskManager.update_task_status(
@@ -255,15 +324,23 @@ group_clients: dict[str, GroupPartnerMqClient] = {}
 
 
 async def _run_capability(raw: str) -> tuple[str, str]:
-    """复用现有能力执行群组任务。返回 (产物内容, 技能id)。"""
+    """复用现有能力执行群组任务。返回 (产物内容, 技能id)。
+
+    群组那条也要有预算：MQ 里的任务指令没有人在同步等，但一条永远不回来的能力
+    会把那颗客户端占住，而且平台侧看我们就是"接了任务不交付"。
+    """
     topic = await _extract_topic(raw)
     is_review = any(k in raw for k in REVIEW_KEYWORDS)
     if not topic or len(topic) < 2:
         raise ValueError("请补充研究主题")
     if is_review:
-        return await _glm_review(topic, purpose=raw[:30]), "yanban.literature.review-framework"
+        return (await _await_within(_glm_review(topic, purpose=raw[:30]),
+                                    CAPABILITY_BUDGET_S, "综述框架生成"),
+                "yanban.literature.review-framework")
     m = re.search(r"(\d+)\s*篇", raw)
-    return await _search(topic, limit=int(m.group(1)) if m else 10), "yanban.literature.search"
+    return (await _await_within(_search(topic, limit=int(m.group(1)) if m else 10),
+                                CAPABILITY_BUDGET_S, "文献检索"),
+            "yanban.literature.search")
 
 
 async def _on_group_task(command: TaskCommand, is_mentioned: bool) -> None:
