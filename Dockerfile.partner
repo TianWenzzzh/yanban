@@ -21,7 +21,14 @@ RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
     fastapi uvicorn httpx pytest mcp uv \
     "aio-pika==10.0.1" "aiormq==7.0.0" "pamqp==4.0.1" \
     "yarl==1.24.5" "multidict==6.8.0" "propcache==0.2.1" \
+    "PyMuPDF==1.28.2" \
  && pip install --no-cache-dir --no-build-isolation /deps/acps-sdk
+
+# 🔴 PDF 解析的依赖必须烤进镜像：轮 302 实测线上那份 pymupdf 是当年在**运行中的容器里** pip 装的，
+#    只活在可写层 ⇒ 一次 recreate 就没了，而 `check_cloud_drift.py`（只比代码包）与 pytest（在本地跑）
+#    两边都看不见它，PDF 能力会**静默**降级。钉成 1.28.2＝现读 `pip show pymupdf` 的那个版本。
+#    下面这行是构建期断言：装不上就直接 build 失败，不允许留到运行时才发现。
+RUN python -c "import pymupdf, fitz; print('[build] pymupdf', pymupdf.__version__, 'ok')"
 
 ENV PYTHONPATH=/app
 
