@@ -17,6 +17,12 @@
 - 网关=确定性协议翻译层，不做 LLM 编排（编排归 Leader）——模块边界，答辩必背
 - LLM 不可靠处用确定性代码兜底（payload patch / 降级拼装 / SOP 模板）
 - 身份绑定（identity_binding）本地 HTTP 关闭，梧桐部署态开启
+- **平台 AIC 由平台授予**：客户端不能自选（创建接口没有 aic 字段），审批通过时平台给新记录生成新 AIC，
+  且**已通过的记录客户端不能再改** ⇒ 「改卡片＝发新版本＝换 AIC」；发新版前先想清计数/证书/收件箱的迁移面（2026-10-06 实测）
+- **MQ/群组身份与 HTTP 身份分离**：AMQP 收件箱跟**已通过卡里冻结的值**（inbox_05BB），HTTP 身份跟现役 AIC（…1022）；
+  两侧常量分别是 `PARTNER_AIC_MQ` 与 `PARTNER_AIC`，不许合并（`yanban/tests2/test_partner_card_routes.py` 有门钉着）
+- **被调用计数只能靠"上报"**：平台按 access 日志按 `correlationId` 双侧配对计数，外部 Agent 要自己把
+  `amp_access_*.jsonl` 上报到 `wt.ioa.pub:19092`（明文 Kafka）；本地账本不等于平台计数（2026-10-06 实测）
 
 ## 提案区（待人类确认）
 
