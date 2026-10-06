@@ -46,7 +46,7 @@ GLM_API_KEY = os.environ.get("GLM_API_KEY", "")
 # ── 外部调用方的时间预算（轮 307，两个数都要小于 SDK 客户端写死的 30 秒，
 #    这条由 `tests2/test_call_budget.py` 钉着；来历与实测见 `_await_within` 的说明）
 SEARCH_BUDGET_S = 15.0        # 单源超了就按「暂不可用」写进结果，另一支照发
-CAPABILITY_BUDGET_S = 20.0    # 整次能力调用的外墙
+CAPABILITY_BUDGET_S = 20.0    # 整次能力调用的外墙；轮 308 把综述的生成量降到能在它内跑完（实测 27—32s→见 _glm_review 上方）
 GLM_BASE_URL = os.environ.get("GLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
 GLM_MODEL = os.environ.get("GLM_MODEL", "glm-4-flash")
 
@@ -194,14 +194,19 @@ async def _glm_review(topic: str, purpose: str) -> str:
     """调 GLM 生成综述框架（Markdown 提纲）。"""
     prompt = (
         f"你是科研综述顾问。针对研究主题「{topic}」，用途「{purpose or '学位论文相关工作章节'}」，"
-        "生成一份结构化综述框架（Markdown）：包含 1) 研究脉络分期 2) 主要技术路线对比（表格）"
-        "3) 代表性工作分组 4) 研究空白与未来方向。每个部分给出要点与建议引用的检索关键词。控制在 600 字内。"
+        "给一份 Markdown 提纲：1) 研究脉络分期 2) 主要技术路线对比 3) 代表性工作分组 4) 研究空白与未来方向。"
+        "每部分只写 2 条要点（各一句话）＋建议检索关键词，不展开成段落，全文 300 字内。"
     )
+    # 轮 308 实测（容器内连打 3 次）：这一档要 27—32 秒，而调用方那把尺是 acps_sdk 客户端**写死的 30 秒**
+    # （B4 那条门钉的就是它），所以同步回答只有一条路——让要生成的东西小到能在 20 秒预算内跑完。
+    # 🔴 光在提示词里写"控制在 300 字内"没用：实测模型照样吐 815—1116 字、耗时只从 27.0—32.3s 挪到
+    # 26.9—28.5s。真正管住输出量的是 `max_tokens`（实测生成速率 ~35—44 字/秒），所以上限一起压。
+    # 哨兵＝`probe_r308_glm_timing.py`（直接 import 本模块量 `_glm_review` 自己，不在仪器里另抄一份 prompt）。
     async with httpx.AsyncClient(timeout=60) as client:
         r = await client.post(
             f"{GLM_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {GLM_API_KEY}"},
-            json={"model": GLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 1024},
+            json={"model": GLM_MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 480},
         )
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]

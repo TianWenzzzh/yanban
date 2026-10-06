@@ -10,8 +10,13 @@ r"""轮 308：从**公网**复验那条 https+mTLS 入口（防火墙放行之�
      **关掉 check_hostname**（这张证书 SAN 只有 URI:acps://AIC，没有 DNS/IP——见未决 74(c)）。
   P3 握手回来的 peer CN 必须逐字等于仓内现读 `PARTNER_AIC`。
   P4 机内对照：`http://<ip>:8031/health` 必须仍 200（证明"8443 不通"不是"那颗应用死了"）。
-  P5 一发真协议调用（`get` 不存在的 taskId）经 8443：拿到 `-32001` 即端到端通（协议层错误算可达，
-     同一把尺的规矩见 `probe_r298_sdk_client_call.py` 的 K3）。
+  P5 数据面调用交给 `probe_r308_tls_dataface_py.py`（**Python 标准库 http.client**，与 `acps_sdk`
+     客户端同一套 TLS 栈）：拿到 `-32001` 即端到端通（协议层错误算可达，同一把尺的规矩见
+     `probe_r298_sdk_client_call.py` 的 K3）。
+     🔴 不用 curl 判这一环：轮 308 实测这台机的 curl 8.17.0 是 **Schannel** 后端，对同一入口
+     握手就被复位（`curl: (35) Recv failure: Connection was reset`），而 Python 面 /health 200、
+     /rpc 正常答 `-32001`——那样判红的是仪器后端，不是入口。curl 读数只在 dataface 件的 H3
+     留作旁证原文，不进判决。
 退出码：0＝P1—P5 全过｜3＝有任何一环不通（并印出是哪一环，供分"规则没放行"还是"服务问题"）。
 零改动：只发请求，不写远端、不重启。
 """
@@ -59,6 +64,16 @@ def tcp(state_hint=""):
         s.close()
 
 
+def _str_pairs(node):
+    """getpeercert() 的 subject 是 rsequence/rdpair 嵌套元组，深度随版本变——递归找 (名字, 值) 字符串对。"""
+    if isinstance(node, tuple) and len(node) == 2 and all(isinstance(x, str) for x in node):
+        yield node
+        return
+    if isinstance(node, (tuple, list)):
+        for ch in node:
+            yield from _str_pairs(ch)
+
+
 def peer_cn() -> str:
     """用平台那套（Agent CA 链 + 不验主机名）握手，取 peer 证书 CN。"""
     ctx = ssl.create_default_context(cafile=TRUST)
@@ -67,8 +82,9 @@ def peer_cn() -> str:
     raw = socket.create_connection((SNI, PORT), timeout=20)
     with ctx.wrap_socket(raw, server_hostname=SNI) as tls:
         d = tls.getpeercert()
-    cn = dict(x[:2] for x in d.get("subject", ()))
-    return (cn.get(((("commonName",),)), "") or "")
+    cns = [v for k, v in _str_pairs(d.get("subject", ())) if k == "commonName"]
+    out("P2/P3｜subject 原始形状=%s" % (str(d.get("subject"))[:200],))
+    return cns[0] if cns else ""
 
 
 def main() -> int:
@@ -94,17 +110,15 @@ def main() -> int:
         out("P2|🔴 平台那套握手失败 %r ⇒ TLS_PUBLIC_RC=3" % (e,))
         return 3
     out("P2/P3｜握手成功，peer CN=%s｜逐字等于在册 AIC=%s" % (cn, cn == aic))
-    body = subprocess.run(
-        ["curl", "-s", "-m", "25", "--cacert", TRUST, "--resolve", "%s:%d:%s" % (SNI, PORT, IP),
-         "-X", "POST", "https://%s:%d/rpc" % (SNI, PORT), "-H", "Content-Type: application/json",
-         "-d", '{"jsonrpc":"2.0","id":"p1","method":"rpc","params":{"command":{"type":"task-command",'
-               '"id":"c1","sentAt":"2026-10-06T12:00:00Z","senderRole":"leader","senderId":"%s",'
-               '"command":"get","taskId":"nope-0000","sessionId":"s"}}}' % aic],
-        capture_output=True, text=True).stdout
-    ok5 = '"-32001"' in body or "-32001" in body
-    out("P5｜经 8443 一发协议层 get ⇒ %s" % (body[:160] or "（空响应）"))
+    data = subprocess.run([sys.executable, os.path.join(HERE, "probe_r308_tls_dataface_py.py")],
+                          capture_output=True, text=True)
+    stdout5 = (data.stdout or "").strip()
+    ok5 = data.returncode == 0 and "TLS_DATA_RC=0" in stdout5
+    for line in stdout5.splitlines():
+        out("P5｜" + line)
     if not (cn == aic and ok5):
-        out("判读｜🔴 CN 或协议层不对（CN 相等=%s，拿到 -32001=%s）⇒ TLS_PUBLIC_RC=3" % (cn == aic, ok5))
+        out("判读｜🔴 CN 或数据面不对（CN 相等=%s，子判据 RC=%s）⇒ TLS_PUBLIC_RC=3"
+            % (cn == aic, data.returncode))
         return 3
     out("判读｜✅ 8443 从公网可达、证书身份就是在册那颗、协议层答得出来 ⇒ TLS_PUBLIC_RC=0"
         "（可以登记 https://%s:%d/rpc 了）" % (SNI, PORT))

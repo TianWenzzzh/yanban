@@ -13,13 +13,16 @@ r"""轮 308：把平台在册那条智能体的入口地址**就地更新**成�
   R1 只读列我的智能体（`agent list --json`）。列不出来 ⇒ RC=2（登录没成/权限不够，不是线上坏）。
   R2 在册定位：按 aic（从 `literature_partner.py` 现读，尾段 05BB）筛出我们那颗的全部版本并印出来；
      一条都没有 ⇒ RC=3 停手（这号下没有在册那颗，不猜要更新谁）。
-  R3 payload：endPoints 的 JSONRPC 取仓内 `partner_base.PUBLIC_RPC_URL`（现读，不抄字面量），
-     AMQP 收件箱按该 aic 插值，version＝目标版本；落 `_scratch/acs-rereg-live-<ts>.json`，
-     回读断言五件：aic 对、version 对、JSONRPC==常量、目标版本要么不存在、要么已拿到它的 id、无占位符。
+  R3 payload：endPoints 的 JSONRPC 取仓内 `partner_base.PUBLIC_AIP_TLS_URL`（现读，不抄字面量）
+     并**必须声明 mtls**（平台守规则：明文＋security 空会被原样退回 400），AMQP 收件箱按该 aic 插值，
+     version＝目标版本；落 `_scratch/acs-rereg-live-<ts>.json`，回读逐件断言：aic 对、version 对、
+     JSONRPC 地址等于常量、JSONRPC 带 security、ACS 里有 mtls 这个 scheme、目标版本要么不存在、
+     要么已拿到它的 id、URL 无占位符。
   R4 `agent save` 的 `action` 必须是 `updated` 或 `created`（两个都是合法路径）；拿不到这条的
      agent_id ⇒ RC=3 且**不 submit**（记录已存在但没进审核，交回人点按钮或给我 id）。
   R5 `agent submit --agent-id <这一条的 id>` ⇒ 打印审核状态回执摘要。
-  R6 公开 discovery 复看（不需要凭据）：我们那颗的 endPoints 里可达地址是否已生效；
+  R6 公开 discovery 复看（不需要凭据）：读 `wutong_probe.py` 落盘的证据件，只认**我们这颗 aic** 的
+     endPoints 里新地址是否已生效（屏幕上只打名字不打 URL，拿 stdout 比 URL 是一条永远假的判据）；
      还没生效 ⇒ RC=4 并明写"已提交，等自动审核/人工审核生效"，**不判成失败**。
 退出码：0＝R1—R6 全过且 discovery 已更新｜2＝登录/权限不成立｜3＝定位不明或拿不到 id（停手交人）｜4＝已提交但尚未生效。
 """
@@ -76,10 +79,11 @@ def read_constants():
     aic = re.findall(r'^PARTNER_AIC\s*=\s*"([^"]+)"', src, re.M)
     pb = open(os.path.join(REPO, "partner_base.py"), encoding="utf-8").read()
     url = re.findall(r'^PUBLIC_RPC_URL\s*=\s*"([^"]+)"', pb, re.M)
-    if not aic or not url:
-        out("R0|🔴 现读 PARTNER_AIC / PUBLIC_RPC_URL 失败 ⇒ REGISTER_R308_RC=2")
+    tls_url = re.findall(r'^PUBLIC_AIP_TLS_URL\s*=\s*"([^"]+)"', pb, re.M)
+    if not aic or not url or not tls_url:
+        out("R0|🔴 现读 PARTNER_AIC / PUBLIC_RPC_URL / PUBLIC_AIP_TLS_URL 失败 ⇒ REGISTER_R308_RC=2")
         raise SystemExit(2)
-    return aic[0], url[0]
+    return aic[0], url[0], tls_url[0]
 
 
 def agents_of(payload):
@@ -111,8 +115,9 @@ def main() -> int:
     if not os.path.exists(CLI):
         out("R0|🔴 没找到 CLI %s ⇒ REGISTER_R308_RC=2" % CLI)
         return 2
-    aic, rpc_url = read_constants()
-    out("R0｜运行时 aic 尾段=%s｜要挂上去的可达入口=%s" % (aic[-18:], rpc_url))
+    aic, rpc_url, tls_url = read_constants()
+    out("R0｜运行时 aic 尾段=%s｜登记入口（mTLS）=%s｜另有一条给人和脚本的明文入口=%s"
+        % (aic[-18:], tls_url, rpc_url))
 
     rc, txt = cli("agent", "list", "--json")
     recs = agents_of(first_json(txt)) if rc == 0 else []
@@ -150,7 +155,7 @@ def main() -> int:
     src["version"] = live_version                       # 新版本走 create、同名同版本走 update
     src["aic"] = aic
     src["endPoints"] = [
-        {"url": rpc_url, "transport": "JSONRPC", "security": []},
+        {"url": tls_url, "transport": "JSONRPC", "security": [{"mtls": []}]},
         {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % aic,
          "transport": "AMQP", "security": [{"mtls": []}]},
     ]
@@ -165,15 +170,18 @@ def main() -> int:
     urls = [str(e.get("url", "")) for e in back["endPoints"]]
     checks = ((back["aic"] == aic, "aic 不等于运行时那颗"),
               (back["version"] == live_version, "version 不等于目标版本"),
-              (back["endPoints"][0]["url"] == rpc_url, "JSONRPC 入口不等于仓内常量"),
+              (back["endPoints"][0]["url"] == tls_url, "JSONRPC 入口不等于仓内 PUBLIC_AIP_TLS_URL"),
+              (bool(back["endPoints"][0].get("security")),
+               "JSONRPC 入口没声明 mtls——平台会原样回 400 `endPoint must use mutualTLS security scheme`"),
+              ("mtls" in (back.get("securitySchemes") or {}), "ACS 里没有名为 mtls 的 securityScheme"),
               (live_version not in versions or bool(agent_id), "目标版本已存在却没拿到它的 id"),
               (not any("{" in u for u in urls), "URL 里留了未插值占位符：%s" % urls))
     for cond, why in checks:
         if not cond:
             out("R3｜🔴 payload 回读不过：%s ⇒ REGISTER_R308_RC=3（没提交任何东西）" % why)
             return 3
-    out("R3｜payload 已回读五件齐：%s（version=%s，现有版本=%s）"
-        % (os.path.basename(live_path), live_version, sorted(versions)))
+    out("R3｜payload 回读逐件齐（共 %d 件）：%s（version=%s，现有版本=%s）"
+        % (len(checks), os.path.basename(live_path), live_version, sorted(versions)))
 
     rc4, txt4 = cli("agent", "save", "--acs-file", live_path, "--json")
     res4 = first_json(txt4) or {}
@@ -212,9 +220,23 @@ def main() -> int:
         disc = (p.stdout or "") + (p.stderr or "")
     except Exception as e:  # noqa: BLE001
         disc = "（discovery 复看没跑成：%r）" % (e,)
-    hit_new = rpc_url in disc
-    hit_old = "sslip.io" in disc
-    out("R6｜公开 discovery：含新地址=%s 含旧 sslip=%s" % (hit_new, hit_old))
+    hit_new = hit_old = False
+    our_urls: list[str] = []
+    # 🔴 判据换过一次形状：原来写 `rpc_url in disc`（disc＝wutong_probe 的 stdout），但 discovery 复看
+    # 只把**名字**打到屏幕上、URL 在它落盘的证据件里 ⇒ 那是一条永远假的判据，会把"已生效"也读成 RC=4。
+    # 现在改成读那份证据件，并且只认**我们这颗 aic** 的 endPoints。
+    m = re.search(r"证据已落盘：(\S+\.json)", disc)
+    if m and os.path.exists(m.group(1)):
+        ev = json.load(open(m.group(1), encoding="utf-8"))
+        for a in ev.get("agents", []):
+            if str(a.get("aic", "")).strip() == aic:
+                our_urls += [u for u in (a.get("endPoints") or []) if u]
+        hit_new = tls_url in our_urls
+        hit_old = any("47.114.38.125" in u for u in our_urls)
+    else:
+        out("R6｜⚠️ 没取到 discovery 证据件（路径缺失或不存在）⇒ 这一格读数缺失，只能按'尚未生效'处理")
+    out("R6｜公开 discovery：我们那颗在册 endPoints=%s｜含新地址=%s 含老机死路=%s"
+        % (our_urls or "（发现结果里没有我们这颗 ⇒ 还没对外生效）", hit_new, hit_old))
     if hit_new and not hit_old:
         out("判读｜✅ 在册那条已就地更新并提交审核，discovery 已给出可达入口 ⇒ REGISTER_R308_RC=0")
         return 0

@@ -92,6 +92,22 @@ def test_B4_budgets_stay_under_the_callers_own_timeout():
         " ⇒ 预算必须一层套一层且都短于调用方那侧")
 
 
+def test_B8_review_generation_is_capped_small_enough_to_fit_its_budget():
+    """综述那条 GLM 的**输出上限**必须小到能在 CAPABILITY_BUDGET_S 里跑完。
+
+    为什么钉这个而不是钉 prompt 里的字数：轮 308 实测（`probe_r308_glm_timing.py`，容器内连打 3 次）
+    写"控制在 300 字内"时模型照样吐 815—1116 字、要 26.9—28.5 秒 ⇒ 撞穿 20 秒预算，服务端答 failed；
+    把 `max_tokens` 从 1024 压到 480 之后是 9.1—10.4 秒、259—331 字。
+    生成速率 ~35—44 字/秒 ⇒ 想在 20 秒内跑完，输出上限大致不能超过 ~700 字（≈480—512 token）。
+    """
+    src = (ROOT / "literature_partner.py").read_text(encoding="utf-8")
+    caps = [int(x) for x in re.findall(r'"max_tokens":\s*(\d+)', src)]
+    assert caps, "没找到 GLM 的 max_tokens ⇒ 判据没有分母，不许默默放过"
+    assert max(caps) <= 512, (
+        f"GLM max_tokens={caps} 放得太高：实测生成速率 ~35—44 字/秒，"
+        "超过 ~512 token 就会顶穿 20 秒预算、调用方收到 failed（见本用例 docstring 的读数）")
+
+
 def test_B5_over_budget_answers_a_parseable_failed_task_and_still_counts(tmp_path, monkeypatch):
     """外墙超时要落成一条**可解析的**任务回答（state=failed ＋ 写明原因），不是崩栈也不是不回话。
 

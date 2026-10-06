@@ -10,14 +10,22 @@
 | 用途 | 地址 | 实测 |
 |---|---|---|
 | **被调用的入口**（在册那颗智能体，AIP JSON-RPC） | `http://47.95.252.83:8031/rpc` | 2026-10-06 一发真检索：HTTP 200、`state=awaiting-completion`、产物 423 字、1.0s |
+| **同上、平台守规矩那条**（https＋mTLS，给智能体/平台用） | `https://47.95.252.83.sslip.io:8443/rpc` | 2026-10-06 公网复验 `TLS_PUBLIC_RC=0`：裸 TCP 通、平台那套握手 peer CN 逐字等于在册 AIC、Python 面 `/health` 200 ＋ `/rpc` 答 `-32001` |
 | 智能体卡（ACS，可直接给平台/同学看） | `http://47.95.252.83:8031/.well-known/agent-card.json` | 200／3632 字节 |
 | Leader 的命名工具面（把研伴的认知层当函数调） | `http://47.95.252.83:8041/rpc` | 2026-10-06 三发 `list_tools` 全 200、每次落账一条 |
 | 工具表（有哪些函数能调、参数是什么） | `http://47.95.252.83:8041/companion/tools` | 200／8079 字节 |
 | 工作台（人用的界面，不是调用面） | `http://47.95.252.83:8041/?page=companion` | 200 |
 
+选哪条：**人和脚本走第一条**（最少步骤）；**平台/别的智能体走第二条**——平台注册要求端点声明 mTLS，
+而且那张证书的 SAN 只有 `URI:acps://<AIC>`、没有域名/IP，所以客户端要「加载 Agent CA 信任链 ＋
+`CERT_REQUIRED` ＋ 关掉 check_hostname」，身份由 CA 链和 peer 证书 CN 保证（示例见
+`输出/scripts/probe_r308_tls_dataface_py.py`）。
+🔴 Windows 上别用 curl 打 8443：这台机的 curl 是 Schannel 后端，握手就被复位
+（`curl: (35) Recv failure: Connection was reset`），而 Python（含 `acps_sdk`）那条栈是通的。
+
 在册智能体的名字与身份：`yanban-literature` ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB`。
 它会两类活：**文献检索**（Crossref + arXiv 并发，返回带 DOI/年份/被引数的条目）和**综述框架生成**
-（输入含"综述/框架/脉络/开题"时走这一支）。
+（输入含"综述/框架/脉络/开题"时走这一支；2026-10-06 实测一发 11.8 秒、产物 321 字）。
 
 ---
 
