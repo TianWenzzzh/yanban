@@ -363,7 +363,8 @@ async def _on_group_task(command: TaskCommand, is_mentioned: bool) -> None:
     finally:
         await note_access(access_emitter, callee_aic=PARTNER_AIC, callee_name=PARTNER_NAME,
                           method="mq", route="mq:group", caller=command.senderId or "unknown",
-                          code=code, raw_len=raw_len, duration_ms=int((time.monotonic() - t0) * 1000))
+                          code=code, raw_len=raw_len, duration_ms=int((time.monotonic() - t0) * 1000),
+                          correlation_id=command.sessionId or command.taskId or None)
 
 
 async def _on_group_task_inner(command: TaskCommand, is_mentioned: bool) -> None:
