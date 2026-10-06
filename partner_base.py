@@ -114,12 +114,17 @@ def mark_counted(service: str, route: str) -> None:
 async def note_access(emitter: AccessEmitter, *, callee_aic: str, callee_name: str, route: str,
                       caller: str, code: int, raw_len: int, resp_len: int = 0,
                       duration_ms: int = 0, method: str = "rpc",
-                      error: ErrorInfo | None = None) -> None:
+                      error: ErrorInfo | None = None,
+                      correlation_id: str | None = None) -> None:
     """把"被人调用了一次"写成一条 AMP access 记录——`/rpc` 之外的通道都走这一个函数。
 
     🔴 计数与业务不能互相拖：落账坏了绝不许把这次调用本身也弄失败（所以不 re-raise），
     但也绝不许静默——它会在 stderr 印 `AMP-EMIT-FAIL`，因为这条通道就是分数来源，
     哑掉必须能被看见（轮 181c 那次是整条路由没 emit，静默了两周）。
+
+    🔴 轮 308c：`correlation_id` 是平台按 taskId 双侧配对计"调用/被调用"的那把钥匙
+    （docs.html「日志上报要求」；官方 demo 两侧都填 `sessionId`）——缺了它，这条记录
+    就算上报到平台也配不上对。取不到时照旧留空写一条，不让它把一次调用弄失败。
     """
     try:
         await emitter.emit(AccessBody(
@@ -129,7 +134,7 @@ async def note_access(emitter: AccessEmitter, *, callee_aic: str, callee_name: s
             callee=AccessParticipant(aic=callee_aic, serviceName=callee_name),
             error=error,
             durationMs=duration_ms,
-        ))
+        ), correlation_id=correlation_id)
     except Exception as exc:  # noqa: BLE001 — 记账失败不许多烧掉一次调用
         print("AMP-EMIT-FAIL %s %s: %s" % (route, type(exc).__name__, str(exc)[:160]),
               file=sys.stderr)
@@ -201,7 +206,8 @@ def add_audited_rpc_router(app: FastAPI, endpoint: str, handlers: CommandHandler
                         callee=AccessParticipant(aic=aic, serviceName=name),
                         error=error_info,
                         durationMs=int((time.monotonic() - t0) * 1000),
-                    )
+                    ),
+                    correlation_id=_corr_of(raw),
                 )
         return resp
 
@@ -213,6 +219,22 @@ def _caller_of(raw: bytes) -> str:
     except Exception:  # noqa: BLE001 — 半截 JSON 也要留下一条记录
         return "unknown"
     return str(sid)[:120] or "unknown"
+
+
+def _corr_of(raw: bytes) -> str | None:
+    """从请求体取这次调用的 correlation（`sessionId`，缺了退 `taskId`）。
+
+    🔴 口径来自官方参考件（不是猜的）：demo-partner 的 `/rpc` 落账时
+    `correlation_id=command.sessionId`，SDK 客户端 `AipRpcClient` 发射 caller span 也是
+    `correlation_id=command.sessionId` ⇒ 平台按这个值把两侧的记录配成"1 次调用"。
+    docs.html 的「日志上报要求」把这个字段写作 taskId，取不到 `sessionId` 时退到
+    `taskId` 兜底；两个都取不到就留空（照旧写记录，只是这发配不上对）。
+    """
+    try:
+        cmd = (json.loads(raw).get("params", {}).get("command", {}) or {})
+    except Exception:  # noqa: BLE001 — 半截 JSON 也算一次被调用
+        return None
+    return str(cmd.get("sessionId") or cmd.get("taskId") or "")[:120] or None
 
 
 def create_partner_app(

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import partner_base  # noqa: E402
-from partner_base import _caller_of  # noqa: E402
+from partner_base import _caller_of, _corr_of  # noqa: E402
 
 CALLEE_AIC = "1.2.156.3088.1.1.PTN01.PTN01.1.0001"
 CALLER_AIC = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
@@ -111,3 +111,27 @@ def test_a_failing_call_still_leaves_a_record(partner_client, monkeypatch):
 ])
 def test_caller_extraction_never_invents_a_caller(raw, want):
     assert _caller_of(raw) == want
+
+
+def test_access_record_carries_correlation_id_the_platform_pairs_on(partner_client):
+    """轮 308c：平台按 correlationId 把双侧记录配成"1 次调用"（docs.html「日志上报要求」；
+    官方 demo-partner 与 SDK 客户端两侧都填 `sessionId`）。我们的 callee 记录缺这个字段时，
+    就算把账本上报到平台也配不上对——"被调用次数"永远数不上去。
+    """
+    client, log = partner_client
+    body = _body(CALLER_AIC)
+    body["params"]["command"]["sessionId"] = "sess-r308-count"
+    r = client.post("/rpc", json=body)
+    assert r.status_code == 200, r.text
+    assert _records(log)[-1].get("correlation_id") == "sess-r308-count"
+
+
+@pytest.mark.parametrize("raw, want", [
+    (json.dumps({"params": {"command": {"sessionId": "s1", "taskId": "t1"}}}).encode(), "s1"),
+    (json.dumps({"params": {"command": {"taskId": "t1"}}}).encode(), "t1"),
+    (json.dumps({"params": {"command": {"sessionId": ""}}}).encode(), None),
+    (b"{", None),
+])
+def test_corr_extraction_prefers_session_then_task(raw, want):
+    """口径：sessionId 优先（与官方两侧一致），缺了退 taskId；两个都没有就留空。"""
+    assert _corr_of(raw) == want
