@@ -48,6 +48,14 @@ WELL_KNOWN_PATHS = ("/.well-known/agent-card.json", "/.well-known/agent.json")
 # 为什么这条要紧：卡是发给**别人**照着调的——广告一个打不通的地址，等于给每个照卡调的人指一条死路，
 # 而"被调用次数"恰恰要从他们那一次点击来。哨兵＝`输出/scripts/probe_r307_card_reach.py`（现读卡片再逐条从公网打）。
 PUBLIC_RPC_URL = "http://47.95.252.83:8031/rpc"
+# 轮 308：平台注册 API 实测要求端点声明 mTLS（`endPoint must use mutualTLS security scheme`，未决 74(a)），
+# 而这条入口由 `yanban-aip-tls` 容器做 TLS 终结再转 8031，证书 CN 就是在册那颗 AIC。
+# 端口是 8443 不是 443：中国内地节点按域名拦 80/443（未决 67），非 80/443 实测可达。
+# 🔴 这张卡（well-known）目前仍只广告上面那条明文入口：`probe_r307_card_reach.py` 用 urllib 默认档验主机名，
+# 而 AIC 证书的 SAN 只有 `URI:acps://<AIC>`、没有 DNS/IP（未决 74(c)）——先给哨兵换上 Agent CA + 不验主机名
+# 那条臂，才谈得上把这条地址也广告进卡里，否则是拿一条打不通的地址指给照卡调的人。
+# 消费方：`输出/scripts/register_r308.py`（登记给平台的那张 ACS 用它，不在脚本里另抄一遍字面量）。
+PUBLIC_AIP_TLS_URL = "https://47.95.252.83.sslip.io:8443/rpc"
 
 
 def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | None:
