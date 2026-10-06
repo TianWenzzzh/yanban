@@ -40,6 +40,17 @@ def out(s=""):
     print(s, flush=True)
 
 
+def _utf8_stdout():
+    """🔴 cmd 默认代码页 936：打印 🔴/✅ 这类字符会让 stdout 当场 UnicodeEncodeError 崩掉
+    （本项目在别处踩过）。这里统一 reconfigure 成 UTF-8 且 errors=replace——
+    配合 .bat 里的 `chcp 65001` 就正常显示，忘了 chcp 也只是个别字符变 '?'，不会崩。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 — 换不了环境（如被重定向）就认了
+            pass
+
+
 def cli(*args, capture=True, timeout=120):
     cmd = [CLI, "--config", CONFIG, *args]
     if capture:
@@ -51,8 +62,9 @@ def cli(*args, capture=True, timeout=120):
 
 
 def main() -> int:
+    _utf8_stdout()
     if not os.path.exists(CLI):
-        out("L0|🔴 没找到 CLI %s ⇒ LOGIN_R308_RC=2（仪器没连上被测物，不是线上坏）" % CLI)
+        out("R0|🔴 没找到 CLI %s ⇒ LOGIN_R308_RC=2（仪器没连上被测物，不是线上坏）" % CLI)
         return 2
     out("L0｜CLI=%s" % os.path.basename(CLI))
     if os.path.exists(TOKEN):
@@ -71,7 +83,11 @@ def main() -> int:
     rc2, _ = cli("auth", "login", "--json", capture=False, timeout=900)
     out("L2｜auth login 退出码=%s" % rc2)
     if rc2 != 0:
-        out("判读｜🔴 登录没成（退出码 %s）⇒ LOGIN_R308_RC=3；**别连着重试到锁号**，告我一声" % rc2)
+        out("判读｜🔴 登录没成（退出码 %s）。两种成因分开看：" % rc2)
+        out("     ① 上面出现过 `Username: Aborted!` ⇒ 这里不是交互终端（被重定向/非 TTY），")
+        out("        请**双击 `E:\\AIC智能体迁移包\\输出\\scripts\\login_wutong.bat`** 或在自己的 cmd 窗口里跑它；")
+        out("     ② 提示 `Invalid username or password` 之类 ⇒ 账号不对，**别连着重试到锁号**，把那一行发我。")
+        out("     ⇒ LOGIN_R308_RC=3")
         return 3
 
     rc3, txt3 = cli("agent", "check", "--acs-file", ACS_PROBE, "--json")

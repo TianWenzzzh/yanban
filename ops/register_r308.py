@@ -2,28 +2,26 @@ r"""轮 308：把平台在册那条智能体的入口地址**就地更新**成�
 
 前置：先跑 `login_r308.py`（凭据由你自己输入）。这台全程不打印 token/口令，只印身份与状态。
 
-🔴 为什么这台的核心不是"save"而是"先对齐 version"：`acps-cli agent save` 的实现
-（`acps_cli/registry/commands.py:405-445`）是**按 name+version 定位**在册记录——
-命中就 `PUT /agent/client/{id}`（更新），没命中就 `POST /agent/client`（**新建**）。
-我上一轮生成的重登记材料把 version 抬到了 1.5.0，那是按"发新版本"写的；照它直接 save
-会在平台上多出一条同名记录（对外可见、要靠人工删），而我们要的只是把端点从被 ICP 拦的死路
-换成可达地址。所以这台先 `agent list` 读到平台那条的 version，**把 payload 的 version 对齐回去**，
-再 save；并留三道硬护栏：
+🔴 轮 308 按控制台实况改过一次口径（这里写的是**改后**的版本）：控制台「我的智能体」列表里
+我们那颗同名并存着 1.0.0／1.2.0／1.3.0（已通过）与 1.1.0（已驳回），且 1.2.0/1.3.0 的处理意见是
+「自动审核通过（规则 registry-a…）」、提交到处理只花 8 分钟 ⇒ **一个版本一条记录**就是这个平台改卡片的
+正常路径。我第一版把 `agent save` 的"按 name+version 定位"当成"会污染出重复记录"，据此强制对齐
+平台现有 version 走 update——前提错了，已改口：默认提交**新版本**（`YANBAN_NEW_VERSION`，当前 1.5.0），
+同版本已存在时才走 update（幂等复跑用）。两条路都要求随后 submit 的是这一条自己的 agent_id。
 
 判据（跑前写死，跑完不许改口径）：
   R1 只读列我的智能体（`agent list --json`）。列不出来 ⇒ RC=2（登录没成/权限不够，不是线上坏）。
-  R2 在册定位：必须**恰好一条** `aic` 等于运行时那颗（从 `literature_partner.py` 现读，尾段 05BB）。
-     0 条 ⇒ RC=3 停止且**绝不 create**；>1 条 ⇒ 逐条印出（agent_id/version/approval_status）后 RC=3，
-     因为这时候"更新哪一条"是人的决定，不是我猜的。
+  R2 在册定位：按 aic（从 `literature_partner.py` 现读，尾段 05BB）筛出我们那颗的全部版本并印出来；
+     一条都没有 ⇒ RC=3 停手（这号下没有在册那颗，不猜要更新谁）。
   R3 payload：endPoints 的 JSONRPC 取仓内 `partner_base.PUBLIC_RPC_URL`（现读，不抄字面量），
-     AMQP 收件箱按该条 aic 插值；`version` 对齐 R2 读到的平台值。落 `_scratch/acs-rereg-live-<ts>.json`
-     并回读断言三件：aic==R2 的 aic、version==平台那条、JSONRPC==可达常量。
-  R4 `agent save` 的输出 `action` 必须是 `updated`。若出来 `created` ⇒ 立刻 RC=3，
-     并在判定行里把那条新记录的 agent_id 印出来、明写"这条是误建，要去控制台禁用/删除"（申报不静默）。
-  R5 `agent submit --agent-id <R2 的 id>` ⇒ 打印审核状态回执摘要。
+     AMQP 收件箱按该 aic 插值，version＝目标版本；落 `_scratch/acs-rereg-live-<ts>.json`，
+     回读断言五件：aic 对、version 对、JSONRPC==常量、目标版本要么不存在、要么已拿到它的 id、无占位符。
+  R4 `agent save` 的 `action` 必须是 `updated` 或 `created`（两个都是合法路径）；拿不到这条的
+     agent_id ⇒ RC=3 且**不 submit**（记录已存在但没进审核，交回人点按钮或给我 id）。
+  R5 `agent submit --agent-id <这一条的 id>` ⇒ 打印审核状态回执摘要。
   R6 公开 discovery 复看（不需要凭据）：我们那颗的 endPoints 里可达地址是否已生效；
-     还没生效 ⇒ RC=4 并明写"已提交，平台审核生效前 discovery 仍按旧卡"，**不判成失败**。
-退出码：0＝R1—R6 全过且 discovery 已更新｜2＝登录/权限不成立｜3＝定位不明或误建（停手交人）｜4＝已提交但尚未生效。
+     还没生效 ⇒ RC=4 并明写"已提交，等自动审核/人工审核生效"，**不判成失败**。
+退出码：0＝R1—R6 全过且 discovery 已更新｜2＝登录/权限不成立｜3＝定位不明或拿不到 id（停手交人）｜4＝已提交但尚未生效。
 """
 from __future__ import annotations
 
@@ -44,6 +42,15 @@ CONFIG = os.path.join(REG, "acps-cli.toml")
 
 def out(s=""):
     print(s, flush=True)
+
+
+def _utf8_stdout():
+    """同 login_r308：cmd 默认代码页 936 打不出 🔴/✅ 会崩，统一 UTF-8 ＋ errors=replace。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def cli(*args, timeout=180):
@@ -100,6 +107,7 @@ def field(rec: dict, *names, default=""):
 
 
 def main() -> int:
+    _utf8_stdout()
     if not os.path.exists(CLI):
         out("R0|🔴 没找到 CLI %s ⇒ REGISTER_R308_RC=2" % CLI)
         return 2
@@ -121,17 +129,25 @@ def main() -> int:
                field(r, "approvalStatus", "approval_status", "status")))
 
     matched = [r for r in recs if str(field(r, "aic", "agentCode")).strip() == aic]
-    if len(matched) != 1:
-        out("R2｜🔴 按 aic 定位到 %d 条（要求恰好 1 条）⇒ REGISTER_R308_RC=3，**绝不 create**；"
-            "0 条＝平台记录不在这号下，>1 条＝更新哪一条要人判" % len(matched))
+    if not matched:
+        out("R2｜🔴 按 aic 定位到 0 条 ⇒ REGISTER_R308_RC=3（这号下没有在册那颗，不猜要更新谁）")
         return 3
-    rec = matched[0]
-    agent_id = str(field(rec, "id", "agentId", "agent_id"))
-    live_version = str(field(rec, "version", "agentVersion"))
-    out("R2｜✅ 定位到在册那条：agent_id=%s version=%s" % (agent_id, live_version))
+    versions = {str(field(r, "version", "agentVersion")) for r in matched}
+    out("R2｜✅ 在册同名记录共 %d 条，版本集合=%s（这平台的形态＝一个版本一条记录，"
+        "1.2.0/1.3.0 都是几分钟内自动审核通过 ⇒ 改卡片走**新版本**，不是原地改）"
+        % (len(matched), sorted(versions)))
+    # 🔴 轮 308 按控制台实况改口：早先这里强制"对齐平台那条的 version 以走 update"，
+    #    前提错了（把新版本记录当成重复污染）。现在：新版本不存在 ⇒ 走 create（正常路径）；
+    #    已存在同版本 ⇒ 走 update（幂等复跑用），两条路都要求随后 submit 的是**这一条**的 id。
+    want_version = os.environ.get("YANBAN_NEW_VERSION", "1.5.0")
+    same = [r for r in matched if str(field(r, "version", "agentVersion")) == want_version]
+    agent_id = str(field(same[0], "id", "agentId", "agent_id")) if same else ""
+    live_version = want_version
+    out("R2｜目标版本=%s（%s）｜已存在的 agent_id=%s"
+        % (want_version, "已存在⇒走 update" if same else "不存在⇒走 create", agent_id or "（新记录，save 后取）"))
 
     src = json.load(open(os.path.join(REG, "acs-rereg-A-05BB.json"), encoding="utf-8"))
-    src["version"] = live_version                       # 🔴 对齐平台那条，走 update 不走新建
+    src["version"] = live_version                       # 新版本走 create、同名同版本走 update
     src["aic"] = aic
     src["endPoints"] = [
         {"url": rpc_url, "transport": "JSONRPC", "security": []},
@@ -144,30 +160,36 @@ def main() -> int:
     json.dump(src, open(live_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     back = json.load(open(live_path, encoding="utf-8"))
     checks = ((back["aic"] == aic, "aic 不等于运行时那颗"),
-              (back["version"] == live_version, "version 没对齐平台那条"),
+              (back["version"] == live_version, "version 不等于目标版本"),
               (back["endPoints"][0]["url"] == rpc_url, "JSONRPC 入口不等于仓内常量"),
+              (live_version not in versions or bool(agent_id), "目标版本已存在却没拿到它的 id"),
               ("{" not in json.dumps(back["endPoints"]), "URL 里留了未插值占位符"))
     for cond, why in checks:
         if not cond:
             out("R3｜🔴 payload 回读不过：%s ⇒ REGISTER_R308_RC=3（没提交任何东西）" % why)
             return 3
-    out("R3｜payload 已回读三件齐：%s（version=%s 与平台那条一致）" % (os.path.basename(live_path), live_version))
+    out("R3｜payload 已回读五件齐：%s（version=%s，现有版本=%s）"
+        % (os.path.basename(live_path), live_version, sorted(versions)))
 
     rc4, txt4 = cli("agent", "save", "--acs-file", live_path, "--json")
     res4 = first_json(txt4) or {}
     action = str(res4.get("action") or "")
     out("R4｜agent save rc=%s action=%s" % (rc4, action or "（没解析出来）"))
-    if rc4 != 0 or action != "updated":
-        new_id = ""
-        if isinstance(res4.get("agent"), dict):
-            new_id = str(res4["agent"].get("id") or res4["agent"].get("agentId") or "")
-        out("R4｜🔴 没走成 update（action=%s）。%s" % (action or "?",
-            ("误建了一条新记录 id=%s ⇒ 要去控制台禁用/删除它，我没继续 submit" % new_id) if new_id else
-            "输出没带 id，见下一行原文"))
-        out("     原文尾部：%s" % txt4.strip()[-300:].replace("\n", " / "))
+    if rc4 != 0 or action not in ("updated", "created"):
+        out("R4｜🔴 save 没成（action=%s）。原文尾部：%s"
+            % (action or "?", txt4.strip()[-300:].replace("\n", " / ")))
         return 3
+    new_id = ""
+    if isinstance(res4.get("agent"), dict):
+        new_id = str(res4["agent"].get("id") or res4["agent"].get("agentId") or "")
+    target_id = new_id or agent_id
+    if not target_id:
+        out("R4｜🔴 拿不到这条记录的 agent_id（save 回执没带 id）⇒ REGISTER_R308_RC=3，"
+            "记录已存在但未 submit——去控制台点「提交审核」或告我 id")
+        return 3
+    out("R4｜✅ %s：agent_id=%s" % ("新建版本记录" if action == "created" else "原地更新", target_id))
 
-    rc5, txt5 = cli("agent", "submit", "--agent-id", agent_id, "--json")
+    rc5, txt5 = cli("agent", "submit", "--agent-id", target_id, "--json")
     res5 = first_json(txt5) or {}
     out("R5｜agent submit rc=%s 回执摘要=%s" % (rc5, json.dumps(res5, ensure_ascii=False)[:220]
                                           if res5 else txt5.strip()[:200]))
