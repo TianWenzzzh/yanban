@@ -159,11 +159,15 @@ def main() -> int:
     os.makedirs(os.path.dirname(live_path), exist_ok=True)
     json.dump(src, open(live_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     back = json.load(open(live_path, encoding="utf-8"))
+    # 🔴 占位符只查 **URL 字符串**，别查 json.dumps 整段——dict 序列化本来就带大括号，
+    #    那样写是一条**永远红**的坏判据（仓里 `tests2/test_partner_card_routes.py:74-75` 记着这个坑，
+    #    我在这台新仪器上又犯了一次，R3 首跑就是被它挡住的）。
+    urls = [str(e.get("url", "")) for e in back["endPoints"]]
     checks = ((back["aic"] == aic, "aic 不等于运行时那颗"),
               (back["version"] == live_version, "version 不等于目标版本"),
               (back["endPoints"][0]["url"] == rpc_url, "JSONRPC 入口不等于仓内常量"),
               (live_version not in versions or bool(agent_id), "目标版本已存在却没拿到它的 id"),
-              ("{" not in json.dumps(back["endPoints"]), "URL 里留了未插值占位符"))
+              (not any("{" in u for u in urls), "URL 里留了未插值占位符：%s" % urls))
     for cond, why in checks:
         if not cond:
             out("R3｜🔴 payload 回读不过：%s ⇒ REGISTER_R308_RC=3（没提交任何东西）" % why)
