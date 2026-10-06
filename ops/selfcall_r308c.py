@@ -49,8 +49,18 @@ TEXTS = [
 
 
 def partner_aic() -> str:
-    src = open("/app/literature_partner.py", encoding="utf-8").read()
-    return re.findall(r'^PARTNER_AIC\s*=\s*"([^"]+)"', src, re.M)[0]
+    """从被调方的 `/health` **现读**它的身份（不是读文件副本）。
+
+    🔴 轮 308c 实测踩过：本容器用镜像里的 `/app`，而身份迁移是 `docker cp` 进
+    **literature 那个容器**的可写层——driver 读自己 `/app/literature_partner.py`
+    拿到的是镜像里的旧常量（BOOT 显示 05BB 而线上已是 1022）。
+    被调方自己报的身份才是运行时真值，顺带天然跟随后续任何迁移。
+    """
+    import json
+    import urllib.request
+    health_url = URL.rsplit("/rpc", 1)[0] + "/health"
+    with urllib.request.urlopen(health_url, timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))["aic"]
 
 
 async def main() -> int:

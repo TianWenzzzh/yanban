@@ -23,7 +23,9 @@
 🔴 Windows 上别用 curl 打 8443：这台机的 curl 是 Schannel 后端，握手就被复位
 （`curl: (35) Recv failure: Connection was reset`），而 Python（含 `acps_sdk`）那条栈是通的。
 
-在册智能体的名字与身份：`yanban-literature` ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB`。
+在册智能体的名字与身份：`yanban-literature` ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.B3AOPA.DZGBZX.1022`
+（2026-10-06 晚迁移：平台在审批通过时给新版本记录**授予新 AIC**，客户端不能自选——线上入口、证书、
+发现卡现在都对齐这颗 …1022；旧的 …05BB 记录已删除，其排行榜历史数保留）。
 它会两类活：**文献检索**（Crossref + arXiv 并发，返回带 DOI/年份/被引数的条目）和**综述框架生成**
 （输入含"综述/框架/脉络/开题"时走这一支；2026-10-06 实测一发 11.8 秒、产物 321 字）。
 
@@ -147,11 +149,14 @@ PYTHONUTF8=1 python 输出/scripts/record_call_evidence.py --file ask.txt
 
 1. ✅ **登记地址已换**：平台在册那条已从老机 `https://47.114.38.125.sslip.io/rpc` 换成
    **1.5.0 版登记卡**（入口 `https://47.95.252.83.sslip.io:8443/rpc`，声明 mTLS；2026-10-06 15:22 平台自动审核通过）。
-   等平台自己的 discovery 同步把新卡发给别人（我们这侧的观察台在盯，切换前后都可从
-   `http://47.95.252.83:8031/.well-known/agent-card.json` 与平台发现接口各取一份对比）。
-2. ✅ **证书身份那层已闭上**：在册那颗 AIC（…05BB）已签发 AIC 形态证书挂在 8443 入口上
+   🔴 平台机制（实测）：**新版本记录会拿到平台新授予的 AIC**（客户端不能自选），所以这条记录的身份是
+   `…1022`；平台 discovery 里从 15:2x 起就在发这张新卡。老的 1.3.0 记录（`…05BB`，卡冻结在老机死路）
+   已按拍板删除（2026-10-06 晚），其排行榜历史计数保留。自查同样可对比
+   `http://47.95.252.83:8031/.well-known/agent-card.json` 与平台发现接口两份卡。
+2. ✅ **证书身份那层已闭上**：线上入口挂的就是**在册那颗 AIC（…1022）**的 AIC 形态证书
    （三臂实测：SDK 默认档 `identity_binding_enabled=True` 的调用方进得来；证书 `SAN=URI:acps://<AIC>`、
-   无 DNS/IP ⇒ 客户端须「Agent CA 信任链 ＋ `CERT_REQUIRED` ＋ 关 check_hostname」，这是平台的标准形状不是妥协）。
+   无 DNS/IP ⇒ 客户端须「Agent CA 信任链 ＋ `CERT_REQUIRED` ＋ 关 check_hostname」，这是平台的标准形状不是妥协；
+   2026-10-06 晚实测：`expected_partner_aic=…1022` 照卡来调 → 协议层应答 `-32001`＝**全链通过**）。
 
 3. ⏳ **还差的只有别人真来调**："被调用次数"的分子是别人家的调用；我们这侧能做到的
    （地址可达、身份可验、账本逐发落、两侧记录自动上报平台）都已做完。
