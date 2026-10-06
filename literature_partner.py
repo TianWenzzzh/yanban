@@ -38,8 +38,12 @@ from fastapi import FastAPI
 
 from sources import multi_source_search
 
-# 占位 AIC（梧桐审核通过后替换为平台分配的正式 AIC）
-PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
+# 平台分配的正式 AIC。轮 308c 身份迁移：HTTP 侧（卡/健康/应答 senderId/落账 callee）用**新授权那颗**
+# …1022（平台侧由 1.5.0 记录审批通过时授予，客户端不能自选 AIC）；MQ 侧身份必须留在 …05BB——
+# 两张已通过记录的 AMQP 收件箱都冻结为 inbox_05BB（已通过的记录客户端改不了，见
+# `registry-server` 的 `_ensure_agent_is_editable`），跟着 HTTP 身份一起换会把群组那条路指空。
+PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.B3AOPA.DZGBZX.1022"
+PARTNER_AIC_MQ = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
 PARTNER_NAME = "yanban-literature"
 
 GLM_API_KEY = os.environ.get("GLM_API_KEY", "")
@@ -314,7 +318,8 @@ add_audited_rpc_router(app, "/rpc", handlers, aic=PARTNER_AIC, name=PARTNER_NAME
 mark_counted(PARTNER_NAME, "/group/rpc")
 mark_counted(PARTNER_NAME, "mq:group")
 # 轮 299：公网登记的 URL 经 caddy 就落到本应用（18031→8031），不发卡平台就没法自助取/刷新卡。
-add_partner_card_routes(app, name=PARTNER_NAME, aic=PARTNER_AIC)
+# 轮 308c：`inbox_aic=PARTNER_AIC_MQ`——卡上 aic 跟 HTTP 身份（…1022），AMQP 收件箱跟 MQ 身份（…05BB）。
+add_partner_card_routes(app, name=PARTNER_NAME, aic=PARTNER_AIC, inbox_aic=PARTNER_AIC_MQ)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -410,7 +415,7 @@ async def handle_group_invite(request: RabbitMQRequest) -> RabbitMQResponse:
     code = 500
     try:
         group_id = request.params.group.groupId
-        client = GroupPartnerMqClient(partner_aic=PARTNER_AIC)
+        client = GroupPartnerMqClient(partner_aic=PARTNER_AIC_MQ)
         client.set_command_handler(_on_group_task)
         client.set_task_result_handler(_on_group_result)
         response = await client.join_group(request)
