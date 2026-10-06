@@ -58,8 +58,14 @@ PUBLIC_RPC_URL = "http://47.95.252.83:8031/rpc"
 PUBLIC_AIP_TLS_URL = "https://47.95.252.83.sslip.io:8443/rpc"
 
 
-def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | None:
-    """读该 Partner 的卡材料并校正入口；缺文件或身份不符返回 None（由路由转 503）。"""
+def partner_card(name: str, aic: str, *, acs_dir: Path | None = None,
+                 inbox_aic: str | None = None) -> dict | None:
+    """读该 Partner 的卡材料并校正入口；缺文件或身份不符返回 None（由路由转 503）。
+
+    `inbox_aic`：AMQP 收件箱用哪颗 aic 拼（默认＝`aic`）。轮 308c 起 literature 的 HTTP 身份
+    迁到了新授权的那颗 …1022，而**平台侧两张卡的 AMQP 收件箱都冻结为 inbox_05BB**
+    （已通过的记录客户端改不了）⇒ MQ 身份必须跟着冻结值走，不能跟着 HTTP 身份走。
+    """
     f = (acs_dir or Path(__file__).resolve().parent / "acs") / ("acs-%s.json" % name.replace("yanban-", "", 1))
     if not f.exists():
         return None
@@ -71,19 +77,20 @@ def partner_card(name: str, aic: str, *, acs_dir: Path | None = None) -> dict | 
         # 而这条地址上根本没有 TLS。等未决 65 那条 AIC 形态的证书挂上 443，这一支才该回到
         # https + mtls 的形状（到时候这条也要一并改，别只改 URL）。
         {"url": PUBLIC_RPC_URL, "transport": "JSONRPC", "security": []},
-        {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % aic, "transport": "AMQP",
-         "security": [{"mtls": []}]},
+        {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % (inbox_aic or aic),
+         "transport": "AMQP", "security": [{"mtls": []}]},
     ]
     card["active"] = True
     return card
 
 
 def add_partner_card_routes(app: FastAPI, *, name: str, aic: str,
-                           acs_dir: Path | None = None) -> None:
+                           acs_dir: Path | None = None,
+                           inbox_aic: str | None = None) -> None:
     from fastapi.responses import JSONResponse
 
     async def _card():
-        card = partner_card(name, aic, acs_dir=acs_dir)
+        card = partner_card(name, aic, acs_dir=acs_dir, inbox_aic=inbox_aic)
         if card is None:
             return JSONResponse(status_code=503, content={"error": "card_unavailable",
                                                           "reason": "卡材料缺失或 aic 与运行时不一致"})

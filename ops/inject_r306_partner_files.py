@@ -34,7 +34,10 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", "code", "yanban"))
 # 而伙伴镜像里有**自己那份 companion 树**（sync_cloud 只往 leader 灌 companion）⇒ 改了主题尺子
 # 却只送根文件，线上读数的行为还是旧尺子。所以这里按相对路径送，包含那一条依赖。
 FILES = ["partner_base.py", "literature_partner.py", "sources.py",
-         os.path.join("companion", "intent", "extractor.py")]
+         os.path.join("companion", "intent", "extractor.py"),
+         # 🔴 轮 308c 加：`partner_card()` 会拿这份卡材料里的 aic 与运行时 aic 对账（对不上转 503），
+         # 身份迁移时这份必须同车——只送 .py 不送它＝线上卡路由直接 503（比不迁还糟）。
+         os.path.join("acs", "acs-literature.json")]
 CONTAINER = os.environ.get("YANBAN_PARTNER_CONTAINER", "yanban-literature-1")
 HEALTH_PORT = int(os.environ.get("YANBAN_PARTNER_PORT", "8031"))
 HOST_DIR = "/root/yanban_sync306"
