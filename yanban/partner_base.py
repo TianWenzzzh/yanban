@@ -51,11 +51,17 @@ PUBLIC_RPC_URL = "http://47.95.252.83:8031/rpc"
 # 轮 308：平台注册 API 实测要求端点声明 mTLS（`endPoint must use mutualTLS security scheme`，未决 74(a)），
 # 而这条入口由 `yanban-aip-tls` 容器做 TLS 终结再转 8031，证书 CN 就是在册那颗 AIC。
 # 端口是 8443 不是 443：中国内地节点按域名拦 80/443（未决 67），非 80/443 实测可达。
-# 🔴 这张卡（well-known）目前仍只广告上面那条明文入口：`probe_r307_card_reach.py` 用 urllib 默认档验主机名，
-# 而 AIC 证书的 SAN 只有 `URI:acps://<AIC>`、没有 DNS/IP（未决 74(c)）——先给哨兵换上 Agent CA + 不验主机名
-# 那条臂，才谈得上把这条地址也广告进卡里，否则是拿一条打不通的地址指给照卡调的人。
+# 🔴 轮 309 把域名形式换成 **IP 形式**（原值 `https://47.95.252.83.sslip.io:8443/rpc`）。这不是洁癖，
+# 是基线探针 T1 三臂实测的结论（`输出/scripts/probe_r309_handoff_baseline.py`）：带
+# `47.95.252.83.sslip.io` 这个 SNI 的 ClientHello 被链路 **RST**（连 8443 这种非 80/443 端口也拦，
+# 因为拦的是域名不是端口），而**无 SNI**与 **SNI=IP** 两臂都握手成功；同一台机上机内自打同 SNI 成功
+# ⇒ 服务本身没问题。平台侧 1.5.1 那张卡（`输出/证据/轮309/discovery_1DHO_原卡.json`）注册的也正是
+# 这条 IP 形式地址 ⇒ 在册卡与这里必须逐字相等，否则照卡来调的人第一步就撞在链路上。
+# 主机名那一维仍然**不许**验：AIC 证书的 SAN 只有 `URI:acps://<AIC>`、没有 DNS/IP（未决 74(c)），
+# 所以客户端必须是「Agent CA 验链 + 关掉 check_hostname」那条臂——`probe_r307_card_reach.py` 的
+# TLS 臂与 `yanban-selfcall` 走的都是这条，公网实测 `TLS_PUBLIC_RC=0`（轮 308c）。
 # 消费方：`输出/scripts/register_r308.py`（登记给平台的那张 ACS 用它，不在脚本里另抄一遍字面量）。
-PUBLIC_AIP_TLS_URL = "https://47.95.252.83.sslip.io:8443/rpc"
+PUBLIC_AIP_TLS_URL = "https://47.95.252.83:8443/rpc"
 
 
 def partner_card(name: str, aic: str, *, acs_dir: Path | None = None,
@@ -74,9 +80,14 @@ def partner_card(name: str, aic: str, *, acs_dir: Path | None = None,
         return None
     card["endPoints"] = [
         # 🔴 明文 http 的入口不许声明 mtls：那等于告诉照着卡来的调用方"请用 TLS 客户端证书"，
-        # 而这条地址上根本没有 TLS。等未决 65 那条 AIC 形态的证书挂上 443，这一支才该回到
-        # https + mtls 的形状（到时候这条也要一并改，别只改 URL）。
+        # 而这条地址上根本没有 TLS。这条留给「不带证书、裸 HTTP 打进来」的调用方（对外指引里那条路）。
         {"url": PUBLIC_RPC_URL, "transport": "JSONRPC", "security": []},
+        # 轮 309 起把 mTLS 那条也广告上（形状与平台 1.5.1 那张卡逐字一致，见 PUBLIC_AIP_TLS_URL 上方）：
+        # SDK 默认档的调用方要的就是这一条，而它的可达性有实测背书（`probe_r307_card_reach.py`
+        # 的 Agent CA + 不验主机名那一臂，轮 308c 公网 `TLS_PUBLIC_RC=0`）。
+        # 🔴 这条的**安全性声明必须是 mtls**：URL 从域名换成 IP 不改这一维，别顺手"为了让别人好调"
+        # 把 mtls 摘掉——那才是真把验证关掉（交接文档明令禁止的处置）。
+        {"url": PUBLIC_AIP_TLS_URL, "transport": "JSONRPC", "security": [{"mtls": []}]},
         {"url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_%s" % (inbox_aic or aic),
          "transport": "AMQP", "security": [{"mtls": []}]},
     ]

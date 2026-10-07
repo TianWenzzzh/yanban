@@ -38,13 +38,17 @@ def _sdk_caller_timeout() -> float:
 
 
 def test_B1_slow_source_does_not_sink_the_whole_search(monkeypatch):
+    """预算这件事测的是"慢那一支被收住、快那一支照发"——所以桩里的题名必须**带主题词锚**：
+    🔴 轮 309 起 `multi_source_search` 接了产品的相关性尺（`filter_relevant`，标题没有同种文字的
+    主题词就滤掉），题名写成"按时到的那篇"这种占位话会被滤除判成"没结果"，
+    那测的就不是预算而是滤除了（本轮全量跑就是这么红的，读数在 `输出/_logs/r309_g1_full_sources.log`）。"""
     async def slow(topic, limit):
         await asyncio.sleep(5)
-        return [{"title": "迟到的那篇", "authors": ["某"], "year": 2026, "venue": "V",
+        return [{"title": "多智能体协作：迟到的那篇", "authors": ["某"], "year": 2026, "venue": "V",
                  "doi": "10.1/x", "citations": 0, "abstract": ""}]
 
     async def fast(topic, limit):
-        return [{"title": "按时到的那篇", "authors": ["甲"], "year": 2025, "venue": "U",
+        return [{"title": "多智能体协作：按时到的那篇", "authors": ["甲"], "year": 2025, "venue": "U",
                  "doi": "10.2/y", "citations": 3, "abstract": ""}]
 
     monkeypatch.setattr(sources, "crossref_search", slow)
@@ -160,7 +164,14 @@ def _cmd(text: str):
 
 def test_B6_card_advertises_the_reachable_endpoint_only():
     """卡是别人照着调的：广告的 JSONRPC 地址必须就是**哨兵实测可达**那颗，
-    而且明文 http 那支不许声明 mtls（那会让守规则的调用方直接放弃这条）。"""
+    而且明文 http 那支不许声明 mtls（那会让守规则的调用方直接放弃这条）。
+
+    🔴 轮 309 改过形状：轮 307 那版钉的是「JSONRPC 只能有一条＝明文那颗」，理由是那时唯一那条
+    https 地址带着 `sslip.io` 域名、带该 SNI 的握手会被链路 RST（本轮 T1 三臂复测仍在）。
+    现在卡片上的 TLS 条换成了 **IP 形式**、与平台 1.5.1 那张注册的卡逐字相等，且它的可达性有
+    实测背书（`probe_r307_card_reach.py` 的 Agent CA + 不验主机名臂，轮 308c 公网 `TLS_PUBLIC_RC=0`）
+    ⇒ 两条并存：明文给裸 HTTP 的调用方，mTLS 给 SDK 默认档。域名形式那条仍然必须判红。
+    """
     import importlib.util
     spec = importlib.util.spec_from_file_location("pb_r307", str(ROOT / "partner_base.py"))
     pb = importlib.util.module_from_spec(spec)
@@ -171,12 +182,16 @@ def test_B6_card_advertises_the_reachable_endpoint_only():
     card = pb.partner_card("yanban-literature", aic, acs_dir=ROOT / "acs")
     assert card, "卡取不到（acs 文件或 aic 不一致）⇒ 这条没连上被测物"
     rpcs = [e for e in card["endPoints"] if e.get("transport") == "JSONRPC"]
-    assert len(rpcs) == 1, card["endPoints"]
-    url = rpcs[0]["url"]
-    assert url == pb.PUBLIC_RPC_URL
-    assert url.startswith("http://") and url.endswith("/rpc"), url
-    assert rpcs[0].get("security") in ([], None), f"明文 http 上声明了 {rpcs[0].get('security')}"
-    # 老地址（被 ICP 拦的那条）不许再出现在卡上
+    assert len(rpcs) == 2, card["endPoints"]
+    plain = [e for e in rpcs if e["url"].startswith("http://")]
+    tls = [e for e in rpcs if e["url"].startswith("https://")]
+    assert len(plain) == 1 and plain[0]["url"] == pb.PUBLIC_RPC_URL, rpcs
+    assert plain[0]["url"].endswith("/rpc")
+    assert plain[0].get("security") in ([], None), f"明文 http 上声明了 {plain[0].get('security')}"
+    assert len(tls) == 1 and tls[0]["url"] == pb.PUBLIC_AIP_TLS_URL, rpcs
+    assert {"mtls"} == {next(iter(sec)) for sec in tls[0].get("security") or []}, \
+        f"TLS 那条没声明 mtls（平台注册侧要求它）：{tls[0]}"
+    # 老地址（被 ICP 按域名拦的那条）不许再出现在卡上——两条都不许
     assert "sslip.io" not in str(card), "卡上还广告着被 ICP 拦掉的旧域名"
 
 
