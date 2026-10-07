@@ -21,24 +21,29 @@ bash deploy.sh            # 构建并拉起 7 服务 + 健康探活
 # 工作台: http://localhost:8041/   网关 A2A 面: http://localhost:8021/
 ```
 
-## 测试基线
+## 测试基线（2026-10-07 实测）
 
 | 套件 | 结果 |
 |---|---|
-| yanban pytest | **832 passed / 5 deselected / 2 xfailed（采集 834，2026-10-06）**；权威行现读 `yanban/docs/RUNTIME_STATE.md` 的 `^G1 pytest=` |
-| 平台侧端到端（2026-10-06 实测） | 照 [docs/CALL_GUIDE.md](docs/CALL_GUIDE.md) 的地址实调：默认档 SDK 全链通（mTLS 身份断言过、协议层应答）；被调用计数在平台排行榜上**实测出现并持续增长**（单侧不计入，双侧配对口径） |
+| yanban pytest（G1 全量，从仓根跑） | **860 passed / 5 deselected / 2 xfailed**（RC=0；权威行现读 `yanban/docs/RUNTIME_STATE.md` 的 `^G1 pytest=`） |
+| 业务验收（外部视角打线上登记入口） | `AC_RC=0`：走真实检索、三篇各自可核验（逐颗回 Crossref 比题名/年份/作者 `AC_RC=0`）、无综述模板、缺主题才追问、mTLS 面同答、逐发落账 |
+| 上报器（接心跳改造后） | 离线自测六格 `SHIPSELF＝OK` ＋ 6 枚植入 `PLANT_RC=0`；生产机 `SHIP_RC=0`／部署后 `VERIFY_RC=0`；平台侧读回 `HB2RC=0` |
+| 检索尺子（英译＋相关性＋去重＋条数裁剪） | 8 条用例 ＋ 5 枚植入 `PLANT_RC=0`（等价改写不红、还原逐字相等） |
 | mcp-aip-gateway pytest | **192 passed**（2026-09-18 实测） |
 | AIP 国标一致性套件 | **62 passed / 0 failed**（2026-09-18 实测） |
-| 生态探针 | 12/12 PASS（2026-09-12） |
-| 互操作基准 | 12 任务 × 5 轮 = 60/60（2026-09-12），级联开销 +2~3ms |
+| 生态探针 / 互操作基准 | 12/12 PASS、12 任务 × 5 轮 = 60/60（2026-09-12），级联开销 +2~3ms |
 
 ## 比赛关键日期与平台进度
 
 - 初赛截止 **2026-10-15 20:00**（技术报告 PDF ≤10M + 视频 3-5min + 答辩PPT + 佐证材料 + 代码网盘链接）
-- 梧桐平台接入 = 一票否决项。**当前进度（2026-10-06 晚）**：
-  - 注册—重登记闭环完成：1.5.0 版登记卡已通过；**平台在审批时给新版本授予新 AIC**（客户端不能自选、已通过不可改）——
-    现役身份 `yanban-literature` ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.B3AOPA.DZGBZX.1022`／
-    mTLS 入口 `https://47.95.252.83.sslip.io:8443/rpc`（生产机＝同学名下 2GiB 轻量机，非 80/443 对外可达）。
-  - **「被调用次数」已闭环**：外部 Agent 的 AMP 上报管道（Kafka `wt.ioa.pub:19092`）＋ 自调回路已在生产机上常驻；
-    平台排行榜上我们的计数实测出现并持续增长（口径：access 日志按 `correlationId` 双侧配对，见平台 docs.html）。
+- 梧桐平台接入 = 一票否决项。**当前进度（2026-10-07）**：
+  - 在册记录已是 **1.5.1** ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.A0G0KD.YYTVI4.1DHO`／入口
+    `https://47.95.252.83:8443/rpc`（IP 形式＋mTLS；域名形状 `…sslip.io` 的 SNI 被链路重置，已实测证伪）。
+    平台规则实测：**每次审批通过都授予全新 AIC**（客户端不能自选、已通过不可改）⇒ 运行身份/卡/证书必须一起迁。
+  - 线上运行身份、智能体卡、服务端账本 callee 三处已现读对齐 …1DHO；MQ/群组身份仍是 `…05BB`（平台卡收件箱冻结值）。
+  - **「被调用次数」已闭环并有真实外部调用方**：上报管道（Kafka `wt.ioa.pub:19092`）＋自调回路常驻，
+    24h 窗口现读 caller/callee 榜有数；外部团队 `…EZTK03.RZFXLE.0RMY` 已打进 16 发全 200 并逐发落账。
+  - 心跳上报已接：`amp.heartbeat` 平台侧读回证实在册那颗在主题内（LogAppendTime，DLQ 未增长）。
+  - 🔴 **唯一未闭的一格**：TLS 终结器上还挂着上一版 `…1022` 的证书；换证需一次人工 `acps-cli auth login`，
+    登录后跑 `ops/migrate_r309_identity.py`（签发→三道校验→换证→照新卡复验，失败自动回滚）。
   - 对外怎么调、「次数怎么被平台数到」：见 [docs/CALL_GUIDE.md](docs/CALL_GUIDE.md)；全线时间线与后续方向见 HANDOFF 最新节。
