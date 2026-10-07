@@ -1,18 +1,34 @@
 #!/usr/bin/env python3
-"""轮 308c 常驻上报器：共享卷里的 `amp_access*.jsonl` **新行** → 平台 Kafka `amp.access`。
+"""轮 308c 常驻上报器：共享卷里的 AMP NDJSON **新行** → 平台 Kafka（按文件前缀分主题）。
 
 跑在 `yanban-amp-ship` 容器里（镜像＝已 load 的 yanban-literature:latest，零 build）：
     docker run -d --name yanban-amp-ship --restart unless-stopped --network yanban_default \
         -v yanban_shared-logs:/logs:ro -v /root/yanban_amp_ship:/ship \
-        yanban-literature:latest python3 /ship/amp_ship_r308c.py
+        yanban-literature:latest --entrypoint python3 /ship/amp_ship_r308c.py
+
+轮 309 扩到心跳（队长交接文档验收⑤「心跳状态 unknown」的本方可控根因）：
+  实测（`输出/scripts/probe_r309_handoff_baseline.py` T5）旧形状 `GLOB_PREFIX="amp_access"` 只转 access，
+  而 6 个 `amp_heartbeat_*.jsonl`（各 ~24 MB、每 15 秒一颗一行）**一条都没进过 Kafka** ⇒ 平台侧那颗 AIC 的心跳
+  永远是 unknown。机制在平台侧读源码确认（`monitor-server/app/heartbeat/writer.py`）：
+  :53 消费 `settings.heartbeat_topic`（默认 `amp.heartbeat`）、:300 只认 `logType=="heartbeat"`、
+  :305 取 `aic`、:241—254 取 observed_at_ms（LogAppendTime 优先，否则记录里的 `observedTimestamp`），
+  两者都没有 ⇒ :311 `UntimedHeartbeatError` → 直接进 `amp.heartbeat.dlq`。
+  主题时间戳类型现量（`输出/scripts/probe_r309_kafka_fetch.py`）：`amp.heartbeat` 现存批次 attrs=0x0008
+  ⇒ **LogAppendTime** ⇒ 照原样转发就带平台侧时钟，不需要往记录里塞 `observedTimestamp`。
+  分区形状现量（`输出/scripts/probe_r309_kafka_partitions.py`）：`amp.heartbeat` **1 个分区** ⇒
+  C-SHARD-4 那套 murmur2(aic) 分区在这里与轮转同格，不引入。
+  🔴 转发范围收窄到**在册那颗智能体**的心跳文件（理由见下面 ROUTES 那段）；平台侧读回的证据在
+  `输出/证据/轮309/我方心跳在平台侧读回.log`（首版按整族转，四颗内部合成号各 17 条进了主题 ⇒ 已收窄）。
 
 判据/语义（写死，改动要在提交信息里说明）：
   S1 「新行」＝**本进程启动之后**追加的行：启动时对已存在的文件把位点设在文件尾；启动之后才出现的
      文件从 0 开始转（它只可能装启动之后的记录）——与平台自己的 Fluent Bit 参考配置
      `Read_From_Head False` 同义。
+  S1b 换代（`AMP_GEN` 变了，例如这次给路由表加心跳）时**已经存在但状态里没有**的文件按 S1 前半句
+     处理＝位点设在尾巴：否则接心跳那一发会把几十万行历史心跳一次性灌进平台。
   S2 位点＝{文件名: 字节偏移}，落 `/ship/amp_ship_state.json`；重启续传：不重发已转行、不丢未转行。
      只按**完整行**（以 \n 结尾）推进位点，半行留到下一轮。
-  S3 逐行 Produce v3（acks=1，分区轮转）；error_code!=0 ⇒ **不推进位点**、下一轮重试；
+  S3 逐行 Produce v3（acks=1，该主题的分区轮转）；error_code!=0 ⇒ **不推进位点**、下一轮重试；
      文件变小（被截断）⇒ 位点归零重来；文件消失 ⇒ 从状态里去掉。
   S4 每轮落盘一次状态；Kafka 连接每次新建（简单稳）；任何异常 sleep 5 再继续（常驻不许死）。
   S5 stdout 日志：每转一行 `SM|file=… off=… ok`，每 60 秒 `STAT|shipped_total=… files=…`。
@@ -28,11 +44,34 @@ import sys
 import time
 
 BROKER = (os.environ.get("AMP_BROKER_HOST", "wt.ioa.pub"), int(os.environ.get("AMP_BROKER_PORT", "19092")))
-TOPIC = os.environ.get("AMP_TOPIC", "amp.access")
 LOGS = os.environ.get("AMP_LOGS_DIR", "/logs")
 STATE = os.environ.get("AMP_STATE", "/ship/amp_ship_state.json")
-GLOB_PREFIX = os.environ.get("AMP_FILE_PREFIX", "amp_access")
+GEN = os.environ.get("AMP_GEN", "r309")
 POLL = float(os.environ.get("AMP_POLL_S", "5"))
+
+# 前缀 → 主题（`AMP_ROUTES` 用逗号分隔的 `前缀:主题` 覆盖）。未知前缀的文件**不转**——
+# 共享卷里还有别的 NDJSON（例如平台的 smoke/metrics），把它们塞进 amp.access 会污染计数口径。
+# 🔴 心跳那一格按**在册那颗智能体的文件名**收窄（`amp_heartbeat_yanban-literature*`），不是整族 `amp_heartbeat_*`：
+#    卷里另有 analysis/experiment/review/writing/mcp-gateway 五份心跳，它们的 `aic` 是我方**内部合成号**
+#    （ANA001.1.0000 这类），平台并没有登记过这些身份。心跳的主题进了 writer 就直接写进共享的
+#    alive 读模型（`monitor-server/app/heartbeat/writer.py:305,317`）⇒ 转过去等于在平台的「在线智能体」
+#    名册里造出四颗不存在的智能体。2026-10-07 首版按整族转过（实测 4 颗合成号各 17 条进了主题，
+#    见 `输出/证据/轮309/我方心跳在平台侧读回.log`），本轮收窄并把这个决定钉进自测 V6。
+ROUTES = tuple(
+    (item.split(":", 1)[0], item.split(":", 1)[1])
+    for item in os.environ.get(
+        "AMP_ROUTES", "amp_access:amp.access,amp_heartbeat_yanban-literature:amp.heartbeat").split(",")
+)
+
+
+def topic_for(name: str) -> str | None:
+    """这个文件该进哪个主题；不在路由表里 ⇒ None（不转）。"""
+    if not name.endswith(".jsonl"):
+        return None
+    for prefix, topic in ROUTES:
+        if name.startswith(prefix):
+            return topic
+    return None
 
 _POLY = 0x82F63B78
 _T = []
@@ -182,36 +221,50 @@ def main() -> int:
     if not st.get("initialized"):
         # 首跑：已存在的文件把位点设在文件尾（Read_From_Head False 语义）
         for name in sorted(os.listdir(LOGS)):
-            if name.startswith(GLOB_PREFIX) and name.endswith(".jsonl"):
-                p = os.path.join(LOGS, name)
-                st["files"][name] = os.path.getsize(p)
+            if topic_for(name):
+                st["files"][name] = os.path.getsize(os.path.join(LOGS, name))
         st["initialized"] = True
+        st["gen"] = GEN
         save_state(st)
         print("INIT|已存在文件位点设在文件尾：%s" % {k: v for k, v in st["files"].items()}, flush=True)
-    parts: list[int] = []
+    parts_by_topic: dict[str, list[int]] = {}
     shipped = 0
     cid = 1000
     last_stat = 0.0
+    # 换代标记：本轮（且只本轮）把「状态里没有」的文件按 S1 前半句设到尾巴。
+    # 🔴 必须在扫完文件之后再落新 gen，否则同代里后来冒出来的文件也会被当成老文件⇒ 永远不转。
+    stale_gen = st.get("gen") != GEN
+    print("BOOT|gen=%s routes=%s stale_gen=%s" % (GEN, list(ROUTES), stale_gen), flush=True)
     while True:
         try:
-            if not parts:
-                parts = sorted(set(partitions_of(TOPIC, cid)))
-                cid += 1
-                if not parts:
-                    print("WARN|拿不到 %s 分区，5s 重试" % TOPIC, flush=True)
-                    time.sleep(5)
-                    continue
             for name in sorted(os.listdir(LOGS)):
-                if not (name.startswith(GLOB_PREFIX) and name.endswith(".jsonl")):
+                topic = topic_for(name)
+                if not topic:
                     continue
+                if not parts_by_topic.get(topic):
+                    got = sorted(set(partitions_of(topic, cid)))
+                    cid += 1
+                    if not got:
+                        print("WARN|拿不到 %s 分区，5s 重试" % topic, flush=True)
+                        time.sleep(5)
+                        continue
+                    parts_by_topic[topic] = got
+                    print("PART|%s=%d" % (topic, len(got)), flush=True)
                 p = os.path.join(LOGS, name)
                 try:
                     size = os.path.getsize(p)
                 except OSError:
                     continue
                 off = st["files"].get(name)
-                if off is None or off > size:
-                    off = 0 if st.get("initialized") else size
+                if off is None:
+                    # S1b：同一代里新冒出来的文件从 0 起；换代时才出现的文件（老文件、状态里没有）设到尾巴
+                    off = size if stale_gen else 0
+                    st["files"][name] = off
+                    save_state(st)
+                    print("NEW|%s off=%d" % (name, off), flush=True)
+                elif off > size:
+                    off = 0
+                    st["files"][name] = off
                 if off >= size:
                     continue
                 with open(p, "rb") as f:
@@ -228,7 +281,8 @@ def main() -> int:
                     fails = 0
                     while True:
                         try:
-                            ec = produce(TOPIC, parts[shipped % len(parts)], line, cid)
+                            plist = parts_by_topic[topic]
+                            ec = produce(topic, plist[shipped % len(plist)], line, cid)
                             cid += 1
                         except Exception as e:  # noqa: BLE001
                             ec = None
@@ -251,12 +305,21 @@ def main() -> int:
                     continue
                 st["files"][name] = consumed
                 save_state(st)
-                print("SM|file=%s off=%d shipped=%d" % (name, consumed, shipped), flush=True)
-            # 清理已消失的文件
+                print("SM|file=%s topic=%s off=%d shipped=%d" % (name, topic, consumed, shipped), flush=True)
+            # 清理：文件消失了，或**这一代的路由表已经不含它**（例如心跳从整族收窄到在册那颗）。
+            # 🔴 不收窄那一支的话，状态里会一直挂着「看着像在册、其实一行都不转」的条目，
+            #    下一个人读 STAT 行就会把没转的文件当成在转——这条按本轮真实发生过的情形写死。
             for name in list(st["files"]):
-                if not os.path.exists(os.path.join(LOGS, name)):
+                if not os.path.exists(os.path.join(LOGS, name)) or not topic_for(name):
                     del st["files"][name]
                     save_state(st)
+                    print("DROP|%s" % name, flush=True)
+            if stale_gen:
+                # 换代那一轮扫完了：此后「状态里没有」的文件只可能是刚冒出来的新文件 ⇒ 从 0 起转
+                st["gen"] = GEN
+                save_state(st)
+                stale_gen = False
+                print("GEN|换代位点已固化＝%s" % GEN, flush=True)
         except Exception as e:  # noqa: BLE001 — 常驻进程不许因任何单点异常退出
             print("WARN|主循环异常 %r，5s 后继续" % (e,), flush=True)
             parts = []

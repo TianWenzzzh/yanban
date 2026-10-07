@@ -13,6 +13,9 @@ r"""轮 307：卡是别人照着调的 ⇒ **卡上广告的地址必须从公�
      （`POST <url>`，空 body 就够——问的是"有没有人收"，不是"业务对不对"）：
      收到任何 JSON-RPC 信封（含 `-32700`）＝可达；TCP 连上却 TLS 握手被断/拿到 HTML 拦截页＝**不可达**，
      两者要分开印（成因不同，处置也不同：后者多半是备案/反代问题）。
+     🔴 两条臂按 URL 选：`http://` 走明文；`https://` 走 **AIP 形状**（信任链＝平台 Agent CA 束、
+     `CERT_REQUIRED` 保留、只关主机名那一维）——这张证书的 SAN 只有 `URI:acps://<AIC>` 没有 DNS/IP
+     （未决 74(c)），拿默认档去打会把一条真通的地址读成死路（未决 75(b) 就是这条）。
   K2 卡上若出现**已知死路**（`sslip.io` 那条被拦的域名）⇒ 判红 RC=3，并印出是哪一条。
   K3 AMQP 那条只申报"卡上写了什么地址"，不去连（连它要用平台 MQ 凭据，属另一件事，别在这台里顺手做）。
   K4 逐条印出"卡上广告的 aic"与"运行时自报的 aic"（`GET :8031/health`）是否同一颗——
@@ -30,6 +33,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEAD_HINTS = ("sslip.io",)      # 已实测被 ICP 按域名拦掉的那族地址
+TRUST = os.path.abspath(os.path.join(HERE, "..", "..", "code", "yanban-registry",
+                                     "secrets", "certs", "r308_05BB_trust.pem"))
 
 
 def out(s=""):
@@ -47,6 +52,30 @@ def http_post_jsonrpc(url: str, body: bytes = b"{}", timeout: int = 15):
                                 headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except Exception as e:  # noqa: BLE001
+        return None, (type(e).__name__ + ": " + str(e))[:200].encode()
+
+
+def mtls_post_jsonrpc(url: str, body: bytes = b"{}", timeout: int = 15):
+    """AIP 那条 mTLS 入口的**正确打法**（未决 75(b) 要求先把这条臂装上，才谈得上把 8443 广告进卡）。
+
+    为什么不能走默认档：AIC 证书的 SAN 只有 `URI:acps://<AIC>`、**没有 DNS/IP**（未决 74(c)），
+    按浏览器那套主机名校验必失败 ⇒ 默认档会把一条真通的地址读成"打不通"。
+    🔴 这里只关**主机名**这一维：`verify_mode=CERT_REQUIRED` 保留、信任链仍是平台 Agent CA 束
+    （`code/yanban-registry/secrets/certs/r308_05BB_trust.pem`）——中间人没有 Agent CA 签的证书就过不了握手。
+    这与"关掉验证"不是一回事，交接文档禁的是后者。
+    """
+    import ssl
+    ctx = ssl.create_default_context(cafile=TRUST)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    req = urllib.request.Request(url, data=body, method="POST",
+                                headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -79,7 +108,10 @@ def main() -> int:
             out("K2｜🔴 卡上广告着已知死路：%s" % url)
             continue
         if tr in ("JSONRPC", "HTTP", "HTTPS"):
-            code, raw = http_post_jsonrpc(url)
+            # 两条臂按 URL 选：https 那条必须走 AIP 的形状（Agent CA＋不验主机名），
+            # 否则就是把一条真通的地址读成死路（未决 75(b) 记过这件事，本轮补的正是这条臂）。
+            arm = mtls_post_jsonrpc if url.startswith("https://") else http_post_jsonrpc
+            code, raw = arm(url)
             has_envelope = False
             try:
                 has_envelope = str(json.loads(raw.decode("utf-8", "replace")).get("jsonrpc", "")) == "2.0"
@@ -88,7 +120,8 @@ def main() -> int:
             ok = code is not None and has_envelope
             detail = ("回了合法 JSON-RPC 信封" if has_envelope
                       else (raw[:120].decode("utf-8", "replace") if raw else "无响应体"))
-            out("K1｜打 %s ⇒ HTTP=%s｜返回：%s" % (url, code, detail))
+            out("K1｜打 %s（臂=%s）⇒ HTTP=%s｜返回：%s"
+                % (url, "mTLS/AIP" if arm is mtls_post_jsonrpc else "明文", code, detail))
             out("    └ 判定：%s" % ("可达 ✅" if ok else "不可达 🔴（成因见上一行的返回体）"))
             if not ok:
                 bad.append(url)
