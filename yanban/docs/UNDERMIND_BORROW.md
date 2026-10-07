@@ -407,6 +407,28 @@
 71. **未决 71（轮 306 登记，等一次真群组调用）**：`POST /group/rpc`（被拉进群组的邀约）与群组 MQ 里下发的任务指令这两条入站通道，**今天才开始落账**——之前现读线上账本的路由值只有 `/rpc` 与 `/`，也就是说平台若真走群组方式调用我们，我们一条都数不出来（`partner_base.note_access` 单点接上，邀约方取 `params.group.leader.aic`、MQ 指令取 `command.senderId`）。🔴 证据等级要写清：这条现在有**行为用例＋五枚植入各自开火**（`tests2/test_counting_surface.py` 10 条、`输出/_logs/r306_plant_counting.log` `PLANT_RC=0`），**没有线上开火证据**——线上至今没有一次真群组调用，制造一次要别的团队或平台把我们拉进群组。闭合条件：账本里出现 `route=/group/rpc` 或 `route=mq:group` 的行，且 caller 是外部 AIC。
 72. **未决 72（轮 306 登记，等拍板／等人工）**：「梧桐平台后台访问次数」这一项**仍未起**，卡在我们这侧够不着的两道门上：①登记 URL 还指着老机那条被 ICP 按域名拦的 443（未决 69 的下线范围＋新址重登记，要人工 `acps-cli auth login`）；②默认档 SDK 调用方会被 TLS 证书 CN 拦住（未决 65，两条修法都要平台账号）。我们这侧能立刻生效的那一半已经做完：新机 8031/8041 从公网可达、`/rpc` 每一发（含协议错误、坏 body、缺 taskId）都逐发落账（`输出/_logs/r306_call_count_chain_post.log`，`PROBE_RC=0`），对外调用形状与转发文案落在 `输出/交付/研伴2.0_对外调用指引_v1.md`＋`输出/交付/call_yanban.py`。🔴 另有一条维护义务：任何探针/交付件用了**非本队 AIC** 的 `senderId` 打线上，当天必须登记进 `selftest_callers.txt`——轮 306 就用过一颗含 BUPT 的自编 AIC，而这台尺的 V1 是「含 BUPT 即外部」；现在它多了「自测」档并让该判定排在外部之前（`--selfcheck` 11 例，含名单两侧与「真实在册那颗不许被自测名单吞掉」）。
 77. **未决 77（轮 309 登记：队长交接文档「请在这台电脑上接手并完整解决」的四项根因、处置与还差的步骤）**：①**身份三者不一致**——公开 discovery 现读两张卡并存（…1022/1.5.0 与 …1DHO/1.5.1，取回件 `输出/证据/轮309/discovery_1DHO_原卡.json`），而线上运行身份与证书还是上一版那颗 …1022。平台规则（未决 76 已实测）＝每过一次审批授予**新 AIC**、已通过记录客户端永不可改 ⇒ 服务器必须跟着迁，这就是验收①要的「在册／运行／证书」三者一致。产品侧已改口（`PARTNER_AIC`→…1DHO、卡材料整份换成平台取回件、7 条新用例 `tests2/test_r309_identity_migration.py`），证书那半截 **2026-10-07 14:2x 已闭**：用户重登后 `migrate_r309_identity.py` M0—M7 一次跑完 ⇒ `MIGRATE_RC=0`
+⑦**平台首页那个「按 AIC 查询在线状态」的框现在查不到我们，根因在平台侧的 alive 管道停摆**（2026-10-07 15:0x—15:2x 实测，
+四台仪器一条链，全部只读）：那个框调的就是 `POST /discovery/acps-adp-v2/discover`，请求体
+`{type:'filtered', limit:5, filter:{conditions:[{field:'aic',op:'eq',value:<AIC>}]}}`，判定逻辑取
+`result.acsMap` 与 `result.aliveMap`（逐字取自页面源码 `输出/_scratch/wutong_home.html:2137—2235`，不是猜的）：
+两个都空 ⇒ 显示「未查询到智能体」。实测四格：
+  · `probe_r309_platform_query_page.py`：我方 …1DHO ⇒ acsMap/aliveMap **都 0 条**；已删的 …1022 也 0 条（这条是应该的）；
+  · `diag_r309_discover_filter_shapes.py`（带对照）：**别人的**在册 AIC 用同一形状 ⇒ acs 1 条 + alive 1 条 ✅
+    ⇒ 形状没错，是我们那颗不在名册里；
+  · `probe_r309_alive_delta_stall_attribution.py`：扫 `amp.heartbeat.alive-delta` 最新 20000 条，覆盖 **129 颗 AIC**，
+    `lastSeenAt` 全部落在 `2026-10-06T22 / 23` 两个小时档，**最新一条 = 2026-10-06T23:42:16Z**，
+    而取样时刻是 2026-10-07T09:22Z ⇒ **全平台**的 heartbeat→alive 读模型已停摆约 9.7 小时（不是只有我们不刷新）；
+  · `GET /discovery/admin/alive-sync/status`（页面「活跃智能体 120」那个数就来自它）：`aliveCount=120 knownCount=218`、
+    `lastDeltaReceivedAt=2026-10-06T11:58:48Z`、shard `lastSeenSeq=2380012` 而主题 latest 已到 2,538,956
+    （落后 15 万+ 条），且 `lastError={"at":"2026-10-07T09:10:09Z","reason":"AliveSyncError: Provider /sync/snapshot 响应为空（无 meta 行）"}`
+    ⇒ discovery 侧消费者自 10-06 11:58Z 起没再收到 delta，重试 bootstrap 又拿到空快照。
+我方这侧的证据链是完整的：心跳确实进了 `amp.heartbeat`（`RT_RC=0` 逐字读回、批次 LogAppendTime、DLQ latest 未涨），
+所以**任何在 10-06 23:42Z 之后才拿到 AIC／才开始发心跳的智能体在这个框里都查不到**，与我们无关。
+🔴 两条边界写清楚：①不做任何"绕过去"的动作——伪造/替平台写 alive 记录（例如自己往 `amp.heartbeat.alive-delta` 投
+`urn:amp:alive:<我们>` 的 delta）是篡改平台共享读模型，属于交接文档禁止的那一类，即使能让页面显示"在线"也不做；
+②这一格要真绿需要平台方恢复 monitor-server 的 heartbeat 消费/快照（我方无可再修）。
+同时给出**能查到的地方**：`{type:'recent', limit:30}`（页面「上新智能体」那一栏的形状）里我们那颗在列——
+`研伴·文献检索智能体 1.5.1 / …A0G0KD.YYTVI4.1DHO` 实测命中 ⇒ 注册与卡片在架是好的，缺的只是在线名册。
     （EAB→签发→openssl 三道 CN/SAN/EKU→换终结器后用**无 SNI 与 SNI=IP 两条臂**读 peer CN 都==…1DHO→注入 5 颗→
     回路重读→照 …1DHO 卡默认档 SDK 复验 `REACHED_PROTOCOL`）；三臂独立复验 `CANCALL_RC=0`（含一条分辨力负控：
     把 `expected_partner_aic` 换成旧那颗 …1022 **必须** `SenderIdentityMismatchError`，它若也通就说明断言没在验）。

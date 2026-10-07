@@ -55,6 +55,7 @@
   心跳那一格另加一条**闭环**证据（比按窗口抽样强）：`probe_r309_heartbeat_roundtrip.py` 从共享卷取**现役那颗的一条真实心跳**
   原样送进 `amp.heartbeat`，再用 Produce 回执的 base_offset 从主题里 Fetch 回来**逐字比对相等**，批次 ts_type=1
   （`RT_RC=0`）。业务验收在迁移后复跑仍 `AC_RC=0`。
+- 🔴 **平台首页「按 AIC 查在线」那一格现在查不到我们，成因在平台侧**（15:2x 实测四台仪器）：那个框调 `discover` 的 `type:filtered` + `aic eq` 过滤，取 `acsMap`/`aliveMap`；对照**别人的**在册 AIC 同形状能命中（acs 1 + alive 1），我们两颗都 0。原因：`amp.heartbeat.alive-delta` 最新 2 万条覆盖 129 颗 AIC，`lastSeenAt` 全停在 2026-10-06T22—23 档（最新 23:42:16Z，取样时刻 09:22Z）⇒ **全平台** heartbeat→alive 读模型停摆约 9.7 小时；discovery 的 `admin/alive-sync/status` 自 10-06 11:58Z 起没再收到 delta、重试 bootstrap 报 `Provider /sync/snapshot 响应为空（无 meta 行）`。我方心跳确实进了 `amp.heartbeat`（逐字读回 `RT_RC=0`、DLQ 未涨），所以这不是入口坏了；页面「上新智能体」那栏（`type:recent`）实测能查到我们（`研伴·文献检索智能体 1.5.1`）。🔴 不做任何绕过去的动作（自己往 alive-delta 投 delta＝篡改平台共享读模型）。证据：`输出/证据/轮309/平台查询框_同接口复刻.log`、`alive-delta归属判定.log`、`alive停摆归因.log`。
 - **仍未闭的两格（外部依赖，写清楚不粉饰）**：①平台 monitor 的 `heartbeat liveness` 读数——`wt.ioa.pub` 上
   该路径没有对外 JSON 端点（`/heartbeat/...`、`/api/heartbeat/...`、`/acps-amp-v1/...` 全部回落到控制台 HTML），
   CLI 又指向 `localhost:9009` ⇒ 只能从平台控制台的页面读（要人配合点一次）；我方侧能证的已到边界（送得进去、

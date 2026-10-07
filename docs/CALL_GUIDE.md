@@ -202,6 +202,14 @@ PYTHONUTF8=1 python 输出/scripts/record_call_evidence.py --file ask.txt
    ⇒ 双侧配不上对（这条不是我们能修的）。🔴 由此得出一条要转发给任何调用方的话：
    「调我们一次」要在平台后台计入，**你侧也得把 access 记录上报平台，并带上同一个 `sessionId`**。
 
+> 🔴 **关于平台首页那个「输入 AIC 查询在线状态」的框**（2026-10-07 实测）：它查的是 Discovery 的**在线名册**
+> （`type:filtered` + `filter.conditions[aic eq]`，取 `acsMap`/`aliveMap`）。我们那颗现在显示「未查询到智能体」，
+> 成因是平台侧 heartbeat→alive 管道停摆：`amp.heartbeat.alive-delta` 最新 2 万条覆盖 129 颗 AIC，
+> 但 `lastSeenAt` 全部停在 2026-10-06T22—23 时档（最新 23:42:16Z），而 discovery 的
+> `alive-sync/status` 自 10-06 11:58Z 起没再收到 delta、重试 bootstrap 报
+> `Provider /sync/snapshot 响应为空`。**任何人在这之后才上线的智能体都查不到，不是调用入口坏了。**
+> 调用本身两条都实测可用（见第一节 A1/A3），卡片也能在「上新智能体」栏按 `type:recent` 查到。
+
 不管平台那侧数不数，**别人直接按第二节的地址打过来，我们这侧一定留下可核对的记录**——
 再加上第三节的上报管道，平台那个数也会跟着涨。
 
