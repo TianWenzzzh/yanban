@@ -38,11 +38,14 @@ from fastapi import FastAPI
 
 from sources import multi_source_search
 
-# 平台分配的正式 AIC。轮 308c 身份迁移：HTTP 侧（卡/健康/应答 senderId/落账 callee）用**新授权那颗**
-# …1022（平台侧由 1.5.0 记录审批通过时授予，客户端不能自选 AIC）；MQ 侧身份必须留在 …05BB——
-# 两张已通过记录的 AMQP 收件箱都冻结为 inbox_05BB（已通过的记录客户端改不了，见
-# `registry-server` 的 `_ensure_agent_is_editable`），跟着 HTTP 身份一起换会把群组那条路指空。
-PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.B3AOPA.DZGBZX.1022"
+# 平台分配的正式 AIC。轮 309 第二次身份迁移：1.5.1 记录审批通过时平台授予的新 AIC（现读公开
+# discovery：`输出/证据/轮309/discovery_1DHO_原卡.json`）。上一版那颗 …1022（1.5.0）已随版本作废——
+# 平台规则实测（registry-server 源码+控制台）：客户端**不能自选 AIC**（create schema 无此字段），
+# 审批通过时给新记录**生成全新 AIC**，且已通过记录客户端**永远不能再改**（`_ensure_agent_is_editable`）
+# ⇒ 每换一版就换一颗身份，服务器必须跟着迁，否则「在册卡 / 运行身份 / 证书身份」三者不一致。
+# MQ 侧身份必须留在 …05BB——那张已通过记录的 AMQP 收件箱冻结为 inbox_05BB（**平台侧 1.5.1 卡上现在
+# 也是这一颗**，逐字见上面那份 discovery 原卡的 endPoints），跟着 HTTP 身份一起换会把群组那条路指空。
+PARTNER_AIC = "1.2.156.3088.1.BUPT.BNN2UD.A0G0KD.YYTVI4.1DHO"
 PARTNER_AIC_MQ = "1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB"
 PARTNER_NAME = "yanban-literature"
 
@@ -61,6 +64,21 @@ access_emitter = AccessEmitter(AMP_LOG_DIR / f"amp_access_{PARTNER_NAME}.jsonl",
 
 REVIEW_KEYWORDS = ("综述", "框架", "脉络", "开题", "研究空白", "相关工作")
 GREETINGS = ("你好", "您好", "hello", "hi", "在吗", "谢谢", "再见", "是什么", "介绍一下你")
+
+# 🔴 综述支的入场判据不能对**整段**文本做子串匹配（轮 309 队长交接文档实测）：
+#    「检索钓鱼网页检测相关的 3 篇真实论文，……不要生成综述模板。」是一次检索请求，
+#    却被否定句里的「综述」推进了 GLM 综述支——调用方要的是可核验论文，拿到的是提纲。
+#    做法：把否定词带出的那一小段（到下一个句读为止）整段摘掉，再匹配关键词表。
+#    两条边界都钉了用例：① 摘掉否定段后，同一句里**其余**位置的真综述需求照旧进综述支
+#    （`test_review_request_with_a_negated_secondary_word_still_reviews`）；
+#    ② 关键词表一字未松，正向请求照旧（`test_a_genuine_review_request_still_takes_the_review_branch`）。
+_NEGATED_SEGMENT = re.compile(r"(?:不要|不用|不许|不能|别再|别|无需|无须|不是|请勿|禁止|避免|不想|不希望|拒绝)"
+                              r"[^，。,；;、！!？?]*")
+
+
+def _review_requested(raw: str) -> bool:
+    """这句话是在**要**综述（而不是在说"不要综述"）。"""
+    return any(k in _NEGATED_SEGMENT.sub("", raw or "") for k in REVIEW_KEYWORDS)
 
 
 def _input_text(command: TaskCommand) -> str:
@@ -154,13 +172,39 @@ def _topic_hint(raw: str) -> str:
             "也可以直接对着这条任务再补一句，不必重发。")
 
 
+_CLAUSE_SPLIT = re.compile("[，。,、！!？?；;：:]")
+# 只放**以取数动词开头**的小句进来当主题来源（可选前缀是「请/帮我/麻烦」这类客套）。
+# 为什么是窄门而不是"所有小句"：轮 309 之前试过对每个小句剥词，「不查文献也想问清楚」被剥成
+# 「不也想问清楚」——长度/壳/指代三关全过，于是 KNOWN_MISS 那两条钉着的宁缺毋造当场破了。
+_REQUEST_CLAUSE = re.compile(r"^(?:请|帮我|麻烦|务|先|直接)*\s*"
+                             r"(?:检索|搜索|查找|查阅|调研|梳理|整理)")
+
+
+def _request_clauses(text: str) -> list[str]:
+    """多分句外部请求里，那些「自己就是一条取数指令」的小句。
+
+    🔴 为什么要有这一步（轮 309 队长交接文档实测）：`检索钓鱼网页检测相关的 3 篇真实论文，列出题名、
+    作者、年份、DOI 或原文链接，不要生成综述模板。` 是一次主题说得很清楚的请求，但剥词通道吃**整段**
+    文本，剥完把后半截的「题名、作者」这些句读一起留下 ⇒ `_usable_topic` 的「中间不带标点」必然否掉它
+    ⇒ 调用方收到「请补充研究主题」（验收④要的就是这条不许发生）。分句后各句自己过筛。
+    """
+    out = []
+    for clause in _CLAUSE_SPLIT.split(text or ""):
+        c = clause.strip()
+        if c and _REQUEST_CLAUSE.match(c):
+            out.append(c)
+    return out
+
+
 async def _extract_topic(text: str) -> str:
     t = (text or "").strip()
     if not t:
         return ""
     # 两条规则通道都过筛时取**最短**的那个：实测 `capture_topic("检索多智能体协作方向的文献")`
     # 给带动词的「检索多智能体协作」，而剥词给「多智能体协作」——名词短语才是好检索式。
-    valid = [x for x in (capture_topic(t), _strip_candidate(t)) if _usable_topic(x)]
+    # 候选来源＝整段 ＋ 各条取数小句（`_request_clauses` 的来历与窄门理由），尺子还是同一把。
+    sources = [t, *_request_clauses(t)]
+    valid = [x for src in sources for x in (capture_topic(src), _strip_candidate(src)) if _usable_topic(x)]
     if valid:
         return _trim_edges(min(valid, key=len))
     # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
@@ -243,7 +287,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
 
     raw = _input_text(command)
     topic = await _extract_topic(raw)
-    is_review = any(k in raw for k in REVIEW_KEYWORDS)
+    is_review = _review_requested(raw)
 
     lowered = raw.strip().lower()
     is_greeting = (len(raw.strip()) <= 8 and lowered.rstrip("!！.?？") in {g for g in GREETINGS}) or any(
@@ -340,7 +384,7 @@ async def _run_capability(raw: str) -> tuple[str, str]:
     会把那颗客户端占住，而且平台侧看我们就是"接了任务不交付"。
     """
     topic = await _extract_topic(raw)
-    is_review = any(k in raw for k in REVIEW_KEYWORDS)
+    is_review = _review_requested(raw)
     if not topic or len(topic) < 2:
         raise ValueError("请补充研究主题")
     if is_review:

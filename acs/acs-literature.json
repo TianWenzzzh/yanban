@@ -1,5 +1,5 @@
 {
-  "aic": "1.2.156.3088.1.BUPT.BNN2UD.B3AOPA.DZGBZX.1022",
+  "aic": "1.2.156.3088.1.BUPT.BNN2UD.A0G0KD.YYTVI4.1DHO",
   "name": "研伴·文献检索智能体",
   "active": true,
   "skills": [
@@ -51,22 +51,31 @@
       ]
     }
   ],
-  "version": "1.5.0",
-  "provider": {},
+  "version": "1.5.1",
+  "provider": {
+    "url": "",
+    "license": "",
+    "department": "",
+    "organization": "研伴科研协作团队"
+  },
   "endPoints": [
     {
-      "url": "http://47.95.252.83:8031/rpc",
-      "transport": "JSONRPC",
-      "security": []
-    },
-    {
-      "url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB",
-      "transport": "AMQP",
+      "url": "https://47.95.252.83:8443/rpc",
       "security": [
         {
           "mtls": []
         }
-      ]
+      ],
+      "transport": "JSONRPC"
+    },
+    {
+      "url": "amqps://wt.ioa.pub:5671/acps?inbox=inbox_1.2.156.3088.1.BUPT.BNN2UD.V1R7FH.U8O0NE.05BB",
+      "security": [
+        {
+          "mtls": []
+        }
+      ],
+      "transport": "AMQP"
     }
   ],
   "description": "研伴科研协作智能体团队的文献检索 Partner：面向研究生和科研人员，根据研究主题、关键词、时间范围与学术数据库范围检索中英文学术文献，输出结构化文献清单（题名/作者/年份/来源/摘要/DOI）并按相关度组织；支持生成研究主题的文献综述框架与研究方向脉络梳理。本智能体是「研伴」多智能体科研协作系统的成员之一，通过 AIP 协议与主控 Leader 及其他科研 Partner（实验设计、数据分析、论文写作、模拟审稿）协同完成科研任务。",
@@ -84,7 +93,7 @@
       "description": "智能体间mTLS双向认证"
     }
   },
-  "lastModifiedTime": "2026-09-20T08:48:39.423699+08:00",
+  "lastModifiedTime": "2026-10-07T10:48:39.352101+08:00",
   "defaultInputModes": [
     "text/plain",
     "application/json"
