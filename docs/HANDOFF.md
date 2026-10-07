@@ -42,8 +42,24 @@
   （`cp -a` 回来 ＋ `docker restart yanban-amp-ship`）；伙伴 5 颗文件原始字节在
   `输出/scripts/_scratch/r306_partner_backup/<时间戳>/*.orig`（注入器自带回滚）；换证回滚点将在
   `/root/yanban_tls_r308/certs/server.{pem,key}.bak_r309`，`migrate_r309_identity.py` M4 不过会自动写回并 restart。
-- **下一步（等一次登录）**：跑 `ops/migrate_r309_identity.py` 闭掉证书那一格 → 照 …1DHO 卡复验 `REACHED_PROTOCOL` →
-  按拍板删除 1.5.0 记录（去掉死卡）→ 用 `acps-cli monitor heartbeat liveness <AIC>` 或控制台读平台侧心跳是否 alive。
+- **14:2x—14:4x 追加：证书那一格已闭（用户重登后一次跑完）**。`ops/migrate_r309_identity.py` M0—M7 ⇒
+  `MIGRATE_RC=0`：EAB 取到 → 签 `r309_1DHO_server.pem` → openssl 三道（CN=…1DHO／SAN=URI:acps://…1DHO／EKU serverAuth，
+  notAfter 2026-11-25、签发方 Agent CA Intermediate）→ 换终结器证书后用**无 SNI 与 SNI=IP 两条臂**读 peer CN 都==…1DHO
+  → 注入 5 颗 `INJECT_RC=0` → `/health`、运行时卡、账本 callee 三处现读一致 → 回路重启重读身份 →
+  照 …1DHO 卡默认档 SDK 复验 `REACHED_PROTOCOL`。三臂独立复验在 `输出/证据/轮309/平台照卡能否调通_迁移后三臂.log`
+  （`CANCALL_RC=0`）：A1 照卡通、A2 把 expected 换成旧那颗 …1022 **必须 BLOCKED**（这条是分辨力负控——它要也通，
+  说明身份断言根本没在验，A1 的"通"就不算证据）、A3 明文那条一发真检索照旧 `awaiting-completion`。
+  随后按拍板删 1.5.0（`delete_r309_superseded_record.py` 四道护栏：登录态活着→原卡先存证→现役 1.5.1 必须在→
+  公开 8443 的 peer CN 已是新那颗 ⇒ 才动手；回执 `status=deleted`、`agent list` 复问已不在名下 ⇒ `DELETE_RC=0`），
+  discovery 移除由 `wait_r309_oldcard_gone.py` 在盯（轮 308c 实测该移除有 10—40 分钟延迟，"删完立刻还在"不等于失败）。
+  心跳那一格另加一条**闭环**证据（比按窗口抽样强）：`probe_r309_heartbeat_roundtrip.py` 从共享卷取**现役那颗的一条真实心跳**
+  原样送进 `amp.heartbeat`，再用 Produce 回执的 base_offset 从主题里 Fetch 回来**逐字比对相等**，批次 ts_type=1
+  （`RT_RC=0`）。业务验收在迁移后复跑仍 `AC_RC=0`。
+- **仍未闭的两格（外部依赖，写清楚不粉饰）**：①平台 monitor 的 `heartbeat liveness` 读数——`wt.ioa.pub` 上
+  该路径没有对外 JSON 端点（`/heartbeat/...`、`/api/heartbeat/...`、`/acps-amp-v1/...` 全部回落到控制台 HTML），
+  CLI 又指向 `localhost:9009` ⇒ 只能从平台控制台的页面读（要人配合点一次）；我方侧能证的已到边界（送得进去、
+  时间戳由平台打、DLQ 未涨）。②平台后台"被调用次数"的**绝对值**仍远低于我方账本——已量清是双侧配对口径
+  （对方 caller 不上报就配不上）＋每换一版计数分裂到新一颗，不是新故障。
 
 
 ## 2026-10-06（19:0x）· AI-S · 轮 181—308c：**平台侧全链打通**——被调用可计数、能上榜、别人照卡能调进来

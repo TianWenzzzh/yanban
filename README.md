@@ -44,6 +44,7 @@ bash deploy.sh            # 构建并拉起 7 服务 + 健康探活
   - **「被调用次数」已闭环并有真实外部调用方**：上报管道（Kafka `wt.ioa.pub:19092`）＋自调回路常驻，
     24h 窗口现读 caller/callee 榜有数；外部团队 `…EZTK03.RZFXLE.0RMY` 已打进 16 发全 200 并逐发落账。
   - 心跳上报已接：`amp.heartbeat` 平台侧读回证实在册那颗在主题内（LogAppendTime，DLQ 未增长）。
-  - 🔴 **唯一未闭的一格**：TLS 终结器上还挂着上一版 `…1022` 的证书；换证需一次人工 `acps-cli auth login`，
-    登录后跑 `ops/migrate_r309_identity.py`（签发→三道校验→换证→照新卡复验，失败自动回滚）。
+  - ✅ 2026-10-07 14:2x 证书这一格已闭：`ops/migrate_r309_identity.py` M0—M7 全过（`MIGRATE_RC=0`），
+    现在**在册卡 / 运行身份 / 证书身份三者逐字一致**（三臂复验：照 …1DHO 卡 SDK 默认档 `REACHED_PROTOCOL`，
+    把 expected 换成旧那颗必须 BLOCKED＝分辨力负控）；1.5.0 那张死路卡已按拍板删除（`DELETE_RC=0`）。
   - 对外怎么调、「次数怎么被平台数到」：见 [docs/CALL_GUIDE.md](docs/CALL_GUIDE.md)；全线时间线与后续方向见 HANDOFF 最新节。

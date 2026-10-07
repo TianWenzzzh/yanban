@@ -10,7 +10,8 @@
 | 用途 | 地址 | 实测 |
 |---|---|---|
 | **被调用的入口**（在册那颗智能体，AIP JSON-RPC） | `http://47.95.252.83:8031/rpc` | 2026-10-06 一发真检索：HTTP 200、`state=awaiting-completion`、产物 423 字、1.0s |
-| **同上、平台守规矩那条**（https＋mTLS，给智能体/平台用） | `https://47.95.252.83:8443/rpc` | 2026-10-07 公网同一句也拿到 `state=awaiting-completion` ＋ 915 字产物；🔴 证书那格还差一次人工登录（见下面"在册身份"那段） |
+| **同上、平台守规矩那条**（https＋mTLS，给智能体/平台用） | `https://47.95.252.83:8443/rpc` | 2026-10-07 14:2x 起 **SDK 默认档照卡调已通**（`identity_binding_enabled=True`＋`expected_partner_aic=…1DHO`
+     ⇒ 进到协议层 `-32001`＝服务端应答；同一发裸 HTTP 也拿到 `awaiting-completion`＋915 字产物） |
 | 智能体卡（ACS，可直接给平台/同学看） | `http://47.95.252.83:8031/.well-known/agent-card.json` | 200；卡上 aic 与运行时 `/health` 自报逐字相等（2026-10-07 现读） |
 
 🔴 **地址为什么写成 IP 而不是域名**：带 `47.95.252.83.sslip.io` 这个 SNI 的 ClientHello 会被链路直接 RST
@@ -33,10 +34,11 @@
 在册智能体的名字与身份：`yanban-literature` ／ AIC `1.2.156.3088.1.BUPT.BNN2UD.A0G0KD.YYTVI4.1DHO`
 （2026-10-07 迁移。平台规则实测：**每次审批通过都授予全新 AIC**、客户端不能自选，而已通过的记录客户端永远不能再改
 ⇒「改卡片＝发新版本＝换 AIC」是平台机制不是我们的选择。现在线上运行身份（`/health`）、智能体卡、
-服务端账本的 callee 三处都已现读对齐这颗 …1DHO；🔴 **TLS 终结器上那张证书还是上一版 …1022**，
-换证要一次人工 `acps-cli auth login`（登录后一条命令跑完：签发→CN/SAN/EKU 三道校验→换证→失败自动回滚→照新卡复验）。
-在那之前，请按上面第一条（裸 HTTP `:8031/rpc`）或关掉 SDK 身份绑定的形状调；用 SDK 默认档＋
-`expected_partner_aic=…1DHO` 会停在证书 CN 那一步。）
+服务端账本的 callee 三处都已现读对齐这颗 …1DHO；**TLS 证书也已换成这颗**（`CN=…1DHO`、
+`SAN=URI:acps://…1DHO`、EKU=serverAuth、notAfter 2026-11-25、签发方 Agent CA Intermediate）
+⇒「在册卡 / 线上运行身份 / 服务器证书身份」三者现在逐字一致。SDK 默认档照卡调实测进到协议层
+（三臂复验 `CANCALL_RC=0`：照卡通；把 `expected_partner_aic` 换成上一版 …1022 会被
+`SenderIdentityMismatchError` 拦住——这条分辨力负控证明断言真在验，不是摆设。）
 `…V1R7FH.U8O0NE.05BB` 是**群组/MQ 那条身份**，故意不跟着换：平台 1.5.1 那张卡的 AMQP 收件箱逐字仍是
 `inbox_…05BB`（取回件 `输出/证据/轮309/discovery_1DHO_原卡.json`），跟着 HTTP 身份一起换等于把群组那条路
 指进一个没人收的箱子。
@@ -170,18 +172,19 @@ PYTHONUTF8=1 python 输出/scripts/record_call_evidence.py --file ask.txt
    ⇒「改卡片＝发新版本＝换身份」是平台规则；而 `sslip.io` 那条域名形状已被实测证伪（带该 SNI 的握手被链路 RST），
    所以新卡是 IP 形式——这也是"1.5.1 的地址为什么和 1.5.0 长得不一样"的答案。
    老的 1.3.0 记录（`…05BB`，卡冻结在老机死路）已按拍板删除、历史计数保留，删除传播到 discovery 有 10—40 分钟延迟
-   （实测 `OLDCARD_RC=0`）。🔴 1.5.0（`…1022`）那张：**等证书迁完就删**（已拍板）；在它还在的这段时间，
-   照它来的调用会撞上"卡说 …1DHO、服务器答 …1DHO、证书 CN 还是 …1022"这一格不一致。
+   （实测 `OLDCARD_RC=0`）。1.5.0（`…1022`）那张死路卡**已于 2026-10-07 14:2x 删除**
+   （`delete_r309_superseded_record.py` 四道护栏后执行，回执 `status=deleted`、`agent list` 复问已不在名下，
+   `DELETE_RC=0`）；discovery 里的移除有 10—40 分钟延迟，由 `wait_r309_oldcard_gone.py` 在盯
+   ——在它消失之前，照 1.5.0 那张卡来的调用会撞上域名 SNI 被链路重置（那条 URL 本来就是死路）。
 
-2. ⏳ **证书这一格还差一次人工登录**（本轮唯一卡住的一格，不是我方能自己做完的）：线上运行身份（`/health`）、
-   智能体卡、服务端账本的 callee 三处都已现读对齐 `…1DHO`；但 TLS 终结器上还挂着上一版 `…1022` 的证书。
-   换证要走平台侧 EAB/签发 ⇒ `acps-cli auth login` 是交互式人工（现读 `Invalid refresh token (status=401)`）。
-   登录后一条命令跑完：`输出/scripts/migrate_r309_identity.py`（M1 取 EAB → M2 签发 serverAuth →
-   M3 CN/SAN/EKU 三道校验 → M4 换终结器并用**无 SNI／SNI=IP 两条臂**验 peer CN、不过自动回滚，备份后缀
-   `.bak_r309` → M5 注入 → M6 回路重读 → M7 照 `…1DHO` 卡做默认档 SDK 复验，要求 `REACHED_PROTOCOL`）。
-   🔴 在那之前请对方按第一条裸 HTTP（`:8031/rpc`）或关掉 SDK 身份绑定的形状调；用 SDK 默认档＋
-   `expected_partner_aic=…1DHO` 会停在证书 CN 那一步。证书形状本身不变：`SAN=URI:acps://<AIC>`、无 DNS/IP
-   ⇒ 客户端须「Agent CA ＋ `CERT_REQUIRED` ＋ 只关 check_hostname（主机名这一维，链校验保留）」。
+2. ✅ **证书这一格已闭上**（2026-10-07 14:2x，用户重登后一次跑完）：`migrate_r309_identity.py` M0—M7 全过
+   ⇒ `MIGRATE_RC=0`。取 EAB → 签 serverAuth 证书 → openssl 三道校验（CN／SAN URI／EKU）→ 换终结器证书
+   并用**无 SNI 与 SNI=IP 两条臂**读 peer CN 都要等于 …1DHO → 注入 5 颗文件逐字节对账 → 自调回路重启后重读身份
+   → 照 …1DHO 卡做默认档 SDK 复验 `REACHED_PROTOCOL`（三臂独立复验 `CANCALL_RC=0`，含一条分辨力负控：
+   把 expected 换成上一版 …1022 必须被 `SenderIdentityMismatchError` 拦住）。
+   回滚点：`/root/yanban_tls_r308/certs/server.{pem,key}.bak_r309`（M4 不过时脚本自己写回并 restart）。
+   证书形状不变：`SAN=URI:acps://<AIC>`、无 DNS/IP ⇒ 客户端仍须「Agent CA ＋ `CERT_REQUIRED` ＋
+   只关 check_hostname（主机名这一维，链校验保留）」；SDK 默认档现在可以直接用，不必再关身份绑定。
 
 3. ✅ **心跳上报这一格已修到我方能做的边界**：机制是读平台源码确认的——`monitor-server/app/heartbeat/writer.py`
    消费 Kafka `amp.heartbeat`（不是"文件放对地方就行"）。我们卷里那 6 个 `amp_heartbeat_*.jsonl` 每 15 秒各一行、
