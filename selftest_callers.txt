@@ -14,3 +14,4 @@
 1.2.156.3088.1.9999.R182CHK.SELFTEST.0001 轮 182c 伙伴审计链自检（deploy_partners_audit/verify_rpc_audit_live）
 1.2.156.3088.1.9999.R197CHK.CLOUD.54bd06a7 轮 197 Leader /rpc 派发自检（probe_leader_tool_rpc_r197）
 guest-selftest 轮 306 交付件自测（未填 AIC 时的 guest- 前缀形状之一）
+1.2.156.3088.1.9999.R310CHK.SELFTEST.0001 轮 310 回声自激专项：4 发形状诊断（r310diag-pure-68edf8e7 / -echo-8996a884 / -rewritten-e709a39c / -gwown-30167128）＋1 发修复验证（r310fix-50adb948，走公网 mTLS 入口那发）；被调方 access 账里逐发有一行，取数台账 输出/_logs/r310_g5_selfcall.log

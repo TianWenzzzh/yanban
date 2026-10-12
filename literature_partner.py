@@ -6,7 +6,7 @@
 
 行为契约（与 ACS 描述一致）：
 - 缺研究主题 → awaiting-input 提示补充
-- 输入含"综述/框架/脉络/开题" → 综述框架技能；否则 → 检索技能
+- 输入含"综述/框架/脉络/开题" → 综述框架技能；引号内的示例不算，同一句里有取数要求（找/查/检索/列出＋论文/文献/DOI）时按检索走
 - 检索失败（网络等） → failed；生成失败 → failed
 """
 
@@ -76,9 +76,29 @@ _NEGATED_SEGMENT = re.compile(r"(?:不要|不用|不许|不能|别再|别|无需
                               r"[^，。,；;、！!？?]*")
 
 
+# 🔴 轮 310 线上实测：这条入场判据还会被**两种不是需求本身的东西**骗进去——
+#    ① 引号里的示例：我们那句兜底提示里举的示例之一（含两枚提线词）被外部网关原样并回下一轮请求，
+#      一次检索请求就进了综述支，产物一条 DOI 都没有；
+#    ② 外部网关替用户重写需求时爱用提纲词，可同一句里明明写着"找/列出＋论文/DOI"这种取数要求。
+#    所以加下面两条窄门，关键词表一字不松（轮 309 那两条边界用例照旧过）。
+_QUOTED_SEGMENT = re.compile("[「『“][^」』”]*[」』”]")
+_FETCH_VERB = re.compile("(?:找|查|检索|搜索|查找|查阅|列出|给我|推荐)")
+_DOC_NOUN = re.compile("(?:论文|文献|DOI|篇)")
+
+
 def _review_requested(raw: str) -> bool:
-    """这句话是在**要**综述（而不是在说"不要综述"）。"""
-    return any(k in _NEGATED_SEGMENT.sub("", raw or "") for k in REVIEW_KEYWORDS)
+    """这句话是在**要**综述（不是在说"不要综述"，也不是在引用一个例子）。
+
+    🔴 归一化必须在取数优先判据**之前**（轮 311 实测，S11 那发）：「只给 RAG 综述提纲，不要检索论文」
+    是一次明确的提纲请求，而轮 310 那版把 `_FETCH_VERB`/`_DOC_NOUN` 跑在了**原文**上——
+    否定段里的"检索"和"论文"各自命中，于是 `return False` 抢先发生、摘否定小句那步根本没跑到，
+    真提纲需求被拉去检索（`输出/_logs/r311_p1_topic_echo_runB.log`，队长 §3.1 与用例 05 要的是反面）。
+    现在的次序：先摘引号内示例与否定小句，剩下的话里既有取数要求就不给死提纲。
+    """
+    s = _NEGATED_SEGMENT.sub("", _QUOTED_SEGMENT.sub("", raw or ""))
+    if _FETCH_VERB.search(s) and _DOC_NOUN.search(s):
+        return False
+    return any(k in s for k in REVIEW_KEYWORDS)
 
 
 def _input_text(command: TaskCommand) -> str:
@@ -90,7 +110,7 @@ def _input_text(command: TaskCommand) -> str:
 
 def _strip_candidate(text: str) -> str:
     """剥掉指令词后的**候选**主题——它只是候选，能不能当主题要过产品自己的谓词（见 `_extract_topic`）。"""
-    t = re.sub(r"帮我|请|检索|查找|搜索|调研|梳理|整理|一下|关于|方向的|文献|论文|综述|框架|开题|报告|近?五?三?年|\d+\s*篇", "", text)
+    t = re.sub(r"帮我|请|找|检索|查找|搜索|调研|梳理|整理|一下|关于|方向的|文献|论文|综述|框架|开题|报告|近?五?三?年|\d+\s*篇", "", text)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -111,8 +131,15 @@ def _strip_candidate(text: str) -> str:
 from companion.intent.extractor import _topic_ok, capture_topic  # noqa: E402
 
 
-_PUNCT_IN_TOPIC = re.compile("[，。,、！!？?；;：:/\\\\]")
-_EDGES = "：:，,、；;。！!？?…·「」《》\"'()（）[]【】 \t"
+# 🔴 轮 311 实测（E5，`输出/_scratch/r311_p14_measure_quoted_echo.py`）：网关把请求包进 JSON 信封时，
+#    剥词剩下的 `{"text` 居然过了筛当"主题"——`_EDGES` 只剥**两端**，剥不掉骑在中间的信封字面。
+#    信封字符不是名词短语的一部分：加进"中间不许有标点"那道屏，宁可回一句澄清，也不拿半个信封去检索。
+_PUNCT_IN_TOPIC = re.compile("[，。,、！!？?；;：:/\\\\{}\"“”]")
+# 🔴 轮 311 实测：剥词出来的候选带着全角引号与尾「的」直接进了检索式
+# （`找关于“钓鱼网站检测”的论文` ⇒ `'找“钓鱼网站检测”的'`，`输出/_logs/r311_p1_topic_echo_runB.log` 的 S5），
+# 而 `_strip_candidate` 的动词表里当时没有「找」（S1 那发给出的是 `'找 多智能体协作'`）。
+# 两头剥的字符集补上弯引号与「的」：只在**两端**剥，`多智能体协作中的任务分配` 这种中间的「的」照旧保住。
+_EDGES = "：:，,、；;。！!？?…·「」『』《》“”‘’\"'()（）[]【】 \t的"
 
 
 def _trim_edges(cand: str) -> str:
@@ -165,7 +192,7 @@ def _topic_hint(raw: str) -> str:
              "不含「你/我/他/这/那/什么/怎么/科研」这类指代与疑问词、中间不带标点")
     near = _near_miss(raw)
     if not near:
-        return (f"请补充研究主题：一个名词短语就行，例如「多智能体协作」「RAG 综述框架」。"
+        return (f"请补充研究主题：一个名词短语就行，例如「多智能体协作」「RAG 与知识图谱」。"
                 f"（主题的尺子：{shape}。也可以直接接着这条任务再补一句，不必重发。）")
     return (f"请补充研究主题：我把你说的收成「{near}」，但它没通过检索主题的尺子（{shape}）。"
             "换个更窄的名词短语就行，例如「多模态大模型 文献理解」；"
@@ -196,17 +223,95 @@ def _request_clauses(text: str) -> list[str]:
     return out
 
 
+# ── 回声分层：我们上一轮发给调用方的话不是用户意图 ──────────────────────────────
+# 🔴 实测链（`输出/_logs/r311_p1_topic_echo_runB.log` 的 S2/S3/S4）：外部网关会把我们的兜底提示
+#    **原样并回**下一轮请求文本，于是主题通道看见的输入是"用户补的那一个词 + 我们自己的整句话"。
+#    把「主题」判成壳词（同轮 `companion/intent/extractor.py` 的 `_TOPIC_SHELL`）之后，顶上来的
+#    换成了同一句里的 `'尺子'`——它也是从我们那句「（主题的尺子：…）」里抠出来的。
+#    ⇒ 继续往壳词表里加词是打地鼠；按**来源**分层才是根：这些片段是**我们说的**，
+#      哪怕它是合法名词短语，也不是用户这轮给的主题（队长 §2.2 明写"旧提示中的『主题』及示例不能参与竞争"）。
+# 🔴 锚点取"这些字面只出现在我们自己的 `_topic_hint` 两条分支里"这一事实，**不是**"引号里的内容"——
+#    后者会误删用户自己用引号括起来的真实主题（队长 §2.4 点名的风险；实测两面都在同日志的 S5/S6：
+#    现况并没有删引号内容，真删了反成新缺陷，所以这里只摘自己的话、不摘引号）。
+_OUR_PHRASES = ("请补充研究主题", "我把你说的收成", "主题的尺子", "换个更窄的名词短语",
+                "也可以直接", "不必重发", "例如「")
+_ECHO_REGION = re.compile("(?:" + "|".join(re.escape(p) for p in _OUR_PHRASES) + r")[^。；）]*[。；）]?")
+# 🔴 引号是**谁的**，决定这一刀停在哪（队长 §2.4 点名的误删风险；实测 E1/E2：用户把我们的兜底句括在
+#    自己的引号里引述时，`[^。；）]*` 一路吃到句末，把他后半句的真需求一起摘走 ⇒ 该检索的被反问）。
+#    带引号的那一份先按"只摘引号内"处理，剩下的常规回声（网关原文并回，不带引号）照旧摘到句末界。
+_QPAIRS = (("「", "」"), ("『", "』"), ("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'"))
+_ALTS = "|".join(re.escape(p) for p in sorted(_OUR_PHRASES, key=len, reverse=True))
+_QUOTED_ECHO = re.compile("|".join(
+    r"%s[^%s]*(?:%s)[^%s]*%s" % (re.escape(a), re.escape(b), _ALTS, re.escape(b), re.escape(b))
+    for a, b in _QPAIRS))
+# 裸名词通道的起点黑名单：以小句是"指令／否定／连接"的一半开头时，它不是名词短语。
+# 这条是轮 309 的实测教训（`:190` 的窄门注释）：对所有小句剥词会把「不查文献也想问清楚」剥成
+# '不也想问清楚'——长度/壳/指代三关全过 ⇒ 宁缺毋造那道防线就破了。
+_BARE_NOUN_START = re.compile(r"^(?:不|别|没|也|但|而|或|且|要|想|请|帮|给|还|就|都|很|太|把|和|与|跟|对|由于|因为)"
+                              r"|(?:怎么|什么|为何|如何|吗|呢)")
+_CLAUSE_SPLIT_ALL = re.compile(r"[，。,、！!？?；;：:（）()]")
+
+
+def _user_span(text: str) -> str:
+    """把"我们上一轮的话"从**主题通道**的输入里摘出去；原文照旧完整保留给路由与诊断。
+
+    跑到不动点 ⇒ 重复执行不逐次吞掉内容（幂等这条由 `tests2/test_partner_topic_priority_r311.py` 钉）。
+    """
+    s = text or ""
+    for _ in range(5):
+        nxt = _ECHO_REGION.sub("", _QUOTED_ECHO.sub("", s))
+        if nxt == s:
+            break
+        s = nxt
+    return s
+
+
+def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
+    """一段文本里所有过筛的候选主题。
+
+    两条老通道（产品的 `capture_topic` + 本文件的剥词 `_strip_candidate`，对整段与各条取数小句各跑一次）
+    优先；它们全空且 `allow_bare` 时才走**裸名词通道**——用户这轮可能只补了一个词（「钓鱼网站」），
+    没有任何取数触发词供正则命中，而那个词本身就是主题（队长 §2.2 要的就是这一格）。
+
+    🔴 `allow_bare` 由调用方绑在"这发输入里确实检测到回声"上。无条件放开会重新踩进轮 309 那个坑，
+    本轮就是这么红的（`输出/_logs/r311_p3_subset_after_fixes.log`）：
+    「只回一句：你现在能正常工作吗？不要检索。」被收成 `'只回一句'` 直接去检索＝该反问的不反问；
+    KNOWN_MISS 那条长句被收成 `'CiteSeer'`＝钉着的"宁缺毋造"被洗掉。
+    绑在回声锚点上才叫"接续上一轮"，不是"任何小句都能当主题"。
+    """
+    out = []
+    for src in [s, *_request_clauses(s)]:
+        for cand in (capture_topic(src), _strip_candidate(src)):
+            if _usable_topic(cand):
+                out.append(_trim_edges(cand))
+    if out or not allow_bare:
+        return out
+    for clause in _CLAUSE_SPLIT_ALL.split(s):
+        c = clause.strip()
+        if not c or _BARE_NOUN_START.search(c):
+            continue
+        cand = _strip_candidate(c)
+        if _usable_topic(cand):
+            out.append(_trim_edges(cand))
+    return out
+
+
 async def _extract_topic(text: str) -> str:
     t = (text or "").strip()
     if not t:
         return ""
-    # 两条规则通道都过筛时取**最短**的那个：实测 `capture_topic("检索多智能体协作方向的文献")`
-    # 给带动词的「检索多智能体协作」，而剥词给「多智能体协作」——名词短语才是好检索式。
-    # 候选来源＝整段 ＋ 各条取数小句（`_request_clauses` 的来历与窄门理由），尺子还是同一把。
-    sources = [t, *_request_clauses(t)]
-    valid = [x for src in sources for x in (capture_topic(src), _strip_candidate(src)) if _usable_topic(x)]
-    if valid:
-        return _trim_edges(min(valid, key=len))
+    # 🔴 来源优先于长度（轮 311 实测，队长 §2.1/§2.2）：先在**用户这轮的话**里挑主题；
+    #    挑不出来时**不许**回落到"我们上一轮发给调用方的话"里去挑一个泛词——那正是
+    #    截图那一格的机制（把「主题」判成壳词之后，顶上来的换成了同一句话里的「尺子」，
+    #    `输出/_logs/r311_p1_topic_echo_runB.log`）。
+    #    同一来源之内仍按最短兜底（轮 301 定的那条：`检索多智能体协作` 输给 `多智能体协作`），
+    #    队长要的"按轮次/明确性/槽位打分"得先有会话状态才谈得上（伙伴侧现在连跨轮恢复都没有，
+    #    见 `输出/_scratch/r311_stage1_findings.md` 的分叉点表），这一轮不假装实现了它。
+    span = _user_span(t).strip()
+    # 只有"这发里混着我们上一轮的话"时才允许走裸名词通道（理由见 `_topic_candidates` 的 🔴 段）
+    pool = _topic_candidates(span, allow_bare=(span != t)) if span else []
+    if pool:
+        return _trim_edges(min(pool, key=len))
     # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
     #    「只回一句：你现在能正常工作吗？不要检索。」编成一句合法主题（本地用空桩测不到这一层，
     #    是部署后 A/B 才抓出来的，`输出/_logs/r301_a23_before_after2.log`），于是外部调用方
@@ -215,7 +320,6 @@ async def _extract_topic(text: str) -> str:
     #    已知代价（普查 `输出/_logs/r301_a7_llm_census.log`）：12 条含真请求词、规则通道抽不出主题的
     #    候选里，LLM 能救回 10 条 ⇒ 这 10 条现在会被反问主题。要不要接回来是**产品口径**问题，等拍板。
     return ""
-    return got if _usable_topic(got) else ""
 
 
 async def _search(topic: str, limit: int) -> str:
@@ -304,7 +408,7 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
     try:
         if is_review:
             content = await _await_within(_glm_review(topic, purpose=raw[:30]),
-                                          CAPABILITY_BUDGET_S, "综述框架生成")
+                                          CAPABILITY_BUDGET_S, "提纲生成")
             skill = "yanban.literature.review-framework"
         else:
             m = re.search(r"(\d+)\s*篇", raw)
@@ -389,7 +493,7 @@ async def _run_capability(raw: str) -> tuple[str, str]:
         raise ValueError("请补充研究主题")
     if is_review:
         return (await _await_within(_glm_review(topic, purpose=raw[:30]),
-                                    CAPABILITY_BUDGET_S, "综述框架生成"),
+                                    CAPABILITY_BUDGET_S, "提纲生成"),
                 "yanban.literature.review-framework")
     m = re.search(r"(\d+)\s*篇", raw)
     return (await _await_within(_search(topic, limit=int(m.group(1)) if m else 10),

@@ -131,13 +131,46 @@ async def arxiv_search_raw(topic: str, limit: int) -> list[dict]:
     return out
 
 
-def _fmt(papers: list[dict], source: str) -> list[str]:
+_STOP_NOTE = {"the", "and", "for", "with", "that", "this", "from", "based", "a", "of", "on", "in"}
+
+
+def _source_link(ident: str) -> str:
+    """把稳定标识换成**能点开**的 URL：arXiv 走 abs 页（§3.3 明写它允许没有 DOI），其余按 DOI 解析。"""
+    ident = (ident or "").strip()
+    if not ident:
+        return ""
+    if ident.lower().startswith("arxiv:"):
+        return "https://arxiv.org/abs/" + ident.split(":", 1)[1]
+    if ident.lower().startswith(("http://", "https://")):
+        return ident
+    return "https://doi.org/" + ident
+
+
+def _relevance_note(p: dict, tokens) -> str:
+    """这一条为什么被留下——只报**标题里真命中的主题词**，没命中就不写这句（§3.3：不许空口"已通过相关性检查"）。"""
+    if not tokens:
+        return ""
+    title = (p.get("title") or "").lower()
+    hit = [t for t in sorted(tokens) if len(t) >= 2 and t not in _STOP_NOTE and t in title]
+    return "、".join(hit[:3]) if hit else ""
+
+
+def _fmt(papers: list[dict], source: str, tokens=None) -> list[str]:
     lines = []
     for i, p in enumerate(papers, 1):
-        authors = ", ".join(p["authors"]) if p["authors"] else "佚名"
+        authors = ", ".join(p["authors"]) if p["authors"] else "佚名（源未提供）"
         cit = f" · 被引 {p['citations']}" if p.get("citations") is not None else ""
+        ident = (p.get("doi") or "").strip()
+        link = _source_link(ident)
+        line = (f"   [{p['year'] or '年份未知'}] {authors} ｜ {p['venue'] or '未知来源'} ｜ "
+                f"{ident or '无 DOI'}{cit}")
+        if link:
+            line += f" ｜ {link}"
         lines.append(f"{i}. **{p['title']}**")
-        lines.append(f"   [{p['year']}] {authors} ｜ {p['venue'] or '未知来源'} ｜ {p['doi']}{cit} ｜ 源:{source}")
+        lines.append(line + f" ｜ 源:{source}")
+        note = _relevance_note(p, tokens)
+        if note:
+            lines.append(f"   依据：标题命中主题词 {note}")
     return lines
 
 
@@ -245,7 +278,7 @@ async def multi_source_search(topic: str, limit: int = 10,
 
     if isinstance(crossref, list) and crossref_kept:
         sections.append(f"### Crossref（期刊/会议，{len(crossref_kept)} 篇）")
-        sections.extend(_fmt(crossref_kept, "Crossref"))
+        sections.extend(_fmt(crossref_kept, "Crossref", tokens))
         sections.append("")
     elif isinstance(crossref, Exception):
         sections.append(f"### Crossref 暂不可用（{str(crossref)[:80]}）")
@@ -253,7 +286,7 @@ async def multi_source_search(topic: str, limit: int = 10,
 
     if isinstance(arxiv, list) and arxiv_kept:
         sections.append(f"### arXiv（预印本，{len(arxiv_kept)} 篇）")
-        sections.extend(_fmt(arxiv_kept, "arXiv"))
+        sections.extend(_fmt(arxiv_kept, "arXiv", tokens))
     elif isinstance(arxiv, Exception):
         sections.append(f"### arXiv 暂不可用（{str(arxiv)[:80]}）")
 
