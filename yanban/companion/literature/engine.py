@@ -142,6 +142,11 @@ async def _english_query(query: str) -> str:
 
 def _normalize(raw: dict, source: str) -> dict:
     """把 sources.py 原始条目规范为统一 Paper dict。"""
+    # 链接形状合同只有**一份**实现：`sources._source_link`（轮 312 第十三段在伙伴侧条目行上立的）。
+    # 在函数内 import 而不是顶层：`sources.py` 顶层就 import 本模块，顶层反向 import 会成环——
+    # 本文件 `_english_query` 里那句 `from llm import …` 是同一个写法。
+    from sources import _source_link
+
     title = (raw.get("title") or "").strip()
     doi = (raw.get("doi") or "").strip()
     year = raw.get("year")
@@ -156,7 +161,10 @@ def _normalize(raw: dict, source: str) -> dict:
         "year": year,
         "venue": raw.get("venue") or "",
         "doi": doi,
-        "url": raw.get("url") or (f"https://doi.org/{doi}" if doi else ""),
+        # provider 自己给了落地页就用它；没给时**认得出形状才拼**。现读实测：`crossref` 与 `semantic_scholar`
+        # 两路压根不写 `url` 键（`providers/crossref_arxiv.py` 只有 arXiv 那一支写），全靠这一行；
+        # 旧写法"有 doi 就无条件拼 doi.org"能把 `arXiv:…` 整成 `https://doi.org/arXiv:…` 这种点不开的假链接。
+        "url": raw.get("url") or _source_link(doi),
         "abstract": (raw.get("abstract") or "")[:1600],   # 600 → 1600：对比表抽取的落地校验只能依据入库文本，截太短会大面积「未知」
         "citation_count": raw.get("citations"),
         "open_access": bool(raw.get("open_access") or False),

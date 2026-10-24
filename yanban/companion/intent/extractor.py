@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import re
 
 from .model import RESEARCH_STAGES
@@ -88,13 +89,27 @@ _PUB_TYPE_HINTS = [
     (r"(参加|打)?(比赛|竞赛)", "competition"),
 ]
 
+# 🔴 轮 312：这张表以前把相对说法写成**绝对年份**（`(r"近三年", 2023, 2026)` 一类），上界年年过期。
+# 网页侧只把它当"从 X 年起"的口径，过期只是话说小了；而伙伴入口从本轮起会**按窗丢弃**条目
+# （`sources.multi_source_search` 的 `lo <= y <= hi`），过期就变成"2027 年说近三年拿不到 2027 年的论文"。
+# 所以相对说法只存**偏移年数**，绝对年份一律由 `_today_year()` 现推（2026 年内逐值与旧表完全相同）。
 _YEAR_HINTS = [
-    (r"近两年|最近两年", 2024, 2026),
-    (r"近三年", 2023, 2026),
-    (r"近五年|最近五年", 2021, 2026),
-    (r"2024[-—~至]+2026", 2024, 2026),
-    (r"最新|这两年", 2024, 2026),
+    (r"近两年|最近两年", 2),
+    (r"近三年", 3),
+    (r"近五年|最近五年", 5),
+    (r"最新|这两年", 2),
 ]
+
+# 用户**明写**的区间是条件本身，不许跟着时钟走（这一枚只认 `2024-2026` 这一形；
+# 把它推广成"任意四位年份区间"会新造出以前根本没有的窗＝改网页行为，已登记待拍板）。
+_ABSOLUTE_YEAR_RANGES = [
+    (r"2024[-—~至]+2026", 2024, 2026),
+]
+
+
+def _today_year() -> int:
+    """年份窗里"今年"的唯一取法（用例 monkeypatch 这一枚，不去改全局时钟）。"""
+    return datetime.date.today().year
 
 _OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)", True),
              (r"(付费也行|不用管|无所谓|不需要|不在乎).{0,8}(开放获取|OA|全文|下载)", False)]
@@ -136,10 +151,32 @@ _TOPIC_PATTERNS = (
     # 句子进 `tests2/fixtures_topic_corpus.py`（正例 + 「检索不到」负例各一条）。
     re.compile(r"(?:检索|搜索|查找)(?![不没])((?:[\w一-鿿]{2,16}?))(?:相关的?)?"
                r"(?:\s*(?:\d+|一两|几)\s*篇)?(?:真实|高质量|经典|最新|近期|核心)?(?:文献|论文)"),
+    # 轮 311 实测（E6，`输出/_scratch/r311_p14_measure_quoted_echo.py`）：回声里只带「主题的尺子」那半句时，
+    # 摘完剩下的是「我要查脉冲神经网络低功耗编码」——上面十一条**没有一条认裸「查」**（只认 看看/查查/调研/检索），
+    # 于是用户的真主题选不出来 ⇒ 该给结果的被反问。
+    # `(?<![调检排追核审不没别未])` 必需：不加它，「调查/检查/排查/追查/核查/审查」里的「查」会把后半句当主题，
+    # 「不查文献也想问清楚」会被切成 '文献也想问清楚'（长度/壳/指代三关全过）——与轮 309 那条「检索不到」同源。
+    # `(?!文献|论文|资料)` 是同一批实测逼出来的：「调研了一下怎么查文献，没什么」被切成 '文献' ——
+    # 「查文献」这个宾语是**文档类词**而不是研究主题，代价由语料负例当场报出（`tests2/fixtures_topic_corpus.py`）。
+    # 代价（会多接住哪些形状）由 `输出/scripts/probe_topic_capture_corpus.py` 现量。
+    re.compile(r"(?<![调检排追核审不没别未])查(?:询|一下|看|阅)?(?!文献|论文|资料)((?:[\w一-鿿]{2,18}?))"
+               r"(?:相关的?)?(?:的)?(?:文献|论文|文章|资料)?(?:\s*(?:\d+|一两|几)\s*篇)?$"),
+    # 轮 311 实测（L2 那一族，`tests2/test_partner_echo_layering_r311.py`）：回声摘干净之后，
+    # 「我现在要的是钓鱼网站的论文 3 篇」这句**照旧选不出主题**——上面十二条没有一条认「要的是 X 的文献/论文」，
+    # 而 `_strip_candidate` 剥完留着「我」被打回（`_topic_ok` 禁指代）。这是共用尺子的形状缺口，与回声无关：
+    # 同一句不带回声也一样空（实测两行对照在 `输出/_logs/r311_p14_quoted_echo_after_fix.log`）。
+    # 尾巴（文献|论文|文章）留在捕获组外，跟轮 309 那条一个写法；篇数与「相关的」照旧吃掉。
+    re.compile(r"(?:我)?(?:现在|这次|其实)?(?:真正)?要的是((?:[\w一-鿿]{2,16}?))(?:相关的?)?"
+               r"(?:\s*(?:\d+|一两|几)\s*篇)?(?:文献|论文|文章)"),
 )
 
 
-_TOPIC_SHELL = re.compile(r"(?:的)?(?:方向|领域|课题|题目|方向)$")
+# 轮 311 实测补「主题」：它不在表里，于是 `_topic_ok("主题")` 三条判据（长度 2—20、非壳、无指代疑问）全过，
+# 而我们那句兜底提示里就写着「请补充研究主题」——外部网关把它并回下一轮请求后，
+# 2 个字的「主题」在"过筛者取最短"里必然压掉用户补的 4 字真词（`输出/_logs/r311_p1_topic_echo_runB.log`
+# 的 S2/S3/S4/S12 四发，队长截图那格的机制）。同批实测还钉住保护面：`主题模型`/`主题发现` 必须照旧可用
+# （尾巴壳词只在句末剥，复合术语剥不到），用例在 `tests2/test_partner_topic_priority_r311.py`。
+_TOPIC_SHELL = re.compile(r"(?:的)?(?:方向|领域|课题|题目|主题)$")
 # 只在"壳词表"里的拉丁词不能当主题：实测过 topic="IEEE 的方向" → 检索回一堆 MIMO 雷达与 WLAN
 _BOILER_LATIN = {"ieee", "acm", "sci", "scie", "ccf", "gpu", "cpu", "cssci", "top", "pami", "if"}
 
@@ -233,6 +270,24 @@ def llm_topic(message: str) -> str:
     return "" if invented else topic
 
 
+def year_range(text: str) -> "tuple[int, int] | None":
+    """用户话里的年份窗（`(起, 止)`），没说年份就返回 `None`。
+
+    🔴 这是产品唯一的年份口径（`_YEAR_HINTS` 的偏移量＋`_ABSOLUTE_YEAR_RANGES`），网页侧 `extract_update`
+    与伙伴入口 `sources.multi_source_search` 都吃这一枚：轮 312 之前伙伴那条只把「近三年」从主题里**剥掉**
+    就当它不存在，用户要近三年却拿回 2019 年的条目，产物里也没写这一轮按哪年筛过
+    （`输出/交付/研伴2.0_轮311_能力对照清单.md` §2「年份范围」那行记的就是这条缺口）。
+    """
+    y = _today_year()
+    for pat, back in _YEAR_HINTS:
+        if re.search(pat, text or ""):
+            return (y - back, y)
+    for pat, y1, y2 in _ABSOLUTE_YEAR_RANGES:
+        if re.search(pat, text or ""):
+            return (y1, y2)
+    return None
+
+
 def extract_update(message: str, intent) -> dict:
     """规则通道：从用户消息提取 ResearchIntent 增量 dict（未命中键不出现）。"""
     text = (message or "").strip()
@@ -256,11 +311,9 @@ def extract_update(message: str, intent) -> dict:
                 update[f"user_background.{field}"] = level
                 break
 
-    for pat, y1, y2 in _YEAR_HINTS:
-        if re.search(pat, text):
-            update["paper_preferences.year_from"] = y1
-            update["paper_preferences.year_to"] = y2
-            break
+    win = year_range(text)
+    if win:
+        update["paper_preferences.year_from"], update["paper_preferences.year_to"] = win
 
     for pat, flag in _OA_HINTS:
         if re.search(pat, text):

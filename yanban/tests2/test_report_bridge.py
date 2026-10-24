@@ -155,20 +155,45 @@ def test_bilingual_declares_actual_usage_not_the_table(monkeypatch):
 
 
 # ── 三、消费者清单：谁在用这座桥，逐文件点名 ───────────────────────────
+# 🔴 管辖范围＝**源码树**，不是"这台机器这个目录此刻有什么"。轮 311 独立定位（队长要求不许"加个 skip 就完事"）：
+#     原来两条遍历都是 `ROOT.rglob("*.py")` + `read_text(encoding="utf-8")`，于是环境目录
+#     （venv / node_modules / site-packages / 构建产物）与介质故障后整份变成 0xFF 的件都在范围里，
+#     门会红在产品之外，而且红形是裸 `UnicodeDecodeError`——**连哪个文件都不点名**，
+#     分不清是环境件还是自家源码坏了（这一条由 `tests2/test_report_bridge_domain_r311.py` 的 D1/D2 现量，
+#     D3 钉"范围收窄之后门不许变瞎"）。
+#     轮 311 先加的 `.venv` 那味药已经撤掉：按**机制**剪（目录名以 `.` 开头、或环境目录名）而不是按名字点名，
+#     换虚拟环境目录名不会再复发。
+_ENV_DIRS = {"node_modules", "site-packages", "__pycache__", "build", "dist", "venv", ".venv"}
+
+
+def _source_py(base: pathlib.Path):
+    """产出 (相对路径 posix, 源码文本)；范围外的目录不进去，范围内的解不开就点名。"""
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in sorted(dirnames)
+                       if not d.startswith(".") and d not in _ENV_DIRS and d != "__pycache__"]
+        for fn in sorted(filenames):
+            if not fn.endswith(".py"):
+                continue
+            p = pathlib.Path(dirpath) / fn
+            rel = p.relative_to(ROOT).as_posix()
+            try:
+                yield rel, p.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                raise AssertionError(f"源码域内的 .py 解不开 UTF-8：{rel}｜{exc}") from None
+
+
 def test_bridge_consumers_are_exactly_the_read_only_paths():
     """只读侧（读数 + 点角标看依据）可以用桥；写路径不行。多一个消费者就必须在这里改一次。"""
     call = re.compile(r"renumber_citations\([^)]*bilingual\s*=\s*True[^)]*\)")
     skip = ("tests2", "snapshots", "companion/literature/evidence.py")
-    hits = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*.py")
-            if not any(s in str(p.relative_to(ROOT)) for s in skip)
-            and call.search(p.read_text(encoding="utf-8"))]
+    hits = [rel for rel, text in _source_py(ROOT)
+            if not any(s in rel for s in skip) and call.search(text)]
     assert hits == [], f"又有写路径开了桥（g183 撤的）：{hits}"
 
     counts = {}
-    for p in (ROOT / "companion").rglob("*.py"):
-        text = p.read_text(encoding="utf-8")
+    for rel, text in _source_py(ROOT / "companion"):
         n = text.count("english_gloss(") - text.count("def english_gloss(")
         if n:
-            counts[p.relative_to(ROOT).as_posix()] = n
+            counts[rel] = n
     assert counts == {"companion/literature/evidence.py": 2,      # 读数 + 改指（仪器用）
                       "companion/api/router.py": 1}, counts       # 点角标看依据片段

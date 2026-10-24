@@ -126,7 +126,7 @@ def test_B5_over_budget_answers_a_parseable_failed_task_and_still_counts(tmp_pat
     monkeypatch.setattr(lp, "CAPABILITY_BUDGET_S", 0.2)
     monkeypatch.setattr(lp, "SEARCH_BUDGET_S", 0.15)
 
-    async def hang(topic, limit=10):
+    async def hang(topic, limit=10, year_range=None):
         await asyncio.sleep(5)
         return "不该到这里"
 

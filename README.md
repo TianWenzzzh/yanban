@@ -11,6 +11,7 @@
 4. [docs/CALL_GUIDE.md](docs/CALL_GUIDE.md) — **对外调用指引（把「研伴」调起来；含「次数怎么被平台数到」）**
 5. [yanban/](yanban/README.md) — 系统主体（Leader/Partner/质量闭环/工作台/测试/基准）
 6. [mcp-aip-gateway/DESIGN.md](mcp-aip-gateway/DESIGN.md) — 网关设计与验证报告
+7. [docs/competition/PPT素材包_20261024/00_先读我_给PPT队友.md](docs/competition/PPT素材包_20261024/00_先读我_给PPT队友.md) — **答辩 PPT 素材包（17 页文案/讲稿、11 张架构图、截图、官方要求与评分对照）**
 
 ## 快速启动（一键部署）
 
