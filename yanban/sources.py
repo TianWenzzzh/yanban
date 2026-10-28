@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -36,6 +37,62 @@ log = logging.getLogger("yanban.companion.sources")
 
 ATOMIC = "{http://www.w3.org/2005/Atom}"
 UA = {"User-Agent": "YanbanResearchAgent/1.0 (mailto:yanban-team@example.org)"}
+
+# 英译必须有自己的小预算。它以前裸 await 在 `asyncio.wait(tasks, timeout=budget_s)` 之前，
+# 而它自己那颗超时是 `chat(..., retries=1, timeout=25.0)`（`llm.py:120` 是 `range(retries+1)`
+# ⇒ 两次尝试 + 1 秒退避 ⇒ 最坏 51 秒）——于是"15 秒墙钟预算"实测跑成 30 秒
+# （`probe_r313_translation_budget.py`，改前读数）。超了这一档就用原词送库：
+# `engine` 本来就有 `query_fallback` 语义，相关性打折好过整次调用报失败。
+EN_BUDGET_S = 4.0
+
+# arXiv 自己那颗上限，以及失败后的冷却期。实测（`probe_r314_latency.py`，本机出口）：
+# arXiv 走代理 502、单发要 10.36 秒，而它原来和 Crossref 共用整次检索那颗 15 秒预算
+# ⇒ **每一次调用都正好 15 秒**才返回。给它自己的上限，并连续失败后跳过一阵，不再白等。
+ARXIV_BUDGET_S = 4.0
+ARXIV_COOLDOWN_S = 60.0
+_arxiv_down_until = 0.0
+
+# 同主题检索结果缓存。为什么需要它：吞吐的天花板在上游限流——实测并发 5 路 Crossref 就 429。
+# 同一个 leader 多步编排里反复问同一主题时，与其每次都真打上游，不如直接回上一轮的结果。
+# 只缓存**成功返回**的那一轮：失败一律重试，不把一次 429 冻成五分钟没结果。
+_CACHE_TTL_S = 300.0
+_CACHE_MAX = 64
+_search_cache: "dict[tuple, tuple[float, str]]" = {}
+
+
+def _cache_get(key):
+    hit = _search_cache.get(key)
+    if not hit:
+        return None
+    ts, payload = hit
+    if time.monotonic() - ts > _CACHE_TTL_S:
+        _search_cache.pop(key, None)
+        return None
+    return payload
+
+
+def _cache_put(key, payload: str) -> None:
+    if len(_search_cache) >= _CACHE_MAX:
+        oldest = min(_search_cache, key=lambda k: _search_cache[k][0])   # 最老的先出
+        _search_cache.pop(oldest, None)
+    _search_cache[key] = (time.monotonic(), payload)
+
+_client: "httpx.AsyncClient | None" = None
+_client_loop: "asyncio.AbstractEventLoop | None" = None
+
+
+def _http() -> httpx.AsyncClient:
+    """整进程复用一个 client：原来每发一次就 `async with AsyncClient()`，等于每次重付一次
+    DNS+TLS。实测同一台机器打 Crossref：每次新建平均 2711ms，复用后 1230ms。
+
+    绑在事件循环上——测试里每个用例一个 loop，换 loop 就重建，避免跨 loop 复用。
+    """
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client_loop is not loop:
+        _client = httpx.AsyncClient(headers=UA, timeout=30.0)
+        _client_loop = loop
+    return _client
 
 
 def clean_abstract(raw: str) -> str:
@@ -72,9 +129,8 @@ async def _crossref_once(topic: str, limit: int, filters: str = "") -> list[dict
     if filters:
         # 逗号是 Crossref 的 AND
         params["filter"] = filters
-    async with httpx.AsyncClient(timeout=30, headers=UA) as client:
-        r = await client.get("https://api.crossref.org/works", params=params)
-        r.raise_for_status()
+    r = await _http().get("https://api.crossref.org/works", params=params, timeout=30)
+    r.raise_for_status()
     items = r.json()["message"]["items"]
     return [_to_hit(it) for it in items]
 
@@ -100,21 +156,22 @@ async def arxiv_search_raw(topic: str, limit: int) -> list[dict]:
     params = {"search_query": query or f"all:{topic}", "start": 0, "max_results": min(limit, 20), "sortBy": "relevance"}
     root = None
     last_exc = None
+    # 退避封顶 3 秒：arXiv 的 API 指引本身就是"两次请求间隔 3 秒"，而原来的 10s／20s 在 15 秒预算里
+    # 等于自动放弃后两次尝试（第一次退避就把预算吃光，第二发根本来不及发）。
     for attempt in range(3):
         try:
-            async with httpx.AsyncClient(timeout=45) as client:
-                r = await client.get("https://export.arxiv.org/api/query", params=params)
+            r = await _http().get("https://export.arxiv.org/api/query", params=params, timeout=45)
             if r.status_code == 200:
                 root = ET.fromstring(r.text)
                 break
             if r.status_code == 429 or r.status_code >= 500:
                 last_exc = RuntimeError(f"arXiv HTTP {r.status_code}")
-                await asyncio.sleep(10 * (attempt + 1))
+                await asyncio.sleep(min(1.5 * (attempt + 1), 3.0))
                 continue
             r.raise_for_status()
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             last_exc = exc
-            await asyncio.sleep(10 * (attempt + 1))
+            await asyncio.sleep(min(1.5 * (attempt + 1), 3.0))
             continue
     if root is None:
         raise RuntimeError(f"arXiv 不可用: {last_exc}")
@@ -132,6 +189,30 @@ async def arxiv_search_raw(topic: str, limit: int) -> list[dict]:
             "citations": None,
         })
     return out
+
+
+async def _arxiv_guarded(query: str, per: int):
+    """给 arXiv 一条自己的上限，并加熔断：它挂掉时不许把整次检索拖到外墙。
+
+    失败时**返回**异常对象而不是抛出——`multi_source_search` 那边本来就用
+    `isinstance(arxiv, Exception)` 分流出"这一源失败"，保持结果位形状不变。
+
+    为什么必须有冷却期：arXiv 一挂，每次调用都要白等满 `ARXIV_BUDGET_S`；
+    而调用方（别的智能体的 leader）在这个窗口里只会觉得"这个智能体很慢"。
+    冷却期内直接跳过，Crossref 的结果照发——"单源失败不影响其它源"本来就是本模块的承诺。
+    """
+    global _arxiv_down_until
+    loop = asyncio.get_running_loop()
+    if loop.time() < _arxiv_down_until:
+        return RuntimeError("arXiv 近期连续不可用，本轮跳过（Crossref 结果照发）")
+    try:
+        return await asyncio.wait_for(arxiv_search_raw(query, per), timeout=ARXIV_BUDGET_S)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — 与 gather(return_exceptions=True) 同形
+        _arxiv_down_until = loop.time() + ARXIV_COOLDOWN_S
+        log.warning("arXiv 这一支不可用，进入 %.0f 秒冷却：%s", ARXIV_COOLDOWN_S, type(exc).__name__)
+        return exc
 
 
 _STOP_NOTE = {"the", "and", "for", "with", "that", "this", "from", "based", "a", "of", "on", "in"}
@@ -250,6 +331,19 @@ def _fmt(papers: list[dict], source: str, tokens=None) -> list[str]:
     return lines
 
 
+async def _english_within(topic: str) -> str:
+    """英译只准花自己那点预算；超了就用原词送库（`engine` 有 `query_fallback` 语义）。
+
+    为什么不靠调用方那颗外墙兜住：外墙一响，整次检索就回「未在预算内完成」——
+    慢一档换来的是**一次失败**，而不是一次相关性打折的应答。
+    """
+    try:
+        return await asyncio.wait_for(_english_query(topic), timeout=EN_BUDGET_S)
+    except asyncio.TimeoutError:
+        log.warning("英译未在 %.1fs 内返回，按原词送库", EN_BUDGET_S)
+        return topic
+
+
 async def multi_source_search(topic: str, limit: int = 10,
                               budget_s: "float | None" = 15.0,
                               year_range: "tuple[int, int] | None" = None) -> str:
@@ -278,6 +372,12 @@ async def multi_source_search(topic: str, limit: int = 10,
     这里只负责执行与如实报数：**窗外、以及没有年份无法核实的条目都不列入**（宁缺毋造，
     §3.3），滤掉几颗写在脸上。`year_range=None` 时行为与轮 311 逐字相同（过滤器不是恒开的）。
     """
+    cache_key = (topic, limit, year_range)
+    if budget_s is not None:    # 离线仪器（budget_s=None）不走缓存，保持旧形状
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            log.info("同主题检索命中缓存（%ds 内）：%r", _CACHE_TTL_S, topic[:24])
+            return cached
     per = max(limit, 6)     # 与产品主链路同一个数（`engine`：`per = max(limit, 6)`）——池子太浅时
                             # 离题滤除＋去重之后就不够填满调用方要的条数
     if year_range:
@@ -287,7 +387,8 @@ async def multi_source_search(topic: str, limit: int = 10,
         per = min(max(limit * 2, 12), 20)
     # 拉丁主题直接跳过英译那一步（`_english_query` 内部本来也会短路，但在调用点写明＝这一发
     # 不花模型配额、也不占一次往返，外部调用方的 15 秒预算里少一段等待）。
-    en = await _english_query(topic) if _needs_en_translation(topic) else topic
+    t_enter = asyncio.get_running_loop().time()   # 预算从**进函数**算起：英译那几秒要扣掉
+    en = await _english_within(topic) if _needs_en_translation(topic) else topic
     translated = bool(en) and en != topic
     query = en if translated else topic
     tokens = topic_tokens([query], topic)
@@ -299,8 +400,12 @@ async def multi_source_search(topic: str, limit: int = 10,
         )
     else:
         tasks = [asyncio.create_task(crossref_search(query, per), name="crossref"),
-                 asyncio.create_task(arxiv_search_raw(query, per), name="arxiv")]
-        done, pending = await asyncio.wait(tasks, timeout=budget_s)
+                 asyncio.create_task(_arxiv_guarded(query, per), name="arxiv")]
+        # 这里以前直接传 budget_s，于是它只是"检索阶段"的预算：英译再多花几秒，
+        # 整次调用就照超（探针改前读数 30s / 声明 15s）。扣掉已用掉的部分，参数才对得起
+        # docstring 里那句"整次检索的墙钟预算"。
+        left = budget_s - (asyncio.get_running_loop().time() - t_enter)
+        done, pending = await asyncio.wait(tasks, timeout=max(0.5, left))
         results = []
         for t in tasks:
             if t in pending:
@@ -440,4 +545,7 @@ async def multi_source_search(topic: str, limit: int = 10,
         parts.append(f"去掉 {dup_total} 条重复条目（题名逐字相同、只有 DOI 不同）")
     parts.append(f"保留 {kept_total} 条")
     sections.append(f"\n（{'；'.join(parts)}）")
-    return "\n".join(sections)
+    out = "\n".join(sections)
+    if budget_s is not None:
+        _cache_put(cache_key, out)
+    return out

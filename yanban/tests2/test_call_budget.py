@@ -201,3 +201,113 @@ def test_B7_sources_default_budget_is_on():
     sig = inspect.signature(sources.multi_source_search)
     got = sig.parameters["budget_s"].default
     assert got is not None and float(got) > 0, f"budget_s 默认又变回 None 了（{got}）"
+
+
+def test_B9_wall_clock_budget_covers_translation(monkeypatch):
+    """`budget_s` 必须真的管住**整段墙钟**，包括英译那几秒（轮 313）。
+
+    改前实测：声明 15 秒、实际跑了 30.00 秒（`probe_r313_translation_budget.py`）。
+    成因是 `_english_query` 裸 await 在 `asyncio.wait(tasks, timeout=budget_s)` **之前**，
+    而它自己那颗超时是 `chat(..., retries=1, timeout=25.0)` ⇒ 最坏 51 秒全在预算之外。
+
+    为什么这条要单独钉：`_await_within` 的 20 秒外墙一响，整次检索回的是
+    「未在预算内完成」——慢一档换来的是**一次失败**，不是一次相关性打折的应答。
+    B4 守的是三层预算的**声明大小**，这条守的是"声明的那个数到底管不管得住墙钟"。
+    """
+
+    async def slow_translation(_topic: str) -> str:
+        await asyncio.sleep(10.0)      # 远长于 EN_BUDGET_S ⇒ 必须被截断
+        return "multi agent collaboration survey"
+
+    async def fast_hits(_topic: str, _limit: int, *_a, **_k) -> list[dict]:
+        return [{"title": "multi agent collaboration", "authors": ["A"], "year": "2024",
+                 "venue": "stub", "doi": "10.0/stub", "citations": 1, "abstract": "x" * 60}]
+
+    monkeypatch.setattr(sources, "EN_BUDGET_S", 0.3, raising=False)
+    monkeypatch.setattr(sources, "_needs_en_translation", lambda _s: True)
+    monkeypatch.setattr(sources, "_english_query", slow_translation)
+    monkeypatch.setattr(sources, "crossref_search", fast_hits)
+    monkeypatch.setattr(sources, "arxiv_search_raw", fast_hits)
+
+    t0 = time.monotonic()
+    asyncio.run(sources.multi_source_search("多智能体协作", limit=2, budget_s=2.0))
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.5, (
+        f"2 秒预算跑成了 {elapsed:.2f}s：英译那段没有被算进墙钟"
+        "（英译该有自己的 EN_BUDGET_S，检索该拿扣掉英译之后剩下的时间）")
+
+
+def test_B10_arxiv_has_its_own_budget_and_breaker(monkeypatch):
+    """arXiv 挂掉时不许把整次检索拖到外墙，且失败后要跳过一阵（轮 313）。
+
+    改前实测（`probe_r314_latency.py`，本机出口 arXiv 502/单发 10.36s）：
+    Crossref 正常、arXiv 挂，**每一次调用都正好 15009ms** —— 因为 arXiv 和 Crossref
+    共用整次检索那颗 15 秒预算，谁慢谁把整次调用拖满。
+    """
+
+    async def fast_crossref(_topic: str, _limit: int, *_a, **_k) -> list[dict]:
+        return [{"title": "multi agent collaboration", "authors": ["A"], "year": "2024",
+                 "venue": "stub", "doi": "10.0/stub", "citations": 1, "abstract": "x" * 60}]
+
+    async def hanging_arxiv(_topic: str, _limit: int, *_a, **_k):
+        await asyncio.sleep(30.0)      # 比 ARXIV_BUDGET_S 长得多 ⇒ 必须被截断
+        return []
+
+    monkeypatch.setattr(sources, "crossref_search", fast_crossref)
+    monkeypatch.setattr(sources, "arxiv_search_raw", hanging_arxiv)
+    monkeypatch.setattr(sources, "ARXIV_BUDGET_S", 0.5, raising=False)
+    monkeypatch.setattr(sources, "ARXIV_COOLDOWN_S", 60.0, raising=False)
+    monkeypatch.setattr(sources, "_arxiv_down_until", 0.0, raising=False)
+    try:
+        t0 = time.monotonic()
+        out1 = asyncio.run(sources.multi_source_search("x", limit=2, budget_s=15.0))
+        first = time.monotonic() - t0
+        assert first < 3.0, f"arXiv 挂掉时整次检索等了 {first:.2f}s：它没有自己的预算"
+        assert "multi agent collaboration" in out1, "arXiv 挂了，Crossref 的结果也没了"
+
+        t0 = time.monotonic()
+        asyncio.run(sources.multi_source_search("x", limit=2, budget_s=15.0))
+        second = time.monotonic() - t0
+        assert second < 0.4, f"冷却期内又等了 {second:.2f}s：熔断没生效，每次都在白等 arXiv"
+    finally:
+        sources._arxiv_down_until = 0.0     # 别把冷却状态漏给后面的用例
+
+
+def test_B11_same_topic_is_cached_but_failures_are_not(monkeypatch):
+    """同主题 TTL 内直接回缓存（绕开 Crossref 429）；失败那一轮**不许**写缓存。
+
+    为什么需要缓存：吞吐天花板在上游限流（实测并发 5 路 Crossref 就 429），
+    同一个 leader 多步编排里反复问同一主题时，再真打一次上游只会更快被打满。
+    为什么失败不能缓存：把一次 429 冻成五分钟没结果，比慢更糟。
+    """
+    calls = {"n": 0}
+
+    async def counted(_t, _l, *_a, **_k):
+        calls["n"] += 1
+        return [{"title": "multi agent collaboration", "authors": ["A"], "year": "2024",
+                 "venue": "stub", "doi": "10.0/stub", "citations": 1, "abstract": "x" * 60}]
+
+    monkeypatch.setattr(sources, "_needs_en_translation", lambda _s: False)
+    monkeypatch.setattr(sources, "crossref_search", counted)
+    monkeypatch.setattr(sources, "arxiv_search_raw", counted)
+    monkeypatch.setattr(sources, "_arxiv_down_until", 0.0, raising=False)
+    sources._search_cache.clear()
+    try:
+        asyncio.run(sources.multi_source_search("多智能体", limit=2, budget_s=2.0))
+        assert calls["n"] == 2, f"第一轮应真打两源，实际 {calls['n']} 次"
+        asyncio.run(sources.multi_source_search("多智能体", limit=2, budget_s=2.0))
+        assert calls["n"] == 2, f"第二轮没走缓存，上游被打了 {calls['n']} 次"
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("upstream down")
+
+        monkeypatch.setattr(sources, "crossref_search", boom)
+        monkeypatch.setattr(sources, "arxiv_search_raw", boom)
+        monkeypatch.setattr(sources, "_arxiv_down_until", 0.0, raising=False)
+        with pytest.raises(RuntimeError):
+            asyncio.run(sources.multi_source_search("会失败的主题", limit=2, budget_s=2.0))
+        assert not any(k[0] == "会失败的主题" for k in sources._search_cache), "失败轮被写进缓存了"
+    finally:
+        sources._search_cache.clear()
+        sources._arxiv_down_until = 0.0
+

@@ -21,3 +21,17 @@ def _forbid_real_network(monkeypatch):
                              "需要检索结果请 patch safe_search / search_for_intent")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", _send)
+
+
+@pytest.fixture(autouse=True)
+def _reset_sources_state():
+    """检索缓存与 arXiv 熔断都是**进程级**状态：B1 与 B2 用同一个主题/篇数，
+    上一轮写进去的缓存会让下一轮不再抛异常。每个用例前后都清干净——
+    用例顺序不该成为测试正确性的一部分。"""
+    import sources
+
+    sources._search_cache.clear()
+    sources._arxiv_down_until = 0.0
+    yield
+    sources._search_cache.clear()
+    sources._arxiv_down_until = 0.0
