@@ -167,10 +167,82 @@ def _trim_edges(cand: str) -> str:
     return (cand or "").strip(_EDGES)
 
 
+# 🔴 泛化尾巴：主题被剥词通道剥掉真词之后剩下的那层壳（"相关的论文""论文""文献""相关"…）。
+#    它们**不是**主题——送进检索只会捞回一堆关于"论文/相关"本身的文献，
+#    调用方看到的就会是"不管问什么，回来的都是同一个泛词"。
+#    判定只看一件事：把尾巴剥干净之后还剩不剩实词。剥空了 ⇒ 这枚候选压根不是主题。
+_GENERIC_TAIL = ("相关", "论文", "文献", "文章", "资料", "方面", "检索", "搜索", "学术",
+                 "研究", "综述", "成果", "期刊", "信息", "分析", "介绍",
+                 "主题", "题目", "方向", "领域", "课题")
+_GENERIC_TAIL_RE = re.compile(
+    r"(?:的)?(?:" + "|".join(_GENERIC_TAIL) + r")$")
+
+
+def _strip_generic_tail(s: str) -> str:
+    """把尾部那层泛化词一层层剥掉；剥空了就说明这枚候选压根不是主题。
+
+    🔴 为什么只用来**判空**、不用来改写主题本身：「实证研究」这种真主题尾部也沾着"研究"，
+    剥了会变成"实证"——送进检索的词就变了。所以这里只回答"剥完还剩不剩东西"，
+    真正送去检索的仍是原候选（槽位那一条另有专门剥法，见 `_slot_topic`）。
+    """
+    out = (s or "").strip()
+    while True:
+        new = _GENERIC_TAIL_RE.sub("", out).strip("的 ，,、")
+        if new == out:
+            return out
+        out = new
+
+
 def _usable_topic(cand: str) -> bool:
     """一把尺抽出来的字符串能不能当检索主题：先修两头，再过产品谓词 + 「中间不带标点」那道。"""
     cand = _trim_edges(cand)
-    return bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
+    return (bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
+            and bool(_strip_generic_tail(cand)))
+
+
+# 槽位标记词：主题/题目/研究方向/课题/关键词（外部 Leader 的惯用说法）
+_SLOT_MARKS = r"(?:研究|检索|搜索|查找)?\s*(?:主题|题目|研究方向|研究课题|课题|关键词|topic)"
+
+
+def _slot_topic(text: str) -> str:
+    """按**槽位**取主题：标记词紧邻的那个值。
+
+    🔴 为什么必须多这一条（轮 316 线上实测，外部 Leader 的真实任务原文）：
+    「主题：X」「X主题」「主题是X」「「X」主题」「X这一主题」——真主题就贴在标记词旁边，
+    而规则通道只会按词序抓，抓到的是「相关的论文」「论文」「检索」这类泛化尾巴
+    ⇒ 送库查的是"论文/相关"，调用方看到的永远是同一个泛词。
+    取槽位是**来源优先**的延续（轮 311 定的那条：先看来源，再看长度）。
+
+    🔴 顺序：先试"标记在前 + 显式分隔符"（"主题：X"），再试"值在前、标记在后"（"X主题"）。
+    显式分隔符是最强的槽位信号；位置相邻次之（它命中的前缀里常混着动词，靠 `_usable_topic` 兜）。
+    """
+    if not text:
+        return ""
+    s = re.sub(r"[「『【\[]\s*([^」』】\]]{2,20})\s*[」』】\]]", r"\1", text)
+    s = re.sub(r"[\"“”‘’']", "", s)
+    cands: list[str] = []
+    # 🔴 正向那一条（带显式分隔符：：/是/为/＝/=）**优先级最高**：显式分隔符是"这里就是主题槽"的
+    #    最强信号。没有分隔符时「主题」多半是真术语的一部分（「主题模型」「主题发现」），
+    #    那属于复合真术语，该交回原来的规则通道，不许被槽位切碎。
+    for m in re.finditer(_SLOT_MARKS + r"\s*(?:是|为|＝|=|\uff1a|:)\s*([^，,。；;：:\s]{2,20})", s):
+        cands.append(m.group(1))
+    # 反向那一条（值在前、标记在后：「X主题」「X这一主题」）次之：它只靠位置相邻，
+    # 所以命中时抓到的前缀里常混着动词（「请用学术检索能力」），得由 `_usable_topic` 兜住。
+    for m in re.finditer(r"([^，,。；;：:\s]{2,20}?)\s*(?:这一|该|个)?\s*" + _SLOT_MARKS, s):
+        cands.append(m.group(1))
+    for raw in cands:
+        v = _strip_candidate(raw)                      # 剥"想做/从事/关于"这类动作前缀
+        v = re.sub(r"^(?:请|就|帮我|帮忙|我想|我要|想|需要|麻烦|给我|替我)+", "", v).strip()
+        while True:                                    # 剥"相关的论文"这种尾巴（可剥多层）
+            new = re.sub(r"(?:的)?(?:相关|论文|文献|文章|资料|方面|检索|搜索|综述|成果|期刊)$",
+                         "", v).strip()
+            if new == v:
+                break
+            v = new
+        v = _trim_edges(v)
+        if len(v) >= 2 and _usable_topic(v):
+            return v
+    return ""
 
 
 def _near_miss(text: str) -> str:
@@ -324,6 +396,12 @@ async def _extract_topic(text: str) -> str:
     #    队长要的"按轮次/明确性/槽位打分"得先有会话状态才谈得上（伙伴侧现在连跨轮恢复都没有，
     #    见 `输出/_scratch/r311_stage1_findings.md` 的分叉点表），这一轮不假装实现了它。
     span = _user_span(t).strip()
+    # 🔴 槽位优先（轮 316）：标记词旁边那个值才是真主题——外部 Leader 的任务几乎都写成
+    #    「主题：X」「X主题」，规则通道按词序抓到的是「相关的论文」这类泛化尾巴。
+    if span:
+        slot = _slot_topic(span)
+        if slot:
+            return slot
     # 只有"这发里混着我们上一轮的话"时才允许走裸名词通道（理由见 `_topic_candidates` 的 🔴 段）
     pool = _topic_candidates(span, allow_bare=(span != t)) if span else []
     if pool:
