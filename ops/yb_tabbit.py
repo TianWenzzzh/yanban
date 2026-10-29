@@ -115,7 +115,7 @@ def cmd_state(env, args):
 
 
 def cmd_run(env, args):
-    path = args.script
+    path = args.arg
     req = f"r{int(time.time()*1000) % 1000000}"
     cmd = ["nodejs", "--task", args.task, "--request-id", req, "--timeout-ms", "120000"]
     if args.tab:
