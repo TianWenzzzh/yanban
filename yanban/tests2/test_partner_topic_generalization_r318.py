@@ -254,3 +254,69 @@ def test_prefer_complete_candidate_prefers_the_term_not_the_shell():
 @pytest.mark.xfail(strict=True, reason="共享 capture 仍把“搜索”当请求动词；本轮不动共享正则")
 def test_bare_term_starting_with_request_verb_is_a_known_shared_gap():
     assert _topic("搜索算法") == "搜索算法"
+
+
+# ── 轮 318 部署后补测：长句回退通道（叮当式自然语言）────────────────────
+# 现场：公网 mTLS 实测「帮我查一下联邦学习在医疗数据上的隐私保护有哪些最新进展」
+#      → 主题空 → 调用方收到「请补充研究主题」。R317 与 R318 行为逐字一致 ⇒ 既有缺口。
+# 判据：以**请求动词为锚点**、到**第一个虚词边界**（在/对/的/方法…）为止的那段实词。
+
+
+@pytest.mark.parametrize("text,want", [
+    ("帮我查一下联邦学习在医疗数据上的隐私保护有哪些最新进展", "联邦学习"),
+    ("我想了解图神经网络在交通流量预测中的应用情况", "图神经网络"),
+    ("找几篇讲扩散模型在图像生成上怎么用的论文", "扩散模型"),
+    ("请帮我查一下强化学习在机器人控制中的应用论文", "强化学习"),
+])
+def test_long_sentence_falls_back_to_the_verb_object(text: str, want: str):
+    """长句里按“动词锚点 + 虚词边界”切出术语核心。"""
+    assert _topic(text) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    # 既有行为必须逐字不变（回退通道只在前面的通道都失败时才生效）
+    ("请调研一下联邦学习的现状", "联邦学习"),
+    ("讲讲图神经网络的文章", "图神经网络"),
+    ("帮我找联邦学习的论文", "联邦学习"),
+    ("请研究大语言模型微调方法", "大语言模型微调"),
+    ("看看综述写作方法", "综述写作"),
+    ("检索多智能体协作相关的论文 3 篇", "多智能体协作"),
+    ("主题：多智能体协作，请检索相关论文 3 篇", "多智能体协作"),
+    ("please find recent papers about federated learning", "federated learning"),
+])
+def test_long_sentence_fallback_does_not_change_existing_behaviour(text: str, want: str):
+    assert _topic(text) == want
+
+
+@pytest.mark.parametrize("text", [
+    "我想发一篇论文",
+    "研究一下方法",
+    "只回一句：你现在能正常工作吗？不要检索。",
+    "帮我找研究论文",
+    "组会汇报应该讲哪些内容",
+    "送外审的时候专家会不会觉得工作量不够",
+])
+def test_long_sentence_fallback_never_invents_a_topic(text: str):
+    """回退通道不得把人话当主题（负例必须仍然为空）。"""
+    assert _topic(text) == ""
+
+
+def test_long_sentence_fallback_prefers_the_earliest_verb_anchor():
+    """位置优先于长度：句子里有多个动词时取最靠前的锚点。
+
+    「找几篇讲扩散模型在图像生成上怎么用的论文」——锚点「找」切出的是带动词的残串，
+    锚点「讲」切出的才是「扩散模型」；剥掉残留动词后取后者。
+    """
+    assert _topic("找几篇讲扩散模型在图像生成上怎么用的论文") == "扩散模型"
+
+
+def test_long_sentence_where_the_old_channel_already_answers_is_not_touched():
+    """老通道已经答对的形状，回退通道不得插手（冻结后已签字的行为一律不动）。
+
+    「检索一下大语言模型做代码生成的评测方法有哪些」——老通道给「代码生成」，
+    这是既有行为（共享语料里 `capture_topic` 的期望是另一个口径，但 partner 层
+    一直给这个，且已签字）⇒ 回退通道不得把它改成「大语言模型」。
+    """
+    assert _topic("检索一下大语言模型做代码生成的评测方法有哪些") == "代码生成"
+    assert _topic("老师让我先看看图神经网络的综述") == "图神经网络的综述"
+    assert _topic("我打算调研一下强化学习的样本效率") == "强化学习的样本效率"

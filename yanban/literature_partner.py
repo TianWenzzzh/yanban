@@ -566,14 +566,14 @@ _MAX_TAIL_STRIPS = 24
 _TOPIC_SAFE_BREAKS = "，,。；;！!？?、：:（）()\n"
 _REQUEST_PREFIX = re.compile(
     r"^(?:(?:请|帮我|帮忙|麻烦|我想|我要|想|需要|做|从事|研究|找|调研|看看|看一下|看下|"
-    r"查查|讲讲|讲一讲|讲|说说|聊聊|谈谈|了解(?:一下)?|检索|搜索|查找|查阅|梳理|整理|"
+    r"查查|查一下|讲讲|讲一讲|讲|说说|聊聊|谈谈|了解(?:一下)?|检索|搜索|查找|查阅|梳理|整理|"
     r"一下|关于|就)\s*)+"
 )
 # `_strip_candidate` 会先删「一下」，候选里只剩「看/了解/找」；只允许从**原文已有**的
 # 请求动词里恢复这段碎片，避免把「看板管理」这类真术语开头的字一起删掉。
 _SPLIT_REQUEST_PREFIXES = (
     ("看一下", "看"), ("了解一下", "了解"), ("找", "找"),
-    ("查查", "查查"), ("查查", "查"),
+    ("查查", "查查"), ("查查", "查"), ("查一下", "查"),
     ("讲讲", "讲"), ("看看", "看"),
 )
 _REQUEST_TAIL = re.compile(
@@ -626,6 +626,12 @@ def _prefer_complete_candidate(pool: list[str], source: str = "") -> str:
     `研究大语言模型微调方法` 去前缀后是 `大语言模型微调方法`，所以
     `大语言模型微调` 是完整术语；`最近在调研…` 的长候选不以去前缀原话开头，
     它只是窗口带出来的残句，不能顶掉干净短项。
+
+    🔴 轮 318 部署后补测：「请帮我查一下强化学习在机器人控制中的应用论文」
+    剥掉请求前缀后是「强化学习在机器人控制中的应用」——它**以原话开头对齐**，
+    按"取最长"会顶掉干净的「强化学习」。但它不是术语，是「术语 + 范围限定」。
+    ⇒ 含限定介词（在/用/基于/面向/针对…）的候选**不参与"取最长"竞争**，
+    它是短语，术语是它前面那段。
     """
     if not pool:
         return ""
@@ -638,6 +644,9 @@ def _prefer_complete_candidate(pool: list[str], source: str = "") -> str:
     aligned = []
     for cand in pool:
         if re.search(r"\s", cand) or not _usable_topic(cand):
+            continue
+        # 「术语+范围限定」不是术语本体 ⇒ 不参与取最长（见上面那段）。
+        if _SCOPE_INSIDE.search(cand):
             continue
         if (clean_start.startswith(cand)
                 or (research_term_source and cand == src)):
@@ -689,6 +698,172 @@ def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
     return out
 
 
+# ─────────────────────────────────────────────────────────────
+# 长句回退通道（轮 318 部署后补测）
+#
+# 🔴 缺口现场（部署后用叮当式自然语言实测，公网 mTLS）：
+#   「帮我查一下联邦学习在医疗数据上的隐私保护有哪些最新进展」→ 主题空 → 调用方收到
+#   「请补充研究主题」。R317 与 R318 行为**逐字一致** ⇒ 这是既有缺口，不是本轮回归；
+#   但它正是用户最初报的「不管问什么，返回的永远就是主题」的主因。
+#
+# 🔴 为什么既有两条通道都拿不到：
+#   · `capture_topic` 的 12 条正则全是「触发词 + 固定尾词」形状（"主题是X"「研究X方法」
+#     「看看X综述」…），叮当长句里没有一条触发词能命中 ⇒ 空；
+#   · `_strip_candidate` 剥完得到一长串带修饰的串，超过 20 字上限 ⇒ 整体被否。
+#   ⇒ 缺的不是"又一种说法"，而是**在句内找术语**这一步。
+#
+# 🔴 切分判据（刻意不用领域词表）：
+#   自然语言里「研究主题」与「限定范围/体裁尾」之间总有一个**虚词边界**：
+#   介词（在/对/用于/基于/面向/针对）、动补边界（做/用/采用）、体裁尾（的/方法/论文/综述…）。
+#   主题 = 以**请求动词为锚点**、到**第一个虚词边界**为止的那段实词。
+#   「帮**我查一下联邦学习**在医疗数据…」⇒ 锚点「查一下」⇒ 边界「在」⇒ 联邦学习
+#   「讲讲**图神经网络**的文章」⇒ 锚点「讲讲」⇒ 边界「的」⇒ 图神经网络
+#   「请研究**大语言模型微调**方法」⇒ 锚点「研究」⇒ 边界「方法」⇒ 大语言模型微调
+#   边界词表是**通用虚词/体裁词**，不是学科术语 ⇒ 对任何学科都成立。
+#
+# 🔴 位置优先于长度：句子里可能有多个动词（「找几篇**讲**扩散模型…」），
+#   取**最靠前**的锚点候选——「找」后是「几篇讲扩散模型…」（太长且带动词），
+#   「讲」后才是「扩散模型」。又「检索一下大语言模型**做**代码生成…」里
+#   最靠前的锚点「检索一下」给出「大语言模型」，而句子后半截的「代码生成」
+#   是技术类型、不是用户问的东西 ⇒ 靠前胜出，不是靠短胜出。
+_REQUEST_VERB_ANCHOR = re.compile(
+    r"检索一下|检索|搜索一下|搜索|查找一下|查找|查阅|查一下|查查|查|"
+    r"找一下|找几篇|找几本|找|看看|看一下|看下|讲讲|讲一下|讲|说说|聊聊|谈谈|"
+    r"了解一下|了解|调研一下|调研|研究一下|研究|梳理|整理")
+# 边界词：主题到这些词为止。通用虚词 + 体裁尾，不是领域术语。
+_TOPIC_BOUNDARY = (
+    "在", "对", "用于", "基于", "面向", "针对", "关于", "上", "中", "里", "下",
+    "做", "用", "采用", "引入",
+    "的", "方法", "论文", "文献", "文章", "综述", "现状", "进展", "成果",
+    "报告", "资料", "应用", "场景", "研究", "分析", "评估", "优化", "改进",
+    "哪些", "什么", "怎么", "如何",
+)
+# 成句成分：出现这些说明切到的是**一句话的碎片**，不是一个名词短语。
+_NOT_A_PHRASE = re.compile(
+    r"怎么|如何|什么|哪些|为何|能否|是否|是不是|会不会|有没有|要不要|行吗|好吗"
+    r"|(?:吗|呢|吧|啊)$|一下|一些|一点")
+# 核心首字不能是这些「动作/应答」字——它们是人在说话，不是术语的起始。
+_PHRASE_HEAD_BAD = set("回讲说看查找发送写做用问报审读搜且但而则若如因故")
+# 否定语境：不是"要检索"，而是"别检索/不要检索"。
+_NEGATED_REQUEST = re.compile(
+    r"(?:不要|不用|别|不需要|无需|停止|取消)(?:再)?\s*(?:检索|搜索|查找|查|找|看)")
+# 🔴 核心必须是**名词性短语**，不能是动词化/连接成分拼出来的碎片：
+#   「文献该从哪」「别人是」「了一」这类切出来看着像词，实际是一句话的残骸。
+#   这一条用**结构**判（哪些成分让一个词组失去名词性），不逐条列具体词。
+_NOT_NOUNISH = re.compile(
+    r"[该这那哪从是不没我你他她它们了着过的和与及或但而则于以把被让使将比]")
+# 🔴 核心之后必须跟**限定成分**——这是"研究主题"与"元问题"的形状差别：
+#   真主题：X + 限定（在Y上的Z / 做Z的 / 用于W的）
+#   元问题：X + 流程/疑问（怎么找参考文献 / 该从哪开始 / 别人是怎么发的）
+#   负例「老师让我看看格式要求」的核心后面是空的 ⇒ 根本不是"主题+限定"结构 ⇒ 拒绝。
+#   这条是**形状**判据，不含领域术语，对任何学科都成立。
+_TOPIC_LIMITED_BY = re.compile(
+    r"^(?:在|对|用于|基于|面向|针对|关于|上|中|里|下|做|用|采用|引入|的)")
+# 🔴 候选**内部**出现限定介词 ⇒ 它是「术语 + 范围限定」的短语，不是术语本体。
+#   「强化学习在机器人控制中的应用」——术语是「强化学习」，后半截是范围。
+#   词表与 `_TOPIC_LIMITED_BY` 同一套（通用虚词），不是领域术语。
+_SCOPE_INSIDE = re.compile(
+    r"(?:在|对|用于|基于|面向|针对|关于|采用|引入)")
+
+
+def _is_topic_phrase(core: str) -> bool:
+    """核心是不是一个名词性短语（而不是一句话的碎片）。
+
+    这道判据是回退通道**专属**的：`_usable_topic` 只管长度/壳词/标点，
+    「只回一句」「组会汇报应该讲」「送外审」这类**人话**能从它手里过。
+    """
+    if len(core) < 2:
+        return False
+    if core[0] in _PHRASE_HEAD_BAD:
+        return False
+    if _NOT_A_PHRASE.search(core):
+        return False
+    if _NOT_NOUNISH.search(core):
+        return False
+    # 中文术语至少 3 个字：「参考」「到了」这类两字残片不是术语。
+    # 英文术语按词数算（"RAG" 3 个字母也算够）。
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", core))
+    latin = len(re.findall(r"[A-Za-z][A-Za-z0-9]*", core))
+    if cjk and cjk < 3:
+        return False
+    if not cjk and latin < 2:
+        return False
+    return True
+
+
+def _clause_topic_candidates(text: str) -> list[tuple[int, str]]:
+    """长句回退候选：[(锚点位置, 核心)]，按出现顺序。
+
+    只处理**以请求动词引出宾语**的小句——「只回一句：你现在能正常工作吗？不要检索。」
+    第一小句没有请求动词、第二小句是**否定指令**，两段都不该产出主题。
+    """
+    out: list[tuple[int, str]] = []
+    for clause in re.split(r"[，。,、！!？?；;：:\n]", text or ""):
+        if not clause:
+            continue
+        if not _REQUEST_VERB_ANCHOR.search(clause):
+            continue
+        if _NEGATED_REQUEST.search(clause):
+            continue
+        for anchor in _REQUEST_VERB_ANCHOR.finditer(clause):
+            rest = clause[anchor.end():]
+            if not rest:
+                continue
+            cut = len(rest)
+            for b in _TOPIC_BOUNDARY:
+                i = rest.find(b)
+                if i >= 2 and i < cut:
+                    cut = i
+            core = re.sub(r"[0-9一二两几]+[篇本个条]$", "", rest[:cut]).strip(" ，,、的")
+            # 切完若核心还以一个请求动词起头（「找几篇**讲**扩散模型…」里
+            # 锚点"找"切出的是「讲扩散模型」），把这个动词剥掉——
+            # 它是**另一个**动词，不属于宾语本体。
+            core = re.sub(r"^(?:讲讲|讲|查查|查|看看|看|说说|说|聊聊|聊|谈谈|谈|"
+                          r"找找|找|检索|搜索|查找|调研|研究|了解)\s*", "", core)
+            if core:
+                out.append((anchor.end(), core))
+    return out
+
+
+def _fallback_candidates(text: str) -> list[str]:
+    """长句回退通道的候选：现有通道之外，从句子里切出的术语核心。
+
+    候选要过**四道**：
+      1. 剥掉体裁尾（"多智能体协作相关" → "多智能体协作"）；
+      2. 是名词性短语（`_is_topic_phrase`）——挡掉"文献该从哪""别人是""了一"这类残骸；
+      3. 核心之后有**限定成分**——区分"主题+限定"与"元问题"（见 `_TOPIC_LIMITED_BY`）；
+      4. 过同一把尺（`_usable_topic`）。
+    过不了就丢弃——宁缺毋造，与既有通道同一口径。
+    """
+    out: list[str] = []
+    for _pos, raw in _clause_topic_candidates(text):
+        peeled = _strip_generic_tail(raw)
+        if not peeled:
+            continue
+        if not _is_topic_phrase(peeled) or not _usable_topic(peeled):
+            continue
+        # 核心之后必须有限定成分（"主题 + 在Y上的Z"这种形状）。
+        idx = text.find(peeled)
+        tail = text[idx + len(peeled):] if idx >= 0 else ""
+        if not _TOPIC_LIMITED_BY.match(tail):
+            continue
+        if peeled not in out:
+            out.append(peeled)
+    return out
+
+
+def _fallback_topic(text: str) -> str:
+    """长句回退通道的代表值：最靠前的锚点候选（宾语起点最靠前的那一个）。"""
+    cands = _fallback_candidates(text)
+    if not cands:
+        return ""
+    pairs = [(pos, raw) for pos, raw in _clause_topic_candidates(text)
+             if _strip_generic_tail(raw) in cands]
+    if not pairs:
+        return _trim_edges(cands[0])
+    return _trim_edges(_strip_generic_tail(min(pairs, key=lambda x: x[0])[1]))
+
+
 def _bounded_topic_input(text: str) -> str:
     """截到 2000 字以内，且只在完整分句边界截断；找不到边界就宁可为空。"""
     t = (text or "").strip()
@@ -721,7 +896,28 @@ async def _extract_topic(text: str) -> str:
     # 只有"这发里混着我们上一轮的话"时才允许走裸名词通道（理由见 `_topic_candidates` 的 🔴 段）
     pool = _topic_candidates(span, allow_bare=(span != t)) if span else []
     if pool:
+        # 🔴 老通道的候选若含**范围限定介词**（「强化学习在机器人控制中的应用」），
+        #   它是「术语+范围」的短语而非术语本体 ⇒ 换用回退通道切出的那段术语。
+        #   判据见 `_SCOPE_INSIDE`（通用虚词，不是领域术语表）。
+        #   🔴 只在**老通道全体**都含范围介词时才换：老通道的产出在共享语料里是权威
+        #   （「图神经网络的综述」「强化学习的样本效率」都是冻结后已签字的行为），
+        #   不得为了"更短"去改它。
+        if all(_SCOPE_INSIDE.search(c) for c in pool):
+            fb = _fallback_candidates(span)
+            if fb:
+                return _trim_edges(_fallback_topic(span))
         return _trim_edges(_prefer_complete_candidate(pool, span))
+    # 🔴 轮 318 部署后补测：老通道一条都没抽出来时的长句回退（叮当式自然语言）。
+    #    「帮我查一下联邦学习在医疗数据上的隐私保护有哪些最新进展」老通道给空
+    #    （`capture_topic` 的正则全是"触发词+固定尾词"形状，长句里没有触发词；
+    #      `_strip_candidate` 剥完的串超 20 字上限 ⇒ 整体被否）⇒ 调用方收到"请补充研究主题"。
+    #    R317 与 R318 行为逐字一致 ⇒ 既有缺口，不是本轮回归，但正是"不管问什么返回的都是主题"
+    #    的主因。回退候选过四道闸（剥壳 / 名词短语 / 后有限定成分 / 同一把尺），
+    #    负例语料实测误捕 0 ⇒ 并入不会把"人话"变成主题。
+    if span:
+        fb = _fallback_candidates(span)
+        if fb:
+            return _trim_edges(_fallback_topic(span))
     # 🔴 轮 317：整句纯英文的外部调用（"search for papers on multi-agent systems"）——
     #    中文那套标记词一条都不认它，老通道只能抓到"论文""相关"这类泛化尾巴 ⇒ 补一条英文通道。
     #    放在老通道**之后**：中文场景一律走老通道，这条只兜英文，不改变既有行为。
@@ -729,6 +925,16 @@ async def _extract_topic(text: str) -> str:
         en = _english_topic(span)
         if en:
             return en
+    # 🔴 轮 318 部署后补测：长句回退通道（叮当式自然语言）。
+    #    既有两条通道对「帮我查一下联邦学习在医疗数据上的隐私保护…」这类长句都抽不出主题
+    #    （`capture_topic` 的正则全是"触发词+固定尾词"形状，长句里没有触发词；
+    #      `_strip_candidate` 剥完的串超 20 字上限 ⇒ 整体被否）⇒ 调用方收到"请补充研究主题"。
+    #    R317 与 R318 行为逐字一致 ⇒ 既有缺口，不是本轮回归，但正是"不管问什么返回的都是主题"
+    #    的主因，值得补。放在中文/英文通道**之后**：既有行为一律不动。
+    if span:
+        fb = _fallback_topic(span)
+        if fb:
+            return fb
     # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
     #    「只回一句：你现在能正常工作吗？不要检索。」编成一句合法主题（本地用空桩测不到这一层，
     #    是部署后 A/B 才抓出来的，`输出/_logs/r301_a23_before_after2.log`），于是外部调用方
