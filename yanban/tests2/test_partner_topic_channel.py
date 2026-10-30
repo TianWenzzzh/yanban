@@ -120,11 +120,15 @@ def test_partner_wires_the_product_ruler_and_no_fabrication_channel():
         assert needle in src, "partner 的主题提取没接产品的尺子（第二把尺还活着）：%s" % needle
     assert "import llm_topic" not in src and "llm_topic(" not in src,         "partner 又接上了造主题通道：外部调用方会拿到被编出来的主题 + 一列论文"
 
-def test_shortest_valid_candidate_wins(monkeypatch):
-    """两条规则通道都过筛时取最短：带动词的「检索多智能体协作」不如「多智能体协作」。"""
+def test_shortest_valid_candidate_wins_unless_it_is_a_truncated_prefix(monkeypatch):
+    """ shortest 只消除指令壳；若短项是长项的严格前缀，则保留信息更完整的候选项。"""
     monkeypatch.setattr(lp, "capture_topic", lambda t: "检索多智能体协作")
     monkeypatch.setattr(lp, "_strip_candidate", lambda t: "多智能体协作")
     assert _topic("检索多智能体协作方向的文献") == "多智能体协作"
+
+    monkeypatch.setattr(lp, "capture_topic", lambda t: "大语言模型")
+    monkeypatch.setattr(lp, "_strip_candidate", lambda t: "研究大语言模型微调方法")
+    assert _topic("研究大语言模型微调方法") == "大语言模型微调"
 
 
 def test_comma_residue_is_rejected_even_if_length_is_ok(monkeypatch):

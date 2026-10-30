@@ -148,6 +148,21 @@ from companion.intent.extractor import _topic_ok, capture_topic, year_range  # n
 #    剥词剩下的 `{"text` 居然过了筛当"主题"——`_EDGES` 只剥**两端**，剥不掉骑在中间的信封字面。
 #    信封字符不是名词短语的一部分：加进"中间不许有标点"那道屏，宁可回一句澄清，也不拿半个信封去检索。
 _PUNCT_IN_TOPIC = re.compile("[，。,、！!？?；;：:/\\\\{}\"“”]")
+# 请求动词 + 量词但没有宾语的残片（“发一篇”），以及问句/行政文档壳，都不能当研究主题。
+_BARE_ACTION = re.compile(
+    r"^(?:发|写|找|看|讲|说|聊|谈|读|做|投|下载|检索|搜索|查找|弄|整)"
+    r"(?:一|两|几|\d+)?(?:篇|个|次|下|点|些|种|项)?$")
+_BAD_TOPIC_WORDS = re.compile(
+    r"哪些|如何|为何|是否|会不会|能不能|是不是|有没有|够不够|哪里|多少|自己")
+_NON_RESEARCH_RESULT = re.compile(r"^(?:没|未)(?:搜|找|查|检索)到")
+_BARE_SHELLS = {"一下", "方法", "方面", "相关", "内容", "投稿须知", "研究方法"}
+_COLLOQUIAL_REQUEST_PREFIX = re.compile(
+    r"^(?:看一下|看下|看看|查查|讲讲|说说|聊聊|谈谈|了解一下)")
+_VERB_RESEARCH = re.compile(r"(?:找|看)(?:一下)?研究")
+_TOPIC_LINK_PREFIX = re.compile(
+    r"^(?:方向|对象|题目|主题|课题|领域|内容)(?:选?的)?(?:是|为|叫|定为)")
+_RESIDUE_PREFIX = re.compile(r"^(?:一下|一些|一种|一个|这篇|那篇|本文)")
+_DETERMINER_PREFIX = re.compile(r"^(?:该|这个|那个|本|此|上述|以下|这类|这种)")
 # 🔴 轮 311 实测：剥词出来的候选带着全角引号与尾「的」直接进了检索式
 # （`找关于“钓鱼网站检测”的论文` ⇒ `'找“钓鱼网站检测”的'`，`输出/_logs/r311_p1_topic_echo_runB.log` 的 S5），
 # 而 `_strip_candidate` 的动词表里当时没有「找」（S1 那发给出的是 `'找 多智能体协作'`）。
@@ -173,9 +188,27 @@ def _trim_edges(cand: str) -> str:
 #    判定只看一件事：把尾巴剥干净之后还剩不剩实词。剥空了 ⇒ 这枚候选压根不是主题。
 _GENERIC_TAIL = ("相关", "论文", "文献", "文章", "资料", "方面", "检索", "搜索", "学术",
                  "研究", "综述", "成果", "期刊", "信息", "分析", "介绍",
-                 "主题", "题目", "方向", "领域", "课题")
+                 "主题", "题目", "方向", "领域", "课题", "现状", "进展")
 _GENERIC_TAIL_RE = re.compile(
     r"(?:的)?(?:" + "|".join(_GENERIC_TAIL) + r")$")
+_FIND_REQUEST = re.compile(r"找")
+_FIND_LEAD = re.compile(r"^找(?:一下)?")
+_LEADING_REQUEST_VERBS = re.compile(
+    r"^(?:找|看|讲|说|聊|谈|查|要|给|来|搜|读|列|挑|选|请|帮|发|写|做|投|下载)+")
+_SHELL_WORDS = tuple(dict.fromkeys(
+    _GENERIC_TAIL + ("学术", "报告", "方法", "内容", "成果")))
+_SHELL_TAIL_RE = re.compile(r"(?:的)?(?:" + "|".join(_SHELL_WORDS) + r")$")
+
+
+def _topic_core(cand: str) -> str:
+    """候选去掉请求动词和体裁壳后剩下的实词部分。"""
+    core = _LEADING_REQUEST_VERBS.sub("", cand or "")
+    while True:
+        new = _SHELL_TAIL_RE.sub("", core).strip("的 ，,、")
+        if new == core:
+            break
+        core = new
+    return core
 
 
 def _strip_generic_tail(s: str) -> str:
@@ -196,8 +229,33 @@ def _strip_generic_tail(s: str) -> str:
 def _usable_topic(cand: str) -> bool:
     """一把尺抽出来的字符串能不能当检索主题：先修两头，再过产品谓词 + 「中间不带标点」那道。"""
     cand = _trim_edges(cand)
-    return (bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
-            and bool(_strip_generic_tail(cand)))
+    if not (bool(cand) and _topic_ok(cand) and not _PUNCT_IN_TOPIC.search(cand)
+            and bool(_strip_generic_tail(cand))):
+        return False
+    if (cand in _BARE_SHELLS or _BARE_ACTION.fullmatch(cand)
+            or _BAD_TOPIC_WORDS.search(cand) or _NON_RESEARCH_RESULT.match(cand)
+            or _TOPIC_LINK_PREFIX.match(cand)
+            or _RESIDUE_PREFIX.match(cand) or _DETERMINER_PREFIX.match(cand)
+            or _COLLOQUIAL_REQUEST_PREFIX.match(cand)
+            or (len(cand) > 2
+                and cand.endswith(("和", "与", "及", "或", "并", "而", "的")))):
+        return False
+    # 去掉请求动词与体裁壳后必须仍剩至少 2 个实词，否则“找综述/查研究”这类
+    # 动词+壳词组合会以合法长度混过前面的判据。
+    if len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", _topic_core(cand))) < 2:
+        return False
+    # 纯英文寒暄不是研究主题。只拦开头这一小组明确噪声词，不靠词表判断领域术语。
+    raw_words = re.findall(r"[A-Za-z][A-Za-z0-9\-]*", cand)
+    words = [w.lower() for w in raw_words]
+    if words and not re.search(r"[^A-Za-z0-9 +\-]", cand) and words[0] in {
+            "hello", "hi", "hey", "thanks", "thank", "ok", "okay"}:
+        return False
+    # 三个以上全大写的独立词（无连字符）是机构/数据集枚举，不是一个主题。
+    # 这是保守判定：宁可让用户改用小写短语，也不把 `Cora CiteSeer PubMed` 拼成检索式。
+    if (len(raw_words) >= 3 and "-" not in cand
+            and all(w[:1].isupper() for w in raw_words)):
+        return False
+    return True
 
 
 # 槽位标记词：主题/题目/研究方向/课题/关键词（外部 Leader 的惯用说法）
@@ -433,55 +491,157 @@ _EN_STOP = {
     "give", "show", "three", "five", "top", "recent", "papers", "please",
 }
 _EN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*")
+# 只在同一段连续英文中，词与词之间允许空白；逗号/顿号等标点把枚举切成单枚，
+# 防止 `Cora, CiteSeer, PubMed` 被拼成一个“主题”。
+_EN_RUN = re.compile(
+    r"[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*"
+    r"(?:\s+[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*)*")
+# 介词后的宾语只有处在“论文/文献/研究”语境里才是强主题信号；
+# 普通句子里的 on/about（keep on second thought）不能因此产出主题。
+_EN_OBJECT_PREP = {"about", "on", "regarding", "concerning"}
+_EN_TOPIC_CONTEXT = {
+    "paper", "papers", "literature", "study", "studies", "article", "articles",
+    "research", "work", "works", "publication", "publications", "survey", "surveys",
+    "review", "reviews",
+}
 
 
 def _english_topic(text: str) -> str:
     """英文名词短语通道：中文通道都抽不出时的兜底。
 
     🔴 判据逐条都有理由，不是拍脑袋：
-    · **至少两个词**——单个英文词太容易是噪声（"ok"、"hi"）；
+    · **至少两个实词**——单个英文词太容易是噪声（"ok"、"hi"）；
     · **每个词都不是取数动词/通用词**——`search for` / `papers on` 这些要排除，
       否则整段被一个动词带偏（滑窗跳过它们，保留后面的实词序列）；
     · **整体 ≤ 40 字符**——与 `_usable_topic` 那条 20 字上限（给中文设计的）解耦，
       英文术语天然更长（"large language models" 21 字）。
-    · **必须含连字符或 ≥3 个词**——中文句里偶尔会夹一个英文缩写（"用 BERT 方法"），
-      单个/两个词的短串容易是噪声不是主题；"multi-agent systems" 既有连字符又有 3 个词。
-    · 🔴 **整句必须无中文**——这条是钉死的（`tests2/test_partner_topic_channel.py`
-      的 KNOWN_MISS 与 `test_partner_echo_layering_r311.py` 各钉了一个反例）：
-      中文句里夹的英文可能是 JSON 信封键名（`"text"`）或枚举清单（`Cora CiteSeer PubMed`），
-      那都不是主题。混合语句里的英文主题由「引号优先」那条兜。
+    · **默认必须含连字符或 ≥3 个词**；唯一例外是 `about/on/regarding/concerning`
+      后面的两词宾语（"papers about federated learning"）。这样标准两词术语能接住，
+      普通寒暄和没有检索意图的两词短语不会因本轮放宽而变成主题。
+    · **不跨标点拼接**——逗号/顿号分隔的枚举必须分开判，不能拼成 `Cora CiteSeer PubMed`。
+    · 🔴 **整句必须无中文**——中文句里夹的英文可能是 JSON 信封键名（`"text"`）
+      或枚举清单，那都不是主题。混合语句里的英文主题由「引号优先」那条兜。
     · 🔴 **例外：含连字符的复合术语**——`multi-agent systems` 这种写法是**术语本身带连字符**
       （不是"两个英文词并排"），它在中文句里也是术语而不是枚举项。
       判据：连字符词本身就要 ≥2 个实词（`multi-agent systems` = 2 个），
       且整串里不出现中文 ⇒ 可以在混合句里认。
-      （`Cora CiteSeer PubMed` 没有连字符 ⇒ 仍被整句无中文那条挡住。）
     """
     s = text or ""
     if not s:
         return ""
     has_cjk = bool(re.search(r"[\u4e00-\u9fff]", s))
-    words = _EN_WORD.findall(s)
     best = ""
-    i = 0
-    while i < len(words):
-        if words[i].lower() in _EN_STOP:
-            i += 1
-            continue
-        j = i
-        while j < len(words) and words[j].lower() not in _EN_STOP:
-            j += 1
-        run = words[i:j]
-        if len(run) >= 2:
-            v = " ".join(run).strip()
-            has_hyphen = any("-" in w for w in run)
-            # 混合句（中英混排）里只有「带连字符的复合术语」才认；
-            # 无连字符的英文串（`Cora CiteSeer PubMed`）在中文句里仍不认。
-            ok_shape = has_hyphen or len(run) >= 3
-            ok_cjk = (not has_cjk) or (has_hyphen and not re.search(r"[\u4e00-\u9fff]", v))
-            if ok_shape and ok_cjk and len(v) <= 40 and len(v) > len(best):
-                best = v
-        i = j + 1
+    for segment in _EN_RUN.finditer(s):
+        words = _EN_WORD.findall(segment.group())
+        i = 0
+        while i < len(words):
+            if words[i].lower() in _EN_STOP:
+                i += 1
+                continue
+            j = i
+            while j < len(words) and words[j].lower() not in _EN_STOP:
+                j += 1
+            run = words[i:j]
+            if len(run) >= 2:
+                v = " ".join(run).strip()
+                has_hyphen = any("-" in w for w in run)
+                after_prep = (i > 1 and words[i - 1].lower() in _EN_OBJECT_PREP
+                              and words[i - 2].lower() in _EN_TOPIC_CONTEXT)
+                proper_name_list = (len(run) >= 3 and "-" not in v
+                                    and all(w[:1].isupper() for w in run))
+                ok_shape = ((has_hyphen or len(run) >= 3 or after_prep)
+                            and not proper_name_list)
+                # 混合句里只认带连字符的复合术语；无连字符英文串仍不认。
+                ok_cjk = ((not has_cjk)
+                          or (has_hyphen and not re.search(r"[\u4e00-\u9fff]", v)))
+                if ok_shape and ok_cjk and len(v) <= 40 and len(v) > len(best):
+                    best = v
+            i = j + 1
     return best
+
+
+_MAX_TOPIC_INPUT = 2000
+_MAX_TAIL_STRIPS = 24
+_TOPIC_SAFE_BREAKS = "，,。；;！!？?、：:（）()\n"
+_REQUEST_PREFIX = re.compile(
+    r"^(?:(?:请|帮我|帮忙|麻烦|我想|我要|想|需要|做|从事|研究|找|调研|看看|看一下|看下|"
+    r"查查|讲讲|讲一讲|讲|说说|聊聊|谈谈|了解(?:一下)?|检索|搜索|查找|查阅|梳理|整理|"
+    r"一下|关于|就)\s*)+"
+)
+# `_strip_candidate` 会先删「一下」，候选里只剩「看/了解/找」；只允许从**原文已有**的
+# 请求动词里恢复这段碎片，避免把「看板管理」这类真术语开头的字一起删掉。
+_SPLIT_REQUEST_PREFIXES = (
+    ("看一下", "看"), ("了解一下", "了解"), ("找", "找"),
+    ("查查", "查查"), ("查查", "查"),
+    ("讲讲", "讲"), ("看看", "看"),
+)
+_REQUEST_TAIL = re.compile(
+    r"(?:\s*的)?\s*(?:现状|进展|综述|方法|文章|论文|文献|报告|资料|相关|方向|研究|"
+    r"真实|高质量|经典|最新|近期|核心)$"
+)
+
+
+def _normalise_request_candidate(src: str, cand: str) -> str:
+    """在明确请求语境里剥掉指令前缀和体裁尾，不削纯关键词自身的词尾。"""
+    v = _trim_edges(cand)
+    source = (src or "").strip()
+    prefix = _REQUEST_PREFIX.match(source)
+    if not prefix:
+        return v
+    # 候选就是整段纯关键词时，开头的「研究/做」属于术语本身，不能按指令删除；
+    # 只有它同时带明确的体裁尾（如「研究大语言模型微调方法」）才进入归一化。
+    if v == source and not _REQUEST_TAIL.search(v):
+        return v
+    # 只删除候选开头与原文同形的那段请求前缀，不拿动词表在候选上二次扫荡。
+    leading = prefix.group(0).strip()
+    if leading and v.startswith(leading):
+        v = _trim_edges(v[len(leading):])
+    elif leading:
+        for full, short in _SPLIT_REQUEST_PREFIXES:
+            if full in leading and v.startswith(short):
+                v = _trim_edges(v[len(short):])
+                break
+    # “找/看 + 研究”里的动词与“研究”都是不定式壳，不是主题的一部分。
+    if _FIND_REQUEST.search(source):
+        v = _trim_edges(_FIND_LEAD.sub("", v))
+    if _VERB_RESEARCH.search(source):
+        v = _trim_edges(re.sub(r"^(?:找|看)?(?:一下)?研究", "", v))
+    # 合法主题 ≤20 字，体裁尾最多剥 20 次；封顶防止人为构造的长尾输入反复整串扫描。
+    for _ in range(_MAX_TAIL_STRIPS):
+        new = _trim_edges(_REQUEST_TAIL.sub("", v))
+        if new == v:
+            break
+        # 只剩 2 个字符时不再剥体裁尾：「案例研究」「综述写作」是术语，
+        # 而「联邦学习的现状」还剩 4 个实词，仍应剥成「联邦学习」。
+        if len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", new)) < 3:
+            break
+        v = new
+    return v
+
+
+def _prefer_complete_candidate(pool: list[str], source: str = "") -> str:
+    """最短项只用于去指令壳；只有能在**原话开头**对齐的更长项才视为截断补全。
+
+    `研究大语言模型微调方法` 去前缀后是 `大语言模型微调方法`，所以
+    `大语言模型微调` 是完整术语；`最近在调研…` 的长候选不以去前缀原话开头，
+    它只是窗口带出来的残句，不能顶掉干净短项。
+    """
+    if not pool:
+        return ""
+    shortest = min(pool, key=len)
+    src = (source or "").strip()
+    prefix = _REQUEST_PREFIX.match(src)
+    clean_start = src[prefix.end():].strip() if prefix else src
+    # 极短的“研究+名词”是术语（研究框架/研究型大学）；长的“研究+宾语”仍按请求处理。
+    research_term_source = src.startswith("研究") and len(src) <= 5
+    aligned = []
+    for cand in pool:
+        if re.search(r"\s", cand) or not _usable_topic(cand):
+            continue
+        if (clean_start.startswith(cand)
+                or (research_term_source and cand == src)):
+            aligned.append(cand)
+    return max(aligned, key=len) if aligned else shortest
 
 
 def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
@@ -498,12 +658,26 @@ def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
     绑在回声锚点上才叫"接续上一轮"，不是"任何小句都能当主题"。
     """
     out = []
-    for src in [s, *_request_clauses(s)]:
-        for cand in (capture_topic(src), _strip_candidate(src)):
+    for index, src in enumerate([s, *_request_clauses(s)]):
+        for raw in (capture_topic(src), _strip_candidate(src)):
+            cand = _normalise_request_candidate(src, raw)
             if _usable_topic(cand):
                 out.append(_trim_edges(cand))
+        # 原话本身经归一化后变成更干净的候选（综述写作方法 → 综述写作），
+        # 只从整段输入取一次；各个请求小句不额外造候选，避免绕过残句否决。
+        if index == 0:
+            whole = _normalise_request_candidate(src, src)
+            if _trim_edges(src) != whole and _usable_topic(whole):
+                out.append(whole)
+        # 剥词后只剩一个请求动词，说明它本来就是术语头（研究框架 → 剩“研究”）；
+        # 保留整段原词，避免把“框架”当主题送去检索。
+        if (_REQUEST_PREFIX.fullmatch(_trim_edges(_strip_candidate(src)))
+                and not _REQUEST_TAIL.search(src)):
+            whole = _trim_edges(src)
+            if _usable_topic(whole):
+                out.append(whole)
     if out or not allow_bare:
-        return out
+        return list(dict.fromkeys(out))
     for clause in _CLAUSE_SPLIT_ALL.split(s):
         c = clause.strip()
         if not c or _BARE_NOUN_START.search(c):
@@ -514,8 +688,19 @@ def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
     return out
 
 
-async def _extract_topic(text: str) -> str:
+def _bounded_topic_input(text: str) -> str:
+    """截到 2000 字以内，且只在完整分句边界截断；找不到边界就宁可为空。"""
     t = (text or "").strip()
+    if len(t) <= _MAX_TOPIC_INPUT:
+        return t
+    head = t[:_MAX_TOPIC_INPUT]
+    cut = max(head.rfind(ch) for ch in _TOPIC_SAFE_BREAKS)
+    return t[:cut].strip() if cut > 0 else ""
+
+
+async def _extract_topic(text: str) -> str:
+    # 主题抽取只消费有限前缀；超长输入不能把整段正则扫描成本带进请求热路径。
+    t = _bounded_topic_input(text)
     if not t:
         return ""
     # 🔴 来源优先于长度（轮 311 实测，队长 §2.1/§2.2）：先在**用户这轮的话**里挑主题；
@@ -535,7 +720,7 @@ async def _extract_topic(text: str) -> str:
     # 只有"这发里混着我们上一轮的话"时才允许走裸名词通道（理由见 `_topic_candidates` 的 🔴 段）
     pool = _topic_candidates(span, allow_bare=(span != t)) if span else []
     if pool:
-        return _trim_edges(min(pool, key=len))
+        return _trim_edges(_prefer_complete_candidate(pool, span))
     # 🔴 轮 317：整句纯英文的外部调用（"search for papers on multi-agent systems"）——
     #    中文那套标记词一条都不认它，老通道只能抓到"论文""相关"这类泛化尾巴 ⇒ 补一条英文通道。
     #    放在老通道**之后**：中文场景一律走老通道，这条只兜英文，不改变既有行为。
