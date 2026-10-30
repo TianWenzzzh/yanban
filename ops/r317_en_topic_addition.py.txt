@@ -1,0 +1,113 @@
+# 🔴 轮 317（线上实测截图）：外部 Leader 的任务原文里**真主题躺在引号/书名号里**，
+#    同一句后面却跟着「主题是一个名词短语就行」这种**指令文字**（那是我们自己上一轮
+#    的拒答话术被原样并回）。按标记词抓，抓到的必然是后面那句 ⇒ 送库查"一个名词短语就行"，
+#    调用方看到的还是错的主题。引号包裹是最强的槽位信号，优先于任何标记词。
+_QUOTED_SPAN = re.compile(
+    r"[\"“”'‘’]([^\"“”'‘’]{2,40})[\"“”'‘’]"
+    r"|「([^」]{2,40})」"
+    r"|『([^』]{2,40})』"
+    r"|【([^】]{2,40})】"
+)
+
+# 🔴 我们自己上一轮拒答时说的话里的短语（`_topic_hint` 的原话）。调用方把那段话原样并回来时，
+#    它们会混在真主题旁边 ⇒ 必须当**指令**看，不能送去检索。
+_INSTRUCTION_PHRASES = (
+    "一个名词短语就行", "名词短语就行", "一个名词短语",
+    "换个更窄的名词短语", "主题的尺子", "请补充研究主题",
+    "只回一句", "不必重发", "也可以直接",
+)
+
+
+def _is_instruction(v: str) -> bool:
+    """这段文字是不是我们自己的拒答话术（而不是用户给的主题）。"""
+    return any(p in (v or "") for p in _INSTRUCTION_PHRASES)
+
+
+def _quoted_spans(text: str) -> list[str]:
+    """原文里被引号/书名号包裹的片段，按出现顺序。"""
+    out: list[str] = []
+    for m in _QUOTED_SPAN.finditer(text or ""):
+        v = (m.group(1) or m.group(2) or m.group(3) or m.group(4) or "").strip()
+        if v:
+            out.append(v)
+    return out
+
+
+def _quoted_looks_like_topic(q: str) -> bool:
+    """引号/书名号里那段东西像不像一个**主题**。
+
+    🔴 三道额外的门，缺一道就会踩坑：
+    · **不做剥边**——`_trim_edges` 会把 JSON 信封 `{"text": "…"}` 里的 `text": ` 剥成
+      「text」（那是**信封的键名**，不是主题）。所以按原串判，含结构性标点就否。
+    · **中文 ≥2 字 或 英文 ≥2 词**——单个英文词（`text`、`key`）在 JSON/代码片段里遍地都是，
+      不是主题；`multi-agent systems`（3 词）、`钓鱼网站`（4 字）才是。
+    · **过产品谓词 + 泛化尾巴**——与老通道同一把尺，不因"有引号"就放水。
+    """
+    if not q or len(q) < 2 or len(q) > 20:
+        return False
+    if _PUNCT_IN_TOPIC.search(q):
+        return False
+    if not _topic_ok(q) or not _strip_generic_tail(q):
+        return False
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", q))
+    if cjk >= 2:
+        return True
+    return len(re.findall(r"[A-Za-z][A-Za-z0-9\-]*", q)) >= 2
+
+
+# 🔴 轮 317（线上实测）：外部 Leader 也会直接甩英文术语（"multi-agent systems"）。
+#    中文那套标记词正则一条都不认它 ⇒ `capture_topic` 只能抓到"论文""相关"这类泛化尾巴，
+#    或者在连字符处把词截断（"multi"）⇒ 送库查的根本不是那个主题。
+#    这里单开一条英文名词短语通道，**放在老通道之后**：中文场景一律走老通道，这条只兜英文。
+_EN_STOP = {
+    "search", "for", "retrieve", "find", "get", "papers", "paper", "literature",
+    "studies", "study", "articles", "article", "please", "the", "a", "an", "of",
+    "on", "about", "and", "or", "with", "using", "can", "you", "me", "your",
+    "research", "topic", "subject", "keywords", "related", "want", "need",
+    "give", "show", "three", "five", "top", "recent",
+}
+_EN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*")
+
+
+def _english_topic(text: str) -> str:
+    """英文名词短语通道：中文通道都抽不出时的兜底。
+
+    🔴 判据逐条都有理由，不是拍脑袋：
+    · **至少两个词**——单个英文词太容易是噪声（"ok"、"hi"）；
+    · **每个词都不是取数动词/通用词**——`search for` / `papers on` 这些要排除，
+      否则整段被一个动词带偏（滑窗跳过它们，保留后面的实词序列）；
+    · **整体 ≤ 40 字符**——与 `_usable_topic` 那条 20 字上限（给中文设计的）解耦，
+      英文术语天然更长（"large language models" 21 字）。
+    · **必须含连字符或 ≥3 个词**——中文句里偶尔会夹一个英文缩写（"用 BERT 方法"），
+      单个/两个词的短串容易是噪声不是主题；"multi-agent systems" 既有连字符又有 3 个词。
+    · 🔴 **整句必须无中文**——中文句里夹的英文可能是 JSON 信封键名（`"text"`）或
+      枚举清单（`Cora CiteSeer PubMed`），那都不是主题。
+      **例外**：含连字符的复合术语（`multi-agent systems`）——那是术语本身带连字符，
+      不是"两个英文词并排"，在中文句里也是术语而不是枚举项。
+    """
+    s = text or ""
+    if not s:
+        return ""
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff]", s))
+    words = _EN_WORD.findall(s)
+    best = ""
+    i = 0
+    while i < len(words):
+        if words[i].lower() in _EN_STOP:
+            i += 1
+            continue
+        j = i
+        while j < len(words) and words[j].lower() not in _EN_STOP:
+            j += 1
+        run = words[i:j]
+        if len(run) >= 2:
+            v = " ".join(run).strip()
+            has_hyphen = any("-" in w for w in run)
+            ok_shape = has_hyphen or len(run) >= 3
+            ok_cjk = (not has_cjk) or (has_hyphen and not re.search(r"[\u4e00-\u9fff]", v))
+            if ok_shape and ok_cjk and len(v) <= 40 and len(v) > len(best):
+                best = v
+        i = j + 1
+    return best
+
+

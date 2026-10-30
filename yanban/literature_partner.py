@@ -203,6 +203,62 @@ def _usable_topic(cand: str) -> bool:
 # 槽位标记词：主题/题目/研究方向/课题/关键词（外部 Leader 的惯用说法）
 _SLOT_MARKS = r"(?:研究|检索|搜索|查找)?\s*(?:主题|题目|研究方向|研究课题|课题|关键词|topic)"
 
+# 🔴 轮 317（线上实测截图）：外部 Leader 的任务原文里**真主题躺在引号/书名号里**，
+#    同一句后面却跟着「主题是一个名词短语就行」这种**指令文字**（那是我们自己上一轮
+#    的拒答话术被原样并回）。按标记词抓，抓到的必然是后面那句 ⇒ 送库查"一个名词短语就行"，
+#    调用方看到的还是错的主题。引号包裹是最强的槽位信号，优先于任何标记词。
+_QUOTED_SPAN = re.compile(
+    r"[\"“”'‘’]([^\"“”'‘’]{2,40})[\"“”'‘’]"
+    r"|「([^」]{2,40})」"
+    r"|『([^』]{2,40})』"
+    r"|【([^】]{2,40})】"
+)
+
+# 🔴 我们自己上一轮拒答时说的话里的短语（`_topic_hint` / `_turn_hint` 的原话）。
+#    调用方把那段话原样并回来时，它们会混在真主题旁边 ⇒ 必须当**指令**看，不能送去检索。
+_INSTRUCTION_PHRASES = (
+    "一个名词短语就行", "名词短语就行", "一个名词短语",
+    "换个更窄的名词短语", "主题的尺子", "请补充研究主题",
+    "只回一句", "不必重发", "也可以直接", "这一句我读成",
+)
+
+
+def _is_instruction(v: str) -> bool:
+    """这段文字是不是我们自己的拒答话术（而不是用户给的主题）。"""
+    return any(p in (v or "") for p in _INSTRUCTION_PHRASES)
+
+
+def _quoted_looks_like_topic(q: str) -> bool:
+    """引号/书名号里那段东西像不像一个**主题**。
+
+    🔴 三道额外的门，缺一道就会踩坑：
+    · **不做剥边**——`_trim_edges` 会把 JSON 信封 `{"text": "…"}` 里的 `text": ` 剥成
+      「text」（那是**信封的键名**，不是主题）。所以按原串判，含结构性标点就否。
+    · **中文 ≥2 字 或 英文 ≥2 词**——单个英文词（`text`、`key`）在 JSON/代码片段里遍地都是，
+      不是主题；`multi-agent systems`（3 词）、`钓鱼网站`（4 字）才是。
+    · **过产品谓词 + 泛化尾巴**——与老通道同一把尺，不因"有引号"就放水。
+    """
+    if not q or len(q) < 2 or len(q) > 20:
+        return False
+    if _PUNCT_IN_TOPIC.search(q):
+        return False
+    if not _topic_ok(q) or not _strip_generic_tail(q):
+        return False
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", q))
+    if cjk >= 2:
+        return True
+    return len(re.findall(r"[A-Za-z][A-Za-z0-9\-]*", q)) >= 2
+
+
+def _quoted_spans(text: str) -> list[str]:
+    """原文里被引号/书名号包裹的片段，按出现顺序。"""
+    out: list[str] = []
+    for m in _QUOTED_SPAN.finditer(text or ""):
+        v = (m.group(1) or m.group(2) or m.group(3) or m.group(4) or "").strip()
+        if v:
+            out.append(v)
+    return out
+
 
 def _slot_topic(text: str) -> str:
     """按**槽位**取主题：标记词紧邻的那个值。
@@ -218,6 +274,14 @@ def _slot_topic(text: str) -> str:
     """
     if not text:
         return ""
+    # 🔴 引号优先（轮 317 线上实测）：真主题躺在引号里，而同一句后面跟着指令文字
+    #    （"主题是一个名词短语就行"）。按标记词只会抓到那句指令 ⇒ 先认引号里的。
+    #    🔴 判据见 `_quoted_looks_like_topic`（不剥边、要有 ≥2 个词单元、过同一把尺）。
+    for q in _quoted_spans(text):
+        if _is_instruction(q):
+            continue
+        if _quoted_looks_like_topic(q):
+            return q.strip()
     s = re.sub(r"[「『【\[]\s*([^」』】\]]{2,20})\s*[」』】\]]", r"\1", text)
     s = re.sub(r"[\"“”‘’']", "", s)
     cands: list[str] = []
@@ -231,6 +295,8 @@ def _slot_topic(text: str) -> str:
     for m in re.finditer(r"([^，,。；;：:\s]{2,20}?)\s*(?:这一|该|个)?\s*" + _SLOT_MARKS, s):
         cands.append(m.group(1))
     for raw in cands:
+        if _is_instruction(raw):
+            continue
         v = _strip_candidate(raw)                      # 剥"想做/从事/关于"这类动作前缀
         v = re.sub(r"^(?:请|就|帮我|帮忙|我想|我要|想|需要|麻烦|给我|替我)+", "", v).strip()
         while True:                                    # 剥"相关的论文"这种尾巴（可剥多层）
@@ -354,6 +420,70 @@ def _user_span(text: str) -> str:
     return s
 
 
+# 🔴 轮 317（线上实测）：外部 Leader 也会直接甩英文术语（"multi-agent systems"）。
+#    中文那套标记词正则一条都不认它 ⇒ `capture_topic` 只能抓到"论文""相关"这类泛化尾巴，
+#    或者在连字符处把词截断（"multi"）⇒ 送库查的根本不是那个主题。
+#    这里单开一条英文名词短语通道：**只在整句无中文时启用**（混合语句里的英文片段由
+#    「引号优先」那条兜，避免"用 BERT 和 GPT"这类中文句里的英文碎片被误抓）。
+_EN_STOP = {
+    "search", "for", "retrieve", "find", "get", "papers", "paper", "literature",
+    "studies", "study", "articles", "article", "please", "the", "a", "an", "of",
+    "on", "about", "and", "or", "with", "using", "can", "you", "me", "your",
+    "research", "topic", "subject", "keywords", "related", "want", "need",
+    "give", "show", "three", "five", "top", "recent", "papers", "please",
+}
+_EN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-+][A-Za-z0-9]+)*")
+
+
+def _english_topic(text: str) -> str:
+    """英文名词短语通道：中文通道都抽不出时的兜底。
+
+    🔴 判据逐条都有理由，不是拍脑袋：
+    · **至少两个词**——单个英文词太容易是噪声（"ok"、"hi"）；
+    · **每个词都不是取数动词/通用词**——`search for` / `papers on` 这些要排除，
+      否则整段被一个动词带偏（滑窗跳过它们，保留后面的实词序列）；
+    · **整体 ≤ 40 字符**——与 `_usable_topic` 那条 20 字上限（给中文设计的）解耦，
+      英文术语天然更长（"large language models" 21 字）。
+    · **必须含连字符或 ≥3 个词**——中文句里偶尔会夹一个英文缩写（"用 BERT 方法"），
+      单个/两个词的短串容易是噪声不是主题；"multi-agent systems" 既有连字符又有 3 个词。
+    · 🔴 **整句必须无中文**——这条是钉死的（`tests2/test_partner_topic_channel.py`
+      的 KNOWN_MISS 与 `test_partner_echo_layering_r311.py` 各钉了一个反例）：
+      中文句里夹的英文可能是 JSON 信封键名（`"text"`）或枚举清单（`Cora CiteSeer PubMed`），
+      那都不是主题。混合语句里的英文主题由「引号优先」那条兜。
+    · 🔴 **例外：含连字符的复合术语**——`multi-agent systems` 这种写法是**术语本身带连字符**
+      （不是"两个英文词并排"），它在中文句里也是术语而不是枚举项。
+      判据：连字符词本身就要 ≥2 个实词（`multi-agent systems` = 2 个），
+      且整串里不出现中文 ⇒ 可以在混合句里认。
+      （`Cora CiteSeer PubMed` 没有连字符 ⇒ 仍被整句无中文那条挡住。）
+    """
+    s = text or ""
+    if not s:
+        return ""
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff]", s))
+    words = _EN_WORD.findall(s)
+    best = ""
+    i = 0
+    while i < len(words):
+        if words[i].lower() in _EN_STOP:
+            i += 1
+            continue
+        j = i
+        while j < len(words) and words[j].lower() not in _EN_STOP:
+            j += 1
+        run = words[i:j]
+        if len(run) >= 2:
+            v = " ".join(run).strip()
+            has_hyphen = any("-" in w for w in run)
+            # 混合句（中英混排）里只有「带连字符的复合术语」才认；
+            # 无连字符的英文串（`Cora CiteSeer PubMed`）在中文句里仍不认。
+            ok_shape = has_hyphen or len(run) >= 3
+            ok_cjk = (not has_cjk) or (has_hyphen and not re.search(r"[\u4e00-\u9fff]", v))
+            if ok_shape and ok_cjk and len(v) <= 40 and len(v) > len(best):
+                best = v
+        i = j + 1
+    return best
+
+
 def _topic_candidates(s: str, allow_bare: bool = False) -> list[str]:
     """一段文本里所有过筛的候选主题。
 
@@ -406,6 +536,13 @@ async def _extract_topic(text: str) -> str:
     pool = _topic_candidates(span, allow_bare=(span != t)) if span else []
     if pool:
         return _trim_edges(min(pool, key=len))
+    # 🔴 轮 317：整句纯英文的外部调用（"search for papers on multi-agent systems"）——
+    #    中文那套标记词一条都不认它，老通道只能抓到"论文""相关"这类泛化尾巴 ⇒ 补一条英文通道。
+    #    放在老通道**之后**：中文场景一律走老通道，这条只兜英文，不改变既有行为。
+    if span:
+        en = _english_topic(span)
+        if en:
+            return en
     # 🔴 这里**不接** LLM 兜底通道（`llm_topic`）。轮 301 线上实测：真 GLM 在场时它会把
     #    「只回一句：你现在能正常工作吗？不要检索。」编成一句合法主题（本地用空桩测不到这一层，
     #    是部署后 A/B 才抓出来的，`输出/_logs/r301_a23_before_after2.log`），于是外部调用方
