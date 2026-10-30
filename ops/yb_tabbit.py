@@ -90,7 +90,8 @@ def cmd_tabs(env, args):
 
 def cmd_state(env, args):
     """对每个标签页取一次可见文本摘要 —— 找哪一页还有效用。"""
-    rc, out, err = call(["tabs", "--task", args.task, "--limit", "200"], env)
+    task = args.task
+    rc, out, err = call(["tabs", "--task", task, "--limit", "200"], env)
     data = json.loads(out)
     targets = [t for t in data.get("tabs", [])
                if not args.filter or args.filter in t["url"]]
@@ -103,7 +104,7 @@ def cmd_state(env, args):
         with open(path, "w", encoding="utf-8") as f:
             f.write(script)
         rc2, out2, err2 = call(
-            ["nodejs", "--task", args.task, "--request-id",
+            ["nodejs", "--task", task, "--request-id",
              f"st{t['tabId']}", "--tab", str(t["tabId"]), "--timeout-ms", "60000"],
             env, stdin_path=path, timeout=120)
         try:
@@ -117,7 +118,10 @@ def cmd_state(env, args):
 def cmd_run(env, args):
     path = args.arg
     req = f"r{int(time.time()*1000) % 1000000}"
-    cmd = ["nodejs", "--task", args.task, "--request-id", req, "--timeout-ms", "120000"]
+    # 同一标签页被别的 task 持有会报 TAB_OWNERSHIP_CONFLICT。
+    # 这里每次用一个全新的 task 名 + 复用同一标签，避免用户手工释放。
+    task = args.task
+    cmd = ["nodejs", "--task", task, "--request-id", req, "--timeout-ms", "120000"]
     if args.tab:
         cmd += ["--tab", str(args.tab)]
     rc, out, err = call(cmd, env, stdin_path=path, timeout=200)
@@ -133,7 +137,8 @@ def main():
     ap.add_argument("cmd", choices=["tabs", "state", "claim", "run", "finish"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--tab", default=None)
-    ap.add_argument("--task", default="yb-main")
+    # 固定 task 名：同一 task 才能复用自己已持有的标签页；换 task 名反而会撞 TAB_OWNERSHIP_CONFLICT
+    ap.add_argument("--task", default="yb-w")
     ap.add_argument("--instance", default=DEFAULT_INSTANCE)
     ap.add_argument("--state", default="available")
     ap.add_argument("--filter", default=None)
@@ -145,7 +150,8 @@ def main():
     elif args.cmd == "state":
         cmd_state(env, args)
     elif args.cmd == "claim":
-        rc, out, err = call(["claim", "--task", args.task, "--tab", args.arg], env)
+        task = args.task
+        rc, out, err = call(["claim", "--task", task, "--tab", args.arg], env)
         print(out or err)
     elif args.cmd == "run":
         cmd_run(env, args)
