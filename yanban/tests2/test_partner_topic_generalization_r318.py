@@ -133,6 +133,7 @@ def test_find_verb_never_survives_into_the_topic(text: str, want: str):
 
 @pytest.mark.parametrize("text", [
     "实证研究", "学习方法", "自然语言处理方法", "求和", "总和",
+    "本体论", "本体学习", "本体对齐",
 ])
 def test_pure_keywords_keep_lexical_suffixes(text: str):
     """体裁尾只可在明确请求语境中剥离，不能把纯关键词自身的词尾削掉。"""

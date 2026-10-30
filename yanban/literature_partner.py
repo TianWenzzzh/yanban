@@ -162,7 +162,8 @@ _VERB_RESEARCH = re.compile(r"(?:找|看)(?:一下)?研究")
 _TOPIC_LINK_PREFIX = re.compile(
     r"^(?:方向|对象|题目|主题|课题|领域|内容)(?:选?的)?(?:是|为|叫|定为)")
 _RESIDUE_PREFIX = re.compile(r"^(?:一下|一些|一种|一个|这篇|那篇|本文)")
-_DETERMINER_PREFIX = re.compile(r"^(?:该|这个|那个|本|此|上述|以下|这类|这种)")
+_DETERMINER_PREFIX = re.compile(
+    r"^(?:该|这个|那个|本文|本书|本轮|本次|本篇|本研究|本课题|此|上述|以下|这类|这种)")
 # 🔴 轮 311 实测：剥词出来的候选带着全角引号与尾「的」直接进了检索式
 # （`找关于“钓鱼网站检测”的论文` ⇒ `'找“钓鱼网站检测”的'`，`输出/_logs/r311_p1_topic_echo_runB.log` 的 S5），
 # 而 `_strip_candidate` 的动词表里当时没有「找」（S1 那发给出的是 `'找 多智能体协作'`）。
