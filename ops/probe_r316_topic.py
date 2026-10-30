@@ -34,7 +34,17 @@ LEADER = "1.2.156.3088.1.1.LDR001.LDR001.1.0002"
 CERTS = os.path.join(REPO, "..", "yanban-registry", "secrets", "certs")
 
 # (输入, 期望抽出的主题)
+# 🔴 轮 317 追加了英文那几行：主题抽取的正则原本全是中文关键词驱动，英文术语一条都不认
+#    （"multi-agent systems" 被截成 "multi"、或落到"论文""相关"这类泛化尾巴），
+#    而 Leader 的任务原文里真主题就躺在引号里 ⇒ 这几条是那个缺陷的回归钉子。
 CASES = [
+    # ── 英文（轮 317）──
+    ('请用学术检索能力检索你补充的研究主题"multi-agent systems"。主题是一个名词短语就行',
+     "multi-agent systems"),
+    ("请用学术检索能力检索 multi-agent systems", "multi-agent systems"),
+    ("search for papers on multi-agent systems", "multi-agent systems"),
+    ("请检索 multi-agent systems 相关的论文 3 篇", "multi-agent systems"),
+    ("multi-agent systems", "multi-agent systems"),
     ("主题：钓鱼网站，请检索相关论文 3 篇", "钓鱼网站"),
     ("请检索「钓鱼网站」主题的论文 3 篇", "钓鱼网站"),
     ("研究主题是钓鱼网站，请找 3 篇论文", "钓鱼网站"),
