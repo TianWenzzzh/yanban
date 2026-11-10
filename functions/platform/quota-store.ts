@@ -56,7 +56,8 @@ export async function claimDailyQuota(
 /**
  * Adapts the injected client to the slot algorithm. A returned row means the slot was claimed;
  * empty rows mean a unique-key conflict (false). Any error or transport rejection throws, which
- * claimDailyQuota maps to `unavailable` — an error is never treated as a conflict to retry past.
+ * claimDailyQuota maps to `{ status: 'unavailable', slot: null }` — an error is never treated
+ * as a conflict to retry past.
  */
 export function createQuotaStore(db: QuotaDb): QuotaStore {
   return {
