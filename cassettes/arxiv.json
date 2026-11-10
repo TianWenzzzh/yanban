@@ -1,0 +1,22 @@
+{
+  "url": "https://export.arxiv.org/api/query?search_query=all:learning&start=0&max_results=12",
+  "recordedAt": "2026-11-10T13:36:51.197Z",
+  "status": 429,
+  "ok": false,
+  "headers": {
+    "accept-ranges": "bytes",
+    "content-length": "14",
+    "content-type": "text/html",
+    "date": "Tue, 10 Nov 2026 13:37:25 GMT",
+    "fastly-restarts": "1",
+    "server": "Google Frontend",
+    "strict-transport-security": "max-age=300",
+    "via": "1.1 google, 1.1 varnish, 1.1 varnish",
+    "x-cache": "MISS, MISS",
+    "x-cache-hits": "0, 0",
+    "x-cloud-trace-context": "e408ee730f929089d6d3be3abc0b98b3",
+    "x-served-by": "cache-nrt-rjtf7700075-NRT, cache-nrt-rjtf7700075-NRT, cache-nrt-rjtf7700087-NRT",
+    "x-timer": "S1794317814.453229,VS0,VE30868"
+  },
+  "body": "Rate exceeded."
+}

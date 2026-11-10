@@ -1,0 +1,28 @@
+{
+  "query": "learning",
+  "generatedAt": "2026-11-10T13:40:56Z",
+  "note": "arxiv cassette is a real HTTP 429 recorded after repeated requests; arxiv-200 control still pending",
+  "sources": {
+    "crossref": {
+      "url": "https://api.crossref.org/works?query.bibliographic=learning&rows=12",
+      "recordedAt": "2026-11-10T13:34:17.347Z",
+      "status": 200,
+      "ok": true,
+      "bytes": 18526
+    },
+    "openalex": {
+      "url": "https://api.openalex.org/works?search=learning&per-page=12",
+      "recordedAt": "2026-11-10T13:34:20.111Z",
+      "status": 200,
+      "ok": true,
+      "bytes": 191987
+    },
+    "arxiv": {
+      "url": "https://export.arxiv.org/api/query?search_query=all:learning&start=0&max_results=12",
+      "recordedAt": "2026-11-10T13:36:51.197Z",
+      "status": 429,
+      "ok": false,
+      "bytes": 14
+    }
+  }
+}
