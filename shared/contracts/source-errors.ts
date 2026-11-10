@@ -157,11 +157,12 @@ export function classifySearch(
   }
 
   if (failed.length > 0) {
-    // At least one source succeeded with zero hits: the absence is confirmed, not degraded.
+    // Contract §3.1: a rejected source may hold the evidence, so zero hits elsewhere is
+    // degraded — "no evidence" is legal only when every source was reachable (see below).
     return {
-      status: 'no_evidence_confirmed',
-      degraded: false,
-      data_integrity: 'complete',
+      status: 'degraded',
+      degraded: true,
+      data_integrity: 'partial',
       evidence_strength: 'none',
       papers,
       missing_sources: failed,
