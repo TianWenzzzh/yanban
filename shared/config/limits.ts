@@ -1,0 +1,23 @@
+/**
+ * Single source for runtime limits and quotas (contract v2.4 §9). Every value below was
+ * migrated verbatim from the previous hardcoded literals on 2026-11-10; each is marked
+ * pending a load-test baseline, so no number here is a stress-tested recommendation.
+ *
+ * Keep this the only place that holds a value: other modules import the key name and never
+ * redeclare the number, so a change cannot silently diverge across files.
+ */
+
+/** limit_name: max_output_tokens — cap on one GLM completion (verbatim from glm.ts). */
+export const MAX_OUTPUT_TOKENS = 1800
+
+/** limit_name: daily_compare_limit — server-side per-day real comparison quota (verbatim from config.ts). */
+export const DAILY_COMPARE_LIMIT = 60
+
+/** limit_name: llm_budget_ms — wall-clock budget for one GLM call (verbatim: GLM_TIMEOUT_MS). */
+export const GLM_TIMEOUT_MS = 45_000
+
+/** limit_name: request_timeout_ms — overall search fan-out budget (verbatim: 12s). */
+export const SEARCH_TIMEOUT_MS = 12_000
+
+/** limit_name: source_timeout_ms — per-source budget; parallel sources take the max, not the sum. */
+export const SEARCH_SOURCE_TIMEOUT_MS = 8_000

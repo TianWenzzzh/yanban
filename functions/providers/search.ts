@@ -1,6 +1,7 @@
 import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
 import type { PolicyEvent, SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
+import { SEARCH_SOURCE_TIMEOUT_MS, SEARCH_TIMEOUT_MS } from '../../shared/config/limits.ts'
 
 export type SearchResult = {
   papers: Paper[]
@@ -63,12 +64,12 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
   const overall = new AbortController()
   let timer: ReturnType<typeof setTimeout>
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => { overall.abort(); reject(new Error('upstream_timeout')) }, 12_000)
+    timer = setTimeout(() => { overall.abort(); reject(new Error('upstream_timeout')) }, SEARCH_TIMEOUT_MS)
   })
   const requests = providers.map(async provider => {
     const controller = new AbortController()
     const abort = () => controller.abort()
-    const sourceTimer = setTimeout(abort, 8_000)
+    const sourceTimer = setTimeout(abort, SEARCH_SOURCE_TIMEOUT_MS)
     overall.signal.addEventListener('abort', abort, { once: true })
     try {
       const response = await fetchImpl(provider.url(normalized), { signal: controller.signal })

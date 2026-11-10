@@ -1,10 +1,12 @@
 import { GLM_MODEL } from '../config.ts'
+import { GLM_TIMEOUT_MS, MAX_OUTPUT_TOKENS } from '../../shared/config/limits.ts'
 import { UNKNOWN, validateMatrixPayload, type ComparisonMatrix } from '../core/matrix.ts'
 import type { Paper } from '../core/paper.ts'
 import type { CompareInput } from '../handler.ts'
 
 export const GLM_ENDPOINT = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
-export const GLM_TIMEOUT_MS = 45_000
+/** Re-exported so adapter consumers keep a single import surface; the value lives in limits.ts. */
+export { GLM_TIMEOUT_MS }
 export const MAX_MODEL_ABSTRACT_CHARS = 6000
 
 /** The only codes this adapter may surface; none of them carries upstream text. */
@@ -140,7 +142,7 @@ export async function compareWithGlm(input: CompareInput, deps: GlmDeps = {}): P
         model: GLM_MODEL,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0,
-        max_tokens: 1800,
+        max_tokens: MAX_OUTPUT_TOKENS,
       }),
       signal: controller.signal,
     })

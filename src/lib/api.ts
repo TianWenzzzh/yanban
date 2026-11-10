@@ -5,6 +5,7 @@ import {
   type SourceFailureDetail,
   type UnavailableReason,
 } from '../../shared/contracts/source-errors'
+import { SEARCH_TIMEOUT_MS } from '../../shared/config/limits'
 
 /**
  * Browser-side client for the search Function.
@@ -14,8 +15,8 @@ import {
  */
 export const SEARCH_PATH = '/functions/v1/app/search'
 
-/** Matches the search provider's own 12 s budget. */
-export const SEARCH_TIMEOUT_MS = 12_000
+/** Re-exported; the single value lives in shared/config/limits.ts. */
+export { SEARCH_TIMEOUT_MS }
 
 export type SearchSuccess = { papers: Paper[]; failedSources: PaperSource[] }
 
