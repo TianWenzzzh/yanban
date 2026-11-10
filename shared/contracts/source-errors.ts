@@ -56,12 +56,21 @@ export type SearchEnvelope = {
   failure_details: SourceFailureDetail[]
   /** Null for every status except unavailable (contract §4). */
   unavailable_reason: UnavailableReason | null
+  /** Deduplicated independent work count (contract §4); equals the merged papers length. */
+  unique_works_total: number
+  /** True when all returned papers originate from a single source (contract §4). */
+  single_source_evidence: boolean
 }
 
 /** Strength from deduplicated work count (contract §4.3): >=2 works strong, one weak, none none. */
 function strengthOf(papers: readonly Paper[]): EvidenceStrength {
   if (papers.length >= 2) return 'strong'
   return papers.length === 1 ? 'weak' : 'none'
+}
+
+/** Provenance breadth: exactly one distinct source among the returned papers. */
+function singleSourceEvidence(papers: readonly Paper[]): boolean {
+  return new Set(papers.map(paper => paper.source)).size === 1
 }
 
 /**
@@ -98,6 +107,8 @@ export function classifySearch(
       missing_sources: failed,
       failure_details: details,
       unavailable_reason: reasonForAllFailed(details),
+      unique_works_total: 0,
+      single_source_evidence: false,
     }
   }
 
@@ -111,6 +122,8 @@ export function classifySearch(
       missing_sources: failed,
       failure_details: details,
       unavailable_reason: null,
+      unique_works_total: papers.length,
+      single_source_evidence: singleSourceEvidence(papers),
     }
   }
 
@@ -125,6 +138,8 @@ export function classifySearch(
       missing_sources: failed,
       failure_details: details,
       unavailable_reason: null,
+      unique_works_total: 0,
+      single_source_evidence: false,
     }
   }
 
@@ -138,6 +153,8 @@ export function classifySearch(
       missing_sources: [],
       failure_details: [],
       unavailable_reason: null,
+      unique_works_total: papers.length,
+      single_source_evidence: singleSourceEvidence(papers),
     }
   }
 
@@ -150,5 +167,7 @@ export function classifySearch(
     missing_sources: [],
     failure_details: [],
     unavailable_reason: null,
+    unique_works_total: 0,
+    single_source_evidence: false,
   }
 }

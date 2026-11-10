@@ -13,16 +13,20 @@ describe('parseSearchEnvelope', () => {
       status: 'full', degraded: false, data_integrity: 'complete', evidence_strength: 'strong',
       papers: [paperPayload, { ...paperPayload, id: 'p2', title: 'Another title', url: 'https://example.test/p2' }],
       missing_sources: [], unavailable_reason: null,
+      unique_works_total: 2, single_source_evidence: true,
     })
     expect(parsed?.status).toBe('full')
     expect(parsed?.papers).toHaveLength(2)
     expect(parsed?.missing).toEqual([])
+    expect(parsed?.unique_works_total).toBe(2)
+    expect(parsed?.single_source_evidence).toBe(true)
   })
 
   it('parses a degraded envelope and keeps the missing sources', () => {
     const parsed = parseSearchEnvelope({
       status: 'degraded', degraded: true, data_integrity: 'partial', evidence_strength: 'weak',
       papers: [paperPayload], missing_sources: ['arxiv'], unavailable_reason: null,
+      unique_works_total: 1, single_source_evidence: true,
     })
     expect(parsed?.status).toBe('degraded')
     expect(parsed?.missing).toEqual(['arxiv'])
@@ -33,6 +37,7 @@ describe('parseSearchEnvelope', () => {
       status: 'unavailable', degraded: false, data_integrity: 'invalid', evidence_strength: 'none',
       papers: [], missing_sources: ['crossref', 'openalex', 'arxiv'],
       unavailable_reason: 'upstream_timeout',
+      unique_works_total: 0, single_source_evidence: false,
     })
     expect(parsed?.status).toBe('unavailable')
     if (parsed?.status === 'unavailable') expect(parsed.reason).toBe('upstream_timeout')
@@ -56,6 +61,7 @@ describe('parseSearchEnvelope', () => {
     const ok = parseSearchEnvelope({
       status: 'degraded', papers: [paperPayload], missing_sources: ['arxiv'],
       failure_details: [{ source: 'arxiv', reason: 'upstream_timeout' }],
+      unique_works_total: 1, single_source_evidence: true,
     })
     expect(ok?.details).toEqual([{ source: 'arxiv', reason: 'upstream_timeout' }])
 
@@ -67,6 +73,16 @@ describe('parseSearchEnvelope', () => {
       status: 'degraded', papers: [paperPayload], missing_sources: ['arxiv'],
       failure_details: 'not-an-array',
     })).toBeNull()
+  })
+
+  it('rejects malformed provenance fields', () => {
+    const base = {
+      status: 'full', papers: [paperPayload], missing_sources: [],
+      unique_works_total: 1, single_source_evidence: true,
+    }
+    expect(parseSearchEnvelope({ ...base, unique_works_total: '1' })).toBeNull()
+    expect(parseSearchEnvelope({ ...base, unique_works_total: -1 })).toBeNull()
+    expect(parseSearchEnvelope({ ...base, single_source_evidence: 'yes' })).toBeNull()
   })
 
   it('returns null for the old-shape payload and malformed input', () => {

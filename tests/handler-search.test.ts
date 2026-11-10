@@ -22,6 +22,8 @@ const emptyEnvelope = {
   missing_sources: [],
   failure_details: [],
   unavailable_reason: null,
+  unique_works_total: 0,
+  single_source_evidence: false,
 }
 
 function request(path: string, method = 'GET'): Request {
@@ -162,6 +164,8 @@ describe('search and health routes', () => {
       missing_sources: ['crossref', 'openalex', 'arxiv'],
       failure_details: [],
       unavailable_reason: 'upstream_error',
+      unique_works_total: 0,
+      single_source_evidence: false,
     })
   })
 

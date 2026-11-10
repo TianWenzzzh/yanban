@@ -112,6 +112,8 @@ type ParsedEnvelope =
     papers: Paper[]
     missing: PaperSource[]
     details: SourceFailureDetail[]
+    unique_works_total: number
+    single_source_evidence: boolean
   }
   | {
     status: 'full' | 'degraded' | 'no_evidence_confirmed'
@@ -119,6 +121,8 @@ type ParsedEnvelope =
     papers: Paper[]
     missing: PaperSource[]
     details: SourceFailureDetail[]
+    unique_works_total: number
+    single_source_evidence: boolean
   }
 
 /** Validates the optional per-source failure details; a malformed entry rejects the envelope. */
@@ -141,11 +145,16 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
   if (!missing.every(source => included(SOURCES, source))) return null
   const details = parseFailureDetails(value.failure_details)
   if (details === null) return null
+  if (typeof value.unique_works_total !== 'number' || !Number.isInteger(value.unique_works_total)
+    || value.unique_works_total < 0) return null
+  if (typeof value.single_source_evidence !== 'boolean') return null
   if (value.status === 'unavailable') {
     if (!isUnavailableReason(value.unavailable_reason)) return null
     return {
       status: 'unavailable', reason: value.unavailable_reason, papers: [],
       missing: [...missing], details,
+      unique_works_total: value.unique_works_total,
+      single_source_evidence: value.single_source_evidence,
     }
   }
   const rawPapers = Array.isArray(value.papers) ? value.papers : []
@@ -161,6 +170,8 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
     papers: mergePapers(papers),
     missing: [...missing],
     details,
+    unique_works_total: value.unique_works_total,
+    single_source_evidence: value.single_source_evidence,
   }
 }
 
