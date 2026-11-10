@@ -1,0 +1,38 @@
+FAIL  golden path: search / exclude / restore / reload / screenshots
+      locator.waitFor: Timeout 5000ms exceeded.
+      Call log:
+      [2m  - waiting for getByRole('textbox', { name: '课题关键词' }) to be visible[22m
+      
+FAIL  loading guard and stale supersession
+      locator.waitFor: Timeout 5000ms exceeded.
+      Call log:
+      [2m  - waiting for getByRole('textbox', { name: '课题关键词' }) to be visible[22m
+      
+FAIL  empty success keeps the empty result
+      locator.waitFor: Timeout 5000ms exceeded.
+      Call log:
+      [2m  - waiting for getByRole('textbox', { name: '课题关键词' }) to be visible[22m
+      
+FAIL  failed search keeps cached papers
+      locator.waitFor: Timeout 5000ms exceeded.
+      Call log:
+      [2m  - waiting for getByRole('textbox', { name: '课题关键词' }) to be visible[22m
+      
+FAIL  error code mapping
+      http 401: locator.waitFor: Timeout 5000ms exceeded.
+      Call log:
+      [2m  - waiting for getByRole('textbox', { name: '课题关键词' }) to be visible[22m
+      
+
+scenarios 0/5 passed in 26.7s
+evidence: D:\AIC智能体互联\code\yanban-studyhack\artifacts\2026-11-06-task-8-library\browser-evidence.json
+
+library e2e FAILED
+Error: 5 of 5 scenarios failed:
+- golden path: search / exclude / restore / reload / screenshots
+- loading guard and stale supersession
+- empty success keeps the empty result
+- failed search keeps cached papers
+- error code mapping
+    at run (file:///D:/AIC%E6%99%BA%E8%83%BD%E4%BD%93%E4%BA%92%E8%81%94/code/yanban-studyhack/e2e/library.mjs:444:11)
+    at async withHarness (file:///D:/AIC%E6%99%BA%E8%83%BD%E4%BD%93%E4%BA%92%E8%81%94/code/yanban-studyhack/e2e/harness.mjs:134:12)

@@ -1,0 +1,65 @@
+version: 1
+repowiki:
+  documents:
+    - title: 产品闭环
+      parent: ""
+      goal: 讲清研伴 StudyHack 的端到端用户闭环：课题检索筛选 → 文献库 → 方法比较矩阵 → 证据抽屉 → 导出 → 复访追新，以及示例路径与真实路径如何分流并明确标识。
+      hints:
+        - src/App.tsx
+        - src/components/TopicSearch.tsx
+        - src/components/PaperLibrary.tsx
+        - src/components/ComparisonMatrix.tsx
+        - src/components/EvidenceDrawer.tsx
+        - src/components/ExportMenu.tsx
+        - src/components/FollowUp.tsx
+        - src/components/ProjectSwitcher.tsx
+        - src/lib/api.ts
+        - src/demo/loadSample.ts
+    - title: 架构
+      parent: ""
+      goal: 描述 React 19 单页应用加单个 Deno edge Function 的整体架构、前后端边界、请求路由与窄适配器分层，以及 Function 不装 npm 依赖、不接受任意上游 URL、不向浏览器返回 Secret 的约束。
+      hints:
+        - src/main.tsx
+        - src/lib/store.ts
+        - functions/index.ts
+        - functions/handler.ts
+        - functions/config.ts
+        - functions/core/paper.ts
+        - functions/core/matrix.ts
+        - functions/providers/search.ts
+        - functions/providers/glm.ts
+        - functions/providers/parsers.ts
+    - title: 证据校验
+      parent: ""
+      goal: 说明比较矩阵的证据纪律：无证据、证据非连续原文、伪造数字或专名的格子必须为未知；示例与真实结果明确标识；测试不得调用真实模型；以及 dist 预算与禁用词闸门如何守住这些口径。
+      hints:
+        - functions/core/matrix.ts
+        - functions/core/paper.ts
+        - src/components/ComparisonMatrix.tsx
+        - src/components/EvidenceDrawer.tsx
+        - scripts/verify-dist.mjs
+        - tests/verify-dist.test.ts
+    - title: 持久化与差分
+      parent: ""
+      goal: 讲清持久化边界：论文状态与完整课题仅保存浏览器，数据库只保存每日配额槽且占用失败必须 fail closed；以及复访追新如何靠本地差分驱动而不重放检索/比较请求。
+      hints:
+        - src/lib/store.ts
+        - functions/core/project.ts
+        - functions/core/diff.ts
+        - functions/quota.ts
+        - functions/platform/quota-store.ts
+        - database/schema.sql
+        - src/components/FollowUp.tsx
+    - title: QA 与发布
+      parent: ""
+      goal: 描述一键验证链 test→typecheck→build→checkDist→run-all 的真实退出码与 manifest、浏览器 e2e 证据与截图目视验收、首屏 gzip 预算，以及 QA 全绿后比对 dist manifest 再逐步请求授权才发布的 gated release 流程。
+      hints:
+        - scripts/verify.mjs
+        - scripts/verify-dist.mjs
+        - scripts/build.mjs
+        - scripts/public-smoke.mjs
+        - e2e/run-all.mjs
+        - e2e/harness.mjs
+        - docs/VALIDATION.md
+        - .qoder/skills/studyhack-qa/SKILL.md
+        - .qoder/skills/studyhack-release/SKILL.md

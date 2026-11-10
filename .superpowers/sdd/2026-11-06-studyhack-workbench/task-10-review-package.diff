@@ -1,0 +1,1242 @@
+diff --git a/task-10-head/e2e/follow-up.mjs b/task-10-head/e2e/follow-up.mjs
+new file mode 100644
+index 0000000..c6ecf02
+--- /dev/null
++++ b/task-10-head/e2e/follow-up.mjs
+@@ -0,0 +1,688 @@
++/**
++ * Task 10 browser scenarios: 手动追新（FollowUp）、本地多课题切换（ProjectSwitcher）与 F6 缓存再校验.
++ *
++ * Runs against the real `dist` build served by `vite preview` in local Edge (e2e/harness.mjs).
++ * Only two same-origin routes may ever be requested — `/functions/v1/app/search` and
++ * `/functions/v1/app/compare` — and both are fulfilled from fixtures in this file. No real
++ * literature source, model, database, cloud Function or other external host is contacted.
++ *
++ * Scenario map (brief Steps 1-3 + controller rulings 1/3/4):
++ *   1 follow-up diff: 3 fresh -> only the 4th -> none; reload restores with zero replay
++ *   2 an excluded paper is never reported as fresh
++ *   3 complete failure keeps lastCheckedAt and seenKeys unchanged (atomicity negative control)
++ *   4 partial failure names the source and warns 结果可能不完整
++ *   5 success list caps at 12 with 另有 N 篇
++ *   6 switcher: create / switch / delete via a cancel-focused dialog, zero auto search/compare
++ *   7 switching projects cancels an in-flight follow-up (stale sentinel never renders)
++ *   8 F6: a tampered localStorage matrix cache is re-validated, fabricated cells render 未知
++ *
++ * Evidence folder defaults to artifacts/2026-11-07-task-10 (GREEN). The RED capture overrides it
++ * with TASK10_EVIDENCE=2026-11-07-task-10-red so the two rounds never share a directory.
++ */
++import { dirname, join, resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
++import { matrixCacheKey } from '../functions/core/matrix.ts'
++import { paperKey } from '../functions/core/paper.ts'
++
++import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
++
++const evidenceDir = resolve(
++  dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
++  process.env.TASK10_EVIDENCE || '2026-11-07-task-10',
++)
++
++const SEARCH_ROUTE = /\/functions\/v1\/app\/search(?:\?.*)?$/
++const COMPARE_ROUTE = /\/functions\/v1\/app\/compare(?:\?.*)?$/
++const UNKNOWN_CELL_TEXT = '摘要中未找到可核验依据'
++const SETTLE_TIMEOUT_MS = 5_000
++
++const sleep = ms => new Promise(done => setTimeout(done, ms))
++
++/* ------------------------------------------------------------------ fixtures */
++
++const FU_A = {
++  id: 'fu-a', title: 'Audited Reasoning Branches',
++  abstract: 'We search over reasoning branches and keep the promising ones.',
++  authors: ['Shunyu Yao'], year: 2023, doi: null,
++  url: 'https://example.test/fu-a', source: 'arxiv', status: 'unread', exclusionReason: '', key: '',
++}
++const FU_B = {
++  id: 'fu-b', title: 'Verbal Feedback for Language Agents',
++  abstract: 'Agents store reflections in episodic memory and retry the next attempt.',
++  authors: ['Noah Shinn'], year: 2023, doi: '10.1234/fu.b',
++  url: 'https://example.test/fu-b', source: 'crossref', status: 'unread', exclusionReason: '', key: '',
++}
++const FU_C = {
++  id: 'fu-c', title: 'Sparse Memory Replays for Tool Use',
++  abstract: 'The agent replays sparse tool traces to decide the next call.',
++  authors: ['Li Wang'], year: 2024, doi: null,
++  url: 'https://example.test/fu-c', source: 'arxiv', status: 'unread', exclusionReason: '', key: '',
++}
++const FU_D = {
++  id: 'fu-d', title: 'Programmatic Tool Invocation at Scale',
++  abstract: 'A compiler emits tool calls from typed plans and validates each argument.',
++  authors: ['Mei Chen'], year: 2024, doi: null,
++  url: 'https://example.test/fu-d', source: 'openalex', status: 'unread', exclusionReason: '', key: '',
++}
++
++const keyed = paper => ({ ...paper, key: paperKey(paper) })
++
++function ok(papers, failedSources = []) {
++  return { status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ papers, failedSources }) }
++}
++function httpError(status, code) {
++  return { status, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ error: code }) }
++}
++
++/** A live Project seed with a query but an empty library, so the first check reports everything as fresh. */
++function projectSeed({ id, title, query, papers = [], seenKeys = [], mode = 'live', lastCheckedAt = null, lastCheckFailedSources = [], matrixCache = {} }) {
++  const stamp = '2026-11-01T00:00:00.000Z'
++  return {
++    schemaVersion: 1, id, title, query, mode, papers, seenKeys,
++    columns: DEFAULT_COLUMNS, matrixCache, createdAt: stamp, updatedAt: stamp,
++    lastCheckedAt, lastCheckFailedSources,
++  }
++}
++// addInitScript re-runs on every navigation (including reload), so the seed only applies to an
++// empty store; a reload must keep whatever the app persisted instead of being reset to the fixture.
++const seedInit = projects => ({ content: `
++  if (window.localStorage.getItem('yanban.projects.v1') === null) {
++    window.localStorage.setItem('yanban.projects.v1', ${JSON.stringify(JSON.stringify(projects))})
++  }
++` })
++
++/* ------------------------------------------------------------------ app harness */
++
++async function openApp(browser, harness, { search, compare, initScripts = [] }) {
++  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
++  context.setDefaultTimeout(6_000)
++  const page = await context.newPage()
++  const trace = { searchCalls: [], compareCalls: [], blocked: [], requestFailures: [], console: [] }
++
++  page.on('request', request => { if (!request.url().startsWith(harness.baseUrl)) trace.blocked.push(request.url()) })
++  page.on('requestfailed', request => trace.requestFailures.push({ url: request.url(), error: request.failure()?.errorText ?? 'unknown' }))
++  page.on('console', message => {
++    if (message.type() === 'error' || message.type() === 'warning') trace.console.push({ type: message.type(), text: message.text() })
++  })
++  page.on('pageerror', error => trace.console.push({ type: 'pageerror', text: String(error) }))
++
++  for (const initScript of initScripts) await context.addInitScript(initScript)
++
++  await context.route('**/*', route => {
++    const url = new URL(route.request().url())
++    if (url.hostname === '127.0.0.1' && String(url.port) === String(harness.port)) return route.continue()
++    trace.blocked.push(route.request().url())
++    return route.abort('blockedbyclient')
++  })
++  await context.route(SEARCH_ROUTE, async route => {
++    trace.searchCalls.push(route.request().url())
++    const descriptor = search(route.request().url(), trace.searchCalls.length - 1)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* deliberately cancelled by the page */ }
++  })
++  await context.route(COMPARE_ROUTE, async route => {
++    const raw = route.request().postData() ?? ''
++    let parsed = null
++    try { parsed = JSON.parse(raw) } catch { /* scenarios assert on the raw body instead */ }
++    trace.compareCalls.push({ url: route.request().url(), raw, body: parsed })
++    const descriptor = compare(parsed, trace.compareCalls.length - 1, raw)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* superseded */ }
++  })
++
++  await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
++
++  const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
++    await context.close()
++    assert(trace.blocked.length === 0, `requests left the preview origin: ${JSON.stringify(trace.blocked)}`)
++    const pageErrors = trace.console.filter(entry => entry.type === 'pageerror')
++    assert(pageErrors.length === 0, `uncaught page errors: ${JSON.stringify(pageErrors)}`)
++    const allowed = allowedStatuses.map(String)
++    const declared = []
++    const unexplained = []
++    for (const entry of trace.console.filter(message => message.type === 'error')) {
++      const status = /status of (\d{3})/.exec(entry.text)?.[1]
++      if (status !== undefined && allowed.includes(status)) declared.push(entry)
++      else unexplained.push(entry)
++    }
++    assert(unexplained.length === 0, `unexplained console errors: ${JSON.stringify(unexplained)}`)
++    const cancels = trace.requestFailures.filter(failure =>
++      failure.error === 'net::ERR_ABORTED' && /\/functions\/v1\/app\/(search|compare)/.test(failure.url))
++    const otherFailures = trace.requestFailures.filter(failure => !cancels.includes(failure))
++    assert(otherFailures.length === 0, `unexpected request failures: ${JSON.stringify(otherFailures)}`)
++    assert(cancels.length === abortedRequests,
++      `expected ${abortedRequests} deliberately cancelled bodies, saw ${JSON.stringify(cancels)}`)
++    return {
++      searchCalls: trace.searchCalls.length,
++      compareCalls: trace.compareCalls.length,
++      requestFailures: trace.requestFailures,
++      consoleMessages: trace.console,
++      declaredResourceErrors: declared,
++    }
++  }
++  return { context, page, trace, finish }
++}
++
++/* ------------------------------------------------------------------ probes */
++
++async function until(probe, message) {
++  const deadline = Date.now() + SETTLE_TIMEOUT_MS
++  for (;;) {
++    const result = await probe()
++    if (result.ok) return result.value
++    if (Date.now() >= deadline) throw new Error(message ?? `condition not met within ${SETTLE_TIMEOUT_MS}ms`)
++    await sleep(80)
++  }
++}
++
++const forms = page => ({
++  input: page.getByRole('textbox', { name: '课题关键词' }),
++  search: page.getByRole('button', { name: '检索', exact: true }),
++})
++const followRegion = page => page.getByRole('region', { name: '追新' })
++const followButton = page => followRegion(page).getByRole('button', { name: '检查新文献', exact: true })
++const followReceipt = page => followRegion(page).getByRole('status')
++const followAlert = page => followRegion(page).getByRole('alert')
++const freshLinks = page => followRegion(page).getByRole('link')
++const switcherSelect = page => page.getByRole('combobox', { name: '当前课题' })
++const deleteDialog = page => page.getByRole('dialog', { name: '删除课题' })
++const matrixRegion = page => page.getByRole('region', { name: '比较矩阵' })
++
++async function expectUntilVisible(locator, what) {
++  try { await locator.first().waitFor({ state: 'visible' }) } catch { throw new Error(`${what}: not visible`) }
++}
++async function expectAbsent(locator, what) {
++  return until(async () => ({ ok: (await locator.count()) === 0 }), `${what}: still present`)
++}
++async function freshTitles(page) {
++  return (await freshLinks(page).evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))).sort()
++}
++async function expectFresh(page, papers, where) {
++  const expected = papers.map(paper => paper.title).sort()
++  return until(async () => ({
++    ok: JSON.stringify(await freshTitles(page)) === JSON.stringify(expected),
++    value: await freshTitles(page),
++  }), `${where}: expected fresh ${JSON.stringify(expected)}, got ${JSON.stringify(await freshTitles(page))}`)
++}
++async function libraryTitles(page) {
++  return (await page.getByRole('article').getByRole('link').evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))).sort()
++}
++async function readStored(page) {
++  const raw = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
++  assert(raw !== null, 'localStorage must hold the project store')
++  const projects = JSON.parse(raw)
++  assert(Array.isArray(projects), 'the store is an array of Projects')
++  return projects
++}
++const activeText = page => page.evaluate(() => {
++  const node = document.activeElement
++  return node instanceof HTMLElement ? (node.textContent ?? '').trim() : ''
++})
++async function checkFollow(page) {
++  await followButton(page).click()
++  await followReceipt(page).getByText(/检查完成/).waitFor()
++}
++
++/* ------------------------------------------------------------------ scenario 1 */
++
++async function diffScenario(browser, harness) {
++  const seed = projectSeed({ id: 'fu-diff', title: '追新差分课题', query: 'follow-up diff probe' })
++  const app = await openApp(browser, harness, {
++    search: (url, index) => (index === 0 ? ok([FU_A, FU_B, FU_C]) : ok([FU_A, FU_B, FU_C, FU_D])),
++    compare: () => { throw new Error('the follow-up path must never call /compare') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await expectUntilVisible(followButton(page), 'follow-up button')
++    // The hint must state the manual-only contract.
++    await followRegion(page).getByText(/不会自动推送，点击时检查/).waitFor()
++    assert(app.trace.searchCalls.length === 0, 'restoring a project must not auto-search')
++
++    // Check 1: three papers, all fresh.
++    await followButton(page).click()
++    await expectFresh(page, [FU_A, FU_B, FU_C], 'after the first check')
++    await followReceipt(page).getByText(/发现 3 篇新文献/).waitFor()
++    let stored = (await readStored(page))[0]
++    assert(stored.seenKeys.length === 3, `first check sees 3 keys, got ${stored.seenKeys.length}`)
++    assert(stored.lastCheckedAt !== null, 'a successful check stamps lastCheckedAt')
++
++    // Check 2: same three plus a fourth -> only the fourth is fresh.
++    await checkFollow(page)
++    await expectFresh(page, [FU_D], 'after the second check')
++    await followReceipt(page).getByText(/发现 1 篇新文献/).waitFor()
++    const secondTitles = await freshTitles(page)
++    assert(!secondTitles.includes(FU_A.title), 'an already-seen paper is not re-reported')
++    stored = (await readStored(page))[0]
++    assert(stored.seenKeys.length === 4, `second check sees 4 keys, got ${stored.seenKeys.length}`)
++    assert(stored.papers.length === 4, 'the library merges to four papers')
++
++    // Desktop evidence: the follow-up result state showing only the new paper.
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-follow-up.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++
++    // Check 3: identical results report nothing new.
++    await checkFollow(page)
++    await expectFresh(page, [], 'after the third check')
++    await followReceipt(page).getByText(/没有新文献/).waitFor()
++    stored = (await readStored(page))[0]
++    assert(stored.seenKeys.length === 4, 'the third check adds no keys')
++    assert(app.trace.searchCalls.length === 3, `three checks are three searches, saw ${app.trace.searchCalls.length}`)
++
++    // Mobile evidence of the same result state.
++    await page.setViewportSize({ width: 390, height: 844 })
++    await expectUntilVisible(followRegion(page), 'follow-up region at 390px')
++    const metrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
++    }))
++    assert(metrics.scrollWidth <= metrics.innerWidth,
++      `mobile horizontal overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-follow-up.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    await page.setViewportSize({ width: 1440, height: 1000 })
++
++    // Reload restores the merged library and stamps, with zero replayed requests.
++    const callsBeforeReload = app.trace.searchCalls.length
++    await page.reload({ waitUntil: 'domcontentloaded' })
++    await forms(page).input.waitFor()
++    const expectedLibrary = [FU_A, FU_B, FU_C, FU_D].map(p => p.title).sort()
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify(expectedLibrary),
++      value: await libraryTitles(page),
++    }), `the merged library must survive a reload, want ${JSON.stringify(expectedLibrary)}, got ${JSON.stringify(await libraryTitles(page))}`)
++    assert(app.trace.searchCalls.length === callsBeforeReload, 'a reload must not replay the search')
++    assert(app.trace.compareCalls.length === 0, 'a reload must not call compare')
++    stored = (await readStored(page))[0]
++    assert(stored.lastCheckedAt !== null && stored.seenKeys.length === 4, 'the check stamp and seen keys survive a reload')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'follow-up result: only the fourth paper is fresh' },
++        { path: mobileShot, viewport: '390x844', state: 'follow-up result at 390px, no horizontal overflow' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 2 */
++
++async function excludedNotFreshScenario(browser, harness) {
++  // A is already in the library but excluded and NOT yet in seenKeys: applyCheck must still skip it.
++  const excludedA = { ...keyed(FU_A), status: 'excluded', exclusionReason: '不相关' }
++  const seed = projectSeed({ id: 'fu-excluded', title: '排除负控', query: 'excluded probe', papers: [excludedA], seenKeys: [] })
++  const app = await openApp(browser, harness, {
++    search: () => ok([FU_A, FU_B]),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    await expectFresh(page, [FU_B], 'the excluded paper must not be fresh')
++    const titles = await freshTitles(page)
++    assert(!titles.includes(FU_A.title), 'an excluded paper is never reported as new')
++    const stored = (await readStored(page))[0]
++    const storedA = stored.papers.find(paper => paper.id === FU_A.id)
++    assert(storedA.status === 'excluded' && storedA.exclusionReason === '不相关', 'the check preserves the exclusion and reason')
++    assert(stored.seenKeys.includes(paperKey(FU_A)), 'the scanned excluded key is still recorded as seen')
++    const receipts = await app.finish()
++    return { ...receipts, fresh: titles }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 3 */
++
++async function failureAtomicityScenario(browser, harness) {
++  const stamp = '2026-01-01T00:00:00.000Z'
++  const a = keyed(FU_A)
++  const seed = projectSeed({
++    id: 'fu-atomic', title: '失败原子性', query: 'atomic probe',
++    papers: [a], seenKeys: [a.key], lastCheckedAt: stamp,
++  })
++  const app = await openApp(browser, harness, {
++    search: () => httpError(500, 'internal_error'),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await followButton(page).click()
++    await followAlert(page).getByText(/检索/).waitFor()
++    const alertText = await followAlert(page).innerText()
++    assert(!alertText.includes('internal_error'), `the alert must not echo the stable code: ${alertText}`)
++    assert(!alertText.includes('{'), `the alert must not contain a raw body: ${alertText}`)
++    await followReceipt(page).getByText(/保持不变/).waitFor()
++
++    const stored = (await readStored(page))[0]
++    assert(stored.lastCheckedAt === stamp, `a failed check must not move lastCheckedAt, got ${stored.lastCheckedAt}`)
++    assert(JSON.stringify(stored.seenKeys) === JSON.stringify([a.key]), 'a failed check must not change seenKeys')
++    assert(stored.papers.length === 1 && stored.papers[0].id === FU_A.id, 'a failed check must not change the library')
++    assert(app.trace.searchCalls.length === 1, 'the failed check issued exactly one request')
++    await sleep(800)
++    assert(app.trace.searchCalls.length === 1, 'no automatic retry after a failed check')
++    const receipts = await app.finish({ allowedStatuses: [500] })
++    return { ...receipts, alert: alertText, lastCheckedAt: stored.lastCheckedAt }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 4 */
++
++async function partialFailureScenario(browser, harness) {
++  const seed = projectSeed({ id: 'fu-partial', title: '部分失败', query: 'partial probe' })
++  const app = await openApp(browser, harness, {
++    search: () => ok([FU_A, FU_B], ['openalex']),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    await expectFresh(page, [FU_A, FU_B], 'partial success still reports the returned papers')
++    const regionText = await followRegion(page).innerText()
++    assert(regionText.includes('OpenAlex'), `the failed source must be named, got: ${regionText}`)
++    assert(regionText.includes('结果可能不完整'), `the partial-failure warning is required, got: ${regionText}`)
++    const stored = (await readStored(page))[0]
++    assert(JSON.stringify(stored.lastCheckFailedSources) === JSON.stringify(['openalex']), 'the failed sources are persisted')
++    assert(stored.lastCheckedAt !== null, 'a partial success still stamps lastCheckedAt')
++    const receipts = await app.finish()
++    return { ...receipts, regionText }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 5 */
++
++async function overflowScenario(browser, harness) {
++  const many = Array.from({ length: 15 }, (_, index) => ({
++    ...FU_A, id: `fu-many-${index}`, title: `Overflow Paper Number ${index}`,
++    url: `https://example.test/fu-many-${index}`, doi: null,
++  }))
++  const seed = projectSeed({ id: 'fu-overflow', title: '溢出列表', query: 'overflow probe' })
++  const app = await openApp(browser, harness, {
++    search: () => ok(many),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    await until(async () => ({ ok: (await freshLinks(page).count()) === 12 }), 'the fresh list caps at 12')
++    const regionText = await followRegion(page).innerText()
++    assert(regionText.includes('另有 3 篇'), `the overflow count is required, got: ${regionText}`)
++    await followReceipt(page).getByText(/发现 15 篇新文献/).waitFor()
++    const stored = (await readStored(page))[0]
++    assert(stored.papers.length === 15 && stored.seenKeys.length === 15, 'all 15 papers are merged and seen even though only 12 are listed')
++    const receipts = await app.finish()
++    return { ...receipts, listed: 12, total: 15 }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 6 */
++
++async function switcherScenario(browser, harness) {
++  const alpha = projectSeed({ id: 'p-alpha', title: 'alpha 课题', query: 'alpha', papers: [keyed(FU_A)], seenKeys: [paperKey(FU_A)] })
++  const beta = projectSeed({ id: 'p-beta', title: 'beta 课题', query: 'beta', papers: [keyed(FU_B)], seenKeys: [paperKey(FU_B)] })
++  const app = await openApp(browser, harness, {
++    search: () => ok([FU_C]),
++    compare: () => { throw new Error('switching must never call /compare') },
++    initScripts: [seedInit([alpha, beta])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await expectUntilVisible(switcherSelect(page), 'project switcher select')
++    assert(app.trace.searchCalls.length === 0, 'restoring must not auto-search')
++    assert(app.trace.compareCalls.length === 0, 'restoring must not auto-compare')
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([FU_A.title]),
++      value: await libraryTitles(page),
++    }), 'the first project opens with its own paper')
++
++    // Switch to beta: only state restoration, zero requests.
++    await switcherSelect(page).selectOption('p-beta')
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([FU_B.title]),
++      value: await libraryTitles(page),
++    }), 'switching to beta shows beta’s paper')
++    assert(app.trace.searchCalls.length === 0, 'switching must not search')
++    assert(app.trace.compareCalls.length === 0, 'switching must not compare')
++
++    // Desktop switcher evidence with both projects listed.
++    const switcherShot = join(harness.evidenceDir, 'desktop-1440x1000-switcher.png')
++    await page.screenshot({ path: switcherShot, fullPage: true })
++
++    // Create a new empty project: zero requests, empty library.
++    await page.getByRole('button', { name: '新建课题' }).click()
++    await until(async () => ({ ok: (await page.getByRole('article').count()) === 0 }), 'a new project starts empty')
++    assert(app.trace.searchCalls.length === 0, 'creating must not search')
++    const options = await switcherSelect(page).locator('option').count()
++    assert(options === 3, `three projects after create, got ${options}`)
++
++    // Delete the current (empty) project: the dialog focuses cancel by default.
++    await page.getByRole('button', { name: '删除当前课题' }).click()
++    await expectUntilVisible(deleteDialog(page), 'delete confirmation dialog')
++    assert(await activeText(page) === '取消', `the dialog must default focus to cancel, got ${JSON.stringify(await activeText(page))}`)
++    const dialogShot = join(harness.evidenceDir, 'desktop-1440x1000-delete-dialog.png')
++    await page.screenshot({ path: dialogShot })
++
++    // Cancel keeps the project.
++    await deleteDialog(page).getByRole('button', { name: '取消', exact: true }).click()
++    await expectAbsent(deleteDialog(page), 'dialog after cancel')
++    assert((await switcherSelect(page).locator('option').count()) === 3, 'cancel must not delete')
++
++    // Confirm deletes the current project and opens the next one.
++    await page.getByRole('button', { name: '删除当前课题' }).click()
++    await expectUntilVisible(deleteDialog(page), 'delete dialog again')
++    await deleteDialog(page).getByRole('button', { name: '确认删除' }).click()
++    await expectAbsent(deleteDialog(page), 'dialog after confirm')
++    await until(async () => ({ ok: (await switcherSelect(page).locator('option').count()) === 2 }), 'two projects after delete')
++    assert(app.trace.searchCalls.length === 0, 'deleting must not search')
++    assert(app.trace.compareCalls.length === 0, 'deleting must not compare')
++    const stored = await readStored(page)
++    assert(stored.length === 2 && !stored.some(project => project.title === ''), 'the empty project is gone, the two seeds survive')
++    assert(stored.some(project => project.id === 'p-alpha') && stored.some(project => project.id === 'p-beta'), 'unopened projects are never discarded')
++
++    // Mobile evidence: switcher + delete dialog at 390px.
++    await page.setViewportSize({ width: 390, height: 844 })
++    await expectUntilVisible(switcherSelect(page), 'switcher at 390px')
++    const metrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
++    }))
++    assert(metrics.scrollWidth <= metrics.innerWidth, `mobile overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
++    const mobileSwitcher = join(harness.evidenceDir, 'mobile-390x844-switcher.png')
++    await page.screenshot({ path: mobileSwitcher, fullPage: true })
++    await page.getByRole('button', { name: '删除当前课题' }).click()
++    await expectUntilVisible(deleteDialog(page), 'delete dialog at 390px')
++    const box = await deleteDialog(page).boundingBox()
++    assert(box !== null && box.width <= metrics.innerWidth && box.x >= -1, `the dialog fits the viewport, got ${JSON.stringify(box)}`)
++    const mobileDialog = join(harness.evidenceDir, 'mobile-390x844-delete-dialog.png')
++    await page.screenshot({ path: mobileDialog, fullPage: false })
++    await deleteDialog(page).getByRole('button', { name: '取消', exact: true }).click()
++    await expectAbsent(deleteDialog(page), 'mobile dialog after cancel')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics,
++      screenshots: [
++        { path: switcherShot, viewport: '1440x1000', state: 'project switcher with both seeded projects' },
++        { path: dialogShot, viewport: '1440x1000', state: 'delete confirmation dialog, cancel focused' },
++        { path: mobileSwitcher, viewport: '390x844', state: 'project switcher at 390px' },
++        { path: mobileDialog, viewport: '390x844', state: 'delete dialog inside the mobile viewport' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 7 */
++
++async function cancelOnSwitchScenario(browser, harness) {
++  const slow = projectSeed({ id: 'p-slow', title: '慢追新课题', query: 'cancel probe' })
++  const other = projectSeed({ id: 'p-other', title: '另一课题', query: 'other', papers: [keyed(FU_B)], seenKeys: [paperKey(FU_B)] })
++  const app = await openApp(browser, harness, {
++    search: (url, index) => (index === 0 ? { ...ok([FU_A]), delayMs: 1_500 } : ok([FU_C])),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([slow, other])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await followButton(page).click()
++    await followReceipt(page).getByText(/正在检查/).waitFor()
++    assert(app.trace.searchCalls.length === 1, 'the follow-up issued one request')
++
++    // Switch away while the check is in flight: the request is aborted and its answer dropped.
++    await switcherSelect(page).selectOption('p-other')
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([FU_B.title]),
++      value: await libraryTitles(page),
++    }), 'the other project opens')
++    await sleep(1_800)
++    assert((await freshLinks(page).count()) === 0, 'the stale follow-up answer must never render')
++    const regionText = await followRegion(page).innerText()
++    assert(!regionText.includes(FU_A.title), `the cancelled check left a fresh list behind: ${regionText}`)
++    assert(app.trace.searchCalls.length === 1, 'switching does not issue a new search')
++    const stored = await readStored(page)
++    const slowStored = stored.find(project => project.id === 'p-slow')
++    assert(slowStored.papers.length === 0 && slowStored.lastCheckedAt === null, 'the cancelled check wrote nothing to its project')
++    const receipts = await app.finish({ abortedRequests: 1 })
++    return { ...receipts }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 8 (F6) */
++
++async function tamperedCacheScenario(browser, harness) {
++  const paper = { ...keyed(FU_A), source: 'sample' }
++  const columns = DEFAULT_COLUMNS
++  const key = matrixCacheKey([paper], columns)
++  const cell = (value, evidence) => ({ value, evidence })
++  // A cache that bypassed validation: one legal cell, one fabricated name, one fabricated number.
++  const matrix = {
++    columns,
++    rows: [{
++      id: paper.id, title: paper.title,
++      cells: {
++        method: cell('在推理分支上搜索', 'We search over reasoning branches'),
++        dataset: cell('ToolformerX 数据集', 'keep the promising ones'),
++        metric: cell('准确率 99.9%', 'We search over reasoning branches'),
++        limitation: cell('未知', ''),
++      },
++    }],
++    filled: 3, total: 4, unknown: 1,
++  }
++  const seed = projectSeed({
++    id: 'fu-tampered', title: '冻结示例：篡改缓存负控', query: 'reasoning branches',
++    mode: 'sample', papers: [paper], seenKeys: [paper.key], matrixCache: { [key]: matrix },
++  })
++  const app = await openApp(browser, harness, {
++    search: () => ok([]),
++    compare: () => { throw new Error('the sample path must never call /compare') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await until(async () => ({ ok: (await matrixRegion(page).locator('table').count()) === 1 }), 'the cached matrix renders')
++    const regionText = await matrixRegion(page).innerText()
++    assert(!regionText.includes('ToolformerX'), `the fabricated name must be re-validated to 未知: ${regionText}`)
++    assert(!regionText.includes('99.9'), `the fabricated number must be re-validated to 未知: ${regionText}`)
++    assert(regionText.includes(UNKNOWN_CELL_TEXT), `unknown cells must use the fixed wording: ${regionText}`)
++    // The legal cell survives re-validation as an evidence button.
++    await matrixRegion(page).getByRole('button', { name: /查看证据：《Audited Reasoning Branches》的「方法」/ }).waitFor()
++    const unknownCells = await matrixRegion(page).getByText(UNKNOWN_CELL_TEXT, { exact: true }).count()
++    assert(unknownCells === 3, `three cells must fall back to 未知, got ${unknownCells}`)
++    assert(app.trace.searchCalls.length === 0 && app.trace.compareCalls.length === 0, 'the sample cache path issues no requests')
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-tampered-cache.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish()
++    return { ...receipts, unknownCells, screenshots: [{ path: shot, viewport: '1440x1000', state: 'tampered cache re-validated: fabricated cells render 未知' }] }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ runner */
++
++const SCENARIOS = [
++  ['follow-up diff: 3 fresh -> only the 4th -> none, reload without replay', diffScenario],
++  ['an excluded paper is never reported as fresh', excludedNotFreshScenario],
++  ['complete failure keeps lastCheckedAt and seenKeys (atomicity)', failureAtomicityScenario],
++  ['partial failure names the source and warns 结果可能不完整', partialFailureScenario],
++  ['success list caps at 12 with 另有 N 篇', overflowScenario],
++  ['switcher: create / switch / delete dialog, zero auto requests', switcherScenario],
++  ['switching cancels an in-flight follow-up', cancelOnSwitchScenario],
++  ['F6: tampered localStorage cache re-validated to 未知', tamperedCacheScenario],
++]
++
++export async function run(browser, harness) {
++  const started = Date.now()
++  const evidence = { baseUrl: harness.baseUrl, generatedAt: new Date().toISOString(), scenarios: [], failures: [] }
++  for (const [name, scenario] of SCENARIOS) {
++    try {
++      const detail = await scenario(browser, harness)
++      evidence.scenarios.push({ name, status: 'PASS', ...detail })
++      console.log(`PASS  ${name}`)
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error)
++      evidence.failures.push({ name, error: message })
++      console.log(`FAIL  ${name}\n      ${message.split('\n').join('\n      ')}`)
++    }
++  }
++  const reportPath = await writeEvidence('browser-evidence.json', evidence, harness.evidenceDir)
++  const passed = SCENARIOS.length - evidence.failures.length
++  console.log(`\nscenarios ${passed}/${SCENARIOS.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`)
++  console.log(`evidence: ${reportPath}`)
++  if (evidence.failures.length) {
++    throw new Error(`${evidence.failures.length} of ${SCENARIOS.length} scenarios failed:\n`
++      + evidence.failures.map(failure => `- ${failure.name}`).join('\n'))
++  }
++}
++
++if (isDirectRun(import.meta.url)) {
++  withHarness(run, { outputDir: evidenceDir }).catch(error => {
++    console.error(`\nfollow-up e2e FAILED\n${error instanceof Error ? error.stack ?? error.message : String(error)}`)
++    process.exitCode = 1
++  })
++}
+\ No newline at end of file
+diff --git a/task-9-fix-1-head/src/App.tsx b/task-10-head/src/App.tsx
+index fcb2bc7..fa100c7 100644
+--- a/task-9-fix-1-head/src/App.tsx
++++ b/task-10-head/src/App.tsx
+@@ -7,10 +7,13 @@ import ComparisonMatrixView, {
+ } from './components/ComparisonMatrix'
+ import EvidenceDrawer from './components/EvidenceDrawer'
+ import ExportMenu from './components/ExportMenu'
++import FollowUp from './components/FollowUp'
+ import PaperLibrary, { type PendingExclusion } from './components/PaperLibrary'
++import ProjectSwitcher from './components/ProjectSwitcher'
+ import TopicSearch from './components/TopicSearch'
+ import { SEARCH_ERROR_TEXT, searchPapers, type SearchErrorCode } from './lib/api'
+ import { createProjectStore } from './lib/store'
++import { applyCheck } from '../functions/core/diff'
+ import { projectToMarkdown, visiblePapers, type PaperFilter } from '../functions/core/export'
+ import {
+   UNKNOWN, matrixCacheKey, validateMatrixPayload,
+@@ -62,8 +65,23 @@ const EMPTY_COMPARE: CompareState = {
+   evidence: null,
+ }
+ 
++/**
++ * Manual follow-up state. Optional for the same reason as `compare`: the Task 8 unit-test seam pins
++ * `State` from a literal, and this task may not edit `tests/`. `EMPTY_FOLLOWUP` is its only default.
++ */
++type FollowUpState = {
++  request: { id: number; query: string } | null
++  nextId: number
++  result: { fresh: Paper[]; failedSources: PaperSource[]; at: string } | null
++  failure: SearchErrorCode | null
++}
++
++const EMPTY_FOLLOWUP: FollowUpState = { request: null, nextId: 0, result: null, failure: null }
++
+ type State = {
+   project: Project
++  /** The closed projects, never rewritten except by an explicit switch/create/delete. */
++  projects?: Project[]
+   filter: PaperFilter
+   request: Request | null
+   nextRequestId: number
+@@ -74,6 +92,7 @@ type State = {
+   saveWarning: boolean
+   storageWarning: string | null
+   compare?: CompareState
++  followUp?: FollowUpState
+ }
+ 
+ type Action =
+@@ -101,6 +120,13 @@ type Action =
+   | { type: 'column/remove'; key: string; at: string }
+   | { type: 'evidence/open'; paperId: string; columnKey: string }
+   | { type: 'evidence/close' }
++  | { type: 'followup/submit' }
++  | { type: 'followup/success'; id: number; papers: Paper[]; failedSources: PaperSource[]; at: string }
++  | { type: 'followup/failure'; id: number; code: SearchErrorCode }
++  | { type: 'followup/stale'; id: number }
++  | { type: 'project/switch'; id: string }
++  | { type: 'project/create' }
++  | { type: 'project/delete'; id: string }
+ 
+ type Store = ReturnType<typeof createProjectStore>
+ 
+@@ -304,9 +330,30 @@ function resolveEvidence(project: Project, matrix: ComparisonMatrix, open: { pap
+   return { paper, cell, columnLabel: column.label }
+ }
+ 
++/**
++ * F6: a restored `matrixCache` entry passed only the store's shape check, so its cells are
++ * re-validated against the browser's own papers/columns before display. A tampered cell carrying a
++ * fabricated number or proper name fails `validateCell` and falls back to 未知; a legal cell passes
++ * again unchanged. This runs on the display path, so neither the sample nor a live cache can show
++ * an unsupported value.
++ */
++function revalidateCachedMatrix(matrix: ComparisonMatrix, papers: Paper[], columns: ComparisonColumn[]): ComparisonMatrix {
++  const items = matrix.rows.map(row => {
++    const item: Record<string, unknown> = { id: row.id }
++    for (const column of columns) {
++      const cell = row.cells[column.key]
++      item[column.key] = cell === undefined ? {} : { answer: cell.value, evidence: cell.evidence }
++    }
++    return item
++  })
++  return validateMatrixPayload(items, papers, columns)
++}
++
+ /** Exported as a unit-test seam: the stale-requestId guard is invisible to the browser e2e, because abort prevents the old response from ever arriving. */
+ export function reducer(state: State, action: Action): State {
+   const cmp = state.compare ?? EMPTY_COMPARE
++  const fu = state.followUp ?? EMPTY_FOLLOWUP
++  const closed = state.projects ?? []
+   switch (action.type) {
+     case 'search/submit': {
+       // The button is disabled while loading; a repeated identical submit is still refused,
+@@ -511,12 +558,93 @@ export function reducer(state: State, action: Action): State {
+ 
+     case 'evidence/close':
+       return cmp.evidence === null ? state : { ...state, compare: { ...cmp, evidence: null } }
++
++    case 'followup/submit': {
++      // Only a live project with a query can be re-checked; the button is disabled otherwise.
++      if (state.project.mode === 'sample' || state.project.query.trim() === '') return state
++      if (fu.request !== null) return state
++      const id = fu.nextId + 1
++      return {
++        ...state,
++        followUp: { ...fu, nextId: id, request: { id, query: state.project.query }, failure: null, result: null },
++      }
++    }
++
++    case 'followup/success': {
++      // Only the requestId still on screen may apply a check; a superseded answer writes nothing.
++      if (fu.request === null || fu.request.id !== action.id) return state
++      const applied = applyCheck(state.project, action.papers, action.at, action.failedSources)
++      return {
++        ...state,
++        project: applied.project,
++        followUp: {
++          ...fu, request: null, failure: null,
++          result: { fresh: applied.fresh, failedSources: action.failedSources, at: action.at },
++        },
++      }
++    }
++
++    case 'followup/failure': {
++      if (fu.request === null || fu.request.id !== action.id) return state
++      // A failed check is atomic: papers, seenKeys and lastCheckedAt are left exactly as they were.
++      return { ...state, followUp: { ...fu, request: null, failure: action.code, result: null } }
++    }
++
++    case 'followup/stale':
++      return state
++
++    case 'project/switch': {
++      const target = closed.find(project => project.id === action.id)
++      if (target === undefined) return state
++      return {
++        ...state,
++        project: target,
++        projects: [state.project, ...closed.filter(project => project.id !== action.id)],
++        filter: 'all', request: null, failure: null, pending: null,
++        origin: 'restored', failedSources: target.lastCheckFailedSources,
++        compare: { ...EMPTY_COMPARE, privacyAccepted: cmp.privacyAccepted, nextColumnIndex: nextColumnIndex(target.columns) },
++        followUp: { ...EMPTY_FOLLOWUP },
++      }
++    }
++
++    case 'project/create': {
++      const created = createProject('')
++      return {
++        ...state,
++        project: created,
++        projects: [state.project, ...closed],
++        filter: 'all', request: null, failure: null, pending: null,
++        origin: 'none', failedSources: [],
++        compare: { ...EMPTY_COMPARE, privacyAccepted: cmp.privacyAccepted },
++        followUp: { ...EMPTY_FOLLOWUP },
++      }
++    }
++
++    case 'project/delete': {
++      if (action.id !== state.project.id) {
++        const remaining = closed.filter(project => project.id !== action.id)
++        return remaining.length === closed.length ? state : { ...state, projects: remaining }
++      }
++      // Deleting the open project opens the next closed one, or a fresh empty project if none remain.
++      const nextProject = closed[0] ?? createProject('')
++      return {
++        ...state,
++        project: nextProject,
++        projects: closed.slice(1),
++        filter: 'all', request: null, failure: null, pending: null,
++        origin: closed.length > 0 ? 'restored' : 'none',
++        failedSources: nextProject.lastCheckFailedSources,
++        compare: { ...EMPTY_COMPARE, privacyAccepted: cmp.privacyAccepted, nextColumnIndex: nextColumnIndex(nextProject.columns) },
++        followUp: { ...EMPTY_FOLLOWUP },
++      }
++    }
+   }
+ }
+ 
+ function initialState(store: Store): State {
+   const base: State = {
+     project: createProject(''),
++    projects: [],
+     filter: 'all',
+     request: null,
+     nextRequestId: 0,
+@@ -527,6 +655,7 @@ function initialState(store: Store): State {
+     saveWarning: false,
+     storageWarning: null,
+     compare: { ...EMPTY_COMPARE },
++    followUp: { ...EMPTY_FOLLOWUP },
+   }
+   let stored: Project[]
+   try {
+@@ -540,11 +669,11 @@ function initialState(store: Store): State {
+   return {
+     ...base,
+     project,
++    // The remaining stored projects stay closed and untouched until the user switches to them.
++    projects: stored.slice(1),
+     origin: 'restored',
++    failedSources: project.lastCheckFailedSources,
+     compare: { ...base.compare as CompareState, nextColumnIndex: nextColumnIndex(project.columns) },
+-    // Opening one project is Task 8's scope; a multi-project store must never be rewritten.
+-    storageWarning: stored.length > 1
+-      ? `本机存有 ${stored.length} 个课题，本版本只打开第一个，其余课题未被修改。` : null,
+   }
+ }
+ 
+@@ -607,17 +736,40 @@ export default function App() {
+     }
+   }, [compare])
+ 
+-  // Single store instance, saved only after a state change that produced a new Project.
+-  const savedRef = useRef<Project | null>(null)
++  // Same shape for follow-up: a new check supersedes the running one, and switching projects
++  // (which clears followUp.request) aborts the in-flight fetch so its stale answer never renders.
++  const followRequest = state.followUp?.request ?? null
+   useEffect(() => {
+-    if (savedRef.current === null) {
+-      savedRef.current = state.project
+-      return
++    if (followRequest === null) return
++    const controller = new AbortController()
++    let cancelled = false
++    void searchPapers(followRequest.query, controller.signal).then(outcome => {
++      if (cancelled) return
++      if (outcome.kind === 'stale') dispatch({ type: 'followup/stale', id: followRequest.id })
++      else if (outcome.kind === 'error') dispatch({ type: 'followup/failure', id: followRequest.id, code: outcome.code })
++      else dispatch({
++        type: 'followup/success', id: followRequest.id,
++        papers: outcome.result.papers, failedSources: outcome.result.failedSources, at: now(),
++      })
++    })
++    return () => {
++      cancelled = true
++      controller.abort()
+     }
+-    if (savedRef.current === state.project) return
+-    savedRef.current = state.project
++  }, [followRequest])
++
++  // Single store instance. The full list is persisted as [open, ...closed]; closed projects pass
++  // through by reference and are never rewritten. A save runs only when the open project or the
++  // closed list actually changes, and never while corrupt storage has halted writes.
++  const savedRef = useRef<{ project: Project; projects: Project[] } | null>(null)
++  useEffect(() => {
++    const closed = state.projects ?? []
++    const previous = savedRef.current
++    if (previous !== null && previous.project === state.project && previous.projects === closed) return
++    savedRef.current = { project: state.project, projects: closed }
++    if (previous === null) return
+     if (state.storageWarning !== null) return
+-    const result = store.saveProjects([state.project])
++    const result = store.saveProjects([state.project, ...closed])
+     if (!result.ok) dispatch({ type: 'storage/failed' })
+   }, [state, store])
+ 
+@@ -656,10 +808,15 @@ export default function App() {
+   const isSample = state.project.mode === 'sample'
+   const selectedPapers = state.project.papers.filter(paper => cmp.selection.includes(paper.key))
+   // The frozen snapshot was validated for the whole paper set, so its own key drives the sample view.
++  const viewPapers = isSample ? state.project.papers : selectedPapers
+   const viewKey = isSample
+     ? matrixCacheKey(state.project.papers, state.project.columns)
+     : selectedPapers.length === 0 ? null : matrixCacheKey(selectedPapers, state.project.columns)
+-  const displayMatrix = viewKey === null ? undefined : state.project.matrixCache[viewKey]
++  const cachedMatrix = viewKey === null ? undefined : state.project.matrixCache[viewKey]
++  // F6: re-validate any cached matrix against the current papers/columns before it reaches the UI.
++  const displayMatrix = cachedMatrix === undefined
++    ? undefined
++    : revalidateCachedMatrix(cachedMatrix, viewPapers, state.project.columns)
+   const comparing = cmp.request !== null
+   const selectionValid = selectedPapers.length >= MIN_SELECTED && selectedPapers.length <= MAX_SELECTED
+   /**
+@@ -712,6 +869,21 @@ export default function App() {
+     ? null
+     : resolveEvidence(state.project, displayMatrix, cmp.evidence)
+ 
++  /* ------------------------------------------------------------ follow-up view */
++
++  const fu = state.followUp ?? EMPTY_FOLLOWUP
++  const followLoading = fu.request !== null
++  const followDisabled = isSample || state.project.query.trim() === ''
++  let followStatus = '点击「检查新文献」按当前检索式复查，不会自动推送。'
++  if (followLoading) followStatus = `正在检查新文献：${fu.request?.query}…`
++  else if (fu.failure !== null) followStatus = '本次检查未成功，已见集合与上次检查时间保持不变。'
++  else if (fu.result !== null) {
++    followStatus = fu.result.fresh.length === 0
++      ? '检查完成：没有新文献。'
++      : `检查完成：发现 ${fu.result.fresh.length} 篇新文献。`
++  }
++  const allProjects = [state.project, ...(state.projects ?? [])]
++
+   return (
+     <main className="workbench">
+       <header className="topbar">
+@@ -726,6 +898,14 @@ export default function App() {
+       <h1>{state.project.title === '' ? '不只找到论文，更让课题接着走。' : state.project.title}</h1>
+       <p className="tagline">真实文献检索、逐篇状态标记与排除理由，全部保存在这台浏览器里。</p>
+ 
++      <ProjectSwitcher
++        projects={allProjects.map(project => ({ id: project.id, title: project.title }))}
++        currentId={state.project.id}
++        onSwitch={id => dispatch({ type: 'project/switch', id })}
++        onCreate={() => dispatch({ type: 'project/create' })}
++        onDelete={id => dispatch({ type: 'project/delete', id })}
++      />
++
+       <TopicSearch loading={loading} statusText={statusText} onSubmit={query => dispatch({ type: 'search/submit', query })} />
+ 
+       {state.failure !== null && (
+@@ -771,6 +951,17 @@ export default function App() {
+         onRestore={key => dispatch({ type: 'paper/restore', key, at: now() })}
+       />
+ 
++      <FollowUp
++        disabled={followDisabled}
++        loading={followLoading}
++        statusText={followStatus}
++        failureText={fu.failure === null ? null : `${SEARCH_ERROR_TEXT[fu.failure]}。`}
++        fresh={fu.result?.fresh ?? []}
++        failedSources={fu.result?.failedSources ?? []}
++        lastCheckedAt={state.project.lastCheckedAt}
++        onCheck={() => dispatch({ type: 'followup/submit' })}
++      />
++
+       <ComparisonMatrixView
+         papers={shownPapers}
+         selection={cmp.selection}
+diff --git a/task-10-head/src/components/FollowUp.tsx b/task-10-head/src/components/FollowUp.tsx
+new file mode 100644
+index 0000000..a85659f
+--- /dev/null
++++ b/task-10-head/src/components/FollowUp.tsx
+@@ -0,0 +1,68 @@
++import type { Paper, PaperSource } from '../../functions/core/paper'
++
++/** The follow-up list never shows more than this many rows; the rest collapse into 另有 N 篇. */
++export const MAX_FRESH_SHOWN = 12
++
++const SOURCE_LABELS: Record<PaperSource, string> = {
++  crossref: 'Crossref', openalex: 'OpenAlex', arxiv: 'arXiv', sample: '冻结示例',
++}
++
++type Props = {
++  /** Sample projects and projects without a query cannot be re-checked. */
++  disabled: boolean
++  loading: boolean
++  /** One-line receipt for the `role="status"` region. */
++  statusText: string
++  failureText: string | null
++  /** The full fresh list from `applyCheck`; this component caps the rendered rows. */
++  fresh: Paper[]
++  failedSources: PaperSource[]
++  lastCheckedAt: string | null
++  onCheck(): void
++}
++
++/**
++ * Manual follow-up: the user clicks to re-run the current query and `applyCheck` reports only the
++ * papers unseen since the last check. Nothing is pushed automatically and nothing runs on load.
++ */
++export default function FollowUp({
++  disabled, loading, statusText, failureText, fresh, failedSources, lastCheckedAt, onCheck,
++}: Props) {
++  const shown = fresh.slice(0, MAX_FRESH_SHOWN)
++  const overflow = fresh.length - shown.length
++
++  return (
++    <section className="follow-up" aria-labelledby="follow-up-title" aria-busy={loading}>
++      <h2 id="follow-up-title">追新</h2>
++      <p className="follow-up__hint">不会自动推送，点击时检查。按当前课题的检索式复查，只报告相对已见集合的新文献。</p>
++
++      <div className="follow-up__submit">
++        <button type="button" onClick={onCheck} disabled={disabled || loading}>检查新文献</button>
++        <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
++      </div>
++
++      {lastCheckedAt !== null && <p className="follow-up__stamp">上次检查：{lastCheckedAt}</p>}
++      {failureText !== null && <p role="alert" className="alert">{failureText}</p>}
++      {failedSources.length > 0 && (
++        <p className="follow-up__sources">
++          部分来源未返回：{failedSources.map(source => SOURCE_LABELS[source]).join('、')}，结果可能不完整。
++        </p>
++      )}
++
++      {fresh.length === 0
++        ? null
++        : (
++          <>
++            <ul className="follow-up__list" aria-label="新文献列表">
++              {shown.map(paper => (
++                <li key={paper.key} className="follow-up__item">
++                  <a href={paper.url} target="_blank" rel="noreferrer noopener">{paper.title}</a>
++                </li>
++              ))}
++            </ul>
++            {overflow > 0 && <p className="follow-up__overflow">另有 {overflow} 篇</p>}
++          </>
++        )}
++    </section>
++  )
++}
+\ No newline at end of file
+diff --git a/task-10-head/src/components/ProjectSwitcher.tsx b/task-10-head/src/components/ProjectSwitcher.tsx
+new file mode 100644
+index 0000000..d26efe3
+--- /dev/null
++++ b/task-10-head/src/components/ProjectSwitcher.tsx
+@@ -0,0 +1,85 @@
++import { useEffect, useRef, useState } from 'react'
++
++type ProjectEntry = { id: string; title: string }
++
++type Props = {
++  /** All local projects, the open one first. */
++  projects: ProjectEntry[]
++  currentId: string
++  onSwitch(id: string): void
++  onCreate(): void
++  /** Called only after the native confirmation dialog is accepted. */
++  onDelete(id: string): void
++}
++
++const label = (title: string) => title === '' ? '未命名课题' : title
++
++/**
++ * Local multi-project switching. Switching and creating only restore state — they never search or
++ * compare. Deleting the current project asks through a native modal dialog whose default focus is
++ * the cancel button, mirroring the evidence drawer's showModal/focus-restore pattern.
++ */
++export default function ProjectSwitcher({ projects, currentId, onSwitch, onCreate, onDelete }: Props) {
++  const [confirmOpen, setConfirmOpen] = useState(false)
++  const dialogRef = useRef<HTMLDialogElement>(null)
++  const cancelRef = useRef<HTMLButtonElement>(null)
++  const originRef = useRef<HTMLElement | null>(null)
++  const currentTitle = label(projects.find(project => project.id === currentId)?.title ?? '')
++
++  useEffect(() => {
++    if (!confirmOpen) return undefined
++    const dialog = dialogRef.current
++    if (dialog === null) return undefined
++    originRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
++    if (!dialog.open) dialog.showModal()
++    // Default focus lands on cancel, so a stray Enter never deletes a project.
++    cancelRef.current?.focus()
++    const handleClose = () => {
++      const origin = originRef.current
++      if (origin !== null && origin.isConnected) origin.focus()
++      setConfirmOpen(false)
++    }
++    dialog.addEventListener('close', handleClose)
++    return () => dialog.removeEventListener('close', handleClose)
++  }, [confirmOpen])
++
++  return (
++    <section className="switcher" aria-labelledby="switcher-title">
++      <h2 id="switcher-title" className="visually-hidden">课题切换</h2>
++      <div className="switcher__row">
++        <label htmlFor="project-switcher">当前课题</label>
++        <select
++          id="project-switcher"
++          value={currentId}
++          onChange={event => onSwitch(event.target.value)}
++        >
++          {projects.map(project => (
++            <option key={project.id} value={project.id}>{label(project.title)}</option>
++          ))}
++        </select>
++        <div className="switcher__actions">
++          <button type="button" onClick={onCreate}>新建课题</button>
++          <button type="button" className="switcher__delete" onClick={() => setConfirmOpen(true)}>删除当前课题</button>
++        </div>
++      </div>
++      <p className="switcher__hint">课题只保存在这台浏览器里，切换与刷新只恢复状态，不会自动检索或比较。</p>
++
++      {confirmOpen && (
++        <dialog ref={dialogRef} className="switcher__dialog" aria-modal="true" aria-labelledby="delete-title">
++          <h2 id="delete-title">删除课题</h2>
++          <p className="switcher__dialog-text">确认删除当前课题「{currentTitle}」？此操作只影响本机保存，不可撤销。</p>
++          <div className="switcher__dialog-actions">
++            <button ref={cancelRef} type="button" onClick={() => dialogRef.current?.close()}>取消</button>
++            <button
++              type="button"
++              className="switcher__delete"
++              onClick={() => { onDelete(currentId); dialogRef.current?.close() }}
++            >
++              确认删除
++            </button>
++          </div>
++        </dialog>
++      )}
++    </section>
++  )
++}
+\ No newline at end of file
+diff --git a/task-9-fix-1-head/src/globals.css b/task-10-head/src/globals.css
+index 597d076..65314e0 100644
+--- a/task-9-fix-1-head/src/globals.css
++++ b/task-10-head/src/globals.css
+@@ -193,3 +193,42 @@ input, select {
+   .matrix__submit { align-items: flex-start; flex-direction: column; }
+ }
+ @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
++
++/* follow-up (Task 10) */
++.follow-up { border-top: 1px solid var(--site-border); padding-top: calc(18px * var(--site-space)); }
++.follow-up h2 { margin-bottom: calc(10px * var(--site-space)); }
++.follow-up__hint { margin: 0 0 calc(12px * var(--site-space)); color: var(--site-muted); font-size: calc(13px * var(--site-type)); }
++.follow-up__submit { display: flex; flex-wrap: wrap; gap: calc(10px * var(--site-space)); align-items: center; margin-bottom: calc(10px * var(--site-space)); }
++.follow-up__submit [role="status"] { margin: 0; font-weight: 600; }
++.follow-up__submit [role="status"][data-state="loading"] { color: var(--site-accent); }
++.follow-up__submit .alert { margin: 0; }
++.follow-up__stamp { margin: 0 0 calc(8px * var(--site-space)); color: var(--site-muted); font-size: calc(13px * var(--site-type)); overflow-wrap: anywhere; }
++.follow-up__sources { margin: 0 0 calc(8px * var(--site-space)); color: var(--site-muted); font-size: calc(13px * var(--site-type)); }
++.follow-up__list { list-style: none; margin: calc(8px * var(--site-space)) 0 0; padding: 0; display: grid; gap: calc(6px * var(--site-space)); }
++.follow-up__item a { color: var(--site-accent); overflow-wrap: anywhere; }
++.follow-up__overflow { margin: calc(8px * var(--site-space)) 0 0; color: var(--site-muted); font-size: calc(13px * var(--site-type)); }
++
++/* project switcher (Task 10) */
++.switcher { margin-bottom: calc(20px * var(--site-space)); }
++.switcher__row { display: flex; flex-wrap: wrap; gap: calc(10px * var(--site-space)); align-items: center; }
++.switcher__row label { font-weight: 600; }
++.switcher__row select { flex: 1 1 220px; min-width: 0; }
++.switcher__actions { display: flex; flex-wrap: wrap; gap: calc(8px * var(--site-space)); }
++.switcher__delete { border-color: var(--site-danger); background: var(--site-danger); }
++.switcher__hint { margin: calc(6px * var(--site-space)) 0 0; color: var(--site-muted); font-size: calc(13px * var(--site-type)); }
++.switcher__dialog {
++  border: 1px solid var(--site-border); border-radius: var(--site-radius);
++  padding: calc(20px * var(--site-space)); width: 100%; max-width: min(480px, calc(100vw - 32px));
++  background: var(--site-surface); color: var(--site-fg);
++}
++.switcher__dialog::backdrop { background: rgba(12, 24, 18, .42); }
++.switcher__dialog h2 { margin: 0 0 calc(8px * var(--site-space)); }
++.switcher__dialog-text { margin: 0 0 calc(16px * var(--site-space)); overflow-wrap: anywhere; }
++.switcher__dialog-actions { display: flex; flex-wrap: wrap; gap: calc(10px * var(--site-space)); justify-content: flex-end; }
++
++@media (max-width: 640px) {
++  .switcher__row { align-items: stretch; flex-direction: column; }
++  .switcher__row select { flex: 0 0 auto; width: 100%; }
++  .switcher__actions button { flex: 1 1 auto; }
++  .follow-up__submit { align-items: flex-start; flex-direction: column; }
++}

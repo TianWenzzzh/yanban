@@ -1,0 +1,202 @@
+import { mergePapers, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
+
+/**
+ * Browser-side client for the search Function.
+ *
+ * Only the relative same-origin path is ever requested, so the browser resolves it against
+ * the current origin; no absolute or caller-supplied URL can reach `fetch`.
+ */
+export const SEARCH_PATH = '/functions/v1/app/search'
+
+/** Matches the search provider's own 12 s budget. */
+export const SEARCH_TIMEOUT_MS = 12_000
+
+export type SearchSuccess = { papers: Paper[]; failedSources: PaperSource[] }
+
+/** Narrow client errors; the raw upstream body never leaves this module. */
+export type SearchErrorCode =
+  | 'timeout'
+  | 'network'
+  | 'redirect'
+  | 'invalid_response'
+  | 'invalid_input'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'upstream_timeout'
+  | 'service_not_configured'
+  | 'internal_error'
+
+export type SearchOutcome =
+  | { kind: 'ok'; result: SearchSuccess }
+  /** Superseded or caller-aborted request: a sentinel that must never render or dispatch success. */
+  | { kind: 'stale' }
+  | { kind: 'error'; code: SearchErrorCode }
+
+const SOURCES: readonly PaperSource[] = ['crossref', 'openalex', 'arxiv', 'sample']
+const STATUSES: readonly PaperStatus[] = ['unread', 'read', 'favorite', 'excluded']
+
+const STABLE_CODES = new Set<SearchErrorCode>([
+  'invalid_input', 'upstream_timeout', 'service_not_configured', 'internal_error',
+])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function included<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === 'string' && (list as readonly string[]).includes(value)
+}
+
+/** Only http(s) links may reach an `href`; anything else fails the payload. */
+function httpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function toPaper(value: unknown): Paper | null {
+  if (!isRecord(value)) return null
+  const { id, title, abstract, authors, year, doi, url, source, status, exclusionReason } = value
+  if (typeof id !== 'string' || id.trim() === '') return null
+  if (typeof title !== 'string' || title.trim() === '') return null
+  if (typeof abstract !== 'string') return null
+  if (!Array.isArray(authors) || !authors.every(author => typeof author === 'string')) return null
+  if (year !== null && !(typeof year === 'number' && Number.isInteger(year))) return null
+  if (doi !== null && typeof doi !== 'string') return null
+  if (typeof source !== 'string' || !included(SOURCES, source)) return null
+  if (!included(STATUSES, status)) return null
+  if (typeof exclusionReason !== 'string') return null
+  const link = httpUrl(url)
+  if (link === null) return null
+  return {
+    key: '', id: id.trim(), title, abstract, authors: [...authors] as string[], year: year as number | null,
+    doi: doi as string | null, url: link, source, status, exclusionReason,
+  }
+}
+
+/** Structural gate for the `SearchResult` payload; `mergePapers` then assigns stable keys. */
+export function parseSearchResult(value: unknown): SearchSuccess | null {
+  if (!isRecord(value)) return null
+  if (!Array.isArray(value.papers) || !Array.isArray(value.failedSources)) return null
+  if (!value.failedSources.every(source => included(SOURCES, source))) return null
+  const papers = value.papers.map(toPaper)
+  if (papers.some(paper => paper === null)) return null
+  return { papers: mergePapers(papers as Paper[]), failedSources: [...value.failedSources] as PaperSource[] }
+}
+
+function isJson(contentType: string): boolean {
+  return /^application\/(?:[\w.+-]+\+)?json\b/i.test(contentType)
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+/**
+ * Releases a body we deliberately never read, so no upstream payload is buffered or surfaced.
+ * The browser reports the cancelled stream as `net::ERR_ABORTED`, which the e2e declares.
+ */
+function abandon(response: Response): void {
+  void response.body?.cancel().catch(() => undefined)
+}
+
+/**
+ * GET /search with a bounded, cancellable request.
+ * `callerSignal` cancels a superseded search; a timeout of the caller's signal is reported as
+ * `stale`, the client's own 12 s budget as `timeout`.
+ */
+export async function searchPapers(query: string, callerSignal?: AbortSignal): Promise<SearchOutcome> {
+  const trimmed = query.trim()
+  if (trimmed === '') return { kind: 'error', code: 'invalid_input' }
+  if (callerSignal?.aborted) return { kind: 'stale' }
+
+  const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS)
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
+  const url = `${SEARCH_PATH}?${new URLSearchParams({ q: trimmed })}`
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      redirect: 'manual',
+      credentials: 'same-origin',
+      signal,
+    })
+  } catch (error) {
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    if (timeout.aborted || isAbortError(error)) return { kind: 'error', code: 'timeout' }
+    return { kind: 'error', code: 'network' }
+  }
+
+  // A response can still settle after an abort; it must not be applied.
+  if (callerSignal?.aborted) { abandon(response); return { kind: 'stale' } }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    abandon(response)
+    return { kind: 'error', code: 'redirect' }
+  }
+  if (response.status === 401) { abandon(response); return { kind: 'error', code: 'unauthorized' } }
+  if (response.status === 403) { abandon(response); return { kind: 'error', code: 'forbidden' } }
+  if (!response.ok) {
+    const code = await stableErrorCode(response)
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    return { kind: 'error', code }
+  }
+  if (!isJson(response.headers.get('content-type') ?? '')) {
+    abandon(response)
+    return { kind: 'error', code: 'invalid_response' }
+  }
+
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    return { kind: 'error', code: 'invalid_response' }
+  }
+  if (callerSignal?.aborted) return { kind: 'stale' }
+
+  if (isRecord(payload) && typeof payload.error === 'string') {
+    const code = payload.error
+    return { kind: 'error', code: STABLE_CODES.has(code as SearchErrorCode) ? code as SearchErrorCode : 'internal_error' }
+  }
+  const result = parseSearchResult(payload)
+  if (result === null) return { kind: 'error', code: 'invalid_response' }
+  return { kind: 'ok', result }
+}
+
+/** Reads only the `{ error }` envelope of a non-2xx JSON reply; bodies are never surfaced. */
+async function stableErrorCode(response: Response): Promise<SearchErrorCode> {
+  if (!isJson(response.headers.get('content-type') ?? '')) {
+    abandon(response)
+    return 'invalid_response'
+  }
+  try {
+    const payload = await response.json()
+    if (isRecord(payload) && typeof payload.error === 'string') {
+      const code = payload.error
+      if (STABLE_CODES.has(code as SearchErrorCode)) return code as SearchErrorCode
+    }
+  } catch {
+    // Fall through: an unparseable failure body is still just an internal error.
+  }
+  return 'internal_error'
+}
+
+/** Human-readable, stable wording per client error code. */
+export const SEARCH_ERROR_TEXT: Record<SearchErrorCode, string> = {
+  timeout: '检索超时，请稍后重试',
+  network: '网络连接异常，检索失败',
+  redirect: '检索请求被重定向，已中止',
+  invalid_response: '检索响应格式不正确',
+  invalid_input: '检索词不被支持，请缩短后重试',
+  unauthorized: '检索未授权，请检查访问权限',
+  forbidden: '检索服务拒绝本次访问',
+  upstream_timeout: '文献源响应超时，检索失败',
+  service_not_configured: '检索服务尚未配置',
+  internal_error: '检索服务暂时不可用，检索失败',
+}

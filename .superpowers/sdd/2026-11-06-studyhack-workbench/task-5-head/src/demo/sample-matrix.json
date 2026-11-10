@@ -1,0 +1,52 @@
+{
+  "items": [
+    {
+      "id": "2210.03629",
+      "method": {
+        "answer": "交错生成推理轨迹与任务动作（ReAct）",
+        "evidence": "we explore the use of LLMs to generate both reasoning traces and task-specific actions in an interleaved manner"
+      },
+      "dataset": {
+        "answer": "HotpotQA 问答与 Fever 事实验证",
+        "evidence": "on question answering (HotpotQA) and fact verification (Fever)"
+      },
+      "metric": {
+        "answer": "ALFWorld 和 WebShop 的绝对成功率分别为 34% 和 10%",
+        "evidence": "On two interactive decision making benchmarks (ALFWorld and WebShop), ReAct outperforms imitation and reinforcement learning methods by an absolute success rate of 34% and 10% respectively"
+      },
+      "limitation": { "answer": "未知", "evidence": "" }
+    },
+    {
+      "id": "2303.11366",
+      "method": {
+        "answer": "通过语言反馈强化语言智能体（Reflexion）",
+        "evidence": "We propose Reflexion, a novel framework to reinforce language agents not by updating weights, but instead through linguistic feedback."
+      },
+      "dataset": {
+        "answer": "HumanEval 编程基准",
+        "evidence": "Reflexion achieves a 91% pass@1 accuracy on the HumanEval coding benchmark"
+      },
+      "metric": {
+        "answer": "HumanEval pass@1 准确率为 91%",
+        "evidence": "Reflexion achieves a 91% pass@1 accuracy on the HumanEval coding benchmark"
+      },
+      "limitation": { "answer": "未知", "evidence": "" }
+    },
+    {
+      "id": "2302.04761",
+      "method": {
+        "answer": "以自监督方式学习 API 调用（Toolformer）",
+        "evidence": "This is done in a self-supervised way, requiring nothing more than a handful of demonstrations for each API."
+      },
+      "dataset": {
+        "answer": "计算器、问答、搜索、翻译和日历工具",
+        "evidence": "We incorporate a range of tools, including a calculator, a Q\\&A system, two different search engines, a translation system, and a calendar."
+      },
+      "metric": {
+        "answer": "多种下游任务的 zero-shot 表现提升",
+        "evidence": "Toolformer achieves substantially improved zero-shot performance across a variety of downstream tasks, often competitive with much larger models, without sacrificing its core language modeling abilities."
+      },
+      "limitation": { "answer": "未知", "evidence": "" }
+    }
+  ]
+}

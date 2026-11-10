@@ -1,0 +1,8 @@
+PASS  golden path: search / exclude / restore / reload / screenshots
+PASS  loading guard and stale supersession
+PASS  empty success keeps the empty result
+PASS  failed search keeps cached papers
+PASS  error code mapping
+
+scenarios 5/5 passed in 6.6s
+evidence: D:\AIC智能体互联\code\yanban-studyhack\artifacts\2026-11-06-task-8-library\browser-evidence.json

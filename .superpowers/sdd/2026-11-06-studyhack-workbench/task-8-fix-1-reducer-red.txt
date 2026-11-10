@@ -1,0 +1,46 @@
+$ cp task-8-head/src/App.tsx src/App.tsx   # 预修复实现：reducer 未导出（sha256 de01290d…）
+$ npx vitest run tests/app-reducer.test.ts # exit 1  (RED)
+
+npm notice run yanban-studyhack@0.1.0 npx
+npm notice run vitest run tests/app-reducer.test.ts
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/AIC智能体互联/code/yanban-studyhack[39m
+
+ [31m❯[39m tests/app-reducer.test.ts [2m([22m[2m2 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[32m 5[2mms[22m[39m
+[31m   [31m×[31m drops a search/success whose requestId is older than the running request[39m[32m 4[2mms[22m[39m
+[31m   [31m×[31m applies a search/success whose requestId matches the running request[39m[32m 0[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/app-reducer.test.ts[2m > [22mdrops a search/success whose requestId is older than the running request
+[31m[1mTypeError[22m: reducer is not a function[39m
+[36m [2m❯[22m tests/app-reducer.test.ts:[2m31:16[22m[39m
+    [90m 29|[39m it('drops a search/success whose requestId is older than the running r…
+    [90m 30|[39m   [35mconst[39m state [33m=[39m [34mrunningState[39m()
+    [90m 31|[39m   [35mconst[39m next [33m=[39m [34mreducer[39m(state[33m,[39m {
+    [90m   |[39m                [31m^[39m
+    [90m 32|[39m     type[33m:[39m [32m'search/success'[39m[33m,[39m id[33m:[39m [34m1[39m[33m,[39m query[33m:[39m [32m'slow old query'[39m[33m,[39m
+    [90m 33|[39m     papers: [PAPER_OLD], failedSources: [], at: '2026-11-06T00:00:00.0…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/app-reducer.test.ts[2m > [22mapplies a search/success whose requestId matches the running request
+[31m[1mTypeError[22m: reducer is not a function[39m
+[36m [2m❯[22m tests/app-reducer.test.ts:[2m40:16[22m[39m
+    [90m 38|[39m it('applies a search/success whose requestId matches the running reque…
+    [90m 39|[39m   [35mconst[39m state [33m=[39m [34mrunningState[39m()
+    [90m 40|[39m   [35mconst[39m next [33m=[39m [34mreducer[39m(state[33m,[39m {
+    [90m   |[39m                [31m^[39m
+    [90m 41|[39m     type[33m:[39m [32m'search/success'[39m[33m,[39m id[33m:[39m [34m2[39m[33m,[39m query[33m:[39m [32m'newer query'[39m[33m,[39m
+    [90m 42|[39m     papers: [PAPER_NEW], failedSources: [], at: '2026-11-06T00:00:01.0…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[90m (2)[39m
+[2m   Start at [22m 10:07:04
+[2m   Duration [22m 241ms[2m (transform 48%, import 38%, tests 7%, worker 7%)[22m
+
+
+$ cp 备份还原 src/App.tsx（含导出缝）      # sha256 4a32faf5…，与还原前逐字节相同

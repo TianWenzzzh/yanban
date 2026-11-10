@@ -1,0 +1,194 @@
+import type { ComparisonColumn } from './core/matrix.ts'
+import type { Paper } from './core/paper.ts'
+import type { SearchResult } from './providers/search.ts'
+import { APP_VERSION, DAILY_COMPARE_LIMIT } from './config.ts'
+
+export type CompareInput = {
+  requestId: string
+  papers: Array<Pick<Paper, 'id' | 'title' | 'abstract'>>
+  columns: ComparisonColumn[]
+}
+export type QuotaStatus = 'claimed' | 'exhausted' | 'unavailable'
+export type HandlerDeps = {
+  search(query: string): Promise<SearchResult>
+  compare(input: CompareInput): Promise<unknown>
+  quota: { claim(day: string, limit: number): Promise<QuotaStatus> }
+  now(): Date
+}
+export type Handler = (request: Request) => Promise<Response>
+export type CreateHandler = (deps?: Partial<HandlerDeps>) => Handler
+
+/** 64 KiB of UTF-8 bytes, counted before decoding. */
+const MAX_COMPARE_BODY_BYTES = 64 * 1024
+const MIN_COMPARE_PAPERS = 2
+const MAX_COMPARE_PAPERS = 4
+const MAX_PAPER_ID_CHARS = 120
+const MAX_TITLE_CHARS = 500
+const MAX_ABSTRACT_CHARS = 6000
+const MIN_COMPARE_COLUMNS = 1
+/** Four default columns plus at most two custom columns. */
+const MAX_COMPARE_COLUMNS = 6
+const MAX_COLUMN_TEXT_CHARS = 40
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Stable public error codes and their HTTP status; anything else is internal_error. */
+const COMPARE_STATUS = new Map<string, number>([
+  ['invalid_input', 400],
+  ['payload_too_large', 413],
+  ['service_not_configured', 503],
+  ['quota_exhausted', 429],
+  ['quota_unavailable', 503],
+  ['upstream_rate_limited', 502],
+  ['upstream_timeout', 504],
+  ['model_invalid_response', 502],
+  ['internal_error', 500],
+])
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status, headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+}
+
+function failure(code: string): Response {
+  const status = COMPARE_STATUS.get(code)
+  return status === undefined ? json({ error: 'internal_error' }, 500) : json({ error: code }, status)
+}
+
+function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare'): boolean {
+  return pathname === `/${route}` || new RegExp(`^/functions/v1/[^/]+/${route}$`).test(pathname)
+}
+
+/** Reads the body chunk by chunk and cancels the stream as soon as it passes the byte limit. */
+async function readBoundedBody(request: Request): Promise<Uint8Array | 'too_large'> {
+  const stream = request.body
+  if (!stream) return new Uint8Array(0)
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    received += value.byteLength
+    if (received > MAX_COMPARE_BODY_BYTES) {
+      await reader.cancel()
+      return 'too_large'
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(received)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' ? value.trim() : null
+}
+
+/** Structural validation of the compare contract; returns null for every rejected payload. */
+function parseCompareInput(bytes: Uint8Array): CompareInput | null {
+  let payload: unknown
+  try {
+    payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    return null
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const body = payload as Record<string, unknown>
+  const requestId = text(body.requestId)
+  if (!requestId || !UUID_PATTERN.test(requestId)) return null
+
+  if (!Array.isArray(body.papers)) return null
+  if (body.papers.length < MIN_COMPARE_PAPERS || body.papers.length > MAX_COMPARE_PAPERS) return null
+  const papers: CompareInput['papers'] = []
+  for (const item of body.papers) {
+    if (!item || typeof item !== 'object') return null
+    const paper = item as Record<string, unknown>
+    const id = text(paper.id)
+    const title = text(paper.title)
+    const abstract = text(paper.abstract)
+    if (!id || id.length > MAX_PAPER_ID_CHARS) return null
+    if (!title || title.length > MAX_TITLE_CHARS) return null
+    if (!abstract || abstract.length > MAX_ABSTRACT_CHARS) return null
+    papers.push({ id, title, abstract })
+  }
+
+  if (!Array.isArray(body.columns)) return null
+  if (body.columns.length < MIN_COMPARE_COLUMNS || body.columns.length > MAX_COMPARE_COLUMNS) return null
+  const columns: ComparisonColumn[] = []
+  const keys = new Set<string>()
+  for (const item of body.columns) {
+    if (!item || typeof item !== 'object') return null
+    const column = item as Record<string, unknown>
+    const key = text(column.key)
+    const label = text(column.label)
+    if (!key || key.length > MAX_COLUMN_TEXT_CHARS) return null
+    if (!label || label.length > MAX_COLUMN_TEXT_CHARS) return null
+    if (keys.has(key)) return null
+    keys.add(key)
+    columns.push({ key, label })
+  }
+  return { requestId, papers, columns }
+}
+
+function utcDay(now: Date): string {
+  return now.toISOString().slice(0, 10)
+}
+
+export const createHandler: CreateHandler = (deps = {}) => async request => {
+  const pathname = new URL(request.url).pathname
+  if (matchesRoute(pathname, 'health')) {
+    if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+    return json({
+      ok: true,
+      version: APP_VERSION,
+      search: deps.search ? 'configured' : 'not_configured',
+      compare: deps.compare && deps.quota ? 'configured' : 'not_configured',
+    })
+  }
+  if (matchesRoute(pathname, 'compare')) {
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
+    let body: Uint8Array | 'too_large'
+    try {
+      body = await readBoundedBody(request)
+    } catch {
+      // An upload aborted mid-stream rejects reader.read(); that is bad input, never an internal detail.
+      return failure('invalid_input')
+    }
+    if (body === 'too_large') return failure('payload_too_large')
+    const input = parseCompareInput(body)
+    if (!input) return failure('invalid_input')
+    if (!deps.compare || !deps.quota) return failure('service_not_configured')
+    let status: QuotaStatus
+    try {
+      status = await deps.quota.claim(utcDay(deps.now?.() ?? new Date()), DAILY_COMPARE_LIMIT)
+    } catch {
+      return failure('quota_unavailable')
+    }
+    if (status === 'exhausted') return failure('quota_exhausted')
+    if (status !== 'claimed') return failure('quota_unavailable')
+    try {
+      return json(await deps.compare(input))
+    } catch (error) {
+      return failure(error instanceof Error ? error.message : 'internal_error')
+    }
+  }
+  if (!matchesRoute(pathname, 'search')) return json({ error: 'not_found' }, 404)
+  if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+  const query = (new URL(request.url).searchParams.get('q') ?? '').trim()
+  if (!query || query.length > 120) return json({ error: 'invalid_input' }, 400)
+  if (!deps.search) return json({ error: 'service_not_configured' }, 503)
+  try {
+    return json(await deps.search(query))
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
+      return json({ error: 'upstream_timeout' }, 504)
+    }
+    return json({ error: 'internal_error' }, 500)
+  }
+}

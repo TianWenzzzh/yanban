@@ -1,0 +1,2314 @@
+# Task 11 review package — base task-10-fix-1-head vs current (controller takeover)
+# generated 2026-11-07T08:20:32Z
+
+## diffstat (src e2e tests)
+ .../task-10-fix-1-head/src => src}/App.tsx         | 41 ++++++++++++++-----
+ .../src => src}/components/ComparisonMatrix.tsx    | 46 ++++++++++++++++++++--
+ .../src => src}/components/ExportMenu.tsx          |  3 ++
+ .../task-10-fix-1-head/src => src}/globals.css     | 10 +++++
+ 4 files changed, 87 insertions(+), 13 deletions(-)
+ /dev/null => e2e/accessibility.mjs                 | 523 ++++++++++++
+ .../task-10-fix-1-head/e2e => e2e}/follow-up.mjs   |  25 +-
+ .../task-10-fix-1-head/e2e => e2e}/library.mjs     |  71 +-
+ .../task-10-fix-1-head/e2e => e2e}/matrix.mjs      |  90 +-
+ /dev/null => e2e/states.mjs                        | 907 +++++++++++++++++++++
+ 5 files changed, 1602 insertions(+), 14 deletions(-)
+ .../tests => tests}/app-reducer.test.ts            | 148 ++++++++++++++++++++-
+ 1 file changed, 146 insertions(+), 2 deletions(-)
+
+## full diff
+### src
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/App.tsx b/src/App.tsx
+index 82a89b3..1dae104 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/App.tsx
++++ b/src/App.tsx
+@@ -214,24 +214,25 @@ async function stableErrorCode(response: Response): Promise<CompareErrorCode> {
+     }
+   } catch {
+     // An unparseable failure body is still just an internal error.
+   }
+   return 'internal_error'
+ }
+ 
+ /**
+- * Strict envelope gate. Accepts the Task 7 success `{ requestId, matrix }` — whose cell values are
+- * re-checked below against the browser's own papers — or a raw `{ requestId, items }` answer list.
+- * A reply tagged with another requestId is not this request's answer.
++ * Strict envelope gate. Accepts only the server contract `{ requestId, matrix }` (Task 7 success,
++ * functions/providers/glm.ts CompareResult) — whose cell values are re-checked below against the
++ * browser's own papers. A reply tagged with another requestId is not this request's answer.
++ * Exported as a unit-test seam (like `reducer`): the envelope shape is invisible to the browser e2e
++ * once the server contract is the only accepted shape.
+  */
+-function compareItems(payload: unknown, requestId: string): unknown[] | null {
++export function compareItems(payload: unknown, requestId: string): unknown[] | null {
+   if (!isRecord(payload)) return null
+   if (payload.requestId !== requestId) return null
+-  if (Array.isArray(payload.items)) return payload.items
+   const matrix = payload.matrix
+   if (!isRecord(matrix) || !Array.isArray(matrix.rows)) return null
+   return matrix.rows.map(row => {
+     if (!isRecord(row)) return {}
+     const cells = isRecord(row.cells) ? row.cells : {}
+     const item: Record<string, unknown> = { id: row.id }
+     for (const [key, cell] of Object.entries(cells)) {
+       item[key] = isRecord(cell) ? { answer: cell.value, evidence: cell.evidence } : {}
+@@ -576,16 +577,19 @@ export function reducer(state: State, action: Action): State {
+ 
+     case 'followup/success': {
+       // Only the requestId still on screen may apply a check; a superseded answer writes nothing.
+       if (fu.request === null || fu.request.id !== action.id) return state
+       const applied = applyCheck(state.project, action.papers, action.at, action.failedSources)
+       return {
+         ...state,
+         project: applied.project,
++        // The warning describes the latest successful library update, so a check owns the top-level
++        // failedSources too; otherwise a later failed check would fall back to the old search's list.
++        failedSources: action.failedSources,
+         followUp: {
+           ...fu, request: null, failure: null,
+           result: { fresh: applied.fresh, failedSources: action.failedSources, at: action.at },
+         },
+       }
+     }
+ 
+     case 'followup/failure': {
+@@ -779,41 +783,50 @@ export default function App() {
+     if (previous === null) return
+     if (state.storageWarning !== null) return
+     const result = store.saveProjects([state.project, ...closed])
+     if (!result.ok) dispatch({ type: 'storage/failed' })
+   }, [state, store])
+ 
+   const loading = state.request !== null
+   const paperCount = state.project.papers.length
++  // Item 10: the server's reachable complete-failure shape is HTTP 200 + zero papers + every live
++  // source failed. The search still legally replaces the library and stamps it (the atomicity
++  // contract differs from follow-up), but the receipt must not claim a completed search.
++  const searchAllSourcesFailed = state.origin === 'search' && paperCount === 0
++    && LIVE_SOURCES.every(source => state.failedSources.includes(source))
+ 
+   let statusText = '输入课题后点击检索，结果只保存在这台设备。'
+   if (loading) statusText = `正在检索：${state.request?.query}…`
+   else if (state.failure !== null) {
+     statusText = paperCount === 0
+       ? '检索未成功，本机没有可展示的缓存结果。'
+       : `检索未成功，当前展示的是缓存结果：${state.project.query} · ${paperCount} 篇`
+   }
+-  else if (state.origin === 'search') statusText = `检索完成：${state.project.query} · 找到 ${paperCount} 篇`
++  else if (state.origin === 'search') statusText = searchAllSourcesFailed
++    ? `返回的来源中没有结果：${state.project.query}（${state.failedSources.join('、')} 均未返回）`
++    : `检索完成：${state.project.query} · 找到 ${paperCount} 篇`
+   else if (state.origin === 'restored') statusText = `已从本机缓存恢复上次结果：${state.project.query} · ${paperCount} 篇`
+-  if (!loading && state.failure === null && state.origin !== 'none' && state.failedSources.length > 0) {
++  if (!loading && state.failure === null && state.origin !== 'none' && state.failedSources.length > 0 && !searchAllSourcesFailed) {
+     statusText += `（部分来源未返回：${state.failedSources.join('、')}）`
+   }
+ 
+   // The cache marker only appears when there actually is a cached paper list to show.
+   let sourceNote: string | null = null
+   if (state.project.papers.length > 0) {
+     if (state.failure !== null) sourceNote = `当前展示的是缓存结果 · 上次成功：${state.project.query}`
+     else if (state.origin === 'restored') sourceNote = `来自本机缓存 · 上次成功：${state.project.query}`
+   }
+ 
+   let emptyText = '输入课题后点击检索，结果只保存在这台设备。'
+   if (state.project.papers.length > 0) emptyText = '这个筛选下暂时没有论文，可切换上方筛选。'
+   else if (state.failure !== null) emptyText = '检索失败，且本机没有可展示的缓存结果。'
+-  else if (state.origin === 'search') emptyText = EMPTY_RESULT_TEXT
++  else if (state.origin === 'search') emptyText = searchAllSourcesFailed
++    ? '返回的来源中没有结果，可稍后重试或打开示例课题。'
++    : EMPTY_RESULT_TEXT
+   else if (state.origin === 'restored') emptyText = `本机缓存的课题「${state.project.query}」没有论文。`
+ 
+   /* ------------------------------------------------------------ compare view */
+ 
+   const cmp = state.compare ?? EMPTY_COMPARE
+   const isSample = state.project.mode === 'sample'
+   const selectedPapers = state.project.papers.filter(paper => cmp.selection.includes(paper.key))
+   // The frozen snapshot was validated for the whole paper set, so its own key drives the sample view.
+@@ -838,19 +851,23 @@ export default function App() {
+   else compareDisabled = !selectionValid
+ 
+   const counts = displayMatrix === undefined
+     ? ''
+     : `填入 ${displayMatrix.filled} / ${displayMatrix.total} 格，未知 ${displayMatrix.unknown} 格`
+   let matrixStatus: string
+   if (comparing) matrixStatus = `正在比较 ${cmp.request?.papers.length ?? 0} 篇 × ${cmp.request?.columns.length ?? 0} 列……`
+   else if (displayMatrix === undefined) {
++    // F5: with the notice open over a valid selection, "select 2–4 papers" would contradict the
++    // state; the receipt instead points at the two actions the notice actually offers.
+     matrixStatus = isSample
+       ? '冻结示例的矩阵按整组论文快照，当前论文集合与之不一致，无法展示。'
+-      : `选择 ${MIN_SELECTED}–${MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。`
++      : cmp.noticeOpen && selectionValid
++        ? '选择已就绪，请确认发送或取消本次比较。'
++        : `选择 ${MIN_SELECTED}–${MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。`
+   }
+   else if (isSample) matrixStatus = `冻结示例矩阵（快照缓存，不发起比较请求）：${counts}`
+   else if (viewKey !== null && viewKey === cmp.lastCommittedKey) matrixStatus = `本次比较完成：${counts}`
+   else matrixStatus = `来自本机缓存的矩阵：${counts}`
+ 
+   const matrixAlert = cmp.failure !== null
+     ? `${COMPARE_ERROR_TEXT[cmp.failure]}。已保留你的选择与比较列，未自动重试。`
+     : cmp.columnFailure
+@@ -986,17 +1003,21 @@ export default function App() {
+         noticeOpen={cmp.noticeOpen}
+         draftLabel={cmp.draftLabel}
+         onToggle={key => dispatch({ type: 'selection/toggle', key })}
+         onCompare={handleCompare}
+         onConfirmNotice={() => {
+           if (isSample || !selectionValid) return
+           const pending = buildRequest()
+           if (pending === null) return
+-          if (state.project.matrixCache[pending.cacheKey] !== undefined) return
++          if (state.project.matrixCache[pending.cacheKey] !== undefined) {
++            // N2: a cache hit is shown with zero requests, and the notice must not stay open over it.
++            dispatch({ type: 'compare/notice/cancel' })
++            return
++          }
+           dispatch({ type: 'compare/submit', request: pending })
+         }}
+         onCancelNotice={() => dispatch({ type: 'compare/notice/cancel' })}
+         onOpenDraft={() => dispatch({ type: 'column/draft/open' })}
+         onDraft={label => dispatch({ type: 'column/draft/change', label })}
+         onCommitDraft={() => dispatch({ type: 'column/commit', at: now() })}
+         onRemoveColumn={key => dispatch({ type: 'column/remove', key, at: now() })}
+         onOpenEvidence={(paperId, columnKey) => dispatch({ type: 'evidence/open', paperId, columnKey })}
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/components/ComparisonMatrix.tsx b/src/components/ComparisonMatrix.tsx
+index c2f2684..e26cb00 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/components/ComparisonMatrix.tsx
++++ b/src/components/ComparisonMatrix.tsx
+@@ -1,8 +1,10 @@
++import { useEffect, useRef } from 'react'
++
+ import type { ComparisonColumn, ComparisonMatrix } from '../../functions/core/matrix'
+ import { UNKNOWN } from '../../functions/core/matrix'
+ import { DEFAULT_COLUMNS } from '../../functions/core/project'
+ import type { Paper } from '../../functions/core/paper'
+ 
+ /** Wording pinned by `e2e/matrix.mjs`: these sentences are the acceptance contract. */
+ export const NO_ABSTRACT_NOTE = '缺少摘要，不能比较'
+ export const MAX_SELECTED_NOTE = '最多比较 4 篇，请先取消一篇'
+@@ -45,16 +47,38 @@ export default function ComparisonMatrix({
+   papers, selection, columns, matrix, statusText, alertText, compareDisabled, loading, isSample,
+   noticeOpen, draftLabel, onToggle, onCompare, onConfirmNotice, onCancelNotice,
+   onOpenDraft, onDraft, onCommitDraft, onRemoveColumn, onOpenEvidence,
+ }: Props) {
+   const selectedKeys = new Set(isSample ? papers.map(paper => paper.key) : selection)
+   const atMaximum = selectedKeys.size >= MAX_SELECTED
+   const customColumns = columns.filter(column => !DEFAULT_COLUMN_KEYS.has(column.key))
+   const canAddColumn = !isSample && customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
++  // F5: the same ready state the App receipt describes; the empty guidance must not contradict it.
++  const selectionReady = !isSample && selection.length >= MIN_SELECTED && selection.length <= MAX_SELECTED
++
++  // F4: the inline alertdialog follows the ProjectSwitcher delete-dialog pattern without a native
++  // modal — opening moves focus to the safe default action (取消), closing hands it back to whatever
++  // opened the notice (the 开始比较 button). Escape is handled on the notice itself.
++  const cancelRef = useRef<HTMLButtonElement>(null)
++  const originRef = useRef<HTMLElement | null>(null)
++  const wasNoticeOpen = useRef(false)
++  useEffect(() => {
++    if (noticeOpen) {
++      originRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
++      wasNoticeOpen.current = true
++      cancelRef.current?.focus()
++      return
++    }
++    if (wasNoticeOpen.current) {
++      wasNoticeOpen.current = false
++      const origin = originRef.current
++      if (origin !== null && origin.isConnected) origin.focus()
++    }
++  }, [noticeOpen])
+ 
+   return (
+     <section className="matrix" aria-labelledby="matrix-title" aria-busy={loading}>
+       <h2 id="matrix-title">比较矩阵</h2>
+ 
+       <fieldset className="matrix__select">
+         <legend>选择比较论文（{MIN_SELECTED}–{MAX_SELECTED} 篇）</legend>
+         {papers.length === 0 && <p className="matrix__hint">先检索或打开一个课题，再选择论文比较。</p>}
+@@ -129,26 +153,42 @@ export default function ComparisonMatrix({
+ 
+       <div className="matrix__submit">
+         <button type="button" onClick={onCompare} disabled={compareDisabled}>开始比较</button>
+         <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
+         {alertText !== null && <p role="alert" className="alert">{alertText}</p>}
+       </div>
+ 
+       {noticeOpen && (
+-        <div className="matrix__privacy" role="alertdialog" aria-labelledby="privacy-title">
++        <div
++          className="matrix__privacy"
++          role="alertdialog"
++          aria-labelledby="privacy-title"
++          onKeyDown={event => {
++            if (event.key === 'Escape') {
++              event.preventDefault()
++              onCancelNotice()
++            }
++          }}
++        >
+           <h3 id="privacy-title">发送前请确认</h3>
+           <p>{PRIVACY_NOTICE}</p>
+           <button type="button" onClick={onConfirmNotice}>确认发送并比较</button>
+-          <button type="button" onClick={onCancelNotice}>取消</button>
++          <button ref={cancelRef} type="button" onClick={onCancelNotice}>取消</button>
+         </div>
+       )}
+ 
+       {matrix === null
+-        ? <p className="matrix__empty">选择 {MIN_SELECTED}–{MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。</p>
++        ? (
++            <p className="matrix__empty">
++              {noticeOpen && selectionReady
++                ? '选择已就绪，请确认发送或取消本次比较。'
++                : `选择 ${MIN_SELECTED}–${MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。`}
++            </p>
++          )
+         : (
+           <div className="matrix__scroll">
+             <table className="matrix__table">
+               <caption className="visually-hidden">
+                 比较矩阵：{matrix.rows.length} 篇论文 × {columns.length} 个比较列
+               </caption>
+               <thead>
+                 <tr>
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/components/ExportMenu.tsx b/src/components/ExportMenu.tsx
+index acb8ed3..4eabf6b 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/components/ExportMenu.tsx
++++ b/src/components/ExportMenu.tsx
+@@ -22,17 +22,20 @@ function download(name: string, text: string, mime: string): void {
+   anchor.click()
+   URL.revokeObjectURL(url)
+ }
+ 
+ const CSV_MIME = 'text/csv;charset=utf-8'
+ const MARKDOWN_MIME = 'text/markdown;charset=utf-8'
+ 
+ export default function ExportMenu({ project, papers, matrix, columns }: Props) {
++  // F9: a frozen sample export must stay identifiable offline, so every sample download name carries
++  // the -sample marker; live exports are untouched. The core export algorithms never see this.
+   const stem = (project.query || 'yanban').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
++    + (project.mode === 'sample' ? '-sample' : '')
+ 
+   return (
+     <section className="export" aria-labelledby="export-title">
+       <h2 id="export-title">导出</h2>
+       <p className="export__hint">导出内容就是当前界面看到的内容，文件在本机生成，不上传。</p>
+       <div className="export__actions">
+         <button type="button" onClick={() => download(`${stem}.csv`, papersToCsv(papers), CSV_MIME)}>
+           导出当前文献 CSV
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/globals.css b/src/globals.css
+index 65314e0..82f36b8 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/src/globals.css
++++ b/src/globals.css
+@@ -227,8 +227,18 @@ input, select {
+ .switcher__dialog-actions { display: flex; flex-wrap: wrap; gap: calc(10px * var(--site-space)); justify-content: flex-end; }
+ 
+ @media (max-width: 640px) {
+   .switcher__row { align-items: stretch; flex-direction: column; }
+   .switcher__row select { flex: 0 0 auto; width: 100%; }
+   .switcher__actions button { flex: 1 1 auto; }
+   .follow-up__submit { align-items: flex-start; flex-direction: column; }
+ }
++
++/* Task 11 (plan Step 2): mobile touch targets are at least 44px. Appended only — the rules above
++ * are unchanged. A checkbox's target is its label row, so the row gets the height, not the box. */
++@media (max-width: 640px) {
++  button, select, input[type="text"] { min-height: 44px; }
++  button { min-width: 44px; }
++  .matrix__option { min-height: 44px; align-items: center; }
++  .matrix__cell { min-width: 44px; min-height: 44px; }
++  input[type="checkbox"] { width: 20px; height: 20px; }
++}
+### e2e
+diff --git a/e2e/accessibility.mjs b/e2e/accessibility.mjs
+new file mode 100644
+index 0000000..2dbe26f
+--- /dev/null
++++ b/e2e/accessibility.mjs
+@@ -0,0 +1,523 @@
++/**
++ * Task 11 browser scenarios: 键盘焦点、提示文案一致性、role/可访问名称与 reduced motion.
++ *
++ * Runs against the real `dist` build served by `vite preview` in local Edge (e2e/harness.mjs).
++ * Only the two same-origin API routes are ever requested and both are fulfilled from fixtures;
++ * no real literature source, model, database, cloud Function or other host is contacted.
++ *
++ * Scenario map (controller rulings F4/F5 + plan Task 11 Step 1 a11y assertions):
++ *   1 F4: the inline privacy alertdialog focuses 取消 on open, Escape cancels, focus returns
++ *     to the trigger button (the ProjectSwitcher delete-dialog pattern)
++ *   2 F5: with the notice open and a valid selection the guidance no longer contradicts the
++ *     state; with an invalid selection the original guidance is consistent again
++ *   3 roles & names: status/alert regions carry text (colour is not the only channel), every
++ *     button has an accessible name, every field is labelled, reduced motion is honoured
++ *   4 mobile sample at 390px: no overflow, named buttons, drawer Escape restores cell focus
++ *
++ * Evidence folder defaults to artifacts/2026-11-07-task-11-a11y (GREEN). The RED capture overrides
++ * it with A11Y_EVIDENCE=2026-11-07-task-11-a11y-red; the two rounds never share a directory.
++ */
++import { readFile } from 'node:fs/promises'
++import { dirname, join, resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
++import { matrixCacheKey, validateMatrixPayload } from '../functions/core/matrix.ts'
++import { paperKey } from '../functions/core/paper.ts'
++
++import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
++
++const evidenceDir = resolve(
++  dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
++  process.env.A11Y_EVIDENCE || '2026-11-07-task-11-a11y',
++)
++const samplePapersPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'papers.json')
++const sampleMatrixPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'sample-matrix.json')
++
++const SEARCH_ROUTE = /\/functions\/v1\/app\/search(?:\?.*)?$/
++const COMPARE_ROUTE = /\/functions\/v1\/app\/compare(?:\?.*)?$/
++const OLD_GUIDANCE = '选择 2–4 篇有摘要的论文后点击'
++const READY_GUIDANCE = '选择已就绪，请确认发送或取消本次比较。'
++const SETTLE_TIMEOUT_MS = 5_000
++
++const sleep = ms => new Promise(done => setTimeout(done, ms))
++
++/* ------------------------------------------------------------------ fixtures */
++
++const AX_A = {
++  id: 'ax-a', title: 'Tree of Thoughts with Audited Evidence',
++  abstract: 'We search over reasoning branches and keep the promising ones; the reported success rate rises by 15 points on Game of 24.',
++  authors: ['Shunyu Yao'], year: 2023, doi: null,
++  url: 'https://example.test/ax-a', source: 'arxiv', status: 'unread', exclusionReason: '', key: '',
++}
++const AX_B = {
++  id: 'ax-b', title: 'Verbal Feedback for Language Agents',
++  abstract: 'Agents store reflections in episodic memory and retry; the pass rate reaches 91 percent on HumanEval.',
++  authors: ['Noah Shinn'], year: 2023, doi: null,
++  url: 'https://example.test/ax-b', source: 'crossref', status: 'unread', exclusionReason: '', key: '',
++}
++
++function ok(papers, failedSources = []) {
++  return { status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ papers, failedSources }) }
++}
++function httpError(status, code) {
++  return { status, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ error: code }) }
++}
++function compareResponse(body) {
++  const rows = body.papers.map(paper => {
++    const rowCells = {}
++    for (const column of body.columns) {
++      rowCells[column.key] = paper.id === 'ax-a' && column.key === 'method'
++        ? { value: '在推理分支上搜索', evidence: 'We search over reasoning branches' }
++        : { value: '未知', evidence: '' }
++    }
++    return { id: paper.id, title: paper.title, cells: rowCells }
++  })
++  const matrix = { columns: body.columns, rows, filled: 1, total: rows.length * body.columns.length, unknown: rows.length * body.columns.length - 1 }
++  return { status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ requestId: body.requestId, matrix }) }
++}
++
++async function sampleSeed() {
++  const snapshot = JSON.parse(await readFile(samplePapersPath, 'utf8'))
++  const payload = JSON.parse(await readFile(sampleMatrixPath, 'utf8'))
++  const papers = snapshot.papers.map(paper => ({ ...paper, key: paperKey(paper), source: 'sample', status: 'unread', exclusionReason: '' }))
++  const matrix = validateMatrixPayload(payload, papers, DEFAULT_COLUMNS)
++  const project = {
++    schemaVersion: 1, id: 'sample-reasoning-and-tools', title: '冻结示例：推理、反思与工具使用',
++    query: 'reasoning agents and tool use', mode: 'sample', papers,
++    seenKeys: papers.map(paper => paper.key), columns: DEFAULT_COLUMNS,
++    matrixCache: { [matrixCacheKey(papers, DEFAULT_COLUMNS)]: matrix },
++    createdAt: snapshot.fetchedAt, updatedAt: snapshot.fetchedAt,
++    lastCheckedAt: null, lastCheckFailedSources: [],
++  }
++  return { raw: JSON.stringify([project]), papers }
++}
++const seedInit = raw => ({ content: `window.localStorage.setItem('yanban.projects.v1', ${JSON.stringify(raw)})` })
++
++/* ------------------------------------------------------------------ app harness */
++
++async function openApp(browser, harness, { search, compare, initScripts = [] }) {
++  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
++  context.setDefaultTimeout(6_000)
++  const page = await context.newPage()
++  const trace = { searchCalls: [], compareCalls: [], blocked: [], requestFailures: [], console: [] }
++
++  page.on('request', request => { if (!request.url().startsWith(harness.baseUrl)) trace.blocked.push(request.url()) })
++  page.on('requestfailed', request => trace.requestFailures.push({ url: request.url(), error: request.failure()?.errorText ?? 'unknown' }))
++  page.on('console', message => {
++    if (message.type() === 'error' || message.type() === 'warning') trace.console.push({ type: message.type(), text: message.text() })
++  })
++  page.on('pageerror', error => trace.console.push({ type: 'pageerror', text: String(error) }))
++
++  for (const initScript of initScripts) await context.addInitScript(initScript)
++
++  await context.route('**/*', route => {
++    const url = new URL(route.request().url())
++    if (url.hostname === '127.0.0.1' && String(url.port) === String(harness.port)) return route.continue()
++    trace.blocked.push(route.request().url())
++    return route.abort('blockedbyclient')
++  })
++  await context.route(SEARCH_ROUTE, async route => {
++    trace.searchCalls.push(route.request().url())
++    const descriptor = search(route.request().url(), trace.searchCalls.length - 1)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* deliberately cancelled by the page */ }
++  })
++  await context.route(COMPARE_ROUTE, async route => {
++    const raw = route.request().postData() ?? ''
++    let parsed = null
++    try { parsed = JSON.parse(raw) } catch { /* scenarios assert on the raw body instead */ }
++    trace.compareCalls.push({ url: route.request().url(), raw, body: parsed })
++    const descriptor = compare(parsed, trace.compareCalls.length - 1, raw)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* superseded */ }
++  })
++
++  await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
++
++  const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
++    await context.close()
++    assert(trace.blocked.length === 0, `requests left the preview origin: ${JSON.stringify(trace.blocked)}`)
++    const pageErrors = trace.console.filter(entry => entry.type === 'pageerror')
++    assert(pageErrors.length === 0, `uncaught page errors: ${JSON.stringify(pageErrors)}`)
++    const allowed = allowedStatuses.map(String)
++    const declared = []
++    const unexplained = []
++    for (const entry of trace.console.filter(message => message.type === 'error')) {
++      const status = /status of (\d{3})/.exec(entry.text)?.[1]
++      if (status !== undefined && allowed.includes(status)) declared.push(entry)
++      else unexplained.push(entry)
++    }
++    assert(unexplained.length === 0, `unexplained console errors: ${JSON.stringify(unexplained)}`)
++    const cancels = trace.requestFailures.filter(failure =>
++      failure.error === 'net::ERR_ABORTED' && /\/functions\/v1\/app\/(search|compare)/.test(failure.url))
++    const otherFailures = trace.requestFailures.filter(failure => !cancels.includes(failure))
++    assert(otherFailures.length === 0, `unexpected request failures: ${JSON.stringify(otherFailures)}`)
++    assert(cancels.length === abortedRequests,
++      `expected ${abortedRequests} deliberately cancelled bodies, saw ${JSON.stringify(cancels)}`)
++    return {
++      searchCalls: trace.searchCalls.length,
++      compareCalls: trace.compareCalls.length,
++      requestFailures: trace.requestFailures,
++      consoleMessages: trace.console,
++      declaredResourceErrors: declared,
++    }
++  }
++  return { context, page, trace, finish }
++}
++
++/* ------------------------------------------------------------------ probes */
++
++async function until(probe, message) {
++  const deadline = Date.now() + SETTLE_TIMEOUT_MS
++  for (;;) {
++    const result = await probe()
++    if (result.ok) return result.value
++    if (Date.now() >= deadline) throw new Error(message ?? `condition not met within ${SETTLE_TIMEOUT_MS}ms`)
++    await sleep(80)
++  }
++}
++
++const forms = page => ({
++  input: page.getByRole('textbox', { name: '课题关键词' }),
++  search: page.getByRole('button', { name: '检索', exact: true }),
++})
++const matrixRegion = page => page.getByRole('region', { name: '比较矩阵' })
++const notice = page => matrixRegion(page).getByRole('alertdialog')
++const drawer = page => page.getByRole('dialog', { name: '证据原文' })
++const compareButton = page => matrixRegion(page).getByRole('button', { name: '开始比较', exact: true })
++const checkboxFor = (page, paper) => matrixRegion(page).getByRole('checkbox', { name: paper.title })
++
++async function submitSearch(page, query) {
++  await forms(page).input.fill(query)
++  await forms(page).search.click()
++}
++async function expectPapers(page, papers, where) {
++  const expected = papers.map(paper => paper.title).sort()
++  return until(async () => {
++    const titles = (await page.getByRole('article').getByRole('link').evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))).sort()
++    return { ok: JSON.stringify(titles) === JSON.stringify(expected), value: titles }
++  }, `${where}: expected ${JSON.stringify(expected)}`)
++}
++async function expectAbsent(locator, what) {
++  return until(async () => ({ ok: (await locator.count()) === 0 }), `${what}: still present`)
++}
++async function expectUntilVisible(locator, what) {
++  try { await locator.first().waitFor({ state: 'visible' }) } catch { throw new Error(`${what}: not visible`) }
++}
++async function checkBox(page, paper) {
++  const box = checkboxFor(page, paper)
++  const deadline = Date.now() + SETTLE_TIMEOUT_MS
++  for (;;) {
++    if (await box.isChecked().catch(() => false)) return
++    if (Date.now() >= deadline) throw new Error(`selecting 《${paper.title}》 never stuck`)
++    if (await box.isEnabled().catch(() => false)) await box.click({ timeout: 1_500 }).catch(() => undefined)
++    await sleep(60)
++  }
++}
++const activeName = page => page.evaluate(() => {
++  const node = document.activeElement
++  if (!(node instanceof HTMLElement)) return ''
++  return node.getAttribute('aria-label') ?? (node.textContent ?? '').trim()
++})
++const focusInsideNotice = page => page.evaluate(() => {
++  const active = document.activeElement
++  return active instanceof HTMLElement && active.closest('[role="alertdialog"]') !== null
++})
++
++/** Visible buttons without an accessible name, and visible fields without a label. */
++async function auditNamesAndLabels(page) {
++  return page.evaluate(() => {
++    const unnamedButtons = []
++    for (const button of document.querySelectorAll('button')) {
++      const rect = button.getBoundingClientRect()
++      if (rect.width === 0 || rect.height === 0) continue
++      const name = (button.getAttribute('aria-label') ?? button.textContent ?? '').trim()
++      if (name === '') unnamedButtons.push(button.outerHTML.slice(0, 120))
++    }
++    const unlabelledFields = []
++    for (const field of document.querySelectorAll('input, select, textarea')) {
++      const rect = field.getBoundingClientRect()
++      if (rect.width === 0 || rect.height === 0) continue
++      const labelled = (field.labels?.length ?? 0) > 0 || (field.getAttribute('aria-label') ?? '') !== ''
++      if (!labelled) unlabelledFields.push(field.outerHTML.slice(0, 120))
++    }
++    return { unnamedButtons, unlabelledFields }
++  })
++}
++
++/* ------------------------------------------------------------------ scenario 1: F4 notice focus + Escape */
++
++async function noticeFocusEscapeScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([AX_A, AX_B]),
++    compare: body => compareResponse(body),
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'focus probe')
++    await expectPapers(page, [AX_A, AX_B], 'library before the notice')
++    await checkBox(page, AX_A)
++    await checkBox(page, AX_B)
++    await until(async () => ({ ok: await compareButton(page).isEnabled() }), 'compare enabled')
++
++    // Open: focus lands on the safe default action (取消) inside the alertdialog.
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'privacy notice')
++    await until(async () => ({ ok: await focusInsideNotice(page) }), 'F4: focus must move into the notice')
++    assert(await activeName(page) === '取消', `F4: the default focus is 取消, got ${JSON.stringify(await activeName(page))}`)
++    assert(app.trace.compareCalls.length === 0, 'opening the notice sends nothing')
++    const focusShot = join(harness.evidenceDir, 'desktop-1440x1000-notice-focus.png')
++    await page.screenshot({ path: focusShot, fullPage: true })
++
++    // Escape cancels and hands focus back to the trigger button.
++    await page.keyboard.press('Escape')
++    await expectAbsent(notice(page), 'notice after Escape')
++    assert(await activeName(page) === '开始比较',
++      `F4: Escape must restore focus to the trigger, got ${JSON.stringify(await activeName(page))}`)
++    assert(app.trace.compareCalls.length === 0, 'Escape sends nothing')
++
++    // The explicit 取消 button behaves the same way.
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'notice reopened')
++    await notice(page).getByRole('button', { name: '取消' }).click()
++    await expectAbsent(notice(page), 'notice after 取消')
++    assert(await activeName(page) === '开始比较',
++      `F4: 取消 must restore focus to the trigger, got ${JSON.stringify(await activeName(page))}`)
++
++    // Confirm still works end to end after the focus changes.
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'notice for the confirm path')
++    await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++    await matrixRegion(page).getByRole('status').getByText(/比较完成/).waitFor()
++    assert(app.trace.compareCalls.length === 1, 'confirm sent exactly one request')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts,
++      screenshots: [{ path: focusShot, viewport: '1440x1000', state: 'privacy notice open with 取消 focused' }],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 2: F5 guidance consistency */
++
++async function noticeGuidanceScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([AX_A, AX_B]),
++    compare: body => compareResponse(body),
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'guidance probe')
++    await expectPapers(page, [AX_A, AX_B], 'library before the notice')
++    await checkBox(page, AX_A)
++    await checkBox(page, AX_B)
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'privacy notice with a valid selection')
++
++    // F5: the selection is already valid, so the "select 2-4 papers" guidance contradicts the state.
++    const regionText = await matrixRegion(page).innerText()
++    assert(!regionText.includes(OLD_GUIDANCE),
++      `F5: the contradictory guidance must be gone while the notice is open with a valid selection, got: ${regionText}`)
++    assert(regionText.includes('选择已就绪'),
++      `F5: the state-consistent guidance is required, got: ${regionText}`)
++    const receiptText = await matrixRegion(page).getByRole('status').innerText()
++    assert(receiptText === READY_GUIDANCE, `F5: the status receipt states the ready state, got: ${receiptText}`)
++    const guidanceShot = join(harness.evidenceDir, 'desktop-1440x1000-notice-guidance.png')
++    await page.screenshot({ path: guidanceShot, fullPage: true })
++
++    // Negative control: with an invalid selection the original guidance is consistent again.
++    await notice(page).getByRole('button', { name: '取消' }).click()
++    await expectAbsent(notice(page), 'notice after cancel')
++    await checkboxFor(page, AX_B).click()
++    await sleep(120)
++    const invalidText = await matrixRegion(page).innerText()
++    assert(invalidText.includes(OLD_GUIDANCE),
++      `with one selected paper the original guidance is the consistent one, got: ${invalidText}`)
++    assert(app.trace.compareCalls.length === 0, 'no request on this path')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, readyReceipt: receiptText,
++      screenshots: [{ path: guidanceShot, viewport: '1440x1000', state: 'notice open, valid selection, consistent guidance' }],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 3: roles, names, reduced motion */
++
++async function rolesNamesMotionScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: (url, index) => (index === 0 ? { ...ok([AX_A]), delayMs: 700 } : httpError(500, 'internal_error')),
++    compare: () => { throw new Error('no compare on this path') },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    // Every status region carries text: colour is never the only state channel.
++    const statuses = await page.getByRole('status').evaluateAll(nodes => nodes.map(node => ({
++      text: (node.textContent ?? '').trim(), state: node.getAttribute('data-state'),
++    })))
++    assert(statuses.length >= 3, `search/matrix/follow-up receipts exist, saw ${statuses.length}`)
++    assert(statuses.every(status => status.text !== ''), 'every status region has textual content')
++
++    const initialAudit = await auditNamesAndLabels(page)
++    assert(initialAudit.unnamedButtons.length === 0, `unnamed buttons: ${JSON.stringify(initialAudit.unnamedButtons)}`)
++    assert(initialAudit.unlabelledFields.length === 0, `unlabelled fields: ${JSON.stringify(initialAudit.unlabelledFields)}`)
++
++    // Loading is expressed in text plus data-state, not colour alone.
++    await forms(page).input.fill('roles probe')
++    await forms(page).search.click()
++    await page.locator('.topic-search').getByRole('status').getByText(/正在检索/).waitFor()
++    assert(await forms(page).search.isDisabled(), 'loading disables the submit')
++    await page.locator('.topic-search').getByRole('status').getByText(/检索完成/).waitFor()
++
++    // Failure is a role=alert with stable text.
++    await submitSearch(page, 'failing roles probe')
++    await page.getByRole('alert').getByText(/检索失败/).waitFor()
++    const alertText = await page.getByRole('alert').innerText()
++    assert(!alertText.includes('internal_error') && !alertText.includes('{'), `stable alert wording: ${alertText}`)
++
++    // Reduced motion: transitions are disabled by the existing media rule.
++    await page.emulateMedia({ reducedMotion: 'reduce' })
++    const motion = await page.evaluate(() => {
++      const button = document.querySelector('button')
++      const style = getComputedStyle(button)
++      return { transitionDuration: style.transitionDuration, animationDuration: style.animationDuration }
++    })
++    assert(motion.transitionDuration === '0s', `reduced motion must disable transitions, got ${JSON.stringify(motion)}`)
++
++    const finalAudit = await auditNamesAndLabels(page)
++    assert(finalAudit.unnamedButtons.length === 0 && finalAudit.unlabelledFields.length === 0,
++      `names/labels after the failure state: ${JSON.stringify(finalAudit)}`)
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-roles-alert.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish({ allowedStatuses: [500] })
++    return {
++      ...receipts, statuses, motion, alert: alertText,
++      screenshots: [{ path: shot, viewport: '1440x1000', state: 'failure alert + textual receipts under reduced motion' }],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 4: mobile sample a11y */
++
++async function mobileSampleA11yScenario(browser, harness) {
++  const seed = await sampleSeed()
++  const app = await openApp(browser, harness, {
++    search: () => { throw new Error('the sample must never search') },
++    compare: () => { throw new Error('the sample must never compare') },
++    initScripts: [seedInit(seed.raw)],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await expectPapers(page, seed.papers, 'sample library')
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
++    }))
++    assert(metrics.scrollWidth <= metrics.innerWidth, `mobile overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
++    const audit = await auditNamesAndLabels(page)
++    assert(audit.unnamedButtons.length === 0, `mobile unnamed buttons: ${JSON.stringify(audit.unnamedButtons)}`)
++    assert(audit.unlabelledFields.length === 0, `mobile unlabelled fields: ${JSON.stringify(audit.unlabelledFields)}`)
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-sample.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++
++    // Drawer: focus moves in, Escape closes and restores the cell focus at 390px.
++    const trigger = matrixRegion(page).getByRole('button', { name: /^查看证据：《ReAct/ }).first()
++    const triggerName = await trigger.evaluate(node => node.getAttribute('aria-label') ?? '')
++    await trigger.click()
++    await expectUntilVisible(drawer(page), 'mobile drawer')
++    assert(await page.evaluate(() => document.activeElement?.closest('dialog') !== null), 'focus moves into the drawer')
++    const closeButton = drawer(page).getByRole('button', { name: '关闭证据' })
++    const hittable = await closeButton.evaluate(button => {
++      const rect = button.getBoundingClientRect()
++      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
++      return hit === button || button.contains(hit)
++    })
++    assert(hittable, 'the drawer never covers its close button at 390px')
++    const drawerShot = join(harness.evidenceDir, 'mobile-390x844-sample-drawer.png')
++    await page.screenshot({ path: drawerShot, fullPage: false })
++    await page.keyboard.press('Escape')
++    await expectAbsent(drawer(page), 'drawer after Escape')
++    assert(await activeName(page) === triggerName, 'Escape restores the cell focus at 390px')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics,
++      screenshots: [
++        { path: mobileShot, viewport: '390x844', state: 'frozen sample at 390px, named controls, no overflow' },
++        { path: drawerShot, viewport: '390x844', state: 'sample drawer with an unobstructed close button' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ runner */
++
++const SCENARIOS = [
++  ['F4: notice focuses 取消, Escape cancels, focus returns to the trigger', noticeFocusEscapeScenario],
++  ['F5: notice-open guidance matches the valid selection state', noticeGuidanceScenario],
++  ['roles/names/labels carry every state; reduced motion honoured', rolesNamesMotionScenario],
++  ['mobile sample: names, overflow, drawer focus restoration at 390px', mobileSampleA11yScenario],
++]
++
++export async function run(browser, harness) {
++  const started = Date.now()
++  const evidence = { baseUrl: harness.baseUrl, generatedAt: new Date().toISOString(), scenarios: [], failures: [] }
++  for (const [name, scenario] of SCENARIOS) {
++    try {
++      const detail = await scenario(browser, harness)
++      evidence.scenarios.push({ name, status: 'PASS', ...detail })
++      console.log(`PASS  ${name}`)
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error)
++      evidence.failures.push({ name, error: message })
++      console.log(`FAIL  ${name}\n      ${message.split('\n').join('\n      ')}`)
++    }
++  }
++  const reportPath = await writeEvidence('browser-evidence.json', evidence, harness.evidenceDir)
++  const passed = SCENARIOS.length - evidence.failures.length
++  console.log(`\nscenarios ${passed}/${SCENARIOS.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`)
++  console.log(`evidence: ${reportPath}`)
++  if (evidence.failures.length) {
++    throw new Error(`${evidence.failures.length} of ${SCENARIOS.length} scenarios failed:\n`
++      + evidence.failures.map(failure => `- ${failure.name}`).join('\n'))
++  }
++}
++
++if (isDirectRun(import.meta.url)) {
++  withHarness(run, { outputDir: evidenceDir }).catch(error => {
++    console.error(`\naccessibility e2e FAILED\n${error instanceof Error ? error.stack ?? error.message : String(error)}`)
++    process.exitCode = 1
++  })
++}
+\ No newline at end of file
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/follow-up.mjs b/e2e/follow-up.mjs
+index b9f8462..4316d0a 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/follow-up.mjs
++++ b/e2e/follow-up.mjs
+@@ -586,16 +586,34 @@ async function cancelOnSwitchScenario(browser, harness) {
+     await sleep(1_800)
+     assert((await freshLinks(page).count()) === 0, 'the stale follow-up answer must never render')
+     const regionText = await followRegion(page).innerText()
+     assert(!regionText.includes(FU_A.title), `the cancelled check left a fresh list behind: ${regionText}`)
+     assert(app.trace.searchCalls.length === 1, 'switching does not issue a new search')
+     const stored = await readStored(page)
+     const slowStored = stored.find(project => project.id === 'p-slow')
+     assert(slowStored.papers.length === 0 && slowStored.lastCheckedAt === null, 'the cancelled check wrote nothing to its project')
++
++    // M4 (Task 11): switching back to p-slow must not resurrect the aborted answer in its rightful
++    // project either — no old fresh list, the default follow-up receipt, and no late storage write.
++    await switcherSelect(page).selectOption('p-slow')
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([]),
++      value: await libraryTitles(page),
++    }), 'p-slow reopens with its empty library')
++    await sleep(300)
++    assert((await freshLinks(page).count()) === 0, 'M4: the aborted answer must not render after switching back')
++    const backText = await followRegion(page).innerText()
++    assert(!backText.includes(FU_A.title), `M4: the cancelled check left a fresh list in p-slow: ${backText}`)
++    assert(backText.includes('点击「检查新文献」'), `M4: follow-up must be back at its default receipt, got: ${backText}`)
++    const storedBack = await readStored(page)
++    const slowBack = storedBack.find(project => project.id === 'p-slow')
++    assert(slowBack.papers.length === 0 && slowBack.lastCheckedAt === null, 'M4: the late answer never wrote p-slow')
++    assert(app.trace.searchCalls.length === 1, 'M4: switching back issues no request')
++
+     const receipts = await app.finish({ abortedRequests: 1 })
+     return { ...receipts }
+   } catch (error) {
+     await app.context.close()
+     throw error
+   }
+ }
+ 
+@@ -658,17 +676,20 @@ async function degenerateFullFailureScenario(browser, harness) {
+   const stamp = '2026-11-01T00:00:00.000Z'
+   const a = keyed(FU_A)
+   const seed = projectSeed({
+     id: 'fu-degenerate', title: '完全失败退化形态', query: 'degenerate probe',
+     papers: [a], seenKeys: [a.key], lastCheckedAt: stamp, lastCheckFailedSources: [],
+   })
+   const app = await openApp(browser, harness, {
+     // The server's reachable complete-failure shape: HTTP 200, zero papers, all three live sources failed.
+-    search: () => ok([], ['crossref', 'openalex', 'arxiv']),
++    // A real round-trip latency keeps the 正在检查 pending receipt observable: with an instant fixture
++    // the pending and settled renders batch into one frame and the waitFor below would race (same
++    // pattern as the M4 in-flight fixture). The atomicity assertions are unchanged.
++    search: () => ({ ...ok([], ['crossref', 'openalex', 'arxiv']), delayMs: 400 }),
+     compare: () => { throw new Error('no compare on the follow-up path') },
+     initScripts: [seedInit([seed])],
+   })
+   const { page } = app
+   try {
+     await forms(page).input.waitFor()
+     await followButton(page).click()
+     await followReceipt(page).getByText(/正在检查/).waitFor()
+@@ -853,17 +874,17 @@ async function searchInvalidatesFollowUpScenario(browser, harness) {
+ 
+ const SCENARIOS = [
+   ['follow-up diff: 3 fresh -> only the 4th -> none, reload without replay', diffScenario],
+   ['an excluded paper is never reported as fresh', excludedNotFreshScenario],
+   ['complete failure keeps lastCheckedAt and seenKeys (atomicity)', failureAtomicityScenario],
+   ['partial failure names the source and warns 结果可能不完整', partialFailureScenario],
+   ['success list caps at 12 with 另有 N 篇', overflowScenario],
+   ['switcher: create / switch / delete dialog, zero auto requests', switcherScenario],
+-  ['switching cancels an in-flight follow-up', cancelOnSwitchScenario],
++  ['switching cancels an in-flight follow-up; switching back never resurrects it (M4)', cancelOnSwitchScenario],
+   ['F6: tampered localStorage cache re-validated to 未知', tamperedCacheScenario],
+   ['I1: HTTP 200 all-sources-failed stays atomic with the failure alert', degenerateFullFailureScenario],
+   ['2-of-3 failed with zero fresh: honest receipt, stamp advances', twoOfThreeFailedScenario],
+   ['M1: the persisted source warning survives a reload', reloadWarningScenario],
+   ['M5: a successful new search voids the old follow-up receipt', searchInvalidatesFollowUpScenario],
+ ]
+ 
+ export async function run(browser, harness) {
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/library.mjs b/e2e/library.mjs
+index 6114cdf..be418d8 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/library.mjs
++++ b/e2e/library.mjs
+@@ -6,24 +6,32 @@
+  * the search glob in `SEARCH_ROUTE` is the single mocked route. No real literature source,
+  * model, database or other external host is ever contacted.
+  *
+  * Fix round 1 adds: the excluded-row reason editor (Important 1), partial malformed
+  * payloads (Important 2), reason accessible names carrying the paper title (Minor 1),
+  * the restore-clears-reason persistence assertion (Minor 2, tightening), the redirect
+  * wording pin (Minor 3, tightening) and three controlled storage-failure scenarios
+  * (Minor 5, coverage additions for behaviour the original brief already required).
++ *
++ * Task 11 (R10-1) replaces the stale multi-project scenario: the 「只打开第一个」 warning and the
++ * "search never rewrites the store" rule were superseded by the Task 10 switcher. The scenario now
++ * pins switcher reachability, byte-identical closed entries and a normally persisting active entry.
+  */
+ import { dirname, join, resolve } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ 
+ import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+ 
+-/** Fix-round evidence folder, so a new acceptance round never overwrites the original task-8 evidence. */
+-const fixEvidenceDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'artifacts', '2026-11-06-task-8-fix-1')
++/** Task 11 hygiene: LIBRARY_EVIDENCE overrides the folder (RED uses *-red); the historical
++ * task-8 evidence directories are never rewritten. */
++const fixEvidenceDir = resolve(
++  dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
++  process.env.LIBRARY_EVIDENCE || '2026-11-07-task-11-library',
++)
+ 
+ /**
+  * The single mocked endpoint from the brief (the search glob over `functions/v1/app/search`).
+  * A Playwright glob cannot carry the query string, so the same route is matched with an
+  * anchored pattern on the path instead.
+  */
+ const SEARCH_ROUTE = /\/functions\/v1\/app\/search(?:\?.*)?$/
+ const EMPTY_SENTENCE = '没有找到论文，可缩短检索式或打开示例课题'
+@@ -636,30 +644,71 @@ async function corruptStorageScenario(browser, harness) {
+     assert(await rawStored() === '{corrupt-seed', 'the unreadable raw value must never be overwritten')
+     return await app.finish()
+   } catch (error) {
+     await app.context.close()
+     throw error
+   }
+ }
+ 
++/**
++ * R10-1 (Task 11): the Task 10 project switcher replaced the old 「只打开第一个」 warning and the
++ * old "a search never rewrites the store" rule. The current contract is threefold: both seeded
++ * projects stay reachable, the active project persists its search normally, and the closed
++ * (non-active) entry is written back byte-identically — App.tsx persists [open, ...closed] and
++ * closed projects pass by reference, so JSON.stringify of the same object must not change.
++ */
+ async function multiProjectStorageScenario(browser, harness) {
+   const app = await openApp(browser, harness, () => ok([PAPER_A, PAPER_B]), { initScripts: [multiProjectSeedInit] })
+   const { page } = app
++  const switcher = page.getByRole('combobox', { name: '当前课题' })
++  const readProjects = async () => JSON.parse(await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1')))
++  const entryJson = (projects, id) => {
++    const entry = projects.find(project => project.id === id)
++    assert(entry !== undefined, `the stored project ${id} must survive, got ${JSON.stringify(projects.map(project => project.id))}`)
++    return JSON.stringify(entry)
++  }
+   try {
+     await forms(page).input.waitFor()
+-    await page.getByText(/只打开第一个/).waitFor()
+-    const seedRaw = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
++    await expectUntilVisible(switcher, 'project switcher select')
++
++    // (a) Both seeded projects are reachable from the switcher; the first one opens by default.
++    const optionValues = await switcher.locator('option').evaluateAll(nodes => nodes.map(node => node.value))
++    assert(optionValues.includes('p-first-seed') && optionValues.includes('p-second-seed'),
++      `the switcher must offer both seeded projects, got ${JSON.stringify(optionValues)}`)
++    assert(await switcher.inputValue() === 'p-first-seed', 'the first stored project must open by default')
++    assert(app.trace.searchCalls.length === 0, 'restoring two projects must not issue any request')
++    const closedBefore = entryJson(await readProjects(), 'p-second-seed')
++
++    // (c) The active project updates and persists normally.
+     await submitSearch(page, 'multi probe')
+-    await expectPapers(page, [PAPER_A, PAPER_B], 'the first project stays usable')
+-    const rawNow = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
+-    assert(rawNow === seedRaw, 'a later search must not rewrite the multi-project store')
+-    const projects = JSON.parse(rawNow)
+-    assert(projects.length === 2 && projects[0].id === 'p-first-seed' && projects[1].id === 'p-second-seed',
+-      `both stored projects must survive untouched, got ${JSON.stringify(projects.map(stored => stored.id))}`)
++    await expectPapers(page, [PAPER_A, PAPER_B], 'the active project stays usable')
++    const projects = await until(async () => {
++      const stored = await readProjects()
++      const open = stored.find(project => project.id === 'p-first-seed')
++      return { ok: open !== undefined && open.query === 'multi probe' && open.papers.length === 2, value: stored }
++    }, 'the active project must persist the new query and its two papers')
++    assert(projects.length === 2, `both projects must survive the search, got ${projects.length}`)
++    const open = projects.find(project => project.id === 'p-first-seed')
++    assert(open.mode === 'live' && open.papers.length === 2,
++      `the active entry must keep its live mode and papers, got ${JSON.stringify({ mode: open.mode, papers: open.papers.length })}`)
++
++    // (b) The closed entry is byte-identical, not merely deep-equal.
++    const closedAfter = entryJson(projects, 'p-second-seed')
++    assert(closedAfter === closedBefore,
++      `the closed project must be persisted byte-identically:\nbefore ${closedBefore}\nafter  ${closedAfter}`)
++
++    // Reaching the closed project through the switcher restores it untouched and refetches nothing.
++    await switcher.selectOption('p-second-seed')
++    await until(async () => ({ ok: (await visibleTitles(page)).length === 0 }), 'the closed project opens with its empty library')
++    assert(app.trace.searchCalls.length === 1, `switching must not refetch, saw ${app.trace.searchCalls.length} calls`)
++    const afterSwitch = await readProjects()
++    assert(afterSwitch[0].id === 'p-second-seed', 'the switched project must become the open entry')
++    assert(entryJson(afterSwitch, 'p-second-seed') === closedBefore,
++      'opening the closed project must not rewrite its contents')
+     return await app.finish()
+   } catch (error) {
+     await app.context.close()
+     throw error
+   }
+ }
+ 
+ const SCENARIOS = [
+@@ -667,17 +716,17 @@ const SCENARIOS = [
+   ['excluded reason editor persists', excludedReasonEditorScenario],
+   ['partial malformed payload keeps valid papers', partialMalformedPayloadScenario],
+   ['loading guard and stale supersession', loadingAndStaleScenario],
+   ['empty success keeps the empty result', emptyResultScenario],
+   ['failed search keeps cached papers', failureKeepsCacheScenario],
+   ['error code mapping', errorMappingScenario],
+   ['storage: setItem failure warns without blocking', storageWriteFailureScenario],
+   ['storage: corrupt value is never overwritten', corruptStorageScenario],
+-  ['storage: multi-project store is opened without rewrite', multiProjectStorageScenario],
++  ['storage: both projects stay reachable; the closed entry persists byte-identically (R10-1)', multiProjectStorageScenario],
+ ]
+ 
+ export async function run(browser, harness) {
+   const started = Date.now()
+   const evidence = { baseUrl: harness.baseUrl, generatedAt: new Date().toISOString(), scenarios: [], failures: [] }
+   for (const [name, scenario] of SCENARIOS) {
+     try {
+       const detail = await scenario(browser, harness)
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/matrix.mjs b/e2e/matrix.mjs
+index 0bba8f8..e1eeb3e 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/e2e/matrix.mjs
++++ b/e2e/matrix.mjs
+@@ -15,28 +15,34 @@
+  *   5 repeated selection/columns is served from the cache with zero new compare requests
+  *   6 export: matrix CSV equals the current matrix byte for byte, papers CSV follows the visible
+  *     filter, Markdown is offered, every Blob URL is revoked
+  *   7 custom columns: two maximum hides the add control, empty/duplicate labels refused, <=40 chars
+  *   8 compare failure: stable alert without upstream text, selection kept, no automatic retry,
+  *     the privacy notice returns until the first success
+  *   9 mobile 390px: matrix + drawer usable, no page-level horizontal overflow
+  *  10 selection guards: 2-4 papers, the maximum never hides what is already selected
++ *  12 Task 11 N1/N2: cache-hit confirm with the notice open fires nothing and closes the notice
+  */
+ import { readFile } from 'node:fs/promises'
+ import { dirname, join, resolve } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ 
+ import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
+ import { matrixCacheKey, validateMatrixPayload } from '../functions/core/matrix.ts'
+ import { paperKey } from '../functions/core/paper.ts'
+ 
+ import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+ 
+-const evidenceDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'artifacts', '2026-11-07-task-9-fix-1')
++// Task 11 hygiene: MATRIX_EVIDENCE overrides the folder (RED uses *-red); historical task-8/9/10
++// evidence directories are never rewritten.
++const evidenceDir = resolve(
++  dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
++  process.env.MATRIX_EVIDENCE || '2026-11-07-task-11-matrix',
++)
+ const samplePapersPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'papers.json')
+ const sampleMatrixPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'sample-matrix.json')
+ 
+ const SEARCH_ROUTE = /\/functions\/v1\/app\/search(?:\?.*)?$/
+ const COMPARE_ROUTE = /\/functions\/v1\/app\/compare(?:\?.*)?$/
+ 
+ const PRIVACY_TEXT = '所选标题、摘要和列将发往文献 Function 与模型提供方；排除理由和完整课题不会发送。'
+ const NO_ABSTRACT_TEXT = '缺少摘要，不能比较'
+@@ -1248,30 +1254,112 @@ async function noticeGuardScenario(browser, harness) {
+     const receipts = await app.finish()
+     return { ...receipts, noticeGuard: 'selection-invalid and cache-hit both blocked at confirm' }
+   } catch (error) {
+     await app.context.close()
+     throw error
+   }
+ }
+ 
++/* ------------------------------------------------------------------ scenario 12 (Task 11 N1/N2) */
++
++/**
++ * N1 negative control + N2: restore a live project whose matrixCache already holds the [A, B] key
++ * (privacyAccepted is false because consent is per page session). Open the notice on the uncached
++ * pair [A, C], then move the selection onto the cached pair while the notice stays open and click
++ * 确认发送并比较. The cache hit must fire zero compare requests AND close the notice (N2: the
++ * early-return branch used to leave it open).
++ */
++async function cacheHitNoticeScenario(browser, harness) {
++  const papers = [LIVE_A, LIVE_B, LIVE_C].map(paper => ({ ...paper, key: paperKey(paper) }))
++  const cachedPair = papers.slice(0, 2)
++  // An all-未知 cache entry is enough: the leg is about the hit, not the cell contents. The display
++  // path re-validates it (F6), so the seed only has to pass the store's shape check.
++  const cachedMatrix = {
++    columns: DEFAULT_COLUMNS,
++    rows: cachedPair.map(paper => ({
++      id: paper.id, title: paper.title,
++      cells: Object.fromEntries(DEFAULT_COLUMNS.map(column => [column.key, { value: '未知', evidence: '' }])),
++    })),
++    filled: 0, total: cachedPair.length * DEFAULT_COLUMNS.length, unknown: cachedPair.length * DEFAULT_COLUMNS.length,
++  }
++  const seed = {
++    schemaVersion: 1, id: 'p-cache-notice', title: '缓存提示课题', query: 'cache notice probe', mode: 'live',
++    papers, seenKeys: papers.map(paper => paper.key), columns: DEFAULT_COLUMNS,
++    matrixCache: { [matrixCacheKey(cachedPair, DEFAULT_COLUMNS)]: cachedMatrix },
++    createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
++    lastCheckedAt: null, lastCheckFailedSources: [],
++  }
++  const app = await openApp(browser, harness, {
++    search: () => { throw new Error('the restored project must never auto-search') },
++    compare: body => compareResponse(body, CELLS_LEGAL_AND_FABRICATED),
++    initScripts: [seedSampleInit(JSON.stringify([seed]))],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await expectPapers(page, papers, 'the restored library')
++    assert(app.trace.searchCalls.length === 0, 'restoring must not search')
++
++    // Open the notice on the uncached pair [A, C].
++    await selectPapers(page, [papers[0], papers[2]])
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'privacy notice on the uncached pair')
++    assert(app.trace.compareCalls.length === 0, 'opening the notice sends nothing')
++
++    // While the notice stays open, move the selection onto the cached pair [A, B].
++    await checkboxFor(page, LIVE_C).click()
++    await checkBox(page, LIVE_B)
++    await until(async () => ({ ok: (await table(page).count()) === 1 }), 'the cached matrix displays')
++    const cachedReceipt = await receipt(page).innerText()
++    assert(/缓存/.test(cachedReceipt), `the displayed matrix must be marked cached, got ${JSON.stringify(cachedReceipt)}`)
++    await expectUntilVisible(notice(page), 'the notice is still open over the cached pair')
++    const openShot = join(harness.evidenceDir, 'desktop-1440x1000-cache-hit-notice-open.png')
++    await page.screenshot({ path: openShot, fullPage: true })
++
++    // Confirm: zero requests (cache hit) and the notice must close (N2).
++    await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++    await sleep(300)
++    assert(app.trace.compareCalls.length === 0,
++      `N1: the cached confirm must fire zero compare requests, saw ${app.trace.compareCalls.length}`)
++    await expectAbsent(notice(page), 'N2: the cache-hit confirm must close the notice')
++    const stored = await readStoredProject(page)
++    assert(Object.keys(stored.matrixCache).length === 1, 'the cache-hit confirm writes no new cache slot')
++    const closedShot = join(harness.evidenceDir, 'desktop-1440x1000-cache-hit-notice-closed.png')
++    await page.screenshot({ path: closedShot, fullPage: true })
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, cachedReceipt,
++      screenshots: [
++        { path: openShot, viewport: '1440x1000', state: 'notice open over an already-cached selection' },
++        { path: closedShot, viewport: '1440x1000', state: 'after the cached confirm: zero requests, notice closed' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
+ /* ------------------------------------------------------------------ runner */
+ 
+ const SCENARIOS = [
+   ['sample frozen matrix: zero compare calls, legal evidence drawer', sampleMatrixScenario],
+   ['empty-abstract paper stays listed but unselectable', noAbstractSelectionScenario],
+   ['live compare: privacy notice, legal drawer, fabricated cells unknown, Escape focus', liveCompareEvidenceScenario],
+   ['two rapid submissions: only the current requestId commits', staleRequestIdScenario],
+   ['repeat selection/columns served from cache with zero new requests', cacheHitScenario],
+   ['export: matrix CSV equals the UI, Blob URLs revoked', exportScenario],
+   ['custom columns: two maximum, empty/duplicate refused, 40 chars', columnLimitScenario],
+   ['failed compare: stable alert, selection kept, no automatic retry', compareFailureScenario],
+   ['mobile 390px: matrix and drawer usable without page overflow', mobileScenario],
+   ['selection guards: 2-4 papers, maximum hides nothing', selectionLimitScenario],
+   ['notice guard: confirm with invalid selection or cached pair fires nothing', noticeGuardScenario],
++  ['N1/N2: cache-hit confirm with the notice open fires nothing and closes the notice', cacheHitNoticeScenario],
+ ]
+ 
+ export async function run(browser, harness) {
+   const started = Date.now()
+   const evidence = { baseUrl: harness.baseUrl, generatedAt: new Date().toISOString(), scenarios: [], failures: [] }
+   for (const [name, scenario] of SCENARIOS) {
+     try {
+       const detail = await scenario(browser, harness)
+diff --git a/e2e/states.mjs b/e2e/states.mjs
+new file mode 100644
+index 0000000..6184b19
+--- /dev/null
++++ b/e2e/states.mjs
+@@ -0,0 +1,907 @@
++/**
++ * Task 11 browser scenarios: 加载/空/失败/离线/存储错误状态 + 移动布局 + 延期裁决 F7/F9/item 10.
++ *
++ * Runs against the real `dist` build served by `vite preview` in local Edge (e2e/harness.mjs).
++ * Only two same-origin API routes may ever be requested — `/functions/v1/app/search` and
++ * `/functions/v1/app/compare` — and both are fulfilled from fixtures in this file. The offline
++ * scenario additionally fulfils the static document/assets from the real `dist` bytes on disk,
++ * so no real literature source, model, database, cloud Function or other host is contacted.
++ *
++ * Scenario map (plan Task 11 Step 1 + controller rulings F7/F9/item 10):
++ *   1 search 429: loading receipt, stable alert, cached papers kept, no retry (desktop + mobile)
++ *   2 compare timeout: the client's own 45 s budget fires, stable alert, selection kept
++ *   3 illegal model response: the undocumented {requestId, items} shape is refused (F7),
++ *     a mismatched requestId and a non-JSON body are refused too
++ *   4 no-abstract paper stays listed but unselectable (desktop + mobile)
++ *   5 localStorage write failure warns without blocking (desktop + mobile)
++ *   6 offline sample: the frozen sample opens with the network offline, zero API calls
++ *   7 F9: sample exports carry -sample in all three file names, live exports do not
++ *   8 item 10: HTTP 200 + zero papers + all live sources failed -> honest search wording,
++ *     search atomicity (replace + stamp) unchanged
++ *   9 item 10 negative control: 2-of-3 failed with zero papers -> normal 找到 0 篇 + partial note
++ *  10 mobile 390x844: no page overflow, >=44px touch targets, named buttons, drawer close usable
++ *
++ * Evidence folder defaults to artifacts/2026-11-07-task-11-states (GREEN). The RED capture
++ * overrides it with STATES_EVIDENCE=2026-11-07-task-11-states-red; the rounds never share a dir.
++ */
++import { readFile } from 'node:fs/promises'
++import { dirname, join, resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
++import { matrixCacheKey, validateMatrixPayload } from '../functions/core/matrix.ts'
++import { paperKey } from '../functions/core/paper.ts'
++
++import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
++
++const evidenceDir = resolve(
++  dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
++  process.env.STATES_EVIDENCE || '2026-11-07-task-11-states',
++)
++const distRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
++const samplePapersPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'papers.json')
++const sampleMatrixPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'sample-matrix.json')
++
++const SEARCH_ROUTE = /\/functions\/v1\/app\/search(?:\?.*)?$/
++const COMPARE_ROUTE = /\/functions\/v1\/app\/compare(?:\?.*)?$/
++const EMPTY_SENTENCE = '没有找到论文，可缩短检索式或打开示例课题'
++const NO_ABSTRACT_TEXT = '缺少摘要，不能比较'
++const UNKNOWN_CELL_TEXT = '摘要中未找到可核验依据'
++const ALL_FAILED_WORDING = '返回的来源中没有结果'
++/** The client budget is 45 s; the mock answers one second later so the timeout really fires. */
++const COMPARE_TIMEOUT_DELAY_MS = 46_000
++const SETTLE_TIMEOUT_MS = 5_000
++
++const sleep = ms => new Promise(done => setTimeout(done, ms))
++
++/* ------------------------------------------------------------------ fixtures */
++
++const ST_A = {
++  id: 'st-a', title: 'Tree of Thoughts with Audited Evidence',
++  abstract: 'We search over reasoning branches and keep the promising ones; the reported success rate rises by 15 points on Game of 24.',
++  authors: ['Shunyu Yao', 'Dian Yu'], year: 2023, doi: null,
++  url: 'https://example.test/st-a', source: 'arxiv', status: 'unread', exclusionReason: '', key: '',
++}
++const ST_B = {
++  id: 'st-b', title: 'Verbal Feedback for Language Agents',
++  abstract: 'Agents store reflections in episodic memory and retry; the pass rate reaches 91 percent on HumanEval.',
++  authors: ['Noah Shinn'], year: 2023, doi: '10.1234/st.b',
++  url: 'https://example.test/st-b', source: 'crossref', status: 'unread', exclusionReason: '', key: '',
++}
++const ST_C = {
++  id: 'st-c', title: 'Sparse Memory Replays for Tool Use',
++  abstract: 'The agent replays sparse tool traces to decide the next call.',
++  authors: ['Li Wang'], year: 2024, doi: null,
++  url: 'https://example.test/st-c', source: 'arxiv', status: 'unread', exclusionReason: '', key: '',
++}
++const ST_NO_ABSTRACT = { ...ST_C, id: 'st-no-abstract', title: 'Abstractless Preprint', abstract: '', url: 'https://example.test/st-no-abstract' }
++
++const keyed = paper => ({ ...paper, key: paperKey(paper) })
++
++function ok(papers, failedSources = []) {
++  return { status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ papers, failedSources }) }
++}
++function httpError(status, code) {
++  return { status, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ error: code }) }
++}
++
++/** The Task 7 success envelope `{ requestId, matrix }`, built from what the browser sent. */
++function compareResponse(body, cells) {
++  const rows = body.papers.map(paper => {
++    const byKey = cells[paper.id] ?? {}
++    const rowCells = {}
++    for (const column of body.columns) {
++      const pair = byKey[column.key]
++      rowCells[column.key] = pair ? { value: pair[0], evidence: pair[1] } : { value: '未知', evidence: '' }
++    }
++    return { id: paper.id, title: paper.title, cells: rowCells }
++  })
++  const matrix = { columns: body.columns, rows, filled: rows.length, total: rows.length * body.columns.length, unknown: 0 }
++  return { status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ requestId: body.requestId, matrix }) }
++}
++
++const LEGAL_AND_FABRICATED = {
++  'st-a': {
++    method: ['在推理分支上搜索并保留有希望的分支', 'We search over reasoning branches and keep the promising ones'],
++    dataset: ['="Game of 24" 数据集', 'the reported success rate rises by 15 points on Game of 24'],
++  },
++  'st-b': {
++    method: ['Toolformer 自监督工具调用', 'Agents store reflections in episodic memory and retry'],
++    dataset: ['HumanEval 编程基准', 'the pass rate reaches 91 percent on HumanEval'],
++  },
++}
++
++/** The frozen sample Project, built with the production core functions (as src/demo/loadSample.ts). */
++async function sampleSeed() {
++  const snapshot = JSON.parse(await readFile(samplePapersPath, 'utf8'))
++  const payload = JSON.parse(await readFile(sampleMatrixPath, 'utf8'))
++  const papers = snapshot.papers.map(paper => ({ ...paper, key: paperKey(paper), source: 'sample', status: 'unread', exclusionReason: '' }))
++  const matrix = validateMatrixPayload(payload, papers, DEFAULT_COLUMNS)
++  const project = {
++    schemaVersion: 1, id: 'sample-reasoning-and-tools', title: '冻结示例：推理、反思与工具使用',
++    query: 'reasoning agents and tool use', mode: 'sample', papers,
++    seenKeys: papers.map(paper => paper.key), columns: DEFAULT_COLUMNS,
++    matrixCache: { [matrixCacheKey(papers, DEFAULT_COLUMNS)]: matrix },
++    createdAt: snapshot.fetchedAt, updatedAt: snapshot.fetchedAt,
++    lastCheckedAt: null, lastCheckFailedSources: [],
++  }
++  return { raw: JSON.stringify([project]), papers, matrix }
++}
++
++const seedInit = raw => ({ content: `window.localStorage.setItem('yanban.projects.v1', ${JSON.stringify(raw)})` })
++
++const setItemThrowInit = { content: `
++  window.__t11WriteAttempts = 0
++  const original = window.Storage.prototype.setItem
++  window.Storage.prototype.setItem = function (key, value) {
++    if (String(key) === 'yanban.projects.v1') { window.__t11WriteAttempts += 1; throw new DOMException('simulated quota exceeded', 'QuotaExceededError') }
++    return original.call(this, key, value)
++  }
++` }
++
++const EXPORT_INIT = { content: `
++  window.__t11Export = { created: [], revoked: [], clicks: [] }
++  const create = URL.createObjectURL.bind(URL)
++  URL.createObjectURL = function (blob) { const url = create(blob); window.__t11Export.created.push(url); return url }
++  const revoke = URL.revokeObjectURL.bind(URL)
++  URL.revokeObjectURL = function (url) { window.__t11Export.revoked.push(url); return revoke(url) }
++  const click = HTMLAnchorElement.prototype.click
++  HTMLAnchorElement.prototype.click = function () {
++    if (this.hasAttribute('download')) { window.__t11Export.clicks.push({ href: this.href, name: this.download }); return undefined }
++    return click.apply(this, arguments)
++  }
++` }
++
++/* ------------------------------------------------------------------ app harness */
++
++async function openApp(browser, harness, { search, compare, initScripts = [], offline = false }) {
++  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
++  context.setDefaultTimeout(6_000)
++  const page = await context.newPage()
++  const trace = { searchCalls: [], compareCalls: [], blocked: [], requestFailures: [], console: [] }
++
++  page.on('request', request => { if (!request.url().startsWith(harness.baseUrl)) trace.blocked.push(request.url()) })
++  page.on('requestfailed', request => trace.requestFailures.push({ url: request.url(), error: request.failure()?.errorText ?? 'unknown' }))
++  page.on('console', message => {
++    if (message.type() === 'error' || message.type() === 'warning') trace.console.push({ type: message.type(), text: message.text() })
++  })
++  page.on('pageerror', error => trace.console.push({ type: 'pageerror', text: String(error) }))
++
++  for (const initScript of initScripts) await context.addInitScript(initScript)
++
++  await context.route('**/*', route => {
++    const url = new URL(route.request().url())
++    if (url.hostname === '127.0.0.1' && String(url.port) === String(harness.port)) return route.continue()
++    trace.blocked.push(route.request().url())
++    return route.abort('blockedbyclient')
++  })
++  await context.route(SEARCH_ROUTE, async route => {
++    trace.searchCalls.push(route.request().url())
++    const descriptor = search(route.request().url(), trace.searchCalls.length - 1)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* deliberately cancelled by the page */ }
++  })
++  await context.route(COMPARE_ROUTE, async route => {
++    const raw = route.request().postData() ?? ''
++    let parsed = null
++    try { parsed = JSON.parse(raw) } catch { /* scenarios assert on the raw body instead */ }
++    trace.compareCalls.push({ url: route.request().url(), raw, body: parsed })
++    const descriptor = compare(parsed, trace.compareCalls.length - 1, raw)
++    try {
++      if (descriptor.delayMs) await sleep(descriptor.delayMs)
++      await route.fulfill({
++        status: descriptor.status ?? 200,
++        contentType: descriptor.contentType ?? 'application/json; charset=utf-8',
++        headers: descriptor.headers, body: descriptor.body ?? '',
++      })
++    } catch { /* superseded or aborted by the client timeout */ }
++  })
++
++  if (offline) {
++    // The last-registered route wins: same-origin static files are fulfilled from the real dist
++    // bytes on disk (route.fulfill never touches the network, so offline emulation stays honest);
++    // API paths fall back to the fixture handlers above, and anything else is blocked.
++    await context.route('**/*', async route => {
++      const url = new URL(route.request().url())
++      if (url.hostname !== '127.0.0.1' || String(url.port) !== String(harness.port)) {
++        trace.blocked.push(route.request().url())
++        return route.abort('blockedbyclient')
++      }
++      if (SEARCH_ROUTE.test(url.pathname) || COMPARE_ROUTE.test(url.pathname)) return route.fallback()
++      const relative = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '')
++      const target = resolve(distRoot, relative)
++      if (!target.startsWith(distRoot)) return route.abort('blockedbyclient')
++      try { await route.fulfill({ path: target }) } catch { return route.abort('blockedbyclient') }
++    })
++    await context.setOffline(true)
++  }
++
++  await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
++
++  const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
++    await context.close()
++    assert(trace.blocked.length === 0, `requests left the preview origin: ${JSON.stringify(trace.blocked)}`)
++    const pageErrors = trace.console.filter(entry => entry.type === 'pageerror')
++    assert(pageErrors.length === 0, `uncaught page errors: ${JSON.stringify(pageErrors)}`)
++    const allowed = allowedStatuses.map(String)
++    const declared = []
++    const unexplained = []
++    for (const entry of trace.console.filter(message => message.type === 'error')) {
++      const status = /status of (\d{3})/.exec(entry.text)?.[1]
++      if (status !== undefined && allowed.includes(status)) declared.push(entry)
++      else unexplained.push(entry)
++    }
++    assert(unexplained.length === 0, `unexplained console errors: ${JSON.stringify(unexplained)}`)
++    const cancels = trace.requestFailures.filter(failure =>
++      failure.error === 'net::ERR_ABORTED' && /\/functions\/v1\/app\/(search|compare)/.test(failure.url))
++    const otherFailures = trace.requestFailures.filter(failure => !cancels.includes(failure))
++    assert(otherFailures.length === 0, `unexpected request failures: ${JSON.stringify(otherFailures)}`)
++    assert(cancels.length === abortedRequests,
++      `expected ${abortedRequests} deliberately cancelled bodies, saw ${JSON.stringify(cancels)}`)
++    return {
++      searchCalls: trace.searchCalls.length,
++      compareCalls: trace.compareCalls.length,
++      requestFailures: trace.requestFailures,
++      consoleMessages: trace.console,
++      declaredResourceErrors: declared,
++    }
++  }
++  return { context, page, trace, finish }
++}
++
++/* ------------------------------------------------------------------ probes */
++
++async function until(probe, message, timeoutMs = SETTLE_TIMEOUT_MS) {
++  const deadline = Date.now() + timeoutMs
++  for (;;) {
++    const result = await probe()
++    if (result.ok) return result.value
++    if (Date.now() >= deadline) throw new Error(message ?? `condition not met within ${timeoutMs}ms`)
++    await sleep(80)
++  }
++}
++
++const forms = page => ({
++  input: page.getByRole('textbox', { name: '课题关键词' }),
++  search: page.getByRole('button', { name: '检索', exact: true }),
++})
++const searchReceipt = page => page.locator('.topic-search').getByRole('status')
++const matrixRegion = page => page.getByRole('region', { name: '比较矩阵' })
++const exportRegion = page => page.getByRole('region', { name: '导出' })
++const notice = page => matrixRegion(page).getByRole('alertdialog')
++const drawer = page => page.getByRole('dialog', { name: '证据原文' })
++const table = page => matrixRegion(page).locator('table')
++const compareButton = page => matrixRegion(page).getByRole('button', { name: '开始比较', exact: true })
++const checkboxFor = (page, paper) => matrixRegion(page).getByRole('checkbox', { name: paper.title })
++const matrixFailure = page => matrixRegion(page).getByRole('alert')
++
++async function submitSearch(page, query) {
++  await forms(page).input.fill(query)
++  await forms(page).search.click()
++}
++async function visibleTitles(page) {
++  return (await page.getByRole('article').getByRole('link').evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))).sort()
++}
++async function expectPapers(page, papers, where) {
++  const expected = papers.map(paper => paper.title).sort()
++  return until(async () => ({
++    ok: JSON.stringify(await visibleTitles(page)) === JSON.stringify(expected),
++    value: await visibleTitles(page),
++  }), `${where}: expected ${JSON.stringify(expected)}, visible ${JSON.stringify(await visibleTitles(page))}`)
++}
++async function expectAbsent(locator, what) {
++  return until(async () => ({ ok: (await locator.count()) === 0 }), `${what}: still present`)
++}
++async function expectUntilVisible(locator, what) {
++  try { await locator.first().waitFor({ state: 'visible' }) } catch { throw new Error(`${what}: not visible`) }
++}
++async function checkBox(page, paper) {
++  const box = checkboxFor(page, paper)
++  const deadline = Date.now() + SETTLE_TIMEOUT_MS
++  for (;;) {
++    if (await box.isChecked().catch(() => false)) return
++    if (Date.now() >= deadline) throw new Error(`selecting 《${paper.title}》 never stuck`)
++    if (await box.isEnabled().catch(() => false)) await box.click({ timeout: 1_500 }).catch(() => undefined)
++    await sleep(60)
++  }
++}
++async function selectPapers(page, papers) {
++  for (const paper of papers) await checkBox(page, paper)
++}
++async function startCompare(page) {
++  await compareButton(page).click()
++  if (await notice(page).count() > 0) await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++}
++async function mobileMetrics(page) {
++  return page.evaluate(() => ({
++    scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
++  }))
++}
++async function assertNoOverflow(page, where) {
++  const metrics = await mobileMetrics(page)
++  assert(metrics.scrollWidth <= metrics.innerWidth,
++    `${where}: mobile horizontal overflow ${metrics.scrollWidth} > ${metrics.innerWidth}`)
++  return metrics
++}
++async function readStored(page) {
++  const raw = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
++  assert(raw !== null, 'localStorage must hold the project store')
++  const projects = JSON.parse(raw)
++  assert(Array.isArray(projects), 'the store is an array of Projects')
++  return projects
++}
++const activeName = page => page.evaluate(() => {
++  const node = document.activeElement
++  if (!(node instanceof HTMLElement)) return ''
++  return node.getAttribute('aria-label') ?? (node.textContent ?? '').trim()
++})
++
++/** Every visible button carries a non-empty accessible name (aria-label or text). */
++async function unnamedButtons(page) {
++  return page.evaluate(() => {
++    const bad = []
++    for (const button of document.querySelectorAll('button')) {
++      const rect = button.getBoundingClientRect()
++      if (rect.width === 0 || rect.height === 0) continue
++      const name = (button.getAttribute('aria-label') ?? button.textContent ?? '').trim()
++      if (name === '') bad.push(button.outerHTML.slice(0, 120))
++    }
++    return bad
++  })
++}
++
++/* ------------------------------------------------------------------ scenario 1: search 429 */
++
++async function search429Scenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: (url, index) => (index === 0 ? { ...ok([ST_A, ST_B]), delayMs: 600 } : httpError(429, 'upstream_rate_limited')),
++    compare: () => { throw new Error('the search-failure path must never call /compare') },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await forms(page).input.fill('rate limit probe')
++    await forms(page).search.click()
++    // Loading state: textual receipt (not colour alone) plus the disabled submit.
++    await searchReceipt(page).getByText(/正在检索/).waitFor()
++    assert(await searchReceipt(page).getAttribute('data-state') === 'loading', 'the loading receipt carries data-state=loading')
++    assert(await forms(page).search.isDisabled(), 'the search button is disabled while loading')
++    await expectPapers(page, [ST_A, ST_B], 'library after the first successful search')
++
++    await submitSearch(page, 'second query hits 429')
++    await page.getByRole('alert').getByText(/检索失败/).waitFor()
++    const alertText = await page.getByRole('alert').innerText()
++    assert(!alertText.includes('upstream_rate_limited') && !alertText.includes('429') && !alertText.includes('{'),
++      `the 429 alert must stay stable wording, got: ${alertText}`)
++    await expectPapers(page, [ST_A, ST_B], 'the cached library survives the 429')
++    await searchReceipt(page).getByText(/检索未成功/).waitFor()
++    assert(app.trace.searchCalls.length === 2, 'each submit issued exactly one request')
++    await sleep(900)
++    assert(app.trace.searchCalls.length === 2, 'no automatic retry after the 429')
++    const stored = (await readStored(page))[0]
++    assert(stored.query === 'rate limit probe' && stored.papers.length === 2, 'the failed search did not overwrite the store')
++
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-search-429.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300) // post-resize repaint settle (instrument discipline R10-F1-INST)
++    const metrics = await assertNoOverflow(page, 'search 429 at 390px')
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-search-429.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++
++    const receipts = await app.finish({ allowedStatuses: [429] })
++    return {
++      ...receipts, alert: alertText, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'search 429: stable alert, cached papers kept' },
++        { path: mobileShot, viewport: '390x844', state: 'the same 429 state at 390px, no overflow' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 2: compare timeout */
++
++async function compareTimeoutScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_B]),
++    // The answer lands after the client's own 45 s budget, so the timeout path really executes.
++    compare: (body) => ({ ...compareResponse(body, LEGAL_AND_FABRICATED), delayMs: COMPARE_TIMEOUT_DELAY_MS }),
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'timeout probe')
++    await expectPapers(page, [ST_A, ST_B], 'library before the slow compare')
++    await selectPapers(page, [ST_A, ST_B])
++    await startCompare(page)
++    await matrixRegion(page).getByRole('status').getByText(/正在比较/).waitFor()
++    assert(await compareButton(page).isDisabled(), 'the identical compare is disabled while loading')
++
++    await matrixFailure(page).getByText(/比较超时/).waitFor({ timeout: 50_000 })
++    const alertText = await matrixFailure(page).innerText()
++    assert(alertText.includes('未自动重试'), `the timeout alert keeps the no-retry receipt, got: ${alertText}`)
++    assert((await table(page).count()) === 0, 'a timed-out compare shows no matrix')
++    assert(await checkboxFor(page, ST_A).isChecked() && await checkboxFor(page, ST_B).isChecked(), 'the selection survives the timeout')
++    assert(app.trace.compareCalls.length === 1, 'exactly one compare request was issued')
++    const stored = (await readStored(page))[0]
++    assert(Object.keys(stored.matrixCache).length === 0, 'nothing was cached from the timed-out compare')
++
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-compare-timeout.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish({ abortedRequests: 1 })
++    return { ...receipts, alert: alertText, screenshots: [{ path: shot, viewport: '1440x1000', state: 'client 45s compare timeout: stable alert, selection kept' }] }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 3: illegal model response (F7) */
++
++async function invalidModelResponseScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_B]),
++    // Each answer carries a real round-trip latency: compare/submit clears the previous alert
++    // (App.tsx) and the refusal re-sets it only when the body lands. With an instant fixture both
++    // renders batch into one frame, so the cleared state would never be observable and the
++    // "no stale receipt" probe below would race. 400ms models the network honestly.
++    compare: (body, index) => {
++      if (index === 0) {
++        // The undocumented legacy shape: F7 requires the client to refuse it.
++        return {
++          status: 200, contentType: 'application/json; charset=utf-8', delayMs: 400,
++          body: JSON.stringify({
++            requestId: body.requestId,
++            items: [{ id: 'st-a', method: { answer: '在推理分支上搜索', evidence: 'We search over reasoning branches' } }],
++          }),
++        }
++      }
++      if (index === 1) {
++        return { status: 200, contentType: 'application/json; charset=utf-8', delayMs: 400, body: JSON.stringify({ requestId: 'not-my-request', matrix: { rows: [] } }) }
++      }
++      return { status: 200, contentType: 'application/json; charset=utf-8', delayMs: 400, body: 'this is not json' }
++    },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'invalid response probe')
++    await expectPapers(page, [ST_A, ST_B], 'library before the invalid answers')
++    await selectPapers(page, [ST_A, ST_B])
++
++    const readings = []
++    for (const label of ['items shape', 'mismatched requestId', 'non-JSON body']) {
++      await compareButton(page).click()
++      await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++      // The submit clears the previous alert first, so waitFor cannot catch a stale receipt.
++      await expectAbsent(matrixFailure(page), `${label}: previous alert cleared by the submit`)
++      await matrixFailure(page).getByText(/比较响应格式不正确/).waitFor()
++      const alertText = await matrixFailure(page).innerText()
++      assert((await table(page).count()) === 0, `${label}: an invalid answer must not render a matrix`)
++      assert(!alertText.includes('{') && !alertText.includes('not json'), `${label}: the alert never echoes the body: ${alertText}`)
++      readings.push({ label, alert: alertText })
++    }
++    assert(app.trace.compareCalls.length === 3, 'three invalid answers are three requests, no retry')
++    const stored = (await readStored(page))[0]
++    assert(Object.keys(stored.matrixCache).length === 0, 'no invalid answer was cached')
++
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-invalid-model-response.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish()
++    return { ...receipts, readings, screenshots: [{ path: shot, viewport: '1440x1000', state: 'illegal model responses refused with the stable invalid_response alert' }] }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 4: no abstract */
++
++async function noAbstractScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_NO_ABSTRACT]),
++    compare: () => { throw new Error('an unselectable paper can never reach /compare') },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'no abstract probe')
++    await expectPapers(page, [ST_A, ST_NO_ABSTRACT], 'both papers stay listed')
++    await matrixRegion(page).getByText(NO_ABSTRACT_TEXT, { exact: true }).waitFor()
++    assert(await checkboxFor(page, ST_NO_ABSTRACT).isDisabled(), 'the abstractless paper is unselectable')
++    assert(await compareButton(page).isDisabled(), 'compare stays disabled without a valid selection')
++    await checkBox(page, ST_A)
++    assert(await compareButton(page).isDisabled(), 'one selected paper is still below the minimum')
++    assert(app.trace.compareCalls.length === 0, 'no request is possible')
++
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-no-abstract.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await assertNoOverflow(page, 'no-abstract at 390px')
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-no-abstract.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'abstractless paper listed with the fixed note' },
++        { path: mobileShot, viewport: '390x844', state: 'the same state at 390px' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 5: storage write failure */
++
++async function storageWriteFailureScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_B]),
++    compare: () => { throw new Error('no compare on the storage path') },
++    initScripts: [setItemThrowInit],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'quota probe')
++    await expectPapers(page, [ST_A, ST_B], 'rendering continues after the failing save')
++    const warning = page.getByRole('status').filter({ hasText: '本机保存失败' })
++    await expectUntilVisible(warning, 'the save-failure warning is a role=status receipt')
++    await expectUntilVisible(page.getByRole('button', { name: '导出当前课题' }), 'export offered on save failure')
++    const persisted = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
++    assert(persisted === null, `a failing setItem must not persist anything, stored ${JSON.stringify(persisted)}`)
++    const attempts = await page.evaluate(() => window.__t11WriteAttempts)
++    assert(attempts >= 1, 'the app really attempted the failing persist')
++
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-storage-failure.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await assertNoOverflow(page, 'storage failure at 390px')
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-storage-failure.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, writeAttempts: attempts, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'save failure: role=status warning + export escape hatch' },
++        { path: mobileShot, viewport: '390x844', state: 'the same warning at 390px' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 6: offline sample */
++
++async function offlineSampleScenario(browser, harness) {
++  const seed = await sampleSeed()
++  const app = await openApp(browser, harness, {
++    search: () => { throw new Error('the offline sample must never search') },
++    compare: () => { throw new Error('the offline sample must never compare') },
++    initScripts: [seedInit(seed.raw)],
++    offline: true,
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await page.getByText('冻结示例', { exact: true }).first().waitFor()
++    await expectPapers(page, seed.papers, 'the frozen sample library opens offline')
++    await until(async () => ({ ok: (await table(page).count()) === 1 }), 'the sample matrix renders offline')
++    assert(app.trace.searchCalls.length === 0 && app.trace.compareCalls.length === 0, 'the offline sample issues zero API calls')
++
++    // The evidence drawer is fully usable with the network offline.
++    const react = seed.papers.find(paper => paper.id === '2210.03629')
++    const trigger = matrixRegion(page).getByRole('button', { name: /^查看证据：《ReAct/ }).first()
++    const triggerName = await trigger.evaluate(node => node.getAttribute('aria-label') ?? '')
++    await trigger.click()
++    await expectUntilVisible(drawer(page), 'offline evidence drawer')
++    await drawer(page).getByRole('heading', { name: react.title }).waitFor()
++    const drawerShot = join(harness.evidenceDir, 'desktop-1440x1000-offline-drawer.png')
++    await page.screenshot({ path: drawerShot })
++    await page.keyboard.press('Escape')
++    await expectAbsent(drawer(page), 'offline drawer after Escape')
++    assert(await activeName(page) === triggerName, 'Escape restores focus to the cell offline')
++
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-offline-sample.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await assertNoOverflow(page, 'offline sample at 390px')
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-offline-sample.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'frozen sample opened with the network offline' },
++        { path: drawerShot, viewport: '1440x1000', state: 'offline evidence drawer' },
++        { path: mobileShot, viewport: '390x844', state: 'offline sample at 390px' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 7: export naming (F9) */
++
++async function exportNamingScenario(browser, harness) {
++  const seed = await sampleSeed()
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_B]),
++    compare: () => { throw new Error('the export path must never compare') },
++    initScripts: [seedInit(seed.raw), EXPORT_INIT],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await expectPapers(page, seed.papers, 'sample library before the exports')
++    await until(async () => ({ ok: (await table(page).count()) === 1 }), 'sample matrix before the exports')
++
++    await exportRegion(page).getByRole('button', { name: '导出当前文献 CSV' }).click()
++    await exportRegion(page).getByRole('button', { name: '导出比较矩阵 CSV' }).click()
++    await exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
++    await sleep(150)
++    const sampleClicks = await page.evaluate(() => window.__t11Export.clicks)
++    assert(sampleClicks.length === 3, `three sample downloads, saw ${sampleClicks.length}`)
++    assert(sampleClicks.every(click => click.name.includes('-sample')),
++      `F9: every sample export name carries -sample, got ${JSON.stringify(sampleClicks.map(click => click.name))}`)
++    assert(/-sample\.csv$/.test(sampleClicks[0].name), `papers CSV name, got ${sampleClicks[0].name}`)
++    assert(/-sample-matrix\.csv$/.test(sampleClicks[1].name), `matrix CSV name, got ${sampleClicks[1].name}`)
++    assert(/-sample\.md$/.test(sampleClicks[2].name), `markdown name, got ${sampleClicks[2].name}`)
++
++    // Live mode negative control: a fresh live project exports without the frozen marker.
++    await page.getByRole('button', { name: '新建课题' }).click()
++    await submitSearch(page, 'export live probe')
++    await expectPapers(page, [ST_A, ST_B], 'live library before the exports')
++    assert(await exportRegion(page).getByRole('button', { name: '导出比较矩阵 CSV' }).isDisabled(), 'no live matrix yet')
++    await exportRegion(page).getByRole('button', { name: '导出当前文献 CSV' }).click()
++    await exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
++    await sleep(150)
++    const allClicks = await page.evaluate(() => window.__t11Export.clicks)
++    assert(allClicks.length === 5, `five downloads total, saw ${allClicks.length}`)
++    const liveClicks = allClicks.slice(3)
++    assert(liveClicks.every(click => !click.name.includes('-sample')),
++      `F9: live export names must not carry -sample, got ${JSON.stringify(liveClicks.map(click => click.name))}`)
++    assert(liveClicks[0].name === 'export live probe.csv', `live papers CSV name, got ${liveClicks[0].name}`)
++    assert(liveClicks[1].name === 'export live probe.md', `live markdown name, got ${liveClicks[1].name}`)
++
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-export-naming.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, sampleNames: sampleClicks.map(click => click.name), liveNames: liveClicks.map(click => click.name),
++      screenshots: [{ path: shot, viewport: '1440x1000', state: 'live export menu after the sample -sample downloads' }],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 8: item 10 all-sources-failed search */
++
++async function allSourcesFailedSearchScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    // The server's reachable complete-failure shape: HTTP 200, zero papers, every live source failed.
++    search: () => ok([], ['crossref', 'openalex', 'arxiv']),
++    compare: () => { throw new Error('no compare on the search path') },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'degenerate search probe')
++    await until(async () => ({
++      ok: (await searchReceipt(page).innerText()).includes(ALL_FAILED_WORDING),
++    }), `item 10: the all-failed search shape needs the honest wording, receipt was: ${await searchReceipt(page).innerText()}`)
++    const receiptText = await searchReceipt(page).innerText()
++    assert(!receiptText.includes('检索完成'), `the degenerate shape must not claim 检索完成: ${receiptText}`)
++    assert(!receiptText.includes('找到 0 篇'), `the degenerate shape must not claim 找到 0 篇: ${receiptText}`)
++    assert((await page.getByRole('alert').count()) === 0, 'search atomicity is unchanged: the 200 shape is not an alert')
++    const emptyText = await page.locator('.library__empty').innerText()
++    assert(emptyText.includes(ALL_FAILED_WORDING), `the empty state stays honest too, got: ${emptyText}`)
++
++    // Atomicity negative control: the legal replacement still stamps the project.
++    const stored = (await readStored(page))[0]
++    assert(stored.query === 'degenerate search probe' && stored.mode === 'live', 'the search still owns the project query')
++    assert(stored.papers.length === 0 && stored.seenKeys.length === 0, 'the empty result legally replaces the library')
++    assert(stored.lastCheckedAt !== null, 'the successful replacement still stamps lastCheckedAt')
++    assert(JSON.stringify(stored.lastCheckFailedSources) === JSON.stringify(['crossref', 'openalex', 'arxiv']), 'the failed sources are persisted')
++    assert(app.trace.searchCalls.length === 1, 'exactly one search request')
++
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-search-all-sources-failed.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await assertNoOverflow(page, 'all-sources-failed search at 390px')
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-search-all-sources-failed.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, receipt: receiptText, emptyText, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'HTTP 200 all-sources-failed search: honest wording, atomic stamp' },
++        { path: mobileShot, viewport: '390x844', state: 'the same state at 390px' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 9: item 10 negative control (2-of-3) */
++
++async function twoOfThreeSearchScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([], ['crossref', 'openalex']),
++    compare: () => { throw new Error('no compare on the search path') },
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'two of three search probe')
++    await searchReceipt(page).getByText(/找到 0 篇/).waitFor()
++    const receiptText = await searchReceipt(page).innerText()
++    assert(receiptText.includes('检索完成'), `a 2-of-3 failure is still a successful search: ${receiptText}`)
++    assert(receiptText.includes('部分来源未返回'), `the partial-failure note is required: ${receiptText}`)
++    assert(!receiptText.includes(ALL_FAILED_WORDING), '2-of-3 must not use the complete-failure wording')
++    assert((await page.getByRole('alert').count()) === 0, 'no failure alert for a successful search')
++    await page.getByText(EMPTY_SENTENCE, { exact: true }).waitFor()
++    const receipts = await app.finish()
++    return { ...receipts, receipt: receiptText }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 10: mobile touch targets + drawer */
++
++async function mobileTouchTargetsScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([ST_A, ST_B, ST_C]),
++    compare: body => compareResponse(body, LEGAL_AND_FABRICATED),
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'mobile touch probe')
++    await expectPapers(page, [ST_A, ST_B, ST_C], 'library before the compare')
++    await selectPapers(page, [ST_A, ST_B])
++    await startCompare(page)
++    await matrixRegion(page).getByRole('status').getByText(/比较完成/).waitFor()
++    await until(async () => ({ ok: (await table(page).count()) === 1 }), 'matrix with unknown cells')
++    // A custom column adds the small 移除 control to the audit surface.
++    await matrixRegion(page).getByRole('button', { name: '添加自定义列' }).click()
++    await matrixRegion(page).getByRole('textbox', { name: '自定义列名称' }).fill('风险')
++    await matrixRegion(page).getByRole('button', { name: '添加此列' }).click()
++    await until(async () => ({ ok: (await matrixRegion(page).getByRole('button', { name: /移除自定义列/ }).count()) === 1 }), 'the remove control exists')
++    // The added column changed the cache key: compare again so the audit sees real cell buttons.
++    await startCompare(page)
++    await matrixRegion(page).getByRole('status').getByText(/比较完成/).waitFor()
++    await until(async () => ({ ok: (await table(page).count()) === 1 }), 'the five-column matrix renders')
++
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    const metrics = await assertNoOverflow(page, 'mobile matrix at 390px')
++
++    // Touch targets: every visible button/select/text input >=44x44; a checkbox's label is its target.
++    const targets = await page.evaluate(() => {
++      const out = []
++      for (const el of document.querySelectorAll('button, select, input[type="text"], input[type="checkbox"]')) {
++        const rect = el.getBoundingClientRect()
++        if (rect.width === 0 || rect.height === 0) continue
++        const label = el.closest('label')
++        const target = el.type === 'checkbox' && label ? label.getBoundingClientRect() : rect
++        out.push({
++          tag: el.tagName.toLowerCase(), type: el.type ?? '',
++          name: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40),
++          width: Math.round(target.width * 10) / 10, height: Math.round(target.height * 10) / 10,
++        })
++      }
++      return out
++    })
++    const tooSmall = targets.filter(target => target.width < 44 || target.height < 44)
++    assert(tooSmall.length === 0, `mobile touch targets must be >=44px, too small: ${JSON.stringify(tooSmall)}`)
++    const unnamed = await unnamedButtons(page)
++    assert(unnamed.length === 0, `every button needs an accessible name, unnamed: ${JSON.stringify(unnamed)}`)
++
++    const matrixShot = join(harness.evidenceDir, 'mobile-390x844-matrix-touch.png')
++    await page.screenshot({ path: matrixShot, fullPage: true })
++
++    // The drawer fits and never covers its own close button.
++    await matrixRegion(page).getByRole('button', { name: /^查看证据：《Tree of Thoughts/ }).first().click()
++    await expectUntilVisible(drawer(page), 'drawer at 390px')
++    const closeButton = drawer(page).getByRole('button', { name: '关闭证据' })
++    const box = await closeButton.boundingBox()
++    assert(box !== null && box.x >= 0 && box.y >= 0 && box.x + box.width <= metrics.innerWidth,
++      `the close button stays inside the viewport, got ${JSON.stringify(box)}`)
++    const hittable = await closeButton.evaluate(button => {
++      const rect = button.getBoundingClientRect()
++      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
++      return hit === button || button.contains(hit)
++    })
++    assert(hittable, 'the drawer must not cover its close button')
++    const drawerShot = join(harness.evidenceDir, 'mobile-390x844-drawer-close.png')
++    await page.screenshot({ path: drawerShot, fullPage: false })
++    await closeButton.click()
++    await expectAbsent(drawer(page), 'drawer after clicking close at 390px')
++    await assertNoOverflow(page, 'after closing the drawer')
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, mobileMetrics: metrics, touchTargets: targets.length,
++      screenshots: [
++        { path: matrixShot, viewport: '390x844', state: 'matrix + custom column at 390px, all touch targets >=44px' },
++        { path: drawerShot, viewport: '390x844', state: 'evidence drawer with an unobstructed close button' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ runner */
++
++const SCENARIOS = [
++  ['search 429: loading receipt, stable alert, cache kept, no retry', search429Scenario],
++  ['compare timeout: the client 45s budget fires with a stable alert', compareTimeoutScenario],
++  ['illegal model response: items shape / wrong requestId / non-JSON refused', invalidModelResponseScenario],
++  ['no-abstract paper stays listed but unselectable', noAbstractScenario],
++  ['storage write failure warns without blocking', storageWriteFailureScenario],
++  ['offline sample opens with zero API calls', offlineSampleScenario],
++  ['F9: sample export names carry -sample, live names do not', exportNamingScenario],
++  ['item 10: all-sources-failed search uses honest wording, atomicity unchanged', allSourcesFailedSearchScenario],
++  ['item 10 negative control: 2-of-3 failed keeps 找到 0 篇 + partial note', twoOfThreeSearchScenario],
++  ['mobile 390px: overflow, 44px targets, named buttons, drawer close usable', mobileTouchTargetsScenario],
++]
++
++export async function run(browser, harness) {
++  const started = Date.now()
++  const evidence = { baseUrl: harness.baseUrl, generatedAt: new Date().toISOString(), scenarios: [], failures: [] }
++  for (const [name, scenario] of SCENARIOS) {
++    try {
++      const detail = await scenario(browser, harness)
++      evidence.scenarios.push({ name, status: 'PASS', ...detail })
++      console.log(`PASS  ${name}`)
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error)
++      evidence.failures.push({ name, error: message })
++      console.log(`FAIL  ${name}\n      ${message.split('\n').join('\n      ')}`)
++    }
++  }
++  const reportPath = await writeEvidence('browser-evidence.json', evidence, harness.evidenceDir)
++  const passed = SCENARIOS.length - evidence.failures.length
++  console.log(`\nscenarios ${passed}/${SCENARIOS.length} passed in ${((Date.now() - started) / 1000).toFixed(1)}s`)
++  console.log(`evidence: ${reportPath}`)
++  if (evidence.failures.length) {
++    throw new Error(`${evidence.failures.length} of ${SCENARIOS.length} scenarios failed:\n`
++      + evidence.failures.map(failure => `- ${failure.name}`).join('\n'))
++  }
++}
++
++if (isDirectRun(import.meta.url)) {
++  withHarness(run, { outputDir: evidenceDir }).catch(error => {
++    console.error(`\nstates e2e FAILED\n${error instanceof Error ? error.stack ?? error.message : String(error)}`)
++    process.exitCode = 1
++  })
++}
+\ No newline at end of file
+### tests
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/tests/app-reducer.test.ts b/tests/app-reducer.test.ts
+index ba2d4e4..6544f76 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-fix-1-head/tests/app-reducer.test.ts
++++ b/tests/app-reducer.test.ts
+@@ -1,12 +1,13 @@
+ import { expect, it } from 'vitest'
+ 
+-import { reducer } from '../src/App'
+-import { createProject, type Project } from '../functions/core/project'
++import { compareItems, reducer } from '../src/App'
++import { createProject, DEFAULT_COLUMNS, type Project } from '../functions/core/project'
++import type { ComparisonMatrix } from '../functions/core/matrix'
+ import type { Paper } from '../functions/core/paper'
+ 
+ // The task-8 requestId guard is invisible to the browser e2e (abort prevents the stale
+ // response from ever being delivered), so it is pinned directly at the reducer layer.
+ type State = Parameters<typeof reducer>[0]
+ 
+ const PAPER_OLD: Paper = {
+   key: 'doi:10.1/old', id: 'old', title: 'Old paper', abstract: 'Old abstract.',
+@@ -40,8 +41,151 @@ it('applies a search/success whose requestId matches the running request', () =>
+   const next = reducer(state, {
+     type: 'search/success', id: 2, query: 'newer query',
+     papers: [PAPER_NEW], failedSources: [], at: '2026-11-06T00:00:01.000Z',
+   })
+   expect(next).not.toBe(state)
+   expect(next.request).toBe(null)
+   expect(next.project.papers.map(paper => paper.id)).toEqual(['new'])
+ })
++
++/* ---------------------------------------------------- Task 11 F7: compare envelope gate */
++
++// The server contract (functions/handler.ts compare route -> providers/glm.ts CompareResult) is
++// exactly `{ requestId, matrix }`. The undocumented `{ requestId, items }` shape must be refused.
++it('F7: compareItems refuses the undocumented {requestId, items} shape', () => {
++  const payload = { requestId: 'r1', items: [{ id: 'new', method: { answer: '方法', evidence: 'Old abstract.' } }] }
++  expect(compareItems(payload, 'r1')).toBe(null)
++})
++
++it('F7: compareItems still accepts the server contract {requestId, matrix}', () => {
++  const payload = {
++    requestId: 'r1',
++    matrix: { rows: [{ id: 'new', cells: { method: { value: '方法', evidence: 'Old abstract.' } } }] },
++  }
++  expect(compareItems(payload, 'r1')).toEqual([{ id: 'new', method: { answer: '方法', evidence: 'Old abstract.' } }])
++})
++
++it('F7: compareItems refuses a mismatched requestId and non-record payloads', () => {
++  const payload = { requestId: 'other', matrix: { rows: [] } }
++  expect(compareItems(payload, 'r1')).toBe(null)
++  expect(compareItems(null, 'r1')).toBe(null)
++  expect(compareItems('text', 'r1')).toBe(null)
++  expect(compareItems([], 'r1')).toBe(null)
++  expect(compareItems({ requestId: 'r1' }, 'r1')).toBe(null)
++  expect(compareItems({ requestId: 'r1', matrix: { rows: 'no' } }, 'r1')).toBe(null)
++})
++
++/* ---------------------------------------------------- Task 11 F8: compare requestId guard */
++
++const EMPTY_MATRIX: ComparisonMatrix = { columns: DEFAULT_COLUMNS, rows: [], filled: 0, total: 0, unknown: 0 }
++
++function compareRunningState(): State {
++  return {
++    ...runningState(),
++    request: null,
++    project: { ...createProject('compare probe'), papers: [PAPER_NEW] },
++    compare: {
++      selection: [PAPER_NEW.key],
++      request: { id: 'req-current', cacheKey: 'cache-key', papers: [PAPER_NEW], columns: DEFAULT_COLUMNS },
++      failure: null, privacyAccepted: true, noticeOpen: false, draftLabel: null, columnFailure: null,
++      lastCommittedKey: null, nextColumnIndex: 1, evidence: null,
++    },
++  }
++}
++
++it('F8: a compare/success with an expired requestId writes neither cache nor state', () => {
++  const state = compareRunningState()
++  const next = reducer(state, { type: 'compare/success', id: 'req-old', cacheKey: 'stale-key', matrix: EMPTY_MATRIX, at: '2026-11-07T00:00:00.000Z' })
++  expect(next).toBe(state)
++  expect(next.project.matrixCache).toEqual({})
++})
++
++it('F8: a compare/failure with an expired requestId changes nothing', () => {
++  const state = compareRunningState()
++  const next = reducer(state, { type: 'compare/failure', id: 'req-old', code: 'timeout' })
++  expect(next).toBe(state)
++})
++
++it('F8: compare guards also refuse when no request is running', () => {
++  const state = { ...compareRunningState(), compare: { ...compareRunningState().compare!, request: null } }
++  expect(reducer(state, { type: 'compare/success', id: 'req-current', cacheKey: 'cache-key', matrix: EMPTY_MATRIX, at: '2026-11-07T00:00:00.000Z' })).toBe(state)
++  expect(reducer(state, { type: 'compare/failure', id: 'req-current', code: 'timeout' })).toBe(state)
++})
++
++it('F8: the matching requestId still commits the matrix and clears the request', () => {
++  const state = compareRunningState()
++  const next = reducer(state, { type: 'compare/success', id: 'req-current', cacheKey: 'cache-key', matrix: EMPTY_MATRIX, at: '2026-11-07T00:00:00.000Z' })
++  expect(next).not.toBe(state)
++  expect(next.project.matrixCache['cache-key']).toBe(EMPTY_MATRIX)
++  expect(next.compare?.request).toBe(null)
++  expect(next.compare?.lastCommittedKey).toBe('cache-key')
++  const failed = reducer(state, { type: 'compare/failure', id: 'req-current', code: 'timeout' })
++  expect(failed.compare?.failure).toBe('timeout')
++  expect(failed.compare?.request).toBe(null)
++})
++
++/* ---------------------------------------------------- Task 11 N3: sample column guard */
++
++function sampleColumnState(): State {
++  return {
++    ...runningState(),
++    request: null,
++    project: { ...createProject('冻结示例'), mode: 'sample' },
++    compare: {
++      selection: [], request: null, failure: null, privacyAccepted: false, noticeOpen: false,
++      draftLabel: '风险', columnFailure: null, lastCommittedKey: null, nextColumnIndex: 1, evidence: null,
++    },
++  }
++}
++
++it('N3: sample mode refuses column/draft/open by returning the same state', () => {
++  const state = sampleColumnState()
++  expect(reducer(state, { type: 'column/draft/open' })).toBe(state)
++})
++
++it('N3: sample mode refuses column/commit even with an open draft', () => {
++  const state = sampleColumnState()
++  const next = reducer(state, { type: 'column/commit', at: '2026-11-07T00:00:00.000Z' })
++  expect(next).toBe(state)
++  expect(next.project.columns).toEqual(DEFAULT_COLUMNS)
++})
++
++it('N3: live mode still opens and commits a custom column', () => {
++  const state = { ...sampleColumnState(), project: { ...createProject('live probe') } }
++  const opened = reducer({ ...state, compare: { ...state.compare!, draftLabel: null } }, { type: 'column/draft/open' })
++  expect(opened).not.toBe(state)
++  expect(opened.compare?.draftLabel).toBe('')
++  const drafted = reducer(opened, { type: 'column/draft/change', label: '风险' })
++  const committed = reducer(drafted, { type: 'column/commit', at: '2026-11-07T00:00:00.000Z' })
++  expect(committed.project.columns.map(column => column.label)).toEqual([...DEFAULT_COLUMNS.map(column => column.label), '风险'])
++})
++
++/* ---------------------------------------------------- Task 11 item 11: followup/success failedSources */
++
++function followUpRunningState(): State {
++  return {
++    ...runningState(),
++    request: null,
++    project: { ...createProject('fu probe'), query: 'fu probe' },
++    failedSources: [],
++    followUp: { request: { id: 1, query: 'fu probe' }, nextId: 1, result: null, failure: null },
++  }
++}
++
++it('item 11: followup/success syncs state.failedSources with the action', () => {
++  const state = followUpRunningState()
++  const next = reducer(state, { type: 'followup/success', id: 1, papers: [PAPER_NEW], failedSources: ['openalex'], at: '2026-11-07T00:00:00.000Z' })
++  expect(next.failedSources).toEqual(['openalex'])
++  expect(next.project.lastCheckFailedSources).toEqual(['openalex'])
++  expect(next.followUp?.result?.failedSources).toEqual(['openalex'])
++})
++
++it('item 11: a clean followup/success clears an earlier search warning', () => {
++  const state = { ...followUpRunningState(), failedSources: ['arxiv'] as State['failedSources'] }
++  const next = reducer(state, { type: 'followup/success', id: 1, papers: [], failedSources: [], at: '2026-11-07T00:00:00.000Z' })
++  expect(next.failedSources).toEqual([])
++})
++
++it('item 11: an expired followup requestId still writes nothing', () => {
++  const state = followUpRunningState()
++  expect(reducer(state, { type: 'followup/success', id: 9, papers: [PAPER_NEW], failedSources: ['openalex'], at: '2026-11-07T00:00:00.000Z' })).toBe(state)
++})

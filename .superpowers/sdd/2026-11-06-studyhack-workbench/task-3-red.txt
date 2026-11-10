@@ -1,0 +1,29 @@
+npm notice run yanban-studyhack@0.1.0 test
+npm notice run vitest run tests/matrix.test.ts
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/AIC智能体互联/code/yanban-studyhack[39m
+
+ [31m❯[39m tests/matrix.test.ts [2m([22m[2m0 test[22m[2m)[22m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Suites 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/matrix.test.ts[2m [ tests/matrix.test.ts ][22m
+[31m[1mError[22m: Cannot find module '../functions/core/matrix' imported from D:/AIC智能体互联/code/yanban-studyhack/tests/matrix.test.ts[39m
+[36m [2m❯[22m tests/matrix.test.ts:[2m3:1[22m[39m
+    [90m  1|[39m [35mimport[39m { describe[33m,[39m expect[33m,[39m it } [35mfrom[39m [32m'vitest'[39m
+    [90m  2|[39m [35mimport[39m type { [33mPaper[39m } [35mfrom[39m [32m'../functions/core/paper'[39m
+    [90m  3|[39m import { UNKNOWN, matrixCacheKey, validateCell, validateMatrixPayload …
+    [90m   |[39m [31m^[39m
+    [90m  4|[39m
+    [90m  5|[39m const source = 'We use CLIP to embed URLs and reach 96.2% accuracy on …
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [2mno tests[22m
+[2m   Start at [22m 17:40:51
+[2m   Duration [22m 206ms[2m (worker 97%, environment 3%)[22m
+
+
+EXIT_CODE=1

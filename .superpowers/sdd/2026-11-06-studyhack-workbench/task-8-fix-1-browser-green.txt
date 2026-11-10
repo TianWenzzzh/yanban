@@ -1,0 +1,28 @@
+# 最终一轮：build + 全量浏览器场景（GREEN，与第 F 节四道闸门同一次运行）
+$ npm run build            # exit 0
+npm notice run yanban-studyhack@0.1.0 build
+npm notice run node scripts/build.mjs
+[36mvite v8.0.16 [32mbuilding client environment for production...[36m[39m
+[2Ktransforming...✓ 24 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.45 kB │ gzip:  0.33 kB
+dist/assets/index-jCjmA6cS.css    5.72 kB │ gzip:  1.46 kB
+dist/assets/index-Y5fDE_bX.js   208.37 kB │ gzip: 66.54 kB
+
+[32m✓ built in 167ms[39m
+
+$ node e2e/library.mjs     # exit 0
+PASS  golden path: search / exclude / restore / reload / screenshots
+PASS  excluded reason editor persists
+PASS  partial malformed payload keeps valid papers
+PASS  loading guard and stale supersession
+PASS  empty success keeps the empty result
+PASS  failed search keeps cached papers
+PASS  error code mapping
+PASS  storage: setItem failure warns without blocking
+PASS  storage: corrupt value is never overwritten
+PASS  storage: multi-project store is opened without rewrite
+
+scenarios 10/10 passed in 8.8s
+evidence: D:\AIC智能体互联\code\yanban-studyhack\artifacts\2026-11-06-task-8-fix-1\browser-evidence.json

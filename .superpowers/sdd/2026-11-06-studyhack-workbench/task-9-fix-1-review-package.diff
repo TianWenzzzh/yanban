@@ -1,0 +1,145 @@
+diff --git a/task-9-head/e2e/matrix.mjs b/task-9-fix-1-head/e2e/matrix.mjs
+index b79ec2c..0bba8f8 100644
+--- a/task-9-head/e2e/matrix.mjs
++++ b/task-9-fix-1-head/e2e/matrix.mjs
+@@ -31,7 +31,7 @@ import { paperKey } from '../functions/core/paper.ts'
+ 
+ import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+ 
+-const evidenceDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'artifacts', '2026-11-07-task-9-final')
++const evidenceDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'artifacts', '2026-11-07-task-9-fix-1')
+ const samplePapersPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'papers.json')
+ const sampleMatrixPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'demo', 'sample-matrix.json')
+ 
+@@ -475,6 +475,8 @@ async function sampleMatrixScenario(browser, harness) {
+     assert(app.trace.searchCalls.length === 0, `opening the sample must not search, saw ${app.trace.searchCalls.length}`)
+     await page.getByText('冻结示例', { exact: true }).first().waitFor()
+     await receipt(page).getByText(/示例|缓存/).first().waitFor()
++    // F2: sample mode is read-only — the add-column control must not be offered.
++    await expectAbsent(matrixRegion(page).getByRole('button', { name: '添加自定义列' }), 'sample add-column button')
+ 
+     const matrixShot = join(harness.evidenceDir, 'desktop-1440x1000-sample-matrix.png')
+     await page.screenshot({ path: matrixShot, fullPage: true })
+@@ -1189,6 +1191,68 @@ async function selectionLimitScenario(browser, harness) {
+   }
+ }
+ 
++/* ------------------------------------------------------------------ scenario 11 */
++
++/**
++ * F1 negative control: the privacy notice is non-modal, so the user can change selection while it
++ * is open. Confirming with only 1 paper selected must NOT fire a compare request (2–4 guard).
++ * Also: confirming with a cached selection must NOT fire (cache-hit guard).
++ */
++async function noticeGuardScenario(browser, harness) {
++  const app = await openApp(browser, harness, {
++    search: () => ok([LIVE_A, LIVE_B, LIVE_C]),
++    compare: body => compareResponse(body, CELLS_LEGAL_AND_FABRICATED),
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await submitSearch(page, 'notice guard probe')
++    await expectPapers(page, [LIVE_A, LIVE_B, LIVE_C], 'library for notice guard')
++    await selectPapers(page, [LIVE_A, LIVE_B])
++    // Open the notice via the compare button.
++    await compareButton(page).click()
++    await expectUntilVisible(notice(page), 'privacy notice opened')
++    assert(app.trace.compareCalls.length === 0, 'opening the notice must not fire a request')
++
++    // While the notice is open, deselect one paper → only 1 remains.
++    await checkboxFor(page, LIVE_B).click()
++    await sleep(100)
++    // Confirm must be blocked: selection is now invalid (1 paper).
++    await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++    await sleep(300)
++    assert(app.trace.compareCalls.length === 0,
++      `confirming with 1 paper must not fire, saw ${app.trace.compareCalls.length} compare calls`)
++
++    // Re-select to get back to 2, then do a successful compare to populate the cache.
++    await checkBox(page, LIVE_B)
++    await notice(page).getByRole('button', { name: '确认发送并比较' }).click()
++    await receipt(page).getByText(/比较完成/).waitFor()
++    assert(app.trace.compareCalls.length === 1, 'the valid confirm fired exactly one request')
++
++    // Now change selection to a different pair, compare it, then switch back to the cached pair.
++    await checkboxFor(page, LIVE_A).click()
++    await checkBox(page, LIVE_C)
++    await startCompare(page)
++    await receipt(page).getByText(/比较完成/).waitFor()
++    const callsBeforeCacheHit = app.trace.compareCalls.length
++
++    // Switch back to the original cached pair [A, B].
++    await checkboxFor(page, LIVE_C).click()
++    await checkBox(page, LIVE_A)
++    // The notice should not reappear (privacy already accepted). Click compare → cache hit.
++    await compareButton(page).click()
++    await sleep(300)
++    assert(app.trace.compareCalls.length === callsBeforeCacheHit,
++      `cached selection must not fire a new request, saw ${app.trace.compareCalls.length} vs ${callsBeforeCacheHit}`)
++
++    const receipts = await app.finish()
++    return { ...receipts, noticeGuard: 'selection-invalid and cache-hit both blocked at confirm' }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
+ /* ------------------------------------------------------------------ runner */
+ 
+ const SCENARIOS = [
+@@ -1202,6 +1266,7 @@ const SCENARIOS = [
+   ['failed compare: stable alert, selection kept, no automatic retry', compareFailureScenario],
+   ['mobile 390px: matrix and drawer usable without page overflow', mobileScenario],
+   ['selection guards: 2-4 papers, maximum hides nothing', selectionLimitScenario],
++  ['notice guard: confirm with invalid selection or cached pair fires nothing', noticeGuardScenario],
+ ]
+ 
+ export async function run(browser, harness) {
+diff --git a/task-9-head/src/App.tsx b/task-9-fix-1-head/src/App.tsx
+index 9846fff..fcb2bc7 100644
+--- a/task-9-head/src/App.tsx
++++ b/task-9-fix-1-head/src/App.tsx
+@@ -459,6 +459,7 @@ export function reducer(state: State, action: Action): State {
+     }
+ 
+     case 'column/draft/open':
++      if (state.project.mode === 'sample') return state
+       return customCount(state.project.columns) >= MAX_CUSTOM_COLUMNS
+         ? state
+         : { ...state, compare: { ...cmp, draftLabel: '', columnFailure: null } }
+@@ -467,6 +468,7 @@ export function reducer(state: State, action: Action): State {
+       return cmp.draftLabel === null ? state : { ...state, compare: { ...cmp, draftLabel: action.label } }
+ 
+     case 'column/commit': {
++      if (state.project.mode === 'sample') return state
+       if (cmp.draftLabel === null) return state
+       const label = cmp.draftLabel.trim()
+       if (label === '') return { ...state, compare: { ...cmp, columnFailure: '列名不能为空，请填写后再添加。' } }
+@@ -784,8 +786,11 @@ export default function App() {
+         onToggle={key => dispatch({ type: 'selection/toggle', key })}
+         onCompare={handleCompare}
+         onConfirmNotice={() => {
++          if (isSample || !selectionValid) return
+           const pending = buildRequest()
+-          if (pending !== null) dispatch({ type: 'compare/submit', request: pending })
++          if (pending === null) return
++          if (state.project.matrixCache[pending.cacheKey] !== undefined) return
++          dispatch({ type: 'compare/submit', request: pending })
+         }}
+         onCancelNotice={() => dispatch({ type: 'compare/notice/cancel' })}
+         onOpenDraft={() => dispatch({ type: 'column/draft/open' })}
+diff --git a/task-9-head/src/components/ComparisonMatrix.tsx b/task-9-fix-1-head/src/components/ComparisonMatrix.tsx
+index 5f53465..c2f2684 100644
+--- a/task-9-head/src/components/ComparisonMatrix.tsx
++++ b/task-9-fix-1-head/src/components/ComparisonMatrix.tsx
+@@ -49,7 +49,7 @@ export default function ComparisonMatrix({
+   const selectedKeys = new Set(isSample ? papers.map(paper => paper.key) : selection)
+   const atMaximum = selectedKeys.size >= MAX_SELECTED
+   const customColumns = columns.filter(column => !DEFAULT_COLUMN_KEYS.has(column.key))
+-  const canAddColumn = customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
++  const canAddColumn = !isSample && customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
+ 
+   return (
+     <section className="matrix" aria-labelledby="matrix-title" aria-busy={loading}>

@@ -1,0 +1,436 @@
+# Task 12 review package — base task-11-head vs live (controller git diff --no-index, two paths each)
+
+## MODIFIED functions/quota.ts (base -> live)
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-11-head/functions/quota.ts b/functions/quota.ts
+index 3064c3f..0e1b6c6 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-11-head/functions/quota.ts
++++ b/functions/quota.ts
+@@ -1,4 +1,5 @@
+ import type { HandlerDeps } from './handler.ts'
++import { claimDailyQuota, type QuotaStore } from './platform/quota-store.ts'
+ 
+ /** The only quota dependency the compare route uses. */
+ export type Quota = HandlerDeps['quota']
+@@ -10,3 +11,8 @@ export type Quota = HandlerDeps['quota']
+ export const localUnlimitedQuota: Quota = {
+   claim: () => Promise.resolve('claimed'),
+ }
++
++/** Wraps the database-backed daily slot algorithm as the compare route's quota dependency. */
++export function createDailyQuota(store: QuotaStore): Quota {
++  return { claim: (day, limit) => claimDailyQuota(store, day, limit) }
++}
+
+## MODIFIED functions/index.ts (base -> live, comment-only)
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-11-head/functions/index.ts b/functions/index.ts
+index ec8e1f7..d8277cd 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-11-head/functions/index.ts
++++ b/functions/index.ts
+@@ -2,7 +2,9 @@ import { createHandler } from './handler.ts'
+ import { searchAll } from './providers/search.ts'
+ 
+ // 线上唯一入口：只做 search 组合。
+-// POST /compare 依赖服务端每日配额槽（Task 12 的数据库适配器）与模型 Secret，
+-// 在此之前它按设计保持未配置，因此这里不注入任何比较、模型或每日槽依赖；
++// POST /compare 的每日配额槽适配器已交付于 functions/platform/quota-store.ts
++// （createQuotaStore + claimDailyQuota，由 createDailyQuota 包装为配额依赖）。
++// 真正接线延期到 Task 16：平台注入数据库 client、配置模型 Secret、通过云端配额负控之后，
++// 才注入 createDailyQuota(createQuotaStore(db))；在此之前 compare 按设计保持未配置。
+ // 仅供本地测试/开发使用的显式无限配额绝不允许出现在本文件。
+ Deno.serve(createHandler({ search: query => searchAll(query) }))
+
+## CREATED functions/platform/quota-store.ts
+diff --git a/functions/platform/quota-store.ts b/functions/platform/quota-store.ts
+new file mode 100644
+index 0000000..876a0f7
+--- /dev/null
++++ b/functions/platform/quota-store.ts
+@@ -0,0 +1,67 @@
++/**
++ * Database-backed daily compare quota. The platform injects a Supabase-shaped client at deploy
++ * time; this module declares only the structural slice it uses, so it stays locally testable and
++ * imports no platform module and no npm package. The unique (day, slot) constraint — not a
++ * transaction — bounds successful claims to `limit` per UTC day.
++ */
++
++/** A query settles to rows plus an error; a unique-key conflict is empty rows with no error. */
++export type QuotaResult = {
++  data: Array<Record<string, unknown>> | null
++  error: { message?: string } | null
++}
++
++/** Chainable thenable query: the read and insertIfAbsent shapes the quota store relies on. */
++export type QuotaQuery = PromiseLike<QuotaResult> & {
++  select(columns: string): QuotaQuery
++  eq(key: string, value: unknown): QuotaQuery
++  limit(count: number): QuotaQuery
++  insertIfAbsent(row: Record<string, unknown>, options: { onConflict: string }): QuotaQuery
++}
++
++/** Minimal structural view of the injected database client. */
++export type QuotaDb = {
++  from(table: string): QuotaQuery
++}
++
++export type QuotaStore = {
++  listClaimed(day: string, limit: number): Promise<number[]>
++  claim(day: string, slot: number): Promise<boolean>
++}
++
++export async function claimDailyQuota(store: QuotaStore, day: string, limit = 60) {
++  for (let attempt = 0; attempt < 3; attempt += 1) {
++    let claimedSlots: number[]
++    try { claimedSlots = await store.listClaimed(day, limit) }
++    catch { return 'unavailable' as const }
++    const used = new Set(claimedSlots)
++    const slot = Array.from({ length: limit }, (_, i) => i + 1).find(value => !used.has(value))
++    if (!slot) return 'exhausted' as const
++    let claimed: boolean
++    try { claimed = await store.claim(day, slot) }
++    catch { return 'unavailable' as const }
++    if (claimed) return 'claimed' as const
++  }
++  return 'unavailable' as const
++}
++
++/**
++ * Adapts the injected client to the slot algorithm. A returned row means the slot was claimed;
++ * empty rows mean a unique-key conflict (false). Any error or transport rejection throws, which
++ * claimDailyQuota maps to `unavailable` — an error is never treated as a conflict to retry past.
++ */
++export function createQuotaStore(db: QuotaDb): QuotaStore {
++  return {
++    async listClaimed(day, limit) {
++      const result = await db.from('compare_quota').select('slot').eq('day', day).limit(limit)
++      if (result.error) throw new Error('quota read failed')
++      return (result.data ?? []).map(row => row.slot as number)
++    },
++    async claim(day, slot) {
++      const result = await db.from('compare_quota')
++        .insertIfAbsent({ day, slot }, { onConflict: 'day,slot' }).select('id')
++      if (result.error) throw new Error('quota write failed')
++      return (result.data ?? []).length > 0
++    },
++  }
++}
+\ No newline at end of file
+
+## CREATED database/schema.sql
+diff --git a/database/schema.sql b/database/schema.sql
+new file mode 100644
+index 0000000..19fa7e0
+--- /dev/null
++++ b/database/schema.sql
+@@ -0,0 +1,8 @@
++CREATE TABLE app.compare_quota (
++  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  day text NOT NULL,
++  slot integer NOT NULL,
++  claimed_at timestamptz NOT NULL DEFAULT now(),
++  UNIQUE (day, slot)
++);
++CREATE INDEX compare_quota_day_idx ON app.compare_quota (day);
+\ No newline at end of file
+
+## CREATED tests/quota.test.ts
+diff --git a/tests/quota.test.ts b/tests/quota.test.ts
+new file mode 100644
+index 0000000..0fa5395
+--- /dev/null
++++ b/tests/quota.test.ts
+@@ -0,0 +1,186 @@
++import { describe, expect, it, vi } from 'vitest'
++import { DAILY_COMPARE_LIMIT } from '../functions/config'
++import { createHandler } from '../functions/handler'
++import { createDailyQuota, type Quota } from '../functions/quota'
++import { claimDailyQuota, type QuotaStore } from '../functions/platform/quota-store'
++import { compareBodyWith, compareRequest } from './compare-fixtures'
++
++const DAY = '2026-11-07'
++const MATRIX_RESULT = {
++  requestId: '7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f',
++  matrix: { columns: [], rows: [], filled: 0, total: 0, unknown: 0 },
++}
++
++/** In-memory store with genuine unique-key conflict semantics: a second claim of the same slot fails. */
++function memoryStore(initial: number[] = []): QuotaStore & { claimed: Set<number> } {
++  const claimed = new Set(initial)
++  return {
++    claimed,
++    listClaimed: (_day, limit) =>
++      Promise.resolve([...claimed].filter(slot => slot >= 1 && slot <= limit).sort((a, b) => a - b)),
++    claim: (_day, slot) => {
++      if (claimed.has(slot)) return Promise.resolve(false)
++      claimed.add(slot)
++      return Promise.resolve(true)
++    },
++  }
++}
++
++function slots(from: number, to: number): number[] {
++  return Array.from({ length: to - from + 1 }, (_unused, index) => from + index)
++}
++
++async function jsonOf(response: Response) {
++  return await response.json() as Record<string, unknown>
++}
++
++describe('claimDailyQuota algorithm', () => {
++  it('claims the first free slot', async () => {
++    const store = memoryStore()
++    expect(await claimDailyQuota(store, DAY, 60)).toBe('claimed')
++    expect(store.claimed.has(1)).toBe(true)
++  })
++
++  it('returns exhausted only when every slot 1..limit is used', async () => {
++    const store = memoryStore([1, 2, 3])
++    expect(await claimDailyQuota(store, DAY, 3)).toBe('exhausted')
++  })
++
++  it('claims a free slot when usage is only partial', async () => {
++    const store = memoryStore([1])
++    expect(await claimDailyQuota(store, DAY, 3)).toBe('claimed')
++    expect(store.claimed.has(2)).toBe(true)
++  })
++
++  it('defaults to a limit of 60, matching DAILY_COMPARE_LIMIT', async () => {
++    expect(DAILY_COMPARE_LIMIT).toBe(60)
++    // 1..59 used: a default of 60 still leaves slot 60 free; a smaller default would be exhausted.
++    const partial = memoryStore(slots(1, 59))
++    expect(await claimDailyQuota(partial, DAY)).toBe('claimed')
++    expect(partial.claimed.has(60)).toBe(true)
++    // 1..60 used: a default of 60 is exhausted; a larger default would still find a free slot.
++    const full = memoryStore(slots(1, 60))
++    expect(await claimDailyQuota(full, DAY)).toBe('exhausted')
++  })
++
++  it('returns unavailable when listClaimed throws', async () => {
++    const store: QuotaStore = {
++      listClaimed: () => Promise.reject(new Error('database is unreachable')),
++      claim: () => Promise.resolve(true),
++    }
++    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
++  })
++
++  it('returns unavailable when the claim result is unknown (claim throws)', async () => {
++    const store: QuotaStore = {
++      listClaimed: () => Promise.resolve([]),
++      claim: () => Promise.reject(new Error('write result unknown')),
++    }
++    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
++  })
++
++  it('returns unavailable after three consecutive conflicts', async () => {
++    const claim = vi.fn().mockResolvedValue(false)
++    const store: QuotaStore = { listClaimed: () => Promise.resolve([]), claim }
++    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
++    expect(claim).toHaveBeenCalledTimes(3)
++  })
++
++  it('concurrently grants exactly the limit and exhausts the rest (limit 2)', async () => {
++    const store = memoryStore()
++    const results = await Promise.all([
++      claimDailyQuota(store, DAY, 2),
++      claimDailyQuota(store, DAY, 2),
++      claimDailyQuota(store, DAY, 2),
++    ])
++    expect(results.filter(result => result === 'claimed')).toHaveLength(2)
++    expect(results.filter(result => result === 'exhausted')).toHaveLength(1)
++    expect(store.claimed.size).toBe(2)
++  })
++})
++
++describe('daily quota through the real compare route', () => {
++  const fixedNow = () => new Date('2026-11-07T12:00:00Z')
++
++  it('runs three concurrent compares: exactly two model calls, the third is 429 quota_exhausted', async () => {
++    // The handler passes DAILY_COMPARE_LIMIT (60); pre-claiming 3..60 leaves exactly two free slots,
++    // an equivalent construction of a limit-2 day that still exercises the real route end to end.
++    const store = memoryStore(slots(3, 60))
++    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
++    const handler = createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })
++    const responses = await Promise.all([
++      handler(compareRequest()), handler(compareRequest()), handler(compareRequest()),
++    ])
++    expect(compare).toHaveBeenCalledTimes(2)
++    expect(responses.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 200, 429])
++    const exhausted = responses.find(response => response.status === 429)
++    expect(exhausted).toBeDefined()
++    expect(await jsonOf(exhausted as Response)).toEqual({ error: 'quota_exhausted' })
++    expect(store.claimed.has(1)).toBe(true)
++    expect(store.claimed.has(2)).toBe(true)
++  })
++
++  it('fails closed with 503 and zero model calls when listClaimed throws', async () => {
++    const store: QuotaStore = {
++      listClaimed: () => Promise.reject(new Error('database is unreachable')),
++      claim: () => Promise.resolve(true),
++    }
++    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
++    const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
++    expect(response.status).toBe(503)
++    expect(await jsonOf(response)).toEqual({ error: 'quota_unavailable' })
++    expect(compare).not.toHaveBeenCalled()
++  })
++
++  it('fails closed with 503 and zero model calls when the insert result is unknown', async () => {
++    const store: QuotaStore = {
++      listClaimed: () => Promise.resolve([]),
++      claim: () => Promise.reject(new Error('write result unknown')),
++    }
++    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
++    const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
++    expect(response.status).toBe(503)
++    expect(await jsonOf(response)).toEqual({ error: 'quota_unavailable' })
++    expect(compare).not.toHaveBeenCalled()
++  })
++
++  it('fails closed with 503 and zero model calls after three consecutive conflicts', async () => {
++    const store: QuotaStore = {
++      listClaimed: () => Promise.resolve([]),
++      claim: () => Promise.resolve(false),
++    }
++    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
++    const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
++    expect(response.status).toBe(503)
++    expect(await jsonOf(response)).toEqual({ error: 'quota_unavailable' })
++    expect(compare).not.toHaveBeenCalled()
++  })
++
++  it('uses the server UTC day and daily limit, ignoring client-supplied day and limit', async () => {
++    const inner = memoryStore()
++    const seen: Array<{ day: string; limit: number }> = []
++    const store: QuotaStore = {
++      listClaimed: (day, limit) => { seen.push({ day, limit }); return inner.listClaimed(day, limit) },
++      claim: (day, slot) => inner.claim(day, slot),
++    }
++    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
++    const handler = createHandler({
++      compare, quota: createDailyQuota(store), now: () => new Date('2026-11-07T23:59:59Z'),
++    })
++    const response = await handler(compareRequest(compareBodyWith({ day: '1970-01-01', limit: 999999 })))
++    expect(response.status).toBe(200)
++    expect(seen[0]).toEqual({ day: '2026-11-07', limit: 60 })
++    expect(compare).toHaveBeenCalledTimes(1)
++  })
++})
++
++describe('createDailyQuota wrapper', () => {
++  it('exposes the shared Quota contract and delegates claim to claimDailyQuota', async () => {
++    const store = memoryStore()
++    const quota: Quota = createDailyQuota(store)
++    expect(await quota.claim(DAY, 2)).toBe('claimed')
++    expect(store.claimed.has(1)).toBe(true)
++    expect(await quota.claim(DAY, 2)).toBe('claimed')
++    expect(await quota.claim(DAY, 2)).toBe('exhausted')
++  })
++})
+\ No newline at end of file
+
+## CREATED tests/quota-store.test.ts
+diff --git a/tests/quota-store.test.ts b/tests/quota-store.test.ts
+new file mode 100644
+index 0000000..b84d80e
+--- /dev/null
++++ b/tests/quota-store.test.ts
+@@ -0,0 +1,99 @@
++import { describe, expect, it } from 'vitest'
++import {
++  createQuotaStore, type QuotaDb, type QuotaQuery, type QuotaResult,
++} from '../functions/platform/quota-store'
++
++type DbCall = {
++  table: string
++  mode: 'read' | 'insert'
++  columns: string | null
++  filters: Array<[string, unknown]>
++  limit: number | null
++  row: Record<string, unknown> | null
++  onConflict: string | null
++}
++
++/**
++ * Recording fake of the platform-injected database client. It settles every query with the
++ * programmed result (or rejects with the programmed error) and records the chained call shape,
++ * so the store's read/insert contract can be proven without a real backend.
++ */
++function fakeDb(settlement: QuotaResult | Error) {
++  const calls: DbCall[] = []
++  const promise: Promise<QuotaResult> = settlement instanceof Error
++    ? Promise.reject(settlement)
++    : Promise.resolve(settlement)
++  const db: QuotaDb = {
++    from(table: string) {
++      const call: DbCall = {
++        table, mode: 'read', columns: null, filters: [], limit: null, row: null, onConflict: null,
++      }
++      calls.push(call)
++      const query: QuotaQuery = {
++        select(columns: string) { call.columns = columns; return query },
++        eq(key: string, value: unknown) { call.filters.push([key, value]); return query },
++        limit(count: number) { call.limit = count; return query },
++        insertIfAbsent(row: Record<string, unknown>, options: { onConflict: string }) {
++          call.mode = 'insert'; call.row = row; call.onConflict = options.onConflict; return query
++        },
++        then: promise.then.bind(promise),
++      }
++      return query
++    },
++  }
++  return { db, calls }
++}
++
++describe('createQuotaStore.claim', () => {
++  it('inserts only {day,slot} into compare_quota with onConflict day,slot and returns true on a returned row', async () => {
++    const { db, calls } = fakeDb({ data: [{ id: 'row-1' }], error: null })
++    const store = createQuotaStore(db)
++    expect(await store.claim('2026-11-07', 5)).toBe(true)
++    expect(calls).toHaveLength(1)
++    expect(calls[0].table).toBe('compare_quota')
++    expect(calls[0].mode).toBe('insert')
++    // id and claimed_at come from the SQL defaults; the code must never supply them.
++    expect(calls[0].row).toEqual({ day: '2026-11-07', slot: 5 })
++    expect(calls[0].onConflict).toBe('day,slot')
++    expect(calls[0].columns).toBe('id')
++  })
++
++  it('returns false on a unique-key conflict (empty data, no error)', async () => {
++    const { db } = fakeDb({ data: [], error: null })
++    expect(await createQuotaStore(db).claim('2026-11-07', 5)).toBe(false)
++  })
++
++  it('throws when the insert carries an error — an error is not a conflict', async () => {
++    const { db } = fakeDb({ data: null, error: { message: 'permission denied' } })
++    await expect(createQuotaStore(db).claim('2026-11-07', 5)).rejects.toThrow()
++  })
++
++  it('throws when the insert transport rejects', async () => {
++    const { db } = fakeDb(new Error('network down'))
++    await expect(createQuotaStore(db).claim('2026-11-07', 5)).rejects.toThrow('network down')
++  })
++})
++
++describe('createQuotaStore.listClaimed', () => {
++  it('reads the slot column filtered by day and bounded by limit, extracting the slot numbers', async () => {
++    const { db, calls } = fakeDb({ data: [{ slot: 1 }, { slot: 4 }], error: null })
++    const store = createQuotaStore(db)
++    expect(await store.listClaimed('2026-11-07', 60)).toEqual([1, 4])
++    expect(calls).toHaveLength(1)
++    expect(calls[0].table).toBe('compare_quota')
++    expect(calls[0].mode).toBe('read')
++    expect(calls[0].columns).toBe('slot')
++    expect(calls[0].filters).toEqual([['day', '2026-11-07']])
++    expect(calls[0].limit).toBe(60)
++  })
++
++  it('throws when the read carries an error', async () => {
++    const { db } = fakeDb({ data: null, error: { message: 'boom' } })
++    await expect(createQuotaStore(db).listClaimed('2026-11-07', 60)).rejects.toThrow()
++  })
++
++  it('throws when the read transport rejects', async () => {
++    const { db } = fakeDb(new Error('read failed'))
++    await expect(createQuotaStore(db).listClaimed('2026-11-07', 60)).rejects.toThrow('read failed')
++  })
++})
+\ No newline at end of file

@@ -1,0 +1,229 @@
+import { useEffect, useRef } from 'react'
+
+import type { ComparisonColumn, ComparisonMatrix } from '../../functions/core/matrix'
+import { UNKNOWN } from '../../functions/core/matrix'
+import { DEFAULT_COLUMNS } from '../../functions/core/project'
+import type { Paper } from '../../functions/core/paper'
+
+/** Wording pinned by `e2e/matrix.mjs`: these sentences are the acceptance contract. */
+export const NO_ABSTRACT_NOTE = '缺少摘要，不能比较'
+export const MAX_SELECTED_NOTE = '最多比较 4 篇，请先取消一篇'
+export const UNKNOWN_CELL_NOTE = '摘要中未找到可核验依据'
+export const PRIVACY_NOTICE = '所选标题、摘要和列将发往文献 Function 与模型提供方；排除理由和完整课题不会发送。'
+
+export const MIN_SELECTED = 2
+export const MAX_SELECTED = 4
+export const MAX_CUSTOM_COLUMNS = 2
+export const MAX_LABEL_CHARS = 40
+/** The four Task 3 default columns are never removable, so the custom count stays exact. */
+export const DEFAULT_COLUMN_KEYS = new Set(DEFAULT_COLUMNS.map(column => column.key))
+
+type Props = {
+  /** The same visible array the library and the exports consume. */
+  papers: Paper[]
+  selection: string[]
+  columns: ComparisonColumn[]
+  matrix: ComparisonMatrix | null
+  statusText: string
+  alertText: string | null
+  compareDisabled: boolean
+  loading: boolean
+  isSample: boolean
+  noticeOpen: boolean
+  /** A non-null draft label is the one open custom-column editor row. */
+  draftLabel: string | null
+  onToggle(key: string): void
+  onCompare(): void
+  onConfirmNotice(): void
+  onCancelNotice(): void
+  onOpenDraft(): void
+  onDraft(label: string): void
+  onCommitDraft(): void
+  onRemoveColumn(key: string): void
+  onOpenEvidence(paperId: string, columnKey: string): void
+}
+
+export default function ComparisonMatrix({
+  papers, selection, columns, matrix, statusText, alertText, compareDisabled, loading, isSample,
+  noticeOpen, draftLabel, onToggle, onCompare, onConfirmNotice, onCancelNotice,
+  onOpenDraft, onDraft, onCommitDraft, onRemoveColumn, onOpenEvidence,
+}: Props) {
+  const selectedKeys = new Set(isSample ? papers.map(paper => paper.key) : selection)
+  const atMaximum = selectedKeys.size >= MAX_SELECTED
+  const customColumns = columns.filter(column => !DEFAULT_COLUMN_KEYS.has(column.key))
+  const canAddColumn = !isSample && customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
+  // F5: the same ready state the App receipt describes; the empty guidance must not contradict it.
+  const selectionReady = !isSample && selection.length >= MIN_SELECTED && selection.length <= MAX_SELECTED
+
+  // F4: the inline alertdialog follows the ProjectSwitcher delete-dialog pattern without a native
+  // modal — opening moves focus to the safe default action (取消), closing hands it back to whatever
+  // opened the notice (the 开始比较 button). Escape is handled on the notice itself.
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const originRef = useRef<HTMLElement | null>(null)
+  const wasNoticeOpen = useRef(false)
+  useEffect(() => {
+    if (noticeOpen) {
+      originRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      wasNoticeOpen.current = true
+      cancelRef.current?.focus()
+      return
+    }
+    if (wasNoticeOpen.current) {
+      wasNoticeOpen.current = false
+      const origin = originRef.current
+      if (origin !== null && origin.isConnected) origin.focus()
+    }
+  }, [noticeOpen])
+
+  return (
+    <section className="matrix" aria-labelledby="matrix-title" aria-busy={loading}>
+      <h2 id="matrix-title">比较矩阵</h2>
+
+      <fieldset className="matrix__select">
+        <legend>选择比较论文（{MIN_SELECTED}–{MAX_SELECTED} 篇）</legend>
+        {papers.length === 0 && <p className="matrix__hint">先检索或打开一个课题，再选择论文比较。</p>}
+        <ul className="matrix__options">
+          {papers.map(paper => {
+            const missingAbstract = paper.abstract === ''
+            // The maximum never hides a paper that is already selected: only the extra ones lock.
+            const blocked = !isSample && !selectedKeys.has(paper.key) && atMaximum
+            const checked = selectedKeys.has(paper.key)
+            const note = missingAbstract ? NO_ABSTRACT_NOTE : blocked ? MAX_SELECTED_NOTE : null
+            return (
+              <li key={paper.key}>
+                <label className="matrix__option" htmlFor={`select-${paper.key}`}>
+                  <input
+                    id={`select-${paper.key}`}
+                    type="checkbox"
+                    checked={checked}
+                    disabled={isSample || missingAbstract || blocked}
+                    onChange={() => onToggle(paper.key)}
+                  />
+                  <span>《{paper.title}》</span>
+                </label>
+                {note !== null && <span className="matrix__note">{note}</span>}
+              </li>
+            )
+          })}
+        </ul>
+        {isSample && <p className="matrix__hint">冻结示例的矩阵来自快照缓存，不需要也不会发起比较请求。</p>}
+      </fieldset>
+
+      <div className="matrix__columns">
+        <h3>比较列</h3>
+        <ul className="matrix__column-list">
+          {columns.map(column => {
+            const removable = !DEFAULT_COLUMN_KEYS.has(column.key)
+            return (
+              <li key={column.key}>
+                <span className="matrix__column">{column.label}</span>
+                {removable && (
+                  <button
+                    type="button"
+                    className="matrix__column-remove"
+                    aria-label={`移除自定义列「${column.label}」`}
+                    onClick={() => onRemoveColumn(column.key)}
+                  >
+                    移除
+                  </button>
+                )}
+              </li>
+            )
+          })}
+          {draftLabel !== null && (
+            <li className="matrix__draft">
+              <label htmlFor="custom-column">自定义列名称</label>
+              <input
+                id="custom-column"
+                type="text"
+                value={draftLabel}
+                maxLength={MAX_LABEL_CHARS}
+                placeholder="例如：样本量"
+                onChange={event => onDraft(event.target.value)}
+              />
+              <button type="button" onClick={onCommitDraft}>添加此列</button>
+            </li>
+          )}
+        </ul>
+        {canAddColumn && <button type="button" onClick={onOpenDraft}>添加自定义列</button>}
+        {!canAddColumn && draftLabel === null && customColumns.length >= MAX_CUSTOM_COLUMNS && (
+          <p className="matrix__hint">自定义列最多 {MAX_CUSTOM_COLUMNS} 个，添加新列需先移除一个。</p>
+        )}
+      </div>
+
+      <div className="matrix__submit">
+        <button type="button" onClick={onCompare} disabled={compareDisabled}>开始比较</button>
+        <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
+        {alertText !== null && <p role="alert" className="alert">{alertText}</p>}
+      </div>
+
+      {noticeOpen && (
+        <div
+          className="matrix__privacy"
+          role="alertdialog"
+          aria-labelledby="privacy-title"
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              onCancelNotice()
+            }
+          }}
+        >
+          <h3 id="privacy-title">发送前请确认</h3>
+          <p>{PRIVACY_NOTICE}</p>
+          <button type="button" onClick={onConfirmNotice}>确认发送并比较</button>
+          <button ref={cancelRef} type="button" onClick={onCancelNotice}>取消</button>
+        </div>
+      )}
+
+      {matrix === null
+        ? (
+            <p className="matrix__empty">
+              {noticeOpen && selectionReady
+                ? '选择已就绪，请确认发送或取消本次比较。'
+                : `选择 ${MIN_SELECTED}–${MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。`}
+            </p>
+          )
+        : (
+          <div className="matrix__scroll">
+            <table className="matrix__table">
+              <caption className="visually-hidden">
+                比较矩阵：{matrix.rows.length} 篇论文 × {columns.length} 个比较列
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">论文</th>
+                  {columns.map(column => <th key={column.key} scope="col">{column.label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {matrix.rows.map(row => (
+                  <tr key={row.id}>
+                    <th scope="row">{row.title}</th>
+                    {columns.map(column => {
+                      const cell = row.cells[column.key]
+                      if (cell === undefined || cell.value === UNKNOWN) {
+                        return <td key={column.key}>{UNKNOWN_CELL_NOTE}</td>
+                      }
+                      return (
+                        <td key={column.key}>
+                          <button
+                            type="button"
+                            className="matrix__cell"
+                            aria-label={`查看证据：《${row.title}》的「${column.label}」，${cell.value}`}
+                            onClick={() => onOpenEvidence(row.id, column.key)}
+                          >
+                            {cell.value}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+    </section>
+  )
+}

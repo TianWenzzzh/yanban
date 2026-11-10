@@ -1,0 +1,67 @@
+/**
+ * Database-backed daily compare quota. The platform injects a Supabase-shaped client at deploy
+ * time; this module declares only the structural slice it uses, so it stays locally testable and
+ * imports no platform module and no npm package. The unique (day, slot) constraint — not a
+ * transaction — bounds successful claims to `limit` per UTC day.
+ */
+
+/** A query settles to rows plus an error; a unique-key conflict is empty rows with no error. */
+export type QuotaResult = {
+  data: Array<Record<string, unknown>> | null
+  error: { message?: string } | null
+}
+
+/** Chainable thenable query: the read and insertIfAbsent shapes the quota store relies on. */
+export type QuotaQuery = PromiseLike<QuotaResult> & {
+  select(columns: string): QuotaQuery
+  eq(key: string, value: unknown): QuotaQuery
+  limit(count: number): QuotaQuery
+  insertIfAbsent(row: Record<string, unknown>, options: { onConflict: string }): QuotaQuery
+}
+
+/** Minimal structural view of the injected database client. */
+export type QuotaDb = {
+  from(table: string): QuotaQuery
+}
+
+export type QuotaStore = {
+  listClaimed(day: string, limit: number): Promise<number[]>
+  claim(day: string, slot: number): Promise<boolean>
+}
+
+export async function claimDailyQuota(store: QuotaStore, day: string, limit = 60) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let claimedSlots: number[]
+    try { claimedSlots = await store.listClaimed(day, limit) }
+    catch { return 'unavailable' as const }
+    const used = new Set(claimedSlots)
+    const slot = Array.from({ length: limit }, (_, i) => i + 1).find(value => !used.has(value))
+    if (!slot) return 'exhausted' as const
+    let claimed: boolean
+    try { claimed = await store.claim(day, slot) }
+    catch { return 'unavailable' as const }
+    if (claimed) return 'claimed' as const
+  }
+  return 'unavailable' as const
+}
+
+/**
+ * Adapts the injected client to the slot algorithm. A returned row means the slot was claimed;
+ * empty rows mean a unique-key conflict (false). Any error or transport rejection throws, which
+ * claimDailyQuota maps to `unavailable` — an error is never treated as a conflict to retry past.
+ */
+export function createQuotaStore(db: QuotaDb): QuotaStore {
+  return {
+    async listClaimed(day, limit) {
+      const result = await db.from('compare_quota').select('slot').eq('day', day).limit(limit)
+      if (result.error) throw new Error('quota read failed')
+      return (result.data ?? []).map(row => row.slot as number)
+    },
+    async claim(day, slot) {
+      const result = await db.from('compare_quota')
+        .insertIfAbsent({ day, slot }, { onConflict: 'day,slot' }).select('id')
+      if (result.error) throw new Error('quota write failed')
+      return (result.data ?? []).length > 0
+    },
+  }
+}

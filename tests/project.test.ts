@@ -1,0 +1,85 @@
+import { expect, it } from 'vitest'
+import { createProject } from '../functions/core/project'
+import type { Paper } from '../functions/core/paper'
+import type { ComparisonMatrix } from '../functions/core/matrix'
+import { createProjectStore, type StorageLike } from '../src/lib/store'
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial))
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
+    values,
+  } satisfies StorageLike & { values: Map<string, string> }
+}
+
+function storedPaper(overrides: Partial<Paper> = {}): Paper {
+  return {
+    key: 'doi:10.1/x', id: 'p1', title: 'Title', abstract: 'Abstract', authors: ['Author'],
+    year: 2020, doi: '10.1/x', url: 'https://example.org/p1', source: 'crossref',
+    status: 'unread', exclusionReason: '', ...overrides,
+  }
+}
+
+function storedMatrix(): ComparisonMatrix {
+  return {
+    columns: [{ key: 'method', label: '方法' }],
+    rows: [{ id: 'p1', title: 'Title', cells: { method: { value: '未知', evidence: '' } } }],
+    filled: 0, total: 1, unknown: 1,
+  }
+}
+
+it('round-trips projects and never overwrites corrupt storage', () => {
+  const storage = memoryStorage()
+  const store = createProjectStore(storage)
+  const project = createProject('topic')
+  expect(store.saveProjects([project])).toEqual({ ok: true })
+  expect(store.loadProjects()).toEqual([project])
+
+  const corrupt = memoryStorage({ 'yanban.projects.v1': '{broken' })
+  expect(() => createProjectStore(corrupt).loadProjects()).toThrow('corrupt_storage')
+  expect(corrupt.getItem('yanban.projects.v1')).toBe('{broken')
+
+  const oldVersion = memoryStorage({
+    'yanban.projects.v1': JSON.stringify([{ ...project, schemaVersion: 0 }]),
+  })
+  expect(() => createProjectStore(oldVersion).loadProjects()).toThrow('corrupt_storage')
+  expect(oldVersion.getItem('yanban.projects.v1')).toContain('"schemaVersion":0')
+})
+
+it('fails closed when persistence is unavailable', () => {
+  const storage: StorageLike = {
+    getItem: () => null,
+    setItem: () => { throw new Error('quota') },
+    removeItem: () => undefined,
+  }
+  expect(createProjectStore(storage).saveProjects([])).toEqual({ ok: false, code: 'storage_unavailable' })
+})
+
+it('rejects a parseable project whose paper is malformed instead of crashing the library later', () => {
+  const paper = storedPaper()
+  delete (paper as { authors?: unknown }).authors
+  const payload = JSON.stringify([{ ...createProject('topic'), papers: [paper] }])
+  const storage = memoryStorage({ 'yanban.projects.v1': payload })
+  expect(() => createProjectStore(storage).loadProjects()).toThrow('corrupt_storage')
+  expect(storage.getItem('yanban.projects.v1')).toBe(payload)
+})
+
+it('rejects a parseable project whose matrixCache value is malformed instead of crashing the matrix later', () => {
+  const payload = JSON.stringify([{ ...createProject('topic'), matrixCache: { k: {} } }])
+  const storage = memoryStorage({ 'yanban.projects.v1': payload })
+  expect(() => createProjectStore(storage).loadProjects()).toThrow('corrupt_storage')
+  expect(storage.getItem('yanban.projects.v1')).toBe(payload)
+})
+
+it('round-trips a fully valid stored project carrying papers and a cached matrix', () => {
+  const project = {
+    ...createProject('topic'), papers: [storedPaper()], matrixCache: { k: storedMatrix() },
+    seenKeys: ['doi:10.1/x'], lastCheckFailedSources: ['arxiv' as const],
+  }
+  const storage = memoryStorage()
+  const store = createProjectStore(storage)
+  expect(store.saveProjects([project])).toEqual({ ok: true })
+  expect(store.loadProjects()).toEqual([project])
+})

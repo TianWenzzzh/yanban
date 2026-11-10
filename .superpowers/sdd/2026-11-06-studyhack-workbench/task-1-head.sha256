@@ -1,0 +1,17 @@
+943b316ec2b815771d684bc31875fbee5de8b804954bc27084938103a3a82a2b *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/.gitignore
+a0066646c26d73799e319d0a4cb897b6df5a82b92e5173718b8dd9062789f4bf *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/.qoder/rules/delivery.md
+bffa520dae9c50b6c9b8990c20959d0093970c6d8a5dae09d947a39afc9fcb97 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/.qoder/rules/product.md
+b9f415106b2ca3c22510b188dcbbf251cbe17471adface7d6aca2f41a0b454e8 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/AGENTS.md
+0dde048d0821774928d4bea11516a33c122192362d6f668a5d8d1eca070fd187 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/docs/superpowers/plans/2026-11-06-studyhack-workbench.md
+c02ab53ab8f0107d9de02b43bd645aa187dd14f2f901af4201014124da4eae50 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/docs/superpowers/specs/2026-11-06-studyhack-workbench-design.md
+bbfcfa58fd5b12a066e50ba811185075d58c1ccfe98ddd4f0994b818e529efe5 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/index.html
+0d794c63be79a5cb4fe8c79b5742a049e9a13225f05c41156fa391aeeffc241f *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/package-lock.json
+6c9a51dd6b76f26330f720ea3c906a590eed2578ee5868939d50281d7cefa054 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/package.json
+82138758611352d3cfd6409e35ab5d945e6f8ef2b55c5a6f19b0c6210f31489a *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/scripts/build.mjs
+81224043706b3ad98c41b2928a5365e3ff3042fd805b360933a7f1ba115861a4 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/src/App.tsx
+f5cf9a3ad7eab5c31e7cbc2129cad0ad4dc69991dd96bc08f729f0060d60fec2 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/src/config.ts
+fa0350eb02b1d1e97dc3b8a92ac0b24cd534eaf4f24e58d16d92faec1e018bb3 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/src/globals.css
+54e34c363a600f33b83999264361f7a75243087a9f58c590f032cd597cdfc87d *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/src/main.tsx
+35e995722d7eb0f99c235fb4a09cbadcad0e1fc226b9342eb6717ec3122778b9 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/tests/smoke.test.ts
+1768cb5e2f74916bca7700cc15f33b76318af6aa8483d37a558de04cdf95ed8f *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/tsconfig.json
+1ba4eac9d1b8fb8d7a171f0cd826c26a76c84381a647517517a05eb0220c6b49 *.superpowers/sdd/2026-11-06-studyhack-workbench/task-1-head/vite.config.ts

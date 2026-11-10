@@ -1,0 +1,342 @@
+# Task 10 fix round 1 review package
+# Base: task-10-head snapshot; Target: live tree (whitelist: src/App.tsx, src/lib/api.ts, e2e/follow-up.mjs)
+# Note: e2e/follow-up.mjs also carries a controller instrument fix (sleep(300) after 390px resize at 3 sites) — see ledger ruling R10-F1-INST.
+
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/src/lib/api.ts b/src/lib/api.ts
+index 73278b2..afb0fb9 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -25,6 +25,8 @@ export type SearchErrorCode =
+   | 'upstream_timeout'
+   | 'service_not_configured'
+   | 'internal_error'
++  /** Client-synthesized: HTTP 200 with zero papers and every live source failed; never a server code. */
++  | 'all_sources_failed'
+ 
+ export type SearchOutcome =
+   | { kind: 'ok'; result: SearchSuccess }
+@@ -33,6 +35,8 @@ export type SearchOutcome =
+   | { kind: 'error'; code: SearchErrorCode }
+ 
+ const SOURCES: readonly PaperSource[] = ['crossref', 'openalex', 'arxiv', 'sample']
++/** The server's live providers only; `sample` is a client-side frozen fixture, never a live source. */
++export const LIVE_SOURCES: readonly PaperSource[] = ['crossref', 'openalex', 'arxiv']
+ const STATUSES: readonly PaperStatus[] = ['unread', 'read', 'favorite', 'excluded']
+ 
+ const STABLE_CODES = new Set<SearchErrorCode>([
+@@ -205,4 +209,5 @@ export const SEARCH_ERROR_TEXT: Record<SearchErrorCode, string> = {
+   upstream_timeout: '文献源响应超时，检索失败',
+   service_not_configured: '检索服务尚未配置',
+   internal_error: '检索服务暂时不可用，检索失败',
++  all_sources_failed: '所有文献来源均未返回，无法确认是否有新文献',
+ }
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/src/App.tsx b/src/App.tsx
+index fa100c7..82a89b3 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/src/App.tsx
++++ b/src/App.tsx
+@@ -11,7 +11,7 @@ import FollowUp from './components/FollowUp'
+ import PaperLibrary, { type PendingExclusion } from './components/PaperLibrary'
+ import ProjectSwitcher from './components/ProjectSwitcher'
+ import TopicSearch from './components/TopicSearch'
+-import { SEARCH_ERROR_TEXT, searchPapers, type SearchErrorCode } from './lib/api'
++import { LIVE_SOURCES, SEARCH_ERROR_TEXT, searchPapers, type SearchErrorCode } from './lib/api'
+ import { createProjectStore } from './lib/store'
+ import { applyCheck } from '../functions/core/diff'
+ import { projectToMarkdown, visiblePapers, type PaperFilter } from '../functions/core/export'
+@@ -385,6 +385,10 @@ export function reducer(state: State, action: Action): State {
+         pending: null,
+         origin: 'search',
+         failedSources: action.failedSources,
++        // A successful search is the latest library update, so the old follow-up receipt (fresh
++        // list and warning) is void. An in-flight check is aborted by the effect cleanup and its
++        // late answer is refused by the id guard; the warning now comes from the persisted field.
++        followUp: { ...EMPTY_FOLLOWUP },
+       }
+     }
+ 
+@@ -747,7 +751,12 @@ export default function App() {
+       if (cancelled) return
+       if (outcome.kind === 'stale') dispatch({ type: 'followup/stale', id: followRequest.id })
+       else if (outcome.kind === 'error') dispatch({ type: 'followup/failure', id: followRequest.id, code: outcome.code })
+-      else dispatch({
++      else if (outcome.result.papers.length === 0
++        && LIVE_SOURCES.every(source => outcome.result.failedSources.includes(source))) {
++        // I1: the server's reachable complete-failure shape is HTTP 200 + zero papers + every live
++        // source failed. It must stay atomic instead of stamping a false 「没有新文献」 receipt.
++        dispatch({ type: 'followup/failure', id: followRequest.id, code: 'all_sources_failed' })
++      } else dispatch({
+         type: 'followup/success', id: followRequest.id,
+         papers: outcome.result.papers, failedSources: outcome.result.failedSources, at: now(),
+       })
+@@ -879,7 +888,9 @@ export default function App() {
+   else if (fu.failure !== null) followStatus = '本次检查未成功，已见集合与上次检查时间保持不变。'
+   else if (fu.result !== null) {
+     followStatus = fu.result.fresh.length === 0
+-      ? '检查完成：没有新文献。'
++      ? (fu.result.failedSources.length > 0
++        ? '检查完成：返回的来源中没有新文献。'
++        : '检查完成：没有新文献。')
+       : `检查完成：发现 ${fu.result.fresh.length} 篇新文献。`
+   }
+   const allProjects = [state.project, ...(state.projects ?? [])]
+@@ -957,7 +968,7 @@ export default function App() {
+         statusText={followStatus}
+         failureText={fu.failure === null ? null : `${SEARCH_ERROR_TEXT[fu.failure]}。`}
+         fresh={fu.result?.fresh ?? []}
+-        failedSources={fu.result?.failedSources ?? []}
++        failedSources={fu.result?.failedSources ?? state.failedSources}
+         lastCheckedAt={state.project.lastCheckedAt}
+         onCheck={() => dispatch({ type: 'followup/submit' })}
+       />
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/e2e/follow-up.mjs b/e2e/follow-up.mjs
+index c6ecf02..b9f8462 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-10-head/e2e/follow-up.mjs
++++ b/e2e/follow-up.mjs
+@@ -15,9 +15,15 @@
+  *   6 switcher: create / switch / delete via a cancel-focused dialog, zero auto search/compare
+  *   7 switching projects cancels an in-flight follow-up (stale sentinel never renders)
+  *   8 F6: a tampered localStorage matrix cache is re-validated, fabricated cells render 未知
++ *   9 I1: HTTP 200 + zero papers + all live sources failed is a complete failure (atomic alert)
++ *  10 2-of-3 failed with zero fresh: honest receipt 返回的来源中没有新文献, the stamp advances
++ *  11 M1: the persisted partial-failure warning survives a reload with zero replay
++ *  12 M5: a successful new search voids the old follow-up receipt and owns the source warning
+  *
+  * Evidence folder defaults to artifacts/2026-11-07-task-10 (GREEN). The RED capture overrides it
+  * with TASK10_EVIDENCE=2026-11-07-task-10-red so the two rounds never share a directory.
++ * Fix round 1 (scenarios 9-12) uses TASK10_EVIDENCE=2026-11-07-task-10-fix-1-red for RED and
++ * TASK10_EVIDENCE=2026-11-07-task-10-fix-1 for GREEN; historical directories are never rewritten.
+  */
+ import { dirname, join, resolve } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+@@ -286,6 +292,8 @@ async function diffScenario(browser, harness) {
+ 
+     // Mobile evidence of the same result state.
+     await page.setViewportSize({ width: 390, height: 844 })
++    // Settle the post-resize repaint: the opacity-composited disabled button otherwise captures blank (visual-probe evidence).
++    await sleep(300)
+     await expectUntilVisible(followRegion(page), 'follow-up region at 390px')
+     const metrics = await page.evaluate(() => ({
+       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
+@@ -519,6 +527,7 @@ async function switcherScenario(browser, harness) {
+ 
+     // Mobile evidence: switcher + delete dialog at 390px.
+     await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
+     await expectUntilVisible(switcherSelect(page), 'switcher at 390px')
+     const metrics = await page.evaluate(() => ({
+       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
+@@ -643,6 +652,203 @@ async function tamperedCacheScenario(browser, harness) {
+   }
+ }
+ 
++/* ------------------------------------------------------------------ scenario 9 (I1) */
++
++async function degenerateFullFailureScenario(browser, harness) {
++  const stamp = '2026-11-01T00:00:00.000Z'
++  const a = keyed(FU_A)
++  const seed = projectSeed({
++    id: 'fu-degenerate', title: '完全失败退化形态', query: 'degenerate probe',
++    papers: [a], seenKeys: [a.key], lastCheckedAt: stamp, lastCheckFailedSources: [],
++  })
++  const app = await openApp(browser, harness, {
++    // The server's reachable complete-failure shape: HTTP 200, zero papers, all three live sources failed.
++    search: () => ok([], ['crossref', 'openalex', 'arxiv']),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await followButton(page).click()
++    await followReceipt(page).getByText(/正在检查/).waitFor()
++    await until(async () => ({ ok: await followButton(page).isEnabled() }), 'the degenerate check settles')
++    const receiptText = await followReceipt(page).innerText()
++    assert((await followAlert(page).count()) === 1,
++      `the 200 all-failed shape must surface the failure alert, receipt was: ${receiptText}`)
++    const alertText = await followAlert(page).innerText()
++    assert(alertText.includes('所有文献来源均未返回'), `the alert must use the all_sources_failed wording: ${alertText}`)
++    assert(receiptText === '本次检查未成功，已见集合与上次检查时间保持不变。',
++      `the atomic failure receipt is required, got: ${receiptText}`)
++    assert((await page.getByText('检查完成：没有新文献。', { exact: true }).count()) === 0,
++      'a fully failed check must not claim 检查完成：没有新文献。')
++    const stored = (await readStored(page))[0]
++    assert(stored.lastCheckedAt === stamp, `lastCheckedAt must stay ${stamp}, got ${stored.lastCheckedAt}`)
++    assert(JSON.stringify(stored.seenKeys) === JSON.stringify([a.key]), 'seenKeys must stay exactly the seed')
++    assert(app.trace.searchCalls.length === 1, `the failed check issued exactly one request, saw ${app.trace.searchCalls.length}`)
++
++    // Evidence: the full-failure alert state on desktop and mobile.
++    const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-all-sources-failed.png')
++    await page.screenshot({ path: desktopShot, fullPage: true })
++    await page.setViewportSize({ width: 390, height: 844 })
++    await sleep(300)
++    await expectUntilVisible(followRegion(page), 'follow-up region at 390px')
++    const metrics = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
++    }))
++    assert(metrics.scrollWidth <= metrics.innerWidth,
++      `mobile horizontal overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
++    const mobileShot = join(harness.evidenceDir, 'mobile-390x844-all-sources-failed.png')
++    await page.screenshot({ path: mobileShot, fullPage: true })
++    await page.setViewportSize({ width: 1440, height: 1000 })
++
++    const receipts = await app.finish()
++    return {
++      ...receipts, alert: alertText, lastCheckedAt: stored.lastCheckedAt, mobileMetrics: metrics,
++      screenshots: [
++        { path: desktopShot, viewport: '1440x1000', state: 'HTTP 200 all-sources-failed: alert + atomic receipt' },
++        { path: mobileShot, viewport: '390x844', state: 'the same alert state at 390px, no horizontal overflow' },
++      ],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 10 (2-of-3 negative control) */
++
++async function twoOfThreeFailedScenario(browser, harness) {
++  const stamp = '2026-11-01T00:00:00.000Z'
++  const a = keyed(FU_A)
++  const seed = projectSeed({
++    id: 'fu-two-of-three', title: '两源失败负控', query: 'two of three probe',
++    papers: [a], seenKeys: [a.key], lastCheckedAt: stamp,
++  })
++  const app = await openApp(browser, harness, {
++    // The third source succeeded with zero results: a successful check, not a complete failure.
++    search: () => ok([], ['crossref', 'openalex']),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    const receiptText = await followReceipt(page).innerText()
++    assert(receiptText === '检查完成：返回的来源中没有新文献。',
++      `zero fresh with partial failure needs the honest receipt, got: ${receiptText}`)
++    const regionText = await followRegion(page).innerText()
++    assert(regionText.includes('Crossref') && regionText.includes('OpenAlex'),
++      `both failed sources must be named, got: ${regionText}`)
++    assert(regionText.includes('结果可能不完整'), `the partial-failure warning is required, got: ${regionText}`)
++    assert(!regionText.includes('所有文献来源均未返回'), '2-of-3 failed is not a complete failure')
++    assert((await followAlert(page).count()) === 0, 'a successful check must not raise the failure alert')
++    const stored = (await readStored(page))[0]
++    assert(stored.lastCheckedAt !== null && Date.parse(stored.lastCheckedAt) > Date.parse(stamp),
++      `this successful check must advance lastCheckedAt, got ${stored.lastCheckedAt}`)
++    assert(app.trace.searchCalls.length === 1, `one check is one search, saw ${app.trace.searchCalls.length}`)
++    const receipts = await app.finish()
++    return { ...receipts, receipt: receiptText, lastCheckedAt: stored.lastCheckedAt }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 11 (M1) */
++
++async function reloadWarningScenario(browser, harness) {
++  const seed = projectSeed({ id: 'fu-reload', title: '警告持久化', query: 'reload warning probe' })
++  const app = await openApp(browser, harness, {
++    search: () => ok([FU_D], ['arxiv']),
++    compare: () => { throw new Error('no compare on the follow-up path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    await expectFresh(page, [FU_D], 'the partial check reports the returned paper')
++    const beforeText = await followRegion(page).innerText()
++    assert(beforeText.includes('arXiv'), `the failed source must be named before reload: ${beforeText}`)
++    const storedBefore = (await readStored(page))[0]
++    assert(JSON.stringify(storedBefore.lastCheckFailedSources) === JSON.stringify(['arxiv']), 'the warning is persisted')
++    assert(storedBefore.lastCheckedAt !== null, 'the successful check stamped lastCheckedAt')
++    const callsBeforeReload = app.trace.searchCalls.length
++
++    await page.reload({ waitUntil: 'domcontentloaded' })
++    await forms(page).input.waitFor()
++    await until(async () => ({
++      ok: (await followRegion(page).innerText()).includes('arXiv'),
++    }), 'the persisted arXiv warning must survive a reload')
++    const regionText = await followRegion(page).innerText()
++    assert(regionText.includes('结果可能不完整'), `the warning wording survives the reload, got: ${regionText}`)
++    assert(regionText.includes(`上次检查：${storedBefore.lastCheckedAt}`), 'the check stamp survives the reload')
++    assert(app.trace.searchCalls.length === callsBeforeReload, 'a reload must not replay the search')
++    assert((await freshLinks(page).count()) === 0, 'the session-only fresh list must not resurrect after reload')
++    const storedAfter = (await readStored(page))[0]
++    assert(storedAfter.lastCheckedAt === storedBefore.lastCheckedAt, 'reload does not move the stamp')
++    assert(JSON.stringify(storedAfter.lastCheckFailedSources) === JSON.stringify(['arxiv']), 'reload keeps the persisted warning')
++
++    const shot = join(harness.evidenceDir, 'desktop-1440x1000-reload-warning.png')
++    await page.screenshot({ path: shot, fullPage: true })
++    const receipts = await app.finish()
++    return {
++      ...receipts, regionText,
++      screenshots: [{ path: shot, viewport: '1440x1000', state: 'after reload: persisted arXiv warning restored, fresh list gone' }],
++    }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
++/* ------------------------------------------------------------------ scenario 12 (M5) */
++
++async function searchInvalidatesFollowUpScenario(browser, harness) {
++  const queryA = 'follow-up reset probe A'
++  const queryB = 'brand new search probe B'
++  const seed = projectSeed({ id: 'fu-reset', title: '新检索作废回执', query: queryA })
++  const app = await openApp(browser, harness, {
++    search: (url, index) => (index === 0 ? ok([FU_A]) : ok([FU_B], ['openalex'])),
++    compare: () => { throw new Error('no compare on this path') },
++    initScripts: [seedInit([seed])],
++  })
++  const { page } = app
++  try {
++    await forms(page).input.waitFor()
++    await checkFollow(page)
++    await expectFresh(page, [FU_A], 'the follow-up reports FU_A')
++    assert(new URL(app.trace.searchCalls[0]).searchParams.get('q') === queryA, 'the first call is the follow-up on query A')
++
++    // A new TopicSearch submit succeeds and updates the library: the old follow-up receipt is void.
++    await forms(page).input.fill(queryB)
++    await forms(page).search.click()
++    await until(async () => ({
++      ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([FU_B.title]),
++      value: await libraryTitles(page),
++    }), `the new search shows FU_B, got ${JSON.stringify(await libraryTitles(page))}`)
++    assert(app.trace.searchCalls.length === 2, `one follow-up plus one search, saw ${app.trace.searchCalls.length}`)
++    assert(new URL(app.trace.searchCalls[1]).searchParams.get('q') === queryB, 'the second call is the new query B')
++    assert((await freshLinks(page).count()) === 0, 'the old FU_A fresh list must be invalidated by the new search')
++    const receiptText = await followReceipt(page).innerText()
++    assert(receiptText === '点击「检查新文献」按当前检索式复查，不会自动推送。',
++      `the follow-up receipt resets to the default hint, got: ${receiptText}`)
++    const regionText = await followRegion(page).innerText()
++    assert(!regionText.includes(FU_A.title), `FU_A must not linger in the follow-up region: ${regionText}`)
++    assert(regionText.includes('OpenAlex') && regionText.includes('结果可能不完整'),
++      `the warning describes the latest successful update (this search), got: ${regionText}`)
++    const stored = (await readStored(page))[0]
++    assert(JSON.stringify(stored.lastCheckFailedSources) === JSON.stringify(['openalex']), 'the search persists its own failed sources')
++    const receipts = await app.finish()
++    return { ...receipts, receipt: receiptText, regionText }
++  } catch (error) {
++    await app.context.close()
++    throw error
++  }
++}
++
+ /* ------------------------------------------------------------------ runner */
+ 
+ const SCENARIOS = [
+@@ -654,6 +860,10 @@ const SCENARIOS = [
+   ['switcher: create / switch / delete dialog, zero auto requests', switcherScenario],
+   ['switching cancels an in-flight follow-up', cancelOnSwitchScenario],
+   ['F6: tampered localStorage cache re-validated to 未知', tamperedCacheScenario],
++  ['I1: HTTP 200 all-sources-failed stays atomic with the failure alert', degenerateFullFailureScenario],
++  ['2-of-3 failed with zero fresh: honest receipt, stamp advances', twoOfThreeFailedScenario],
++  ['M1: the persisted source warning survives a reload', reloadWarningScenario],
++  ['M5: a successful new search voids the old follow-up receipt', searchInvalidatesFollowUpScenario],
+ ]
+ 
+ export async function run(browser, harness) {

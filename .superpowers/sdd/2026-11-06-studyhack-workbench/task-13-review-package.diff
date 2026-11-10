@@ -1,0 +1,615 @@
+=== Task 13 review package | BASE=task-12-head | controller git diff --no-index ===
+=== MODIFIED: package.json (base -> live) ===
+diff --git a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-12-head/package.json b/package.json
+index 744a662..cf00c3a 100644
+--- a/.superpowers/sdd/2026-11-06-studyhack-workbench/task-12-head/package.json
++++ b/package.json
+@@ -11,7 +11,9 @@
+     "preview": "vite preview --host 127.0.0.1",
+     "test": "vitest run",
+     "test:watch": "vitest",
+-    "typecheck": "tsc --noEmit"
++    "typecheck": "tsc --noEmit",
++    "verify": "node scripts/verify.mjs",
++    "test:e2e": "node e2e/run-all.mjs"
+   },
+   "dependencies": {
+     "react": "19.2.6",
+=== CREATED: scripts/verify-dist.mjs ===
+diff --git a/scripts/verify-dist.mjs b/scripts/verify-dist.mjs
+new file mode 100644
+index 0000000..7b0c255
+--- /dev/null
++++ b/scripts/verify-dist.mjs
+@@ -0,0 +1,159 @@
++/**
++ * Build-product resource gate for StudyHack.
++ *
++ * checkDist(distDir) reads the real shipped `dist`, measures first-load gzip transfer against the
++ * product budget (initial JS <= 200 KiB, total <= 350 KiB, KiB = 1024, gzip level 9), fingerprints
++ * every product file with SHA-256, and scans for forbidden heavy-library tokens, server Secret names
++ * and database files. Any violation -> ok:false; the CLI wrapper exits 1 on failure, 0 on success.
++ *
++ * Secret name provenance (read live, not guessed): functions/providers/glm.ts:49 serverApiKey() reads
++ * exactly `GLM_API_KEY` from the Deno environment; functions/config.ts declares no other Secret name
++ * (only APP_VERSION / DAILY_COMPARE_LIMIT / GLM_MODEL). So GLM_API_KEY is the identifier that must
++ * never appear in a browser product.
++ */
++import { createHash } from 'node:crypto'
++import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
++import { dirname, join, relative, resolve, sep } from 'node:path'
++import { fileURLToPath } from 'node:url'
++import { gzipSync } from 'node:zlib'
++
++const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
++
++const KIB = 1024
++const INITIAL_JS_LIMIT = 200 * KIB
++const TOTAL_LIMIT = 350 * KIB
++const FORBIDDEN_TOKENS = ['mermaid', 'elk', 'katex']
++const SECRET_NAMES = ['GLM_API_KEY']
++const DB_EXTENSIONS = ['.db', '.sqlite']
++
++function toPosix(relPath) {
++  return relPath.split(sep).join('/')
++}
++
++/** Collects same-origin script / modulepreload / stylesheet / icon references from index.html. */
++function collectRefs(html) {
++  const refs = []
++  for (const match of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
++    refs.push({ url: match[1], kind: 'script' })
++  }
++  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
++    const tag = match[0]
++    const relMatch = tag.match(/\brel\s*=\s*["']([^"']+)["']/i)
++    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i)
++    if (!relMatch || !hrefMatch) continue
++    const rel = relMatch[1].toLowerCase()
++    const url = hrefMatch[1]
++    if (rel.includes('modulepreload')) refs.push({ url, kind: 'modulepreload' })
++    else if (rel.includes('stylesheet')) refs.push({ url, kind: 'stylesheet' })
++    else if (rel.includes('icon')) refs.push({ url, kind: 'icon' })
++  }
++  return refs
++}
++
++/** Resolves a same-origin reference to a dist file path; external/data URLs return null. */
++function resolveRef(distDir, url) {
++  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) return null
++  const clean = url.split('#')[0].split('?')[0]
++  if (clean === '') return null
++  return join(distDir, clean.replace(/^\/+/, ''))
++}
++
++function walkFiles(dir, base = dir) {
++  const out = []
++  for (const entry of readdirSync(dir, { withFileTypes: true })) {
++    const full = join(dir, entry.name)
++    if (entry.isDirectory()) out.push(...walkFiles(full, base))
++    else if (entry.isFile()) out.push(full)
++  }
++  return out
++}
++
++function gzipBytes(buf) {
++  return gzipSync(buf, { level: 9 }).length
++}
++
++export function checkDist(distDir) {
++  const root = resolve(distDir)
++  const failures = []
++  const files = []
++  const fileIndex = new Map()
++
++  const indexPath = join(root, 'index.html')
++  if (!existsSync(indexPath)) {
++    return { ok: false, failures: [`missing index.html in ${root}`], initialJsGzipBytes: 0, totalGzipBytes: 0, files }
++  }
++
++  // Fingerprint + scan every product file.
++  for (const full of walkFiles(root)) {
++    const relPath = toPosix(relative(root, full))
++    const buf = readFileSync(full)
++    const sha256 = createHash('sha256').update(buf).digest('hex')
++    const gz = gzipBytes(buf)
++    const record = { path: relPath, sha256, bytes: buf.length, gzipBytes: gz }
++    files.push(record)
++    fileIndex.set(full, record)
++
++    const lowerName = relPath.toLowerCase()
++    if (DB_EXTENSIONS.some(ext => lowerName.endsWith(ext))) {
++      failures.push(`database file not allowed: ${relPath}`)
++    }
++    const text = buf.toString('utf8').toLowerCase()
++    for (const token of FORBIDDEN_TOKENS) {
++      if (text.includes(token)) failures.push(`forbidden token "${token}" found in ${relPath}`)
++    }
++    const raw = buf.toString('utf8')
++    for (const name of SECRET_NAMES) {
++      if (raw.includes(name)) failures.push(`secret name "${name}" found in ${relPath}`)
++    }
++  }
++
++  // Measure first-load transfer from the same-origin references in index.html.
++  const html = readFileSync(indexPath, 'utf8')
++  const refs = collectRefs(html)
++  const initialSeen = new Set()
++  const totalSeen = new Set()
++  let initialJsGzipBytes = 0
++  let totalGzipBytes = 0
++  for (const ref of refs) {
++    const full = resolveRef(root, ref.url)
++    if (full === null) continue
++    const record = fileIndex.get(full)
++    if (!record) {
++      if (!existsSync(full) || !statSync(full).isFile()) failures.push(`referenced asset missing: ${ref.url}`)
++      continue
++    }
++    if (!totalSeen.has(full)) {
++      totalSeen.add(full)
++      totalGzipBytes += record.gzipBytes
++    }
++    if ((ref.kind === 'script' || ref.kind === 'modulepreload') && !initialSeen.has(full)) {
++      initialSeen.add(full)
++      initialJsGzipBytes += record.gzipBytes
++    }
++  }
++
++  if (initialJsGzipBytes > INITIAL_JS_LIMIT) {
++    failures.push(`initial JS gzip ${initialJsGzipBytes} bytes exceeds 200 KiB (${INITIAL_JS_LIMIT} bytes)`)
++  }
++  if (totalGzipBytes > TOTAL_LIMIT) {
++    failures.push(`total transfer gzip ${totalGzipBytes} bytes exceeds 350 KiB (${TOTAL_LIMIT} bytes)`)
++  }
++
++  files.sort((a, b) => a.path.localeCompare(b.path))
++  return { ok: failures.length === 0, failures, initialJsGzipBytes, totalGzipBytes, files }
++}
++
++const isMain = process.argv[1]
++  && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
++if (isMain) {
++  const distDir = process.argv[2] ? resolve(process.argv[2]) : join(projectRoot, 'dist')
++  const result = checkDist(distDir)
++  console.log(JSON.stringify(result, null, 2))
++  if (!result.ok) {
++    console.error(`\ncheckDist FAILED (${result.failures.length} violation(s)):`)
++    for (const failure of result.failures) console.error(`  - ${failure}`)
++    process.exit(1)
++  }
++  console.log(`\ncheckDist OK: initial JS ${result.initialJsGzipBytes} B gzip, total ${result.totalGzipBytes} B gzip, ${result.files.length} files`)
++  process.exit(0)
++}
+\ No newline at end of file
+=== CREATED: scripts/verify.mjs ===
+diff --git a/scripts/verify.mjs b/scripts/verify.mjs
+new file mode 100644
+index 0000000..2d8ed74
+--- /dev/null
++++ b/scripts/verify.mjs
+@@ -0,0 +1,91 @@
++/**
++ * One-key verification backbone for StudyHack (R13-4).
++ *
++ * Runs test -> typecheck -> build -> checkDist -> run-all IN ORDER, capturing each step's REAL exit
++ * code via spawnSync(process.execPath, [...]) (never a tail/pipe rc). Any rc != 0 stops immediately.
++ * Records every step {command, rc, durationMs} plus the overall rc into
++ * artifacts/YYYYMMDDTHHMMSSZ-verify/manifest.json (UTC taken now), and exits with the overall rc
++ * (= first failing step's rc, or 0 when all green). Per-step stdout/stderr is saved alongside.
++ *
++ * Usage: npm run verify  (== node scripts/verify.mjs)
++ */
++import { spawnSync } from 'node:child_process'
++import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
++import { dirname, join, resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
++
++function utcStamp(date = new Date()) {
++  const p = n => String(n).padStart(2, '0')
++  return `${date.getUTCFullYear()}${p(date.getUTCMonth() + 1)}${p(date.getUTCDate())}T${p(date.getUTCHours())}${p(date.getUTCMinutes())}${p(date.getUTCSeconds())}Z`
++}
++
++const stamp = utcStamp()
++const verifyDir = join(projectRoot, 'artifacts', `${stamp}-verify`)
++const e2eDir = join(projectRoot, 'artifacts', `${stamp}-e2e`)
++mkdirSync(verifyDir, { recursive: true })
++
++const STEPS = [
++  { name: 'test', args: [join('node_modules', 'vitest', 'vitest.mjs'), 'run'] },
++  { name: 'typecheck', args: [join('node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'] },
++  { name: 'build', args: [join('scripts', 'build.mjs')] },
++  { name: 'checkDist', args: [join('scripts', 'verify-dist.mjs')] },
++  { name: 'run-all', args: [join('e2e', 'run-all.mjs'), e2eDir] },
++]
++
++const startedAt = new Date().toISOString()
++const steps = []
++let overallRc = 0
++
++for (const step of STEPS) {
++  const command = `node ${step.args.join(' ')}`
++  console.log(`\n=== [verify] ${step.name}: ${command} ===`)
++  const started = Date.now()
++  const result = spawnSync(process.execPath, step.args, {
++    cwd: projectRoot,
++    encoding: 'utf8',
++    windowsHide: true,
++    maxBuffer: 64 * 1024 * 1024,
++  })
++  const durationMs = Date.now() - started
++  const rc = typeof result.status === 'number' ? result.status : 1
++  const stdout = result.stdout ?? ''
++  const stderr = result.stderr ?? ''
++  if (stdout) process.stdout.write(stdout)
++  if (stderr) process.stderr.write(stderr)
++  if (result.error) console.error(`[verify] spawn error: ${result.error.message}`)
++  writeFileSync(join(verifyDir, `${step.name}.log`), `command: ${command}\nrc: ${rc}\ndurationMs: ${durationMs}\n\n--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}`, 'utf8')
++  steps.push({ name: step.name, command, rc, durationMs })
++  console.log(`=== [verify] ${step.name} rc=${rc} (${(durationMs / 1000).toFixed(1)}s) ===`)
++  if (rc !== 0) {
++    overallRc = rc
++    console.error(`\n[verify] STOP: step "${step.name}" failed with rc=${rc}`)
++    break
++  }
++}
++
++// Attach per-suite e2e PASS counts when run-all produced its summary.
++let e2e = null
++const summaryPath = join(e2eDir, 'run-all-summary.json')
++if (existsSync(summaryPath)) {
++  try {
++    const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
++    e2e = { outputDir: e2eDir, overallRc: summary.overallRc, totalPassed: summary.totalPassed, totalScenarios: summary.totalScenarios, suites: summary.suites }
++  } catch (error) {
++    e2e = { outputDir: e2eDir, parseError: error instanceof Error ? error.message : String(error) }
++  }
++}
++
++const manifest = {
++  stamp,
++  startedAt,
++  finishedAt: new Date().toISOString(),
++  overallRc,
++  steps,
++  e2e,
++}
++const manifestPath = join(verifyDir, 'manifest.json')
++writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
++console.log(`\n[verify] overall rc=${overallRc}; manifest: ${manifestPath}`)
++process.exit(overallRc)
+\ No newline at end of file
+=== CREATED: scripts/public-smoke.mjs ===
+diff --git a/scripts/public-smoke.mjs b/scripts/public-smoke.mjs
+new file mode 100644
+index 0000000..0bcb6ad
+--- /dev/null
++++ b/scripts/public-smoke.mjs
+@@ -0,0 +1,99 @@
++/**
++ * Credential-free public smoke shape for StudyHack (R13-5).
++ *
++ * Accepts ONLY a user-confirmed public URL. With no URL argument it prints usage and exits 2 --
++ * it never fabricates or guesses a URL. With a URL it issues credential-free fetches (no cookie /
++ * token / authorization header) and checks: HTML 200 + entry-asset reference, entry asset 200,
++ * /functions/v1/app/health 200, and an unknown path 404. Any mismatch -> exit 1; all match -> exit 0.
++ *
++ * This does NOT replace browser acceptance, and Task 13 does NOT run it against any public URL
++ * (public smoke belongs to Task 16/17 after authorization). It is self-tested only against a local
++ * mock/preview to prove the shape.
++ *
++ * Usage: node scripts/public-smoke.mjs <url>
++ */
++import { randomBytes } from 'node:crypto'
++
++function usage() {
++  console.error('Usage: node scripts/public-smoke.mjs <url>')
++  console.error('  <url> must be a user-confirmed public http(s) URL. No URL is guessed or defaulted.')
++}
++
++const arg = process.argv[2]
++if (!arg) {
++  usage()
++  process.exit(2)
++}
++
++let base
++try {
++  base = new URL(arg)
++  if (base.protocol !== 'http:' && base.protocol !== 'https:') throw new Error(`unsupported protocol ${base.protocol}`)
++} catch (error) {
++  console.error(`invalid URL: ${error instanceof Error ? error.message : String(error)}`)
++  usage()
++  process.exit(2)
++}
++
++/** Credential-free fetch: explicitly no cookie/token/authorization, no cached response. */
++function smokeFetch(url) {
++  // `connection: close` avoids lingering undici keep-alive sockets so the process can drain gracefully.
++  return fetch(url, { redirect: 'follow', headers: { connection: 'close' }, cache: 'no-store' })
++}
++
++function findEntryAsset(html, baseUrl) {
++  const scriptMatch = html.match(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i)
++  const preloadMatch = html.match(/<link\b[^>]*\brel\s*=\s*["']modulepreload["'][^>]*\bhref\s*=\s*["']([^"']+)["']/i)
++    || html.match(/<link\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*\brel\s*=\s*["']modulepreload["']/i)
++  const ref = (scriptMatch && scriptMatch[1]) || (preloadMatch && preloadMatch[1])
++  if (!ref || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith('//')) return null
++  return new URL(ref, baseUrl)
++}
++
++const checks = []
++function record(name, ok, detail) {
++  checks.push({ name, ok, detail })
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${detail}`)
++}
++
++const origin = base.origin
++const unknownPath = `/__studyhack_unknown_${randomBytes(6).toString('hex')}__`
++
++try {
++  // 1. HTML 200 + entry-asset reference.
++  const htmlResponse = await smokeFetch(base.href)
++  const html = await htmlResponse.text()
++  const entryAsset = findEntryAsset(html, base.href)
++  record('html-200', htmlResponse.status === 200, `status=${htmlResponse.status}`)
++  record('html-entry-ref', entryAsset !== null, entryAsset ? `entry=${entryAsset.href}` : 'no same-origin entry asset reference found')
++
++  // 2. Entry asset 200.
++  if (entryAsset) {
++    const assetResponse = await smokeFetch(entryAsset.href)
++    record('entry-asset-200', assetResponse.status === 200, `status=${assetResponse.status} url=${entryAsset.href}`)
++  } else {
++    record('entry-asset-200', false, 'skipped: no entry asset reference')
++  }
++
++  // 3. Health 200.
++  const healthUrl = new URL('/functions/v1/app/health', origin)
++  const healthResponse = await smokeFetch(healthUrl.href)
++  record('health-200', healthResponse.status === 200, `status=${healthResponse.status} url=${healthUrl.href}`)
++
++  // 4. Unknown path 404.
++  const unknownUrl = new URL(unknownPath, origin)
++  const unknownResponse = await smokeFetch(unknownUrl.href)
++  record('unknown-path-404', unknownResponse.status === 404, `status=${unknownResponse.status} url=${unknownUrl.href}`)
++} catch (error) {
++  record('fetch', false, error instanceof Error ? error.message : String(error))
++}
++
++const failed = checks.filter(check => !check.ok)
++console.log(`\npublic-smoke: ${checks.length - failed.length}/${checks.length} checks passed (credential-free)`)
++if (failed.length) {
++  console.error(`public-smoke FAILED: ${failed.map(check => check.name).join(', ')}`)
++  process.exitCode = 1
++} else {
++  console.log('public-smoke OK')
++  process.exitCode = 0
++}
+\ No newline at end of file
+=== CREATED: e2e/run-all.mjs ===
+diff --git a/e2e/run-all.mjs b/e2e/run-all.mjs
+new file mode 100644
+index 0000000..207b6e7
+--- /dev/null
++++ b/e2e/run-all.mjs
+@@ -0,0 +1,89 @@
++/**
++ * Single-service / single-browser aggregate e2e entry for StudyHack.
++ *
++ * Reuses the shipped harness (R13-1): one `withHarness` boots one OS-reserved-port `vite preview`
++ * of the real dist plus one local Edge instance, and releases both in `finally`. We never spawn our
++ * own preview, never hardcode a port, and never use channel:'msedge' (which would download a browser).
++ *
++ * Per R13-2 each suite writes same-named evidence files, so every suite gets its own subdirectory:
++ * `mod.run(browser, { ...harness, evidenceDir: join(harness.evidenceDir, suiteName) })`. Suite files
++ * are consumed unchanged (only their `run` export); all third-party requests stay intercepted by each
++ * scenario's own route fixtures.
++ *
++ * Usage: node e2e/run-all.mjs [outputDir]   (default: artifacts/<UTC>-e2e)
++ * Writes run-all-summary.json with per-suite PASS counts; exits 1 if any suite fails.
++ */
++import { mkdir, readFile } from 'node:fs/promises'
++import { dirname, join, resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++import { withHarness, writeEvidence } from './harness.mjs'
++
++const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
++
++const SUITES = [
++  { name: 'library', file: './library.mjs' },
++  { name: 'matrix', file: './matrix.mjs' },
++  { name: 'follow-up', file: './follow-up.mjs' },
++  { name: 'states', file: './states.mjs' },
++  { name: 'accessibility', file: './accessibility.mjs' },
++]
++
++function utcStamp(date = new Date()) {
++  const p = n => String(n).padStart(2, '0')
++  return `${date.getUTCFullYear()}${p(date.getUTCMonth() + 1)}${p(date.getUTCDate())}T${p(date.getUTCHours())}${p(date.getUTCMinutes())}${p(date.getUTCSeconds())}Z`
++}
++
++const outputDir = process.argv[2] ? resolve(process.argv[2]) : join(projectRoot, 'artifacts', `${utcStamp()}-e2e`)
++
++async function main() {
++  const suites = await withHarness(async (browser, harness) => {
++    const results = []
++    for (const suite of SUITES) {
++      const sub = join(harness.evidenceDir, suite.name)
++      await mkdir(sub, { recursive: true })
++      const mod = await import(suite.file)
++      const started = Date.now()
++      let status = 'PASS'
++      let error = null
++      try {
++        await mod.run(browser, { ...harness, evidenceDir: sub })
++      } catch (caught) {
++        status = 'FAIL'
++        error = caught instanceof Error ? caught.message : String(caught)
++      }
++      let passed = 0
++      let total = 0
++      try {
++        const evidence = JSON.parse(await readFile(join(sub, 'browser-evidence.json'), 'utf8'))
++        passed = evidence.scenarios.length
++        total = evidence.scenarios.length + evidence.failures.length
++      } catch { /* suite did not produce evidence (e.g. crashed before writing) */ }
++      const durationMs = Date.now() - started
++      results.push({ name: suite.name, status, passed, total, durationMs, error, evidenceDir: sub })
++      console.log(`[run-all] ${suite.name}: ${status} ${passed}/${total} in ${(durationMs / 1000).toFixed(1)}s`)
++    }
++    return results
++  }, { outputDir })
++
++  const overallRc = suites.some(suite => suite.status === 'FAIL') ? 1 : 0
++  const totalPassed = suites.reduce((sum, suite) => sum + suite.passed, 0)
++  const totalScenarios = suites.reduce((sum, suite) => sum + suite.total, 0)
++  const summary = {
++    generatedAt: new Date().toISOString(),
++    outputDir,
++    overallRc,
++    totalPassed,
++    totalScenarios,
++    suites,
++  }
++  await writeEvidence('run-all-summary.json', summary, outputDir)
++  console.log(`\n[run-all] overall rc=${overallRc}; scenarios ${totalPassed}/${totalScenarios} passed across ${suites.length} suites`)
++  console.log(`[run-all] summary: ${join(outputDir, 'run-all-summary.json')}`)
++  process.exitCode = overallRc
++}
++
++main().catch(error => {
++  console.error(`\nrun-all FAILED\n${error instanceof Error ? error.stack ?? error.message : String(error)}`)
++  process.exitCode = 1
++})
+\ No newline at end of file
+=== CREATED: tests/verify-dist.test.ts ===
+diff --git a/tests/verify-dist.test.ts b/tests/verify-dist.test.ts
+new file mode 100644
+index 0000000..622249a
+--- /dev/null
++++ b/tests/verify-dist.test.ts
+@@ -0,0 +1,120 @@
++import { afterEach, describe, expect, it } from 'vitest'
++import { createHash, randomBytes } from 'node:crypto'
++import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { dirname, join } from 'node:path'
++import { gzipSync } from 'node:zlib'
++// @ts-ignore -- verify-dist.mjs is a plain Node ESM module with no bundled type declarations
++import { checkDist as checkDistUntyped } from '../scripts/verify-dist.mjs'
++
++type DistFile = { path: string; sha256: string; bytes: number; gzipBytes: number }
++type DistResult = {
++  ok: boolean
++  failures: string[]
++  initialJsGzipBytes: number
++  totalGzipBytes: number
++  files: DistFile[]
++}
++const checkDist = checkDistUntyped as (distDir: string) => DistResult
++
++const KIB = 1024
++const BASE_HTML = `<!doctype html>
++<html lang="zh-CN"><head><meta charset="UTF-8" />
++<script type="module" crossorigin src="/assets/entry.js"></script>
++<link rel="stylesheet" crossorigin href="/assets/style.css">
++</head><body><div id="root"></div></body></html>`
++const ENTRY_JS = 'console.log("studyhack entry")\n'
++const STYLE_CSS = 'body{margin:0}\n'
++
++const tempDirs: string[] = []
++
++/** Builds a real temp dist that checkDist actually reads (implants land in-tree, not on a decoy). */
++function makeDist(files: Record<string, string | Buffer>, html = BASE_HTML): string {
++  const dir = mkdtempSync(join(tmpdir(), 'studyhack-verify-dist-'))
++  tempDirs.push(dir)
++  writeFileSync(join(dir, 'index.html'), html, 'utf8')
++  for (const [rel, content] of Object.entries(files)) {
++    const target = join(dir, rel)
++    mkdirSync(dirname(target), { recursive: true })
++    writeFileSync(target, content)
++  }
++  return dir
++}
++
++function baseFiles(): Record<string, string> {
++  return { 'assets/entry.js': ENTRY_JS, 'assets/style.css': STYLE_CSS }
++}
++
++afterEach(() => {
++  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
++})
++
++describe('checkDist resource budget gate', () => {
++  it('passes a normal small product and fingerprints every file', () => {
++    const dir = makeDist(baseFiles())
++    const result = checkDist(dir)
++    expect(result.ok).toBe(true)
++    expect(result.failures).toEqual([])
++    expect(result.initialJsGzipBytes).toBeGreaterThan(0)
++    expect(result.initialJsGzipBytes).toBeLessThanOrEqual(200 * KIB)
++    expect(result.totalGzipBytes).toBeGreaterThanOrEqual(result.initialJsGzipBytes)
++    expect(result.totalGzipBytes).toBeLessThanOrEqual(350 * KIB)
++    // index.html + entry.js + style.css, each with a real SHA-256 and gzip size.
++    expect(result.files).toHaveLength(3)
++    for (const file of result.files) {
++      expect(file.sha256).toMatch(/^[0-9a-f]{64}$/)
++      const raw = readFileSync(join(dir, file.path))
++      expect(file.bytes).toBe(raw.length)
++      expect(file.gzipBytes).toBe(gzipSync(raw, { level: 9 }).length)
++      expect(file.sha256).toBe(createHash('sha256').update(raw).digest('hex'))
++    }
++  })
++
++  it('fires on entry JS over the 200 KiB gzip budget, then clears on restore', () => {
++    const dir = makeDist(baseFiles())
++    expect(checkDist(dir).ok).toBe(true)
++
++    // Implant: incompressible random bytes gzip to ~their own size, well over 200 KiB.
++    writeFileSync(join(dir, 'assets/entry.js'), randomBytes(220 * KIB))
++    const fired = checkDist(dir)
++    expect(fired.ok).toBe(false)
++    expect(fired.initialJsGzipBytes).toBeGreaterThan(200 * KIB)
++    expect(fired.failures.some(f => /initial JS/i.test(f) && /200/.test(f))).toBe(true)
++
++    // Restore the small entry: the gate must go green again.
++    writeFileSync(join(dir, 'assets/entry.js'), ENTRY_JS, 'utf8')
++    expect(checkDist(dir).ok).toBe(true)
++  })
++
++  it('fires on a chunk containing mermaid, then clears on restore', () => {
++    const dir = makeDist(baseFiles())
++    expect(checkDist(dir).ok).toBe(true)
++
++    const html = BASE_HTML.replace(
++      '</head>',
++      '<link rel="modulepreload" href="/assets/chunk.js"></head>',
++    )
++    writeFileSync(join(dir, 'index.html'), html, 'utf8')
++    writeFileSync(join(dir, 'assets/chunk.js'), 'export const diagram = "mermaid"\n', 'utf8')
++    const fired = checkDist(dir)
++    expect(fired.ok).toBe(false)
++    expect(fired.failures.some(f => /mermaid/i.test(f))).toBe(true)
++
++    rmSync(join(dir, 'assets/chunk.js'))
++    writeFileSync(join(dir, 'index.html'), BASE_HTML, 'utf8')
++    expect(checkDist(dir).ok).toBe(true)
++  })
++
++  it('fires on an asset leaking the GLM_API_KEY secret name, then clears on restore', () => {
++    const dir = makeDist(baseFiles())
++    expect(checkDist(dir).ok).toBe(true)
++
++    writeFileSync(join(dir, 'assets/config.js'), 'const name = "GLM_API_KEY"\n', 'utf8')
++    const fired = checkDist(dir)
++    expect(fired.ok).toBe(false)
++    expect(fired.failures.some(f => /GLM_API_KEY/.test(f))).toBe(true)
++
++    rmSync(join(dir, 'assets/config.js'))
++    expect(checkDist(dir).ok).toBe(true)
++  })
++})
+\ No newline at end of file
