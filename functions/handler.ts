@@ -2,8 +2,10 @@ import type { ComparisonColumn } from './core/matrix.ts'
 import type { Paper } from './core/paper.ts'
 import type { SearchResult } from './providers/search.ts'
 import { APP_VERSION, DAILY_COMPARE_LIMIT } from './config.ts'
+import { RATE_LIMIT_RPM } from '../shared/config/limits.ts'
 import { classifySearch } from '../shared/contracts/source-errors.ts'
 import { structuredLog, type LogFields } from '../shared/log/structured-log.ts'
+import { createRateLimiter, type RateLimiter } from './platform/rate-limit.ts'
 
 export type CompareInput = {
   requestId: string
@@ -20,6 +22,8 @@ export type HandlerDeps = {
     claim(day: string, limit: number): Promise<QuotaClaim>
     release(day: string, slot: number): Promise<void>
   }
+  rateLimit?: RateLimiter
+  rateLimitRpm?: number
   now(): Date
 }
 export type Handler = (request: Request) => Promise<Response>
@@ -44,6 +48,7 @@ const COMPARE_STATUS = new Map<string, number>([
   ['payload_too_large', 413],
   ['service_not_configured', 503],
   ['quota_exhausted', 429],
+  ['rate_limited', 429],
   ['quota_unavailable', 503],
   ['upstream_rate_limited', 503],
   ['upstream_timeout', 504],
@@ -162,11 +167,29 @@ function utcDay(now: Date): string {
   return now.toISOString().slice(0, 10)
 }
 
-export const createHandler: CreateHandler = (deps = {}) => async request => {
+export const createHandler: CreateHandler = (deps = {}) => {
+  // One limiter per handler instance: a per-request limiter would reset its window every call.
+  const limiter = deps.rateLimit ?? createRateLimiter()
+  const rpmLimit = deps.rateLimitRpm ?? RATE_LIMIT_RPM
+  return async request => {
   const startedAt = Date.now()
   const pathname = new URL(request.url).pathname
   const { traceId, spanId } = traceFromHeader(request.headers.get('traceparent'))
   const genId = crypto.randomUUID()
+  const subject = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local'
+  const rateReject = (rid: string): Response | null => {
+    const decision = limiter.check(subject, rpmLimit)
+    if (decision.allowed) return null
+    structuredLog('WARN', 'quota.reject', {
+      ...ctx(rid),
+      limit_name: 'rate_limit_rpm',
+      limit_value: decision.limit,
+      observed_value: decision.observed,
+      window_ms: decision.windowMs,
+      error_code: 'RATE_LIMITED',
+    })
+    return failure('rate_limited', ctx(rid))
+  }
   const routeLabel = matchesRoute(pathname, 'health') ? 'health'
     : matchesRoute(pathname, 'compare') ? 'compare'
       : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
@@ -187,6 +210,8 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
   }
   if (matchesRoute(pathname, 'compare')) {
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
+    const rateLimitedCompare = rateReject(genId)
+    if (rateLimitedCompare) return rateLimitedCompare
     let body: Uint8Array | 'too_large'
     try {
       body = await readBoundedBody(request)
@@ -237,6 +262,8 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
   structuredLog('INFO', 'request.start', ctx(genId))
   const rid = genId
+  const rateLimitedSearch = rateReject(rid)
+  if (rateLimitedSearch) return rateLimitedSearch
   const query = (new URL(request.url).searchParams.get('q') ?? '').trim()
   if (!query || query.length > 120) return failure('invalid_input', ctx(rid))
   if (!deps.search) return failure('service_not_configured', ctx(rid))
@@ -260,5 +287,6 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
       return failure('upstream_timeout', ctx(rid))
     }
     return failure('internal_error', ctx(rid))
+  }
   }
 }

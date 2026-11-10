@@ -21,3 +21,6 @@ export const SEARCH_TIMEOUT_MS = 12_000
 
 /** limit_name: source_timeout_ms — per-source budget; parallel sources take the max, not the sum. */
 export const SEARCH_SOURCE_TIMEOUT_MS = 8_000
+
+/** limit_name: rate_limit_rpm — per-subject burst guard (requests/minute). Pending a load-test baseline. */
+export const RATE_LIMIT_RPM = 30
