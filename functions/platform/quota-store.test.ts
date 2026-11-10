@@ -1,7 +1,6 @@
 /**
  * Deno tests for the database-backed quota store including slot release.
- * STATUS: 待运行 — Deno is not installed as of 2026-11-10; run with
- * `deno test functions/platform/quota-store.test.ts` once ready.
+ * Ran for the first time on 2026-11-10 after Deno 2.9.2 was installed.
  */
 import assert from 'node:assert/strict'
 import {
@@ -13,14 +12,39 @@ import {
 } from './quota-store.ts'
 
 /**
- * In-memory Supabase-shaped client with real unique (day,slot) semantics: rows live in a Map,
- * an insert of an existing key returns empty data (conflict), delete removes the row.
+ * In-memory Supabase-shaped client with real unique (day,slot) semantics. Actions are deferred
+ * until the query is awaited (matching the builder order in production): `delete().eq().eq()`
+ * must delete using the filters supplied by `eq`, and a read must return the rows already stored.
  */
 function memoryDb(): QuotaDb {
   const rows = new Map<string, Record<string, unknown>>()
   const keyOf = (day: string, slot: number) => `${day}:${slot}`
 
-  function chain(day: string | null, slot: number | null, mode: 'read' | 'insert' | 'delete'): QuotaQuery {
+  function chain(): QuotaQuery {
+    let day: string | null = null
+    let slot: number | null = null
+    let maxRows: number | null = null
+    let pending: 'read' | 'insert' | 'delete' = 'read'
+    let insertRow: Record<string, unknown> | null = null
+
+    const settle = (): QuotaResult => {
+      if (pending === 'insert' && insertRow) {
+        const key = keyOf(String(insertRow.day), Number(insertRow.slot))
+        if (rows.has(key)) return { data: [], error: null }
+        rows.set(key, { ...insertRow })
+        return { data: [{ id: `row-${key}` }], error: null }
+      }
+      if (pending === 'delete') {
+        if (day !== null && slot !== null) rows.delete(keyOf(day, slot))
+        return { data: [], error: null }
+      }
+      let matched = [...rows.values()]
+      if (day !== null) matched = matched.filter(r => String(r.day) === day)
+      if (slot !== null) matched = matched.filter(r => Number(r.slot) === slot)
+      const data = matched.map(r => ({ slot: r.slot }))
+      return { data: maxRows !== null ? data.slice(0, maxRows) : data, error: null }
+    }
+
     const query: Partial<QuotaQuery> = {
       select: () => query as QuotaQuery,
       eq: (key: string, value: unknown) => {
@@ -28,32 +52,24 @@ function memoryDb(): QuotaDb {
         if (key === 'slot') slot = Number(value)
         return query as QuotaQuery
       },
-      limit: () => query as QuotaQuery,
+      limit: (count: number) => { maxRows = count; return query as QuotaQuery },
       insertIfAbsent: (row: Record<string, unknown>) => {
-        const key = keyOf(String(row.day), Number(row.slot))
-        const data = rows.has(key) ? [] : [{ id: `row-${key}` }]
-        if (!rows.has(key)) rows.set(key, { ...row })
-        const promise = Promise.resolve({ data, error: null } satisfies QuotaResult)
-        return Object.assign(query, { then: promise.then.bind(promise) }) as QuotaQuery
+        pending = 'insert'; insertRow = row; return query as QuotaQuery
       },
-      delete: () => {
-        const key = keyOf(String(day), Number(slot))
-        rows.delete(key)
-        const promise = Promise.resolve({ data: [], error: null } satisfies QuotaResult)
-        return Object.assign(query, { then: promise.then.bind(promise) }) as QuotaQuery
-      },
+      delete: () => { pending = 'delete'; return query as QuotaQuery },
     }
-    if (mode === 'read') {
-      const promise = Promise.resolve({ data: [], error: null } satisfies QuotaResult)
-      Object.assign(query, { then: promise.then.bind(promise) })
-    }
-    return query as QuotaQuery
+    const thenable = query as QuotaQuery
+    Object.assign(thenable, {
+      then: (onFulfilled?: (v: QuotaResult) => unknown, onRejected?: (e: unknown) => unknown) =>
+        Promise.resolve(settle()).then(onFulfilled, onRejected),
+    })
+    return thenable
   }
 
   return {
     from: (table: string) => {
       assert.equal(table, 'compare_quota')
-      return chain(null, null, 'read')
+      return chain()
     },
   }
 }
