@@ -157,7 +157,7 @@ type CompareErrorCode =
   | 'upstream_rate_limited'
   | 'quota_exhausted'
   | 'quota_unavailable'
-  | 'model_invalid_response'
+  | 'llm_invalid_output'
   | 'service_not_configured'
   | 'internal_error'
 
@@ -174,7 +174,7 @@ const COMPARE_ERROR_TEXT: Record<CompareErrorCode, string> = {
   upstream_rate_limited: '模型正在限流，比较失败',
   quota_exhausted: '今天的比较配额已用完，明天再来',
   quota_unavailable: '比较次数暂时无法记录，比较失败',
-  model_invalid_response: '模型返回的内容无法核验，比较失败',
+  llm_invalid_output: '模型返回的内容无法核验，比较失败',
   service_not_configured: '比较服务尚未配置',
   internal_error: '比较服务暂时不可用，比较失败',
 }
@@ -182,7 +182,7 @@ const COMPARE_ERROR_TEXT: Record<CompareErrorCode, string> = {
 /** The stable codes the compare route may answer; anything else collapses to internal_error. */
 const COMPARE_STABLE_CODES = new Set<CompareErrorCode>([
   'invalid_input', 'payload_too_large', 'service_not_configured', 'quota_exhausted', 'quota_unavailable',
-  'upstream_rate_limited', 'upstream_timeout', 'model_invalid_response', 'internal_error',
+  'upstream_rate_limited', 'upstream_timeout', 'llm_invalid_output', 'internal_error',
 ])
 
 type CompareOutcome =

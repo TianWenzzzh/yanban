@@ -5,7 +5,7 @@ import {
 
 type DbCall = {
   table: string
-  mode: 'read' | 'insert'
+  mode: 'read' | 'insert' | 'delete'
   columns: string | null
   filters: Array<[string, unknown]>
   limit: number | null
@@ -36,6 +36,7 @@ function fakeDb(settlement: QuotaResult | Error) {
         insertIfAbsent(row: Record<string, unknown>, options: { onConflict: string }) {
           call.mode = 'insert'; call.row = row; call.onConflict = options.onConflict; return query
         },
+        delete() { call.mode = 'delete'; return query },
         then: promise.then.bind(promise),
       }
       return query
@@ -95,5 +96,21 @@ describe('createQuotaStore.listClaimed', () => {
   it('throws when the read transport rejects', async () => {
     const { db } = fakeDb(new Error('read failed'))
     await expect(createQuotaStore(db).listClaimed('2026-11-07', 60)).rejects.toThrow('read failed')
+  })
+})
+
+describe('createQuotaStore.release', () => {
+  it('deletes the row filtered by day and slot and settles on a null error', async () => {
+    const { db, calls } = fakeDb({ data: [], error: null })
+    await createQuotaStore(db).release('2026-11-07', 5)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].table).toBe('compare_quota')
+    expect(calls[0].mode).toBe('delete')
+    expect(calls[0].filters).toEqual([['day', '2026-11-07'], ['slot', 5]])
+  })
+
+  it('throws when the delete carries an error', async () => {
+    const { db } = fakeDb({ data: null, error: { message: 'denied' } })
+    await expect(createQuotaStore(db).release('2026-11-07', 5)).rejects.toThrow('quota release failed')
   })
 })

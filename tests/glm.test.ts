@@ -213,13 +213,13 @@ describe('GLM narrow adapter', () => {
   it('does not strip a second fence', async () => {
     const doubled = `\`\`\`\n\`\`\`json\n${honestContent}\n\`\`\`\n\`\`\``
     expect(await rejectionOf(compareWithGlm(validCompareInput, providerOptions(envelope(doubled)))))
-      .toBe('model_invalid_response')
+      .toBe('llm_invalid_output')
   })
 
   it('rejects invalid JSON before the matrix validator runs', async () => {
     const text = '论文里没有依据，我无法给出 JSON'
     const message = await rejectionOf(compareWithGlm(validCompareInput, providerOptions(envelope(text))))
-    expect(message).toBe('model_invalid_response')
+    expect(message).toBe('llm_invalid_output')
     expect(message).not.toContain('论文')
   })
 
@@ -228,7 +228,7 @@ describe('GLM narrow adapter', () => {
     ['non-array items', '{"items":"x"}'], ['object items', '{"items":{}}'], ['a number', '42'],
   ])('rejects a JSON payload that is not an item list: %s', async (_name, content) => {
     expect(await rejectionOf(compareWithGlm(validCompareInput, providerOptions(envelope(content)))))
-      .toBe('model_invalid_response')
+      .toBe('llm_invalid_output')
   })
 
   it('keeps a successful empty list as an all-unknown matrix', async () => {
@@ -305,7 +305,7 @@ describe('GLM narrow adapter', () => {
         status: 200, headers: { 'content-type': 'application/json' },
       })
       expect(await rejectionOf(compareWithGlm(validCompareInput, providerOptions(makeResponse))))
-        .toBe('model_invalid_response')
+        .toBe('llm_invalid_output')
     }
   })
 
@@ -397,7 +397,7 @@ describe('GLM narrow adapter', () => {
   it('exposes only the stable provider error codes', () => {
     const codes: readonly GlmErrorCode[] = GLM_ERROR_CODES
     expect([...codes].sort()).toEqual([
-      'internal_error', 'model_invalid_response', 'service_not_configured',
+      'internal_error', 'llm_invalid_output', 'service_not_configured',
       'upstream_rate_limited', 'upstream_timeout',
     ])
   })

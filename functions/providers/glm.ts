@@ -12,7 +12,7 @@ export const GLM_ERROR_CODES = [
   'service_not_configured',
   'upstream_rate_limited',
   'upstream_timeout',
-  'model_invalid_response',
+  'llm_invalid_output',
   'internal_error',
 ] as const
 export type GlmErrorCode = (typeof GLM_ERROR_CODES)[number]
@@ -95,7 +95,7 @@ function parseJsonModelText(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    return fail('model_invalid_response')
+    return fail('llm_invalid_output')
   }
 }
 
@@ -106,14 +106,14 @@ function modelItems(content: string): unknown[] {
   if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)) {
     return (parsed as { items: unknown[] }).items
   }
-  return fail('model_invalid_response')
+  return fail('llm_invalid_output')
 }
 
 function modelContent(envelope: unknown): string {
   const choices = (envelope as { choices?: unknown } | null)?.choices
-  if (!Array.isArray(choices) || choices.length === 0) fail('model_invalid_response')
+  if (!Array.isArray(choices) || choices.length === 0) fail('llm_invalid_output')
   const content = (choices[0] as { message?: { content?: unknown } } | undefined)?.message?.content
-  if (typeof content !== 'string') fail('model_invalid_response')
+  if (typeof content !== 'string') fail('llm_invalid_output')
   return content
 }
 
@@ -155,7 +155,7 @@ export async function compareWithGlm(input: CompareInput, deps: GlmDeps = {}): P
       envelope = await Promise.race([response.json() as Promise<unknown>, deadline])
     } catch (error) {
       if (error instanceof Error && error.message === 'upstream_timeout') throw error
-      fail('model_invalid_response')
+      fail('llm_invalid_output')
     }
     const items = modelItems(modelContent(envelope))
     // The validator only reads id/title/abstract, which is exactly what the compare contract carries.

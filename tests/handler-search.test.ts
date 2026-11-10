@@ -48,7 +48,10 @@ describe('search and health routes', () => {
     const deps: HandlerDeps = {
       search: vi.fn().mockResolvedValue(emptyResult),
       compare: vi.fn(),
-      quota: { claim: vi.fn().mockResolvedValue('claimed') },
+      quota: {
+        claim: vi.fn().mockResolvedValue({ status: 'claimed', slot: 1 }),
+        release: vi.fn(),
+      },
       now: vi.fn(() => new Date('2026-11-06T00:00:00Z')),
     }
     const response = await createHandler(deps)(request('/health'))
@@ -80,7 +83,8 @@ describe('search and health routes', () => {
     const search = vi.fn().mockResolvedValue(emptyResult)
     const compare = vi.fn()
     const claim = vi.fn()
-    const response = await createHandler({ search, compare, quota: { claim } })(request(path))
+    const release = vi.fn()
+    const response = await createHandler({ search, compare, quota: { claim, release } })(request(path))
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(emptyEnvelope)

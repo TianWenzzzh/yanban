@@ -10,10 +10,14 @@ export type CompareInput = {
   columns: ComparisonColumn[]
 }
 export type QuotaStatus = 'claimed' | 'exhausted' | 'unavailable'
+export type QuotaClaim = { status: QuotaStatus; slot: number | null }
 export type HandlerDeps = {
   search(query: string): Promise<SearchResult>
   compare(input: CompareInput): Promise<unknown>
-  quota: { claim(day: string, limit: number): Promise<QuotaStatus> }
+  quota: {
+    claim(day: string, limit: number): Promise<QuotaClaim>
+    release(day: string, slot: number): Promise<void>
+  }
   now(): Date
 }
 export type Handler = (request: Request) => Promise<Response>
@@ -39,9 +43,9 @@ const COMPARE_STATUS = new Map<string, number>([
   ['service_not_configured', 503],
   ['quota_exhausted', 429],
   ['quota_unavailable', 503],
-  ['upstream_rate_limited', 502],
+  ['upstream_rate_limited', 503],
   ['upstream_timeout', 504],
-  ['model_invalid_response', 502],
+  ['llm_invalid_output', 503],
   ['internal_error', 500],
 ])
 
@@ -168,17 +172,23 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
     const input = parseCompareInput(body)
     if (!input) return failure('invalid_input')
     if (!deps.compare || !deps.quota) return failure('service_not_configured')
-    let status: QuotaStatus
+    const day = utcDay(deps.now?.() ?? new Date())
+    let claimResult: QuotaClaim
     try {
-      status = await deps.quota.claim(utcDay(deps.now?.() ?? new Date()), DAILY_COMPARE_LIMIT)
+      claimResult = await deps.quota.claim(day, DAILY_COMPARE_LIMIT)
     } catch {
       return failure('quota_unavailable')
     }
-    if (status === 'exhausted') return failure('quota_exhausted')
-    if (status !== 'claimed') return failure('quota_unavailable')
+    if (claimResult.status === 'exhausted') return failure('quota_exhausted')
+    if (claimResult.status !== 'claimed') return failure('quota_unavailable')
     try {
       return json(await deps.compare(input))
     } catch (error) {
+      // Return the slot so a failed compare never consumes a day's quota; a release failure
+      // must not mask the original error, so it is swallowed here.
+      if (claimResult.slot !== null) {
+        try { await deps.quota.release(day, claimResult.slot) } catch { /* best effort */ }
+      }
       return failure(error instanceof Error ? error.message : 'internal_error')
     }
   }

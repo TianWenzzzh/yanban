@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DAILY_COMPARE_LIMIT } from '../functions/config'
-import { createHandler, type HandlerDeps } from '../functions/handler'
+import { createHandler, type HandlerDeps, type QuotaStatus } from '../functions/handler'
 import { localUnlimitedQuota, type Quota } from '../functions/quota'
 import {
   chunkedCompareRequest, compareBodyOfByteLength, compareBodyWith, compareChunksOfByteLength,
@@ -10,11 +10,20 @@ import {
 const REQUEST_ID = '7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f'
 const MATRIX_RESULT = { requestId: REQUEST_ID, matrix: { columns: [], rows: [], filled: 0, total: 0, unknown: 0 } }
 
-function providerDeps(claimResult: 'claimed' | 'exhausted' | 'unavailable' = 'claimed') {
+/** Builds a quota dependency with the new claim-result shape and a release mock. */
+function quotaMock(claimResult: QuotaStatus = 'claimed') {
+  const claim = vi.fn().mockResolvedValue(
+    claimResult === 'claimed' ? { status: claimResult, slot: 1 } : { status: claimResult, slot: null },
+  )
+  const release = vi.fn().mockResolvedValue(undefined)
+  return { claim, release, quota: { claim, release } }
+}
+
+function providerDeps(claimResult: QuotaStatus = 'claimed') {
   const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
-  const claim = vi.fn().mockResolvedValue(claimResult)
+  const { claim, release, quota } = quotaMock(claimResult)
   const now = vi.fn(() => new Date('2026-11-06T23:59:30Z'))
-  return { compare, claim, now, deps: { compare, quota: { claim }, now } }
+  return { compare, claim, release, now, deps: { compare, quota, now } }
 }
 
 async function jsonOf(response: Response) {
@@ -41,8 +50,8 @@ async function collectUnhandledRejections(work: () => Promise<void>): Promise<un
 describe('compare billing boundary', () => {
   it('does not call the model when quota is unavailable', async () => {
     const compare = vi.fn()
-    const claim = vi.fn().mockResolvedValue('unavailable')
-    const handler = createHandler({ compare, quota: { claim } })
+    const { quota } = quotaMock('unavailable')
+    const handler = createHandler({ compare, quota })
     const response = await handler(compareRequest())
     expect(response.status).toBe(503)
     expect(compare).not.toHaveBeenCalled()
@@ -50,8 +59,8 @@ describe('compare billing boundary', () => {
 
   it('rejects an oversized body before quota or model', async () => {
     const compare = vi.fn()
-    const claim = vi.fn().mockResolvedValue('claimed')
-    const handler = createHandler({ compare, quota: { claim } })
+    const { claim, quota } = quotaMock()
+    const handler = createHandler({ compare, quota })
     const response = await handler(compareRequest(new Uint8Array(65 * 1024)))
     expect(response.status).toBe(413)
     expect(claim).not.toHaveBeenCalled()
@@ -70,7 +79,10 @@ describe('compare billing boundary', () => {
   it('fails closed when the quota claim itself throws', async () => {
     const compare = vi.fn()
     const claim = vi.fn().mockRejectedValue(new Error('database is unreachable'))
-    const handler = createHandler({ compare, quota: { claim }, now: () => new Date('2026-11-06T00:00:00Z') })
+    const release = vi.fn()
+    const handler = createHandler({
+      compare, quota: { claim, release }, now: () => new Date('2026-11-06T00:00:00Z'),
+    })
     const response = await handler(compareRequest())
     expect(response.status).toBe(503)
     expect(await jsonOf(response)).toEqual({ error: 'quota_unavailable' })
@@ -78,10 +90,10 @@ describe('compare billing boundary', () => {
   })
 
   it('answers a route whose dependency is missing with service_not_configured and never claims a slot', async () => {
-    const claim = vi.fn().mockResolvedValue('claimed')
+    const { claim, quota } = quotaMock()
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const withoutQuota = createHandler({ compare, now: () => new Date('2026-11-06T00:00:00Z') })
-    const withoutCompare = createHandler({ quota: { claim }, now: () => new Date('2026-11-06T00:00:00Z') })
+    const withoutCompare = createHandler({ quota, now: () => new Date('2026-11-06T00:00:00Z') })
 
     const first = await withoutQuota(compareRequest())
     const second = await withoutCompare(compareRequest())
@@ -101,9 +113,9 @@ describe('health dependency visibility (characterization)', () => {
 
   it('reports compare as not_configured when only compare or only quota is wired', async () => {
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
-    const claim = vi.fn().mockResolvedValue('claimed')
+    const { quota } = quotaMock()
     const withoutQuota = await createHandler({ compare })(healthRequest())
-    const withoutCompare = await createHandler({ quota: { claim } })(healthRequest())
+    const withoutCompare = await createHandler({ quota })(healthRequest())
     expect(withoutQuota.status).toBe(200)
     expect(withoutCompare.status).toBe(200)
     expect(await jsonOf(withoutQuota)).toEqual({
@@ -112,14 +124,14 @@ describe('health dependency visibility (characterization)', () => {
     expect(await jsonOf(withoutCompare)).toEqual({
       ok: true, version: '0.1.0', search: 'not_configured', compare: 'not_configured',
     })
-    expect(claim).not.toHaveBeenCalled()
+    expect(quota.claim).not.toHaveBeenCalled()
     expect(compare).not.toHaveBeenCalled()
   })
 
   it('reports compare as configured only when both compare and quota are wired', async () => {
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
-    const claim = vi.fn().mockResolvedValue('claimed')
-    const response = await createHandler({ compare, quota: { claim } })(healthRequest())
+    const { quota } = quotaMock()
+    const response = await createHandler({ compare, quota })(healthRequest())
     expect(await jsonOf(response)).toEqual({
       ok: true, version: '0.1.0', search: 'not_configured', compare: 'configured',
     })
@@ -321,35 +333,52 @@ describe('compare quota slot and response', () => {
     ['service_not_configured', 503],
     ['quota_exhausted', 429],
     ['quota_unavailable', 503],
-    ['upstream_rate_limited', 502],
+    ['upstream_rate_limited', 503],
     ['upstream_timeout', 504],
-    ['model_invalid_response', 502],
+    ['llm_invalid_output', 503],
     ['internal_error', 500],
   ])('maps a provider %s failure to %i', async (code, status) => {
     const compare = vi.fn().mockRejectedValue(new Error(code))
-    const claim = vi.fn().mockResolvedValue('claimed')
-    const response = await createHandler({ compare, quota: { claim }, now: () => new Date('2026-11-06T00:00:00Z') })(compareRequest())
+    const { claim, release, quota } = quotaMock()
+    const response = await createHandler({
+      compare, quota, now: () => new Date('2026-11-06T00:00:00Z'),
+    })(compareRequest())
     expect(response.status).toBe(status)
     expect(await jsonOf(response)).toEqual({ error: code })
     expect(claim).toHaveBeenCalledTimes(1)
+    // Every failed compare returns its slot; the 504 timeout branch is no exception.
+    expect(release).toHaveBeenCalledWith('2026-11-06', 1)
   })
 
   it('hides unknown provider failures behind internal_error without leaking internals', async () => {
     const compare = vi.fn().mockRejectedValue(new Error('upstream said: GLM_API_KEY invalid for 论文'))
-    const claim = vi.fn().mockResolvedValue('claimed')
-    const response = await createHandler({ compare, quota: { claim }, now: () => new Date('2026-11-06T00:00:00Z') })(compareRequest())
+    const { quota } = quotaMock()
+    const response = await createHandler({
+      compare, quota, now: () => new Date('2026-11-06T00:00:00Z'),
+    })(compareRequest())
     expect(response.status).toBe(500)
     expect(await jsonOf(response)).toEqual({ error: 'internal_error' })
   })
 
   it('never replays a failed provider call', async () => {
-    const compare = vi.fn().mockRejectedValue(new Error('model_invalid_response'))
-    const claim = vi.fn().mockResolvedValue('claimed')
-    const handler = createHandler({ compare, quota: { claim }, now: () => new Date('2026-11-06T00:00:00Z') })
+    const compare = vi.fn().mockRejectedValue(new Error('llm_invalid_output'))
+    const { claim, quota } = quotaMock()
+    const handler = createHandler({ compare, quota, now: () => new Date('2026-11-06T00:00:00Z') })
     await handler(compareRequest())
     await handler(compareRequest())
     expect(claim).toHaveBeenCalledTimes(2)
     expect(compare).toHaveBeenCalledTimes(2)
+  })
+
+  it('still returns the failure code when slot release itself fails', async () => {
+    const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
+    const claim = vi.fn().mockResolvedValue({ status: 'claimed', slot: 1 })
+    const release = vi.fn().mockRejectedValue(new Error('release failed'))
+    const response = await createHandler({
+      compare, quota: { claim, release }, now: () => new Date('2026-11-06T00:00:00Z'),
+    })(compareRequest())
+    expect(response.status).toBe(503)
+    expect(await jsonOf(response)).toEqual({ error: 'upstream_rate_limited' })
   })
 
   it('passes the validated contract to the provider without raw extras', async () => {
@@ -400,7 +429,7 @@ describe('local unlimited quota is an explicit local-only dependency', () => {
   it('claims every slot without a database and keeps the shared quota contract', async () => {
     const quota: Quota = localUnlimitedQuota
     const asDeps: HandlerDeps['quota'] = quota
-    expect(await asDeps.claim('2026-11-06', DAILY_COMPARE_LIMIT)).toBe('claimed')
+    expect(await asDeps.claim('2026-11-06', DAILY_COMPARE_LIMIT)).toEqual({ status: 'claimed', slot: 1 })
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const response = await createHandler({
       compare, quota: localUnlimitedQuota, now: () => new Date('2026-11-06T00:00:00Z'),

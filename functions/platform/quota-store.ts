@@ -5,18 +5,21 @@
  * transaction — bounds successful claims to `limit` per UTC day.
  */
 
+import type { QuotaClaim } from '../handler.ts'
+
 /** A query settles to rows plus an error; a unique-key conflict is empty rows with no error. */
 export type QuotaResult = {
   data: Array<Record<string, unknown>> | null
   error: { message?: string } | null
 }
 
-/** Chainable thenable query: the read and insertIfAbsent shapes the quota store relies on. */
+/** Chainable thenable query: the read, insertIfAbsent and delete shapes the quota store relies on. */
 export type QuotaQuery = PromiseLike<QuotaResult> & {
   select(columns: string): QuotaQuery
   eq(key: string, value: unknown): QuotaQuery
   limit(count: number): QuotaQuery
   insertIfAbsent(row: Record<string, unknown>, options: { onConflict: string }): QuotaQuery
+  delete(): QuotaQuery
 }
 
 /** Minimal structural view of the injected database client. */
@@ -27,22 +30,27 @@ export type QuotaDb = {
 export type QuotaStore = {
   listClaimed(day: string, limit: number): Promise<number[]>
   claim(day: string, slot: number): Promise<boolean>
+  release(day: string, slot: number): Promise<void>
 }
 
-export async function claimDailyQuota(store: QuotaStore, day: string, limit = 60) {
+export async function claimDailyQuota(
+  store: QuotaStore,
+  day: string,
+  limit = 60,
+): Promise<QuotaClaim> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let claimedSlots: number[]
     try { claimedSlots = await store.listClaimed(day, limit) }
-    catch { return 'unavailable' as const }
+    catch { return { status: 'unavailable', slot: null } }
     const used = new Set(claimedSlots)
     const slot = Array.from({ length: limit }, (_, i) => i + 1).find(value => !used.has(value))
-    if (!slot) return 'exhausted' as const
+    if (!slot) return { status: 'exhausted', slot: null }
     let claimed: boolean
     try { claimed = await store.claim(day, slot) }
-    catch { return 'unavailable' as const }
-    if (claimed) return 'claimed' as const
+    catch { return { status: 'unavailable', slot: null } }
+    if (claimed) return { status: 'claimed', slot }
   }
-  return 'unavailable' as const
+  return { status: 'unavailable', slot: null }
 }
 
 /**
@@ -62,6 +70,10 @@ export function createQuotaStore(db: QuotaDb): QuotaStore {
         .insertIfAbsent({ day, slot }, { onConflict: 'day,slot' }).select('id')
       if (result.error) throw new Error('quota write failed')
       return (result.data ?? []).length > 0
+    },
+    async release(day, slot) {
+      const result = await db.from('compare_quota').delete().eq('day', day).eq('slot', slot)
+      if (result.error) throw new Error('quota release failed')
     },
   }
 }

@@ -9,10 +9,14 @@ export type Quota = HandlerDeps['quota']
  * The online entry must never wire this — Task 12 supplies the database-backed slot.
  */
 export const localUnlimitedQuota: Quota = {
-  claim: () => Promise.resolve('claimed'),
+  claim: () => Promise.resolve({ status: 'claimed', slot: 1 }),
+  release: () => Promise.resolve(),
 }
 
 /** Wraps the database-backed daily slot algorithm as the compare route's quota dependency. */
 export function createDailyQuota(store: QuotaStore): Quota {
-  return { claim: (day, limit) => claimDailyQuota(store, day, limit) }
+  return {
+    claim: (day, limit) => claimDailyQuota(store, day, limit),
+    release: (day, slot) => store.release(day, slot),
+  }
 }

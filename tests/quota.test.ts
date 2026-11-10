@@ -23,6 +23,7 @@ function memoryStore(initial: number[] = []): QuotaStore & { claimed: Set<number
       claimed.add(slot)
       return Promise.resolve(true)
     },
+    release: (_day, slot) => { claimed.delete(slot); return Promise.resolve() },
   }
 }
 
@@ -37,52 +38,53 @@ async function jsonOf(response: Response) {
 describe('claimDailyQuota algorithm', () => {
   it('claims the first free slot', async () => {
     const store = memoryStore()
-    expect(await claimDailyQuota(store, DAY, 60)).toBe('claimed')
+    expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'claimed', slot: 1 })
     expect(store.claimed.has(1)).toBe(true)
   })
 
   it('returns exhausted only when every slot 1..limit is used', async () => {
     const store = memoryStore([1, 2, 3])
-    expect(await claimDailyQuota(store, DAY, 3)).toBe('exhausted')
+    expect(await claimDailyQuota(store, DAY, 3)).toEqual({ status: 'exhausted', slot: null })
   })
 
   it('claims a free slot when usage is only partial', async () => {
     const store = memoryStore([1])
-    expect(await claimDailyQuota(store, DAY, 3)).toBe('claimed')
+    expect(await claimDailyQuota(store, DAY, 3)).toEqual({ status: 'claimed', slot: 2 })
     expect(store.claimed.has(2)).toBe(true)
   })
 
   it('defaults to a limit of 60, matching DAILY_COMPARE_LIMIT', async () => {
     expect(DAILY_COMPARE_LIMIT).toBe(60)
-    // 1..59 used: a default of 60 still leaves slot 60 free; a smaller default would be exhausted.
     const partial = memoryStore(slots(1, 59))
-    expect(await claimDailyQuota(partial, DAY)).toBe('claimed')
-    expect(partial.claimed.has(60)).toBe(true)
-    // 1..60 used: a default of 60 is exhausted; a larger default would still find a free slot.
+    expect(await claimDailyQuota(partial, DAY)).toEqual({ status: 'claimed', slot: 60 })
     const full = memoryStore(slots(1, 60))
-    expect(await claimDailyQuota(full, DAY)).toBe('exhausted')
+    expect(await claimDailyQuota(full, DAY)).toEqual({ status: 'exhausted', slot: null })
   })
 
   it('returns unavailable when listClaimed throws', async () => {
     const store: QuotaStore = {
       listClaimed: () => Promise.reject(new Error('database is unreachable')),
       claim: () => Promise.resolve(true),
+      release: () => Promise.resolve(),
     }
-    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
+    expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'unavailable', slot: null })
   })
 
   it('returns unavailable when the claim result is unknown (claim throws)', async () => {
     const store: QuotaStore = {
       listClaimed: () => Promise.resolve([]),
       claim: () => Promise.reject(new Error('write result unknown')),
+      release: () => Promise.resolve(),
     }
-    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
+    expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'unavailable', slot: null })
   })
 
   it('returns unavailable after three consecutive conflicts', async () => {
     const claim = vi.fn().mockResolvedValue(false)
-    const store: QuotaStore = { listClaimed: () => Promise.resolve([]), claim }
-    expect(await claimDailyQuota(store, DAY, 60)).toBe('unavailable')
+    const store: QuotaStore = {
+      listClaimed: () => Promise.resolve([]), claim, release: () => Promise.resolve(),
+    }
+    expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'unavailable', slot: null })
     expect(claim).toHaveBeenCalledTimes(3)
   })
 
@@ -93,9 +95,18 @@ describe('claimDailyQuota algorithm', () => {
       claimDailyQuota(store, DAY, 2),
       claimDailyQuota(store, DAY, 2),
     ])
-    expect(results.filter(result => result === 'claimed')).toHaveLength(2)
-    expect(results.filter(result => result === 'exhausted')).toHaveLength(1)
+    expect(results.filter(result => result.status === 'claimed')).toHaveLength(2)
+    expect(results.filter(result => result.status === 'exhausted')).toHaveLength(1)
     expect(store.claimed.size).toBe(2)
+  })
+
+  it('releases a claimed slot so it can be claimed again', async () => {
+    const store = memoryStore()
+    const first = await claimDailyQuota(store, DAY, 1)
+    expect(first).toEqual({ status: 'claimed', slot: 1 })
+    await store.release(DAY, 1)
+    expect(store.claimed.has(1)).toBe(false)
+    expect(await claimDailyQuota(store, DAY, 1)).toEqual({ status: 'claimed', slot: 1 })
   })
 })
 
@@ -114,16 +125,26 @@ describe('daily quota through the real compare route', () => {
     expect(compare).toHaveBeenCalledTimes(2)
     expect(responses.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 200, 429])
     const exhausted = responses.find(response => response.status === 429)
-    expect(exhausted).toBeDefined()
     expect(await jsonOf(exhausted as Response)).toEqual({ error: 'quota_exhausted' })
     expect(store.claimed.has(1)).toBe(true)
     expect(store.claimed.has(2)).toBe(true)
+  })
+
+  it('releases the slot and returns the provider code when the compare fails', async () => {
+    const store = memoryStore()
+    const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
+    const handler = createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })
+    const response = await handler(compareRequest())
+    expect(response.status).toBe(503)
+    expect(await jsonOf(response)).toEqual({ error: 'upstream_rate_limited' })
+    expect(store.claimed.size).toBe(0)
   })
 
   it('fails closed with 503 and zero model calls when listClaimed throws', async () => {
     const store: QuotaStore = {
       listClaimed: () => Promise.reject(new Error('database is unreachable')),
       claim: () => Promise.resolve(true),
+      release: () => Promise.resolve(),
     }
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
@@ -136,6 +157,7 @@ describe('daily quota through the real compare route', () => {
     const store: QuotaStore = {
       listClaimed: () => Promise.resolve([]),
       claim: () => Promise.reject(new Error('write result unknown')),
+      release: () => Promise.resolve(),
     }
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
@@ -147,7 +169,8 @@ describe('daily quota through the real compare route', () => {
   it('fails closed with 503 and zero model calls after three consecutive conflicts', async () => {
     const store: QuotaStore = {
       listClaimed: () => Promise.resolve([]),
-      claim: () => Promise.resolve(false),
+      claim: vi.fn().mockResolvedValue(false),
+      release: () => Promise.resolve(),
     }
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const response = await createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })(compareRequest())
@@ -162,6 +185,7 @@ describe('daily quota through the real compare route', () => {
     const store: QuotaStore = {
       listClaimed: (day, limit) => { seen.push({ day, limit }); return inner.listClaimed(day, limit) },
       claim: (day, slot) => inner.claim(day, slot),
+      release: (day, slot) => inner.release(day, slot),
     }
     const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
     const handler = createHandler({
@@ -178,9 +202,9 @@ describe('createDailyQuota wrapper', () => {
   it('exposes the shared Quota contract and delegates claim to claimDailyQuota', async () => {
     const store = memoryStore()
     const quota: Quota = createDailyQuota(store)
-    expect(await quota.claim(DAY, 2)).toBe('claimed')
+    expect(await quota.claim(DAY, 2)).toEqual({ status: 'claimed', slot: 1 })
     expect(store.claimed.has(1)).toBe(true)
-    expect(await quota.claim(DAY, 2)).toBe('claimed')
-    expect(await quota.claim(DAY, 2)).toBe('exhausted')
+    expect(await quota.claim(DAY, 2)).toEqual({ status: 'claimed', slot: 2 })
+    expect(await quota.claim(DAY, 2)).toEqual({ status: 'exhausted', slot: null })
   })
 })
