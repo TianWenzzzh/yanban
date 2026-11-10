@@ -11,7 +11,7 @@ const paperFixture: Paper = {
   status: 'unread', exclusionReason: '',
 }
 
-const emptyResult: SearchResult = { papers: [], failedSources: [] }
+const emptyResult: SearchResult = { papers: [], failedSources: [], failureDetails: [] }
 
 const emptyEnvelope = {
   status: 'no_evidence_confirmed',
@@ -20,6 +20,7 @@ const emptyEnvelope = {
   evidence_strength: 'none',
   papers: [],
   missing_sources: [],
+  failure_details: [],
   unavailable_reason: null,
 }
 
@@ -155,12 +156,33 @@ describe('search and health routes', () => {
       evidence_strength: 'none',
       papers: [],
       missing_sources: ['crossref', 'openalex', 'arxiv'],
+      failure_details: [],
       unavailable_reason: 'upstream_error',
     })
   })
 
+  it('returns 502 when every source fails at extraction with a uniform reason', async () => {
+    const details = (['crossref', 'openalex', 'arxiv'] as const).map(source => ({
+      source, reason: 'extraction_failed' as const,
+    }))
+    const search = vi.fn().mockResolvedValue({
+      papers: [],
+      failedSources: ['crossref', 'openalex', 'arxiv'],
+      failureDetails: details,
+    })
+    const response = await createHandler({ search })(request('/search?q=learning'))
+    expect(response.status).toBe(502)
+    const body = await response.json()
+    expect(body.status).toBe('unavailable')
+    expect(body.unavailable_reason).toBe('extraction_failed')
+  })
+
   it('wraps a partial failure with papers as a 200 degraded envelope', async () => {
-    const search = vi.fn().mockResolvedValue({ papers: [paperFixture], failedSources: ['arxiv'] })
+    const search = vi.fn().mockResolvedValue({
+      papers: [paperFixture],
+      failedSources: ['arxiv'],
+      failureDetails: [{ source: 'arxiv', reason: 'upstream_timeout' }],
+    })
     const response = await createHandler({ search })(request('/search?q=learning'))
     expect(response.status).toBe(200)
     const body = await response.json()
@@ -169,6 +191,7 @@ describe('search and health routes', () => {
       degraded: true,
       data_integrity: 'partial',
       missing_sources: ['arxiv'],
+      failure_details: [{ source: 'arxiv', reason: 'upstream_timeout' }],
       unavailable_reason: null,
     })
     expect(body.papers).toHaveLength(1)

@@ -31,10 +31,18 @@ export function isUnavailableReason(value: unknown): value is UnavailableReason 
   return typeof value === 'string' && (UNAVAILABLE_REASONS as readonly string[]).includes(value)
 }
 
+/** Per-source failure with a contract reason; produced by searchAll from provider rejections. */
+export type SourceFailureDetail = {
+  source: PaperSource
+  reason: UnavailableReason
+}
+
 /** Structural input: assignable from providers/search.ts SearchResult without importing it. */
 export type ClassifySearchInput = {
   papers: readonly Paper[]
   failedSources: readonly PaperSource[]
+  /** Absent on old-shape payloads; the classifier then falls back to generic upstream_error. */
+  failureDetails?: readonly SourceFailureDetail[]
 }
 
 export type SearchEnvelope = {
@@ -45,6 +53,7 @@ export type SearchEnvelope = {
   evidence_strength: EvidenceStrength
   papers: Paper[]
   missing_sources: PaperSource[]
+  failure_details: SourceFailureDetail[]
   /** Null for every status except unavailable (contract §4). */
   unavailable_reason: UnavailableReason | null
 }
@@ -56,9 +65,19 @@ function strengthOf(papers: readonly Paper[]): EvidenceStrength {
 }
 
 /**
+ * All-failed reason: one shared reason wins; mixed reasons or missing details fall back to
+ * generic upstream_error (contract §3.1 distinguishes 502 extraction from 503 upstream).
+ */
+function reasonForAllFailed(details: readonly SourceFailureDetail[]): UnavailableReason {
+  if (details.length === 0) return 'upstream_error'
+  const first = details[0].reason
+  return details.every(detail => detail.reason === first) ? first : 'upstream_error'
+}
+
+/**
  * Classifies a search result into the four-state envelope. Priority: all-failed first, then
- * partial, then confirmed-empty, then full. failedSources carries no per-source reason yet,
- * so an all-failed envelope uses the generic upstream_error (design card known limitation 1).
+ * partial, then confirmed-empty, then full. Without failureDetails an all-failed envelope
+ * uses the generic upstream_error (old-shape compatibility).
  */
 export function classifySearch(
   result: ClassifySearchInput,
@@ -66,6 +85,7 @@ export function classifySearch(
 ): SearchEnvelope {
   const failed = [...result.failedSources]
   const papers = [...result.papers]
+  const details = [...(result.failureDetails ?? [])]
   const allFailed = failed.length > 0 && liveSources.every(source => failed.includes(source))
 
   if (allFailed) {
@@ -76,7 +96,8 @@ export function classifySearch(
       evidence_strength: 'none',
       papers: [],
       missing_sources: failed,
-      unavailable_reason: 'upstream_error',
+      failure_details: details,
+      unavailable_reason: reasonForAllFailed(details),
     }
   }
 
@@ -88,6 +109,7 @@ export function classifySearch(
       evidence_strength: strengthOf(papers),
       papers,
       missing_sources: failed,
+      failure_details: details,
       unavailable_reason: null,
     }
   }
@@ -101,6 +123,7 @@ export function classifySearch(
       evidence_strength: 'none',
       papers,
       missing_sources: failed,
+      failure_details: details,
       unavailable_reason: null,
     }
   }
@@ -113,6 +136,7 @@ export function classifySearch(
       evidence_strength: strengthOf(papers),
       papers,
       missing_sources: [],
+      failure_details: [],
       unavailable_reason: null,
     }
   }
@@ -124,6 +148,7 @@ export function classifySearch(
     evidence_strength: 'none',
     papers,
     missing_sources: [],
+    failure_details: [],
     unavailable_reason: null,
   }
 }

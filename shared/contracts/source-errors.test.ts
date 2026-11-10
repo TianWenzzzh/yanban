@@ -33,7 +33,35 @@ Deno.test('T1 all sources failed: unavailable envelope, generic reason, no paper
   assert.equal(envelope.evidence_strength, 'none')
   assert.deepEqual(envelope.papers, [])
   assert.deepEqual(envelope.missing_sources, [...LIVE_SOURCES])
+  assert.deepEqual(envelope.failure_details, [])
   assert.equal(envelope.unavailable_reason, 'upstream_error')
+})
+
+Deno.test('T1b all-failed with uniform details keeps the reason; mixed details fall back', () => {
+  const uniform = classifySearch(
+    {
+      papers: [],
+      failedSources: [...LIVE_SOURCES],
+      failureDetails: LIVE_SOURCES.map(source => ({ source, reason: 'extraction_failed' })),
+    },
+    LIVE_SOURCES,
+  )
+  assert.equal(uniform.unavailable_reason, 'extraction_failed')
+  assert.equal(uniform.failure_details.length, 3)
+
+  const mixed = classifySearch(
+    {
+      papers: [],
+      failedSources: [...LIVE_SOURCES],
+      failureDetails: [
+        { source: 'crossref', reason: 'extraction_failed' },
+        { source: 'openalex', reason: 'upstream_timeout' },
+        { source: 'arxiv', reason: 'upstream_rate_limited' },
+      ],
+    },
+    LIVE_SOURCES,
+  )
+  assert.equal(mixed.unavailable_reason, 'upstream_error')
 })
 
 Deno.test('T2 partial failure with papers: degraded, partial, one missing source', () => {

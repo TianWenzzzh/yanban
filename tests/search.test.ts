@@ -232,6 +232,10 @@ describe('searchAll', () => {
     expect(result.papers).toHaveLength(1)
     expect(result.papers[0].source).toBe('openalex')
     expect(result.failedSources).toEqual(['crossref', 'arxiv'])
+    expect(result.failureDetails).toEqual([
+      { source: 'crossref', reason: 'upstream_timeout' },
+      { source: 'arxiv', reason: 'upstream_rate_limited' },
+    ])
   })
 
   it('enforces the overall 12 second deadline when fetches ignore abort signals', async () => {
@@ -243,6 +247,11 @@ describe('searchAll', () => {
     await expect(pending).resolves.toEqual({
       papers: [],
       failedSources: ['crossref', 'openalex', 'arxiv'],
+      failureDetails: [
+        { source: 'crossref', reason: 'upstream_timeout' },
+        { source: 'openalex', reason: 'upstream_timeout' },
+        { source: 'arxiv', reason: 'upstream_timeout' },
+      ],
     })
     expect(fetchFake).toHaveBeenCalledTimes(3)
   })
@@ -331,6 +340,7 @@ describe('searchAll', () => {
     await expect(searchAll('learning', { fetch: fetchFake as typeof fetch })).resolves.toEqual({
       papers: [],
       failedSources: ['arxiv'],
+      failureDetails: [{ source: 'arxiv', reason: 'extraction_failed' }],
     })
   })
 
@@ -345,6 +355,7 @@ describe('searchAll', () => {
       await expect(searchAll('learning', { fetch: fetchFake as typeof fetch })).resolves.toEqual({
         papers: [],
         failedSources: ['arxiv'],
+        failureDetails: [{ source: 'arxiv', reason: 'extraction_failed' }],
       })
     }
   })

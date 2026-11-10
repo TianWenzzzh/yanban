@@ -189,7 +189,9 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
   if (!deps.search) return json({ error: 'service_not_configured' }, 503)
   try {
     const envelope = classifySearch(await deps.search(query), LIVE_SEARCH_SOURCES)
-    return json(envelope, envelope.status === 'unavailable' ? 503 : 200)
+    if (envelope.status !== 'unavailable') return json(envelope, 200)
+    // Contract §3.1: extraction failures are 502; every other all-source failure is 503.
+    return json(envelope, envelope.unavailable_reason === 'extraction_failed' ? 502 : 503)
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
       return json({ error: 'upstream_timeout' }, 504)

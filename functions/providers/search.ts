@@ -1,7 +1,12 @@
 import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
+import type { SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
 
-export type SearchResult = { papers: Paper[]; failedSources: PaperSource[] }
+export type SearchResult = {
+  papers: Paper[]
+  failedSources: PaperSource[]
+  failureDetails: SourceFailureDetail[]
+}
 export type SearchDeps = { fetch?: typeof fetch }
 
 type SearchSource = Exclude<PaperSource, 'sample'>
@@ -38,6 +43,17 @@ const providers: Provider[] = [
   },
 ]
 
+/** Maps a provider rejection to one of the contract's closed unavailable reasons. */
+function failureReason(error: unknown): UnavailableReason {
+  if (error instanceof DOMException && error.name === 'AbortError') return 'upstream_timeout'
+  const message = error instanceof Error ? error.message : String(error)
+  if (message === 'upstream_timeout') return 'upstream_timeout'
+  const httpMatch = /^upstream_http_(\d+)$/.exec(message)
+  if (httpMatch) return Number(httpMatch[1]) === 429 ? 'upstream_rate_limited' : 'upstream_error'
+  // Parser/structural failures (invalid_arxiv_atom, invalid_*_payload, ...).
+  return 'extraction_failed'
+}
+
 export async function searchAll(query: string, deps: SearchDeps = {}): Promise<SearchResult> {
   const normalized = query.trim()
   if (!normalized || normalized.length > 120) throw new Error('invalid_input')
@@ -66,12 +82,18 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
     // fulfilled keeps its papers when the deadline fires; only pending ones settle failed.
     const settled = await Promise.allSettled(requests.map(request => Promise.race([request, deadline])))
     const failedSources: PaperSource[] = []
+    const failureDetails: SourceFailureDetail[] = []
     const papers: Paper[] = []
     settled.forEach((result, index) => {
-      if (result.status === 'fulfilled') papers.push(...result.value)
-      else failedSources.push(providers[index].source)
+      if (result.status === 'fulfilled') {
+        papers.push(...result.value)
+      } else {
+        const source = providers[index].source
+        failedSources.push(source)
+        failureDetails.push({ source, reason: failureReason(result.reason) })
+      }
     })
-    return { papers: mergePapers(papers).slice(0, 12), failedSources }
+    return { papers: mergePapers(papers).slice(0, 12), failedSources, failureDetails }
   } finally {
     clearTimeout(timer!)
   }

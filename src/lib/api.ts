@@ -1,5 +1,9 @@
 import { mergePapers, PAPER_SOURCES, PAPER_STATUSES, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
-import { isUnavailableReason, type UnavailableReason } from '../../shared/contracts/source-errors'
+import {
+  isUnavailableReason,
+  type SourceFailureDetail,
+  type UnavailableReason,
+} from '../../shared/contracts/source-errors'
 
 /**
  * Browser-side client for the search Function.
@@ -102,22 +106,47 @@ export function parseSearchResult(value: unknown): SearchSuccess | null {
 const FOUR_STATUSES = ['full', 'degraded', 'no_evidence_confirmed', 'unavailable'] as const
 
 type ParsedEnvelope =
-  | { status: 'unavailable'; reason: UnavailableReason; papers: Paper[]; missing: PaperSource[] }
+  | {
+    status: 'unavailable'
+    reason: UnavailableReason
+    papers: Paper[]
+    missing: PaperSource[]
+    details: SourceFailureDetail[]
+  }
   | {
     status: 'full' | 'degraded' | 'no_evidence_confirmed'
     reason: null
     papers: Paper[]
     missing: PaperSource[]
+    details: SourceFailureDetail[]
   }
+
+/** Validates the optional per-source failure details; a malformed entry rejects the envelope. */
+function parseFailureDetails(value: unknown): SourceFailureDetail[] | null {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return null
+  const details: SourceFailureDetail[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    if (!included(SOURCES, entry.source) || !isUnavailableReason(entry.reason)) return null
+    details.push({ source: entry.source, reason: entry.reason })
+  }
+  return details
+}
 
 /** Structural gate for the four-state envelope; old-shape payloads return null and keep their own path. */
 export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
   if (!isRecord(value) || !included(FOUR_STATUSES, value.status)) return null
   const missing = Array.isArray(value.missing_sources) ? value.missing_sources : []
   if (!missing.every(source => included(SOURCES, source))) return null
+  const details = parseFailureDetails(value.failure_details)
+  if (details === null) return null
   if (value.status === 'unavailable') {
     if (!isUnavailableReason(value.unavailable_reason)) return null
-    return { status: 'unavailable', reason: value.unavailable_reason, papers: [], missing: [...missing] }
+    return {
+      status: 'unavailable', reason: value.unavailable_reason, papers: [],
+      missing: [...missing], details,
+    }
   }
   const rawPapers = Array.isArray(value.papers) ? value.papers : []
   const papers = rawPapers.map(toPaper).filter((paper): paper is Paper => paper !== null)
@@ -131,6 +160,7 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
     reason: null,
     papers: mergePapers(papers),
     missing: [...missing],
+    details,
   }
 }
 

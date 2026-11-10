@@ -52,6 +52,23 @@ describe('parseSearchEnvelope', () => {
     expect(parsed).toBeNull()
   })
 
+  it('parses valid failure details and rejects malformed ones', () => {
+    const ok = parseSearchEnvelope({
+      status: 'degraded', papers: [paperPayload], missing_sources: ['arxiv'],
+      failure_details: [{ source: 'arxiv', reason: 'upstream_timeout' }],
+    })
+    expect(ok?.details).toEqual([{ source: 'arxiv', reason: 'upstream_timeout' }])
+
+    expect(parseSearchEnvelope({
+      status: 'degraded', papers: [paperPayload], missing_sources: ['arxiv'],
+      failure_details: [{ source: 'arxiv', reason: 'made_up' }],
+    })).toBeNull()
+    expect(parseSearchEnvelope({
+      status: 'degraded', papers: [paperPayload], missing_sources: ['arxiv'],
+      failure_details: 'not-an-array',
+    })).toBeNull()
+  })
+
   it('returns null for the old-shape payload and malformed input', () => {
     expect(parseSearchEnvelope({ papers: [], failedSources: [] })).toBeNull()
     expect(parseSearchEnvelope(null)).toBeNull()
