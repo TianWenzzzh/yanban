@@ -2,6 +2,7 @@ import type { ComparisonColumn } from './core/matrix.ts'
 import type { Paper } from './core/paper.ts'
 import type { SearchResult } from './providers/search.ts'
 import { APP_VERSION, DAILY_COMPARE_LIMIT } from './config.ts'
+import { classifySearch } from '../shared/contracts/source-errors.ts'
 
 export type CompareInput = {
   requestId: string
@@ -43,6 +44,9 @@ const COMPARE_STATUS = new Map<string, number>([
   ['model_invalid_response', 502],
   ['internal_error', 500],
 ])
+
+/** Live providers queried by searchAll; the sample source is offline-only and excluded. */
+const LIVE_SEARCH_SOURCES = ['crossref', 'openalex', 'arxiv'] as const
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -184,7 +188,8 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
   if (!query || query.length > 120) return json({ error: 'invalid_input' }, 400)
   if (!deps.search) return json({ error: 'service_not_configured' }, 503)
   try {
-    return json(await deps.search(query))
+    const envelope = classifySearch(await deps.search(query), LIVE_SEARCH_SOURCES)
+    return json(envelope, envelope.status === 'unavailable' ? 503 : 200)
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
       return json({ error: 'upstream_timeout' }, 504)

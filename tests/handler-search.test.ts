@@ -3,8 +3,25 @@ import { APP_VERSION as browserVersion } from '../src/config'
 import { APP_VERSION } from '../functions/config'
 import { createHandler, type HandlerDeps } from '../functions/handler'
 import type { SearchResult } from '../functions/providers/search'
+import type { Paper } from '../functions/core/paper'
+
+const paperFixture: Paper = {
+  key: 'k1', id: 'p1', title: 'A title', abstract: 'An abstract', authors: ['X'],
+  year: 2026, doi: null, url: 'https://example.test/p1', source: 'crossref',
+  status: 'unread', exclusionReason: '',
+}
 
 const emptyResult: SearchResult = { papers: [], failedSources: [] }
+
+const emptyEnvelope = {
+  status: 'no_evidence_confirmed',
+  degraded: false,
+  data_integrity: 'complete',
+  evidence_strength: 'none',
+  papers: [],
+  missing_sources: [],
+  unavailable_reason: null,
+}
 
 function request(path: string, method = 'GET'): Request {
   return new Request(`https://site.example${path}`, { method })
@@ -65,7 +82,7 @@ describe('search and health routes', () => {
     const response = await createHandler({ search, compare, quota: { claim } })(request(path))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual(emptyResult)
+    expect(await response.json()).toEqual(emptyEnvelope)
     expect(search).toHaveBeenCalledWith('learning')
     expect(compare).not.toHaveBeenCalled()
     expect(claim).not.toHaveBeenCalled()
@@ -122,5 +139,38 @@ describe('search and health routes', () => {
     const response = await createHandler({ search })(request('/search?q=learning'))
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ error: 'internal_error' })
+  })
+
+  it('wraps an all-failed search as a 503 unavailable envelope', async () => {
+    const search = vi.fn().mockResolvedValue({
+      papers: [],
+      failedSources: ['crossref', 'openalex', 'arxiv'],
+    })
+    const response = await createHandler({ search })(request('/search?q=learning'))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      status: 'unavailable',
+      degraded: false,
+      data_integrity: 'invalid',
+      evidence_strength: 'none',
+      papers: [],
+      missing_sources: ['crossref', 'openalex', 'arxiv'],
+      unavailable_reason: 'upstream_error',
+    })
+  })
+
+  it('wraps a partial failure with papers as a 200 degraded envelope', async () => {
+    const search = vi.fn().mockResolvedValue({ papers: [paperFixture], failedSources: ['arxiv'] })
+    const response = await createHandler({ search })(request('/search?q=learning'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body).toMatchObject({
+      status: 'degraded',
+      degraded: true,
+      data_integrity: 'partial',
+      missing_sources: ['arxiv'],
+      unavailable_reason: null,
+    })
+    expect(body.papers).toHaveLength(1)
   })
 })

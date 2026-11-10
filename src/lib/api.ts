@@ -1,4 +1,5 @@
 import { mergePapers, PAPER_SOURCES, PAPER_STATUSES, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
+import { isUnavailableReason, type UnavailableReason } from '../../shared/contracts/source-errors'
 
 /**
  * Browser-side client for the search Function.
@@ -98,6 +99,45 @@ export function parseSearchResult(value: unknown): SearchSuccess | null {
   return { papers: mergePapers(papers), failedSources: [...value.failedSources] as PaperSource[] }
 }
 
+const FOUR_STATUSES = ['full', 'degraded', 'no_evidence_confirmed', 'unavailable'] as const
+
+type ParsedEnvelope =
+  | { status: 'unavailable'; reason: UnavailableReason; papers: Paper[]; missing: PaperSource[] }
+  | {
+    status: 'full' | 'degraded' | 'no_evidence_confirmed'
+    reason: null
+    papers: Paper[]
+    missing: PaperSource[]
+  }
+
+/** Structural gate for the four-state envelope; old-shape payloads return null and keep their own path. */
+export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
+  if (!isRecord(value) || !included(FOUR_STATUSES, value.status)) return null
+  const missing = Array.isArray(value.missing_sources) ? value.missing_sources : []
+  if (!missing.every(source => included(SOURCES, source))) return null
+  if (value.status === 'unavailable') {
+    if (!isUnavailableReason(value.unavailable_reason)) return null
+    return { status: 'unavailable', reason: value.unavailable_reason, papers: [], missing: [...missing] }
+  }
+  const rawPapers = Array.isArray(value.papers) ? value.papers : []
+  const papers = rawPapers.map(toPaper).filter((paper): paper is Paper => paper !== null)
+  if (rawPapers.length > 0 && papers.length === 0) return null
+  // Cross-check the envelope's own invariants; a mismatched status is a malformed payload.
+  if (value.status === 'full' && papers.length === 0) return null
+  if (value.status === 'degraded' && (missing.length === 0 || papers.length === 0)) return null
+  if (value.status === 'no_evidence_confirmed' && papers.length > 0) return null
+  return {
+    status: value.status as 'full' | 'degraded' | 'no_evidence_confirmed',
+    reason: null,
+    papers: mergePapers(papers),
+    missing: [...missing],
+  }
+}
+
+function reasonToClientCode(reason: UnavailableReason): SearchErrorCode {
+  return reason === 'upstream_timeout' ? 'upstream_timeout' : 'internal_error'
+}
+
 function isJson(contentType: string): boolean {
   return /^application\/(?:[\w.+-]+\+)?json\b/i.test(contentType)
 }
@@ -174,6 +214,13 @@ export async function searchPapers(query: string, callerSignal?: AbortSignal): P
     const code = payload.error
     return { kind: 'error', code: STABLE_CODES.has(code as SearchErrorCode) ? code as SearchErrorCode : 'internal_error' }
   }
+  const envelope = parseSearchEnvelope(payload)
+  if (envelope) {
+    if (envelope.status === 'unavailable') {
+      return { kind: 'error', code: reasonToClientCode(envelope.reason) }
+    }
+    return { kind: 'ok', result: { papers: envelope.papers, failedSources: envelope.missing } }
+  }
   const result = parseSearchResult(payload)
   if (result === null) return { kind: 'error', code: 'invalid_response' }
   return { kind: 'ok', result }
@@ -191,6 +238,8 @@ async function stableErrorCode(response: Response): Promise<SearchErrorCode> {
       const code = payload.error
       if (STABLE_CODES.has(code as SearchErrorCode)) return code as SearchErrorCode
     }
+    const envelope = parseSearchEnvelope(payload)
+    if (envelope?.status === 'unavailable') return reasonToClientCode(envelope.reason)
   } catch {
     // Fall through: an unparseable failure body is still just an internal error.
   }

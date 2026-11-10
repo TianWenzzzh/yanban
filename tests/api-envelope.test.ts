@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest'
+import { parseSearchEnvelope } from '../src/lib/api'
+
+const paperPayload = {
+  key: 'k1', id: 'p1', title: 'A title', abstract: 'An abstract', authors: ['X'],
+  year: 2026, doi: null, url: 'https://example.test/p1', source: 'crossref',
+  status: 'unread', exclusionReason: '',
+}
+
+describe('parseSearchEnvelope', () => {
+  it('parses a full envelope into a success-shaped result', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'full', degraded: false, data_integrity: 'complete', evidence_strength: 'strong',
+      papers: [paperPayload, { ...paperPayload, id: 'p2', title: 'Another title', url: 'https://example.test/p2' }],
+      missing_sources: [], unavailable_reason: null,
+    })
+    expect(parsed?.status).toBe('full')
+    expect(parsed?.papers).toHaveLength(2)
+    expect(parsed?.missing).toEqual([])
+  })
+
+  it('parses a degraded envelope and keeps the missing sources', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'degraded', degraded: true, data_integrity: 'partial', evidence_strength: 'weak',
+      papers: [paperPayload], missing_sources: ['arxiv'], unavailable_reason: null,
+    })
+    expect(parsed?.status).toBe('degraded')
+    expect(parsed?.missing).toEqual(['arxiv'])
+  })
+
+  it('parses an unavailable envelope and preserves its reason', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'unavailable', degraded: false, data_integrity: 'invalid', evidence_strength: 'none',
+      papers: [], missing_sources: ['crossref', 'openalex', 'arxiv'],
+      unavailable_reason: 'upstream_timeout',
+    })
+    expect(parsed?.status).toBe('unavailable')
+    if (parsed?.status === 'unavailable') expect(parsed.reason).toBe('upstream_timeout')
+  })
+
+  it('rejects an unavailable envelope with a reason outside the closed set', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'unavailable', papers: [], missing_sources: [], unavailable_reason: 'made_up',
+    })
+    expect(parsed).toBeNull()
+  })
+
+  it('rejects an envelope with an unknown missing source', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'degraded', papers: [paperPayload], missing_sources: ['google'],
+    })
+    expect(parsed).toBeNull()
+  })
+
+  it('returns null for the old-shape payload and malformed input', () => {
+    expect(parseSearchEnvelope({ papers: [], failedSources: [] })).toBeNull()
+    expect(parseSearchEnvelope(null)).toBeNull()
+    expect(parseSearchEnvelope({ status: 'full' })).toBeNull()
+  })
+})
