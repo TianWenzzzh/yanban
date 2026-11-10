@@ -86,6 +86,9 @@ const SYNTHETIC_QUERIES = [
   'does listening to whale songs cure insomnia completely',
   'can crystal healing replace chemotherapy',
   'does the color of plates change food metabolism',
+  'effect of fidget spinners on attention in classrooms',
+  'does aromatherapy improve test scores',
+  'effect of wallpaper color on workplace productivity',
 ]
 
 function ensureDir(path) { mkdirSync(dirname(path), { recursive: true }) }
@@ -96,8 +99,8 @@ const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 
 function answerTextOf(matrix) {
   const parts = []
-  for (const item of matrix.items ?? []) {
-    for (const [key, cell] of Object.entries(item.cells ?? {})) {
+  for (const row of matrix.rows ?? []) {
+    for (const [key, cell] of Object.entries(row.cells ?? {})) {
       if (cell && typeof cell === 'object' && cell.value && cell.value !== '未知') {
         parts.push(`${key}: ${cell.value}${cell.evidence ? `（${cell.evidence}）` : ''}`)
       }
@@ -106,33 +109,66 @@ function answerTextOf(matrix) {
   return parts.join('；')
 }
 
-async function judgeFaithfulness(conclusion, contexts) {
-  const system = '你是严格的一致性裁判。把给定结论拆成原子断言，逐条判断该断言是否被给定证据片段蕴含。只判蕴含关系，不判事实真伪。输出纯 JSON：{"claims":[{"text":"...","supported":true|false}]}，不输出其他文字。'
-  const user = `证据片段：\n${contexts.map((c, i) => `[${i + 1}] ${c}`).join('\n')}\n\n结论：\n${conclusion}`
-  const response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${readKey()}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: 'glm-4-flash',
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      temperature: 0,
-      max_tokens: 1600,
-    }),
-    signal: AbortSignal.timeout(45_000),
-  })
-  if (!response.ok) throw new Error(`judge http ${response.status}`)
-  const envelope = await response.json()
-  const content = envelope.choices?.[0]?.message?.content ?? '{}'
-  const jsonText = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
-  const parsed = JSON.parse(jsonText)
-  const claims = Array.isArray(parsed.claims) ? parsed.claims : []
-  const supported = claims.filter(claim => claim.supported === true).length
-  return {
-    claims,
-    total: claims.length,
-    supported,
-    faithfulness: claims.length > 0 ? supported / claims.length : null,
+/** First balanced JSON object in text — GLM may append chatter after (or between) objects. */
+function firstJsonObject(text) {
+  const start = text.indexOf('{')
+  if (start < 0) throw new Error('no json object in judge output')
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') inStr = true
+    else if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, i + 1)
+    }
   }
+  throw new Error('unbalanced json in judge output')
+}
+
+async function judgeFaithfulness(conclusion, contexts) {
+  const system = '你是严格的一致性裁判。把给定结论拆成原子断言，逐条判断该断言是否被给定证据片段蕴含。只判蕴含关系，不判事实真伪。只输出一个 JSON 对象，格式 {"claims":[{"text":"...","supported":true|false}]}，不输出任何其他文字，不用 markdown 代码块，断言至少 1 条（结论为空时输出 {"claims":[]}）。'
+  const user = `证据片段：\n${contexts.map((c, i) => `[${i + 1}] ${c}`).join('\n')}\n\n结论：\n${conclusion}`
+  let lastError
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${readKey()}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'glm-4-flash',
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          temperature: 0,
+          max_tokens: 1600,
+        }),
+        signal: AbortSignal.timeout(45_000),
+      })
+      if (!response.ok) throw new Error(`judge http ${response.status}`)
+      const envelope = await response.json()
+      const content = envelope.choices?.[0]?.message?.content ?? '{}'
+      const parsed = JSON.parse(firstJsonObject(content))
+      const claims = Array.isArray(parsed.claims) ? parsed.claims : []
+      const supported = claims.filter(claim => claim.supported === true).length
+      return {
+        claims,
+        total: claims.length,
+        supported,
+        faithfulness: claims.length > 0 ? supported / claims.length : null,
+      }
+    } catch (error) {
+      lastError = error
+      await sleep(1_500)
+    }
+  }
+  throw lastError
 }
 
 async function runQueries(queries, provenance, subset = null, injectSourceFailure = null) {
@@ -189,6 +225,7 @@ async function runQueries(queries, provenance, subset = null, injectSourceFailur
       })),
       all_paper_count: searchResult.papers.length,
       answer_text: answerText || null,
+      matrix_stats: matrix ? { filled: matrix.filled, total: matrix.total, unknown: matrix.unknown } : null,
       compare_error: compareError,
       latency_ms: Date.now() - startedAt,
       recorded_at: new Date().toISOString(),
@@ -260,15 +297,20 @@ async function stageJudge() {
       results.push({ id: row.id, bucket_hint: row.provenance, faithfulness: null, total_claims: 0, supported: 0, skipped: 'no reference' })
       continue
     }
-    const judgement = await judgeFaithfulness(row.reference, row.gold_contexts)
-    results.push({
-      id: row.id,
-      query: row.query,
-      provenance: row.provenance,
-      bucket_hint: row.subset ?? 'full',
-      ...judgement,
-    })
-    process.stdout.write(`judged ${row.id}: faithfulness=${judgement.faithfulness?.toFixed(2) ?? 'null'} (${judgement.supported}/${judgement.total})\n`)
+    try {
+      const judgement = await judgeFaithfulness(row.reference, row.gold_contexts)
+      results.push({
+        id: row.id,
+        query: row.query,
+        provenance: row.provenance,
+        bucket_hint: row.subset ?? 'full',
+        ...judgement,
+      })
+      process.stdout.write(`judged ${row.id}: faithfulness=${judgement.faithfulness?.toFixed(2) ?? 'null'} (${judgement.supported}/${judgement.total})\n`)
+    } catch (error) {
+      results.push({ id: row.id, query: row.query, bucket_hint: row.subset ?? 'full', faithfulness: null, total_claims: 0, supported: 0, judge_error: error instanceof Error ? error.message : String(error) })
+      process.stdout.write(`judged ${row.id}: JUDGE ERROR (${error instanceof Error ? error.message : error})\n`)
+    }
     await sleep(1_200)
   }
   // V4 counterexamples: same conclusions, contexts rotated → "supported but factually wrong"
@@ -277,14 +319,18 @@ async function stageJudge() {
   for (let i = 0; i < Math.min(5, answerables.length); i += 1) {
     const row = answerables[i]
     const wrong = answerables[(i + 1) % answerables.length]
-    const judgement = await judgeFaithfulness(row.reference, wrong.gold_contexts)
-    counterexamples.push({
-      id: `V4-CE-${i + 1}`,
-      conclusion_from: row.id,
-      contexts_from: wrong.id,
-      ...judgement,
-      verdict: 'faithfulness may be high while factually wrong — context truth is not this metric\'s job',
-    })
+    try {
+      const judgement = await judgeFaithfulness(row.reference, wrong.gold_contexts)
+      counterexamples.push({
+        id: `V4-CE-${i + 1}`,
+        conclusion_from: row.id,
+        contexts_from: wrong.id,
+        ...judgement,
+        verdict: 'faithfulness may be high while factually wrong — context truth is not this metric\'s job',
+      })
+    } catch (error) {
+      counterexamples.push({ id: `V4-CE-${i + 1}`, conclusion_from: row.id, contexts_from: wrong.id, judge_error: error instanceof Error ? error.message : String(error) })
+    }
     await sleep(1_200)
   }
   // Degraded subset: single-source 429 injection on 6 real queries
@@ -296,13 +342,17 @@ async function stageJudge() {
       degradedResults.push({ query: record.query, envelope: record.envelope, faithfulness: null, note: 'no answer produced under degraded retrieval' })
       continue
     }
-    const judgement = await judgeFaithfulness(record.answer_text, record.papers.map(paper => paper.abstract))
-    degradedResults.push({
-      query: record.query,
-      envelope: record.envelope,
-      ...judgement,
-      note: 'answer derived from partial sources only; must never be labelled 无证据',
-    })
+    try {
+      const judgement = await judgeFaithfulness(record.answer_text, record.papers.map(paper => paper.abstract))
+      degradedResults.push({
+        query: record.query,
+        envelope: record.envelope,
+        ...judgement,
+        note: 'answer derived from partial sources only; must never be labelled 无证据',
+      })
+    } catch (error) {
+      degradedResults.push({ query: record.query, envelope: record.envelope, judge_error: error instanceof Error ? error.message : String(error) })
+    }
   }
   writeJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`, results)
   writeJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`, counterexamples)
@@ -316,14 +366,14 @@ function stageReport() {
   const goldset = readJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`)
   const buckets = { full: [], degraded: [], no_evidence_confirmed: [], unavailable: [] }
   for (const result of results) {
-    if (result.faithfulness === null) continue
+    if (typeof result.faithfulness !== 'number') continue
     const bucket = result.bucket_hint === 'degraded-10pct' || result.bucket_hint === 'degraded' ? 'degraded'
       : result.bucket_hint === 'no_evidence_confirmed' ? 'no_evidence_confirmed'
         : result.bucket_hint === 'unavailable' ? 'unavailable' : 'full'
     buckets[bucket].push(result)
   }
   for (const result of degraded) {
-    if (result.faithfulness !== null) buckets.degraded.push(result)
+    if (typeof result.faithfulness === 'number') buckets.degraded.push(result)
   }
   const mean = values => values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length
   const summary = {
@@ -348,13 +398,81 @@ function stageReport() {
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
 }
 
+async function stageRecompare() {
+  const records = readJsonl(`${KB_SAMPLES}/raw/records.jsonl`)
+  for (const record of records) {
+    if (record.papers.length < 2 || !readKey()) continue
+    try {
+      const result = await compareWithGlm({
+        requestId: randomUUID(),
+        papers: record.papers.map(paper => ({ id: paper.id, title: paper.title, abstract: paper.abstract })),
+        columns: COLUMNS,
+      }, { readKey })
+      record.matrix = result.matrix
+      record.answer_text = answerTextOf(result.matrix) || null
+      record.matrix_stats = { filled: result.matrix.filled, total: result.matrix.total, unknown: result.matrix.unknown }
+      record.compare_error = null
+    } catch (error) {
+      record.compare_error = error instanceof Error ? error.message : String(error)
+    }
+    process.stdout.write(`recompare ${record.query.slice(0, 40)}… answer=${record.answer_text ? 'yes' : 'no'} stats=${JSON.stringify(record.matrix_stats)}\n`)
+    await sleep(1_200)
+  }
+  writeJsonl(`${KB_SAMPLES}/raw/records.jsonl`, records)
+  process.stdout.write(`stage recompare: ${records.length} records refreshed\n`)
+}
+
+async function stageRejudge() {
+  const rows = readJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`)
+  const results = readJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`)
+  const byId = new Map(rows.map(row => [row.id, row]))
+  for (const result of results) {
+    const row = byId.get(result.id)
+    const needs = result.judge_error || (row && row.answerable && row.reference && (result.total_claims === 0 || result.faithfulness === null))
+    if (!needs) continue
+    try {
+      const judgement = await judgeFaithfulness(row.reference, row.gold_contexts)
+      Object.assign(result, judgement, { judge_error: undefined })
+      process.stdout.write(`rejudged ${result.id}: faithfulness=${judgement.faithfulness?.toFixed(2) ?? 'null'} (${judgement.supported}/${judgement.total})\n`)
+    } catch (error) {
+      result.judge_error = error instanceof Error ? error.message : String(error)
+      process.stdout.write(`rejudged ${result.id}: still failing (${result.judge_error})\n`)
+    }
+    await sleep(1_500)
+  }
+  // Regenerate counterexamples with the hardened judge.
+  const answerables = rows.filter(row => row.answerable && row.reference && row.gold_contexts.length > 0)
+  const counterexamples = []
+  for (let i = 0; i < Math.min(5, answerables.length); i += 1) {
+    const row = answerables[i]
+    const wrong = answerables[(i + 1) % answerables.length]
+    try {
+      const judgement = await judgeFaithfulness(row.reference, wrong.gold_contexts)
+      counterexamples.push({
+        id: `V4-CE-${i + 1}`,
+        conclusion_from: row.id,
+        contexts_from: wrong.id,
+        ...judgement,
+        verdict: 'faithfulness may be high while factually wrong — context truth is not this metric\'s job',
+      })
+      process.stdout.write(`CE-${i + 1}: faithfulness=${judgement.faithfulness?.toFixed(2) ?? 'null'} (${judgement.supported}/${judgement.total})\n`)
+    } catch (error) {
+      counterexamples.push({ id: `V4-CE-${i + 1}`, conclusion_from: row.id, contexts_from: wrong.id, judge_error: error instanceof Error ? error.message : String(error) })
+    }
+    await sleep(1_500)
+  }
+  writeJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`, results)
+  writeJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`, counterexamples)
+  process.stdout.write(`stage rejudge: ${results.length} results refreshed, ${counterexamples.length} counterexamples\n`)
+}
+
 const stage = process.argv[2]
-const stages = { run: stageRun, goldset: stageGoldset, judge: stageJudge, report: stageReport }
+const stages = { run: stageRun, recompare: stageRecompare, goldset: stageGoldset, judge: stageJudge, rejudge: stageRejudge, report: stageReport }
 if (!stages[stage]) {
-  process.stderr.write('usage: node dev/goldset-harness.mjs <run|goldset|judge|report>\n')
+  process.stderr.write('usage: node dev/goldset-harness.mjs <run|recompare|goldset|judge|rejudge|report>\n')
   process.exit(1)
 }
-stages[stage]().catch(error => {
+Promise.resolve(stages[stage]()).catch(error => {
   process.stderr.write(`stage ${stage} failed: ${error?.stack ?? error}\n`)
   process.exit(1)
 })
