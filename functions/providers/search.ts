@@ -2,6 +2,7 @@ import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
 import type { PolicyEvent, SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
 import { SEARCH_SOURCE_TIMEOUT_MS, SEARCH_TIMEOUT_MS } from '../../shared/config/limits.ts'
+import { structuredLog } from '../../shared/log/structured-log.ts'
 
 export type SearchResult = {
   papers: Paper[]
@@ -71,10 +72,28 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
     const abort = () => controller.abort()
     const sourceTimer = setTimeout(abort, SEARCH_SOURCE_TIMEOUT_MS)
     overall.signal.addEventListener('abort', abort, { once: true })
+    const sourceStart = Date.now()
+    let upstreamStatus = 0
     try {
       const response = await fetchImpl(provider.url(normalized), { signal: controller.signal })
+      upstreamStatus = response.status
       if (!response.ok) throw new Error(`upstream_http_${response.status}`)
-      return (await provider.parse(response)).slice(0, 12)
+      const parsed = (await provider.parse(response)).slice(0, 12)
+      structuredLog('INFO', 'upstream.call', {
+        upstream: provider.source,
+        upstream_status: upstreamStatus,
+        latency_ms: Date.now() - sourceStart,
+      })
+      return parsed
+    } catch (error) {
+      // Exactly one log line per source per outcome: name + status + reason are what V2c asserts.
+      structuredLog('WARN', 'upstream.call', {
+        upstream: provider.source,
+        upstream_status: upstreamStatus,
+        latency_ms: Date.now() - sourceStart,
+        error_code: String(failureReason(error)).toUpperCase(),
+      })
+      throw error
     } finally {
       clearTimeout(sourceTimer)
       overall.signal.removeEventListener('abort', abort)

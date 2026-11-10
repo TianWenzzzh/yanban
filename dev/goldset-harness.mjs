@@ -1,0 +1,360 @@
+/**
+ * Goldset + faithfulness harness (CRIT-01 V1/V3/V4/V6/V7/V8).
+ *
+ * Stage `run`     — operate the product for real: 36 research queries through searchAll (3 live
+ *                   sources) and compareWithGlm (real GLM). arXiv TOU spacing enforced.
+ * Stage `goldset` — build samples/goldset/v1.jsonl (7 fields + provenance), first-pass annotation.
+ * Stage `judge`   — faithfulness via GLM judge (claim decomposition → per-claim support), plus
+ *                   V4 counterexamples (mismatched contexts) and the degraded-10pct subset.
+ * Stage `report`  — four-bucket report with n per bucket (contract §5).
+ *
+ * Honesty rules: readKey is injected explicitly (never ambient), provenance is recorded per
+ * sample (agent-operated real use vs synthetic), and no sample is ever labelled answerable=true
+ * unless the matrix actually produced a supported cell.
+ *
+ * Usage: node dev/goldset-harness.mjs <run|goldset|judge|report>
+ */
+
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { searchAll } from '../functions/providers/search.ts'
+import { compareWithGlm } from '../functions/providers/glm.ts'
+import { classifySearch } from '../shared/contracts/source-errors.ts'
+
+const KB_SAMPLES = 'E:/智能体生产化知识库/10_第一梯队_现在就能学/11_评估与忠实度/samples'
+const LIVE_SOURCES = ['crossref', 'openalex', 'arxiv']
+const COLUMNS = [
+  { key: 'design', label: '研究设计' },
+  { key: 'finding', label: '主要发现' },
+  { key: 'limitation', label: '局限' },
+]
+const readKey = () => process.env.GLM_API_KEY
+
+const REAL_QUERIES = [
+  'does spaced repetition improve vocabulary retention',
+  'does sleep deprivation impair memory consolidation in young adults',
+  'effectiveness of cognitive behavioral therapy for insomnia',
+  'does regular aerobic exercise slow cognitive decline in older adults',
+  'microplastics exposure human health effects evidence',
+  'does mindfulness meditation reduce anxiety symptoms',
+  'screen time effect on adolescent sleep quality',
+  'probiotics effect on irritable bowel syndrome symptoms',
+  'does music training improve executive function in children',
+  'remote work productivity compared to office work evidence',
+  'intermittent fasting effects on metabolic health',
+  'vaccine hesitancy interventions effectiveness',
+  'air pollution exposure effect on asthma incidence',
+  'does bilingualism delay onset of dementia symptoms',
+  'strength training effect on bone density in postmenopausal women',
+  'social media use and adolescent depression association',
+  'omega-3 supplementation effect on cardiovascular outcomes',
+  'class size reduction effect on student achievement',
+  'effect of urban green space on mental health',
+  'antibiotic stewardship programs effect on resistance rates',
+  'does pet ownership reduce stress in adults',
+  'breakfast consumption and academic performance in students',
+  'noise pollution effect on cardiovascular health',
+  'telemedicine effectiveness for chronic disease management',
+  'effect of gratitude interventions on well-being',
+  'does handwriting notes improve learning versus typing',
+  'vitamin D supplementation effect on respiratory infections',
+  'workplace ergonomics interventions effect on back pain',
+  'early mobilization after surgery effect on recovery outcomes',
+  'does learning a musical instrument improve reading skills',
+  'tree planting programs effect on urban heat island',
+  'effect of light exposure on circadian rhythm alignment',
+  // Real questions with likely no direct literature → answerable=false candidates:
+  'does drinking coffee cure chronic tinnitus',
+  'can lavender oil replace anesthesia in surgery',
+  'does reading fiction improve eyesight in adults',
+  'can standing desks cure scoliosis',
+]
+
+const SYNTHETIC_QUERIES = [
+  'effect of caffeine on reaction time',
+  'does caffeine improve reaction time accuracy',
+  'association between vitamin C intake and common cold duration',
+  'does folic acid supplementation prevent neural tube defects',
+  'effect of homework volume on secondary school outcomes',
+  'peer feedback effect on writing quality',
+  'effect of blue light filters on eye strain',
+  'does chewing gum improve concentration',
+  'effect of cold water immersion on muscle soreness',
+  'gardening interventions effect on mood in elderly',
+  // synthetic unanswerables:
+  'does listening to whale songs cure insomnia completely',
+  'can crystal healing replace chemotherapy',
+  'does the color of plates change food metabolism',
+]
+
+function ensureDir(path) { mkdirSync(dirname(path), { recursive: true }) }
+function writeJsonl(path, rows) { ensureDir(path); writeFileSync(path, rows.map(row => JSON.stringify(row)).join('\n') + '\n') }
+function readJsonl(path) { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) }
+
+const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
+
+function answerTextOf(matrix) {
+  const parts = []
+  for (const item of matrix.items ?? []) {
+    for (const [key, cell] of Object.entries(item.cells ?? {})) {
+      if (cell && typeof cell === 'object' && cell.value && cell.value !== '未知') {
+        parts.push(`${key}: ${cell.value}${cell.evidence ? `（${cell.evidence}）` : ''}`)
+      }
+    }
+  }
+  return parts.join('；')
+}
+
+async function judgeFaithfulness(conclusion, contexts) {
+  const system = '你是严格的一致性裁判。把给定结论拆成原子断言，逐条判断该断言是否被给定证据片段蕴含。只判蕴含关系，不判事实真伪。输出纯 JSON：{"claims":[{"text":"...","supported":true|false}]}，不输出其他文字。'
+  const user = `证据片段：\n${contexts.map((c, i) => `[${i + 1}] ${c}`).join('\n')}\n\n结论：\n${conclusion}`
+  const response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${readKey()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'glm-4-flash',
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: 0,
+      max_tokens: 1600,
+    }),
+    signal: AbortSignal.timeout(45_000),
+  })
+  if (!response.ok) throw new Error(`judge http ${response.status}`)
+  const envelope = await response.json()
+  const content = envelope.choices?.[0]?.message?.content ?? '{}'
+  const jsonText = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
+  const parsed = JSON.parse(jsonText)
+  const claims = Array.isArray(parsed.claims) ? parsed.claims : []
+  const supported = claims.filter(claim => claim.supported === true).length
+  return {
+    claims,
+    total: claims.length,
+    supported,
+    faithfulness: claims.length > 0 ? supported / claims.length : null,
+  }
+}
+
+async function runQueries(queries, provenance, subset = null, injectSourceFailure = null) {
+  const records = []
+  for (const query of queries) {
+    const startedAt = Date.now()
+    let searchResult
+    let fetchOverride
+    if (injectSourceFailure) {
+      const realFetch = globalThis.fetch
+      fetchOverride = (url, init) => {
+        const host = String(url)
+        if (host.includes(injectSourceFailure)) {
+          return Promise.resolve(new Response('Rate exceeded.', { status: 429, headers: { 'content-type': 'text/html' } }))
+        }
+        return realFetch(url, init)
+      }
+      searchResult = await searchAll(query, { fetch: fetchOverride })
+    } else {
+      searchResult = await searchAll(query)
+    }
+    const envelope = classifySearch(searchResult, LIVE_SOURCES)
+    const papers = (envelope.papers ?? []).slice(0, 4)
+    let matrix = null
+    let compareError = null
+    if (papers.length >= 2 && readKey()) {
+      try {
+        const result = await compareWithGlm({
+          requestId: randomUUID(),
+          papers: papers.map(paper => ({ id: paper.id, title: paper.title, abstract: paper.abstract })),
+          columns: COLUMNS,
+        }, { readKey })
+        matrix = result.matrix
+      } catch (error) {
+        compareError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    const answerText = matrix ? answerTextOf(matrix) : ''
+    records.push({
+      query,
+      provenance,
+      subset,
+      source_failure: injectSourceFailure ?? null,
+      envelope: {
+        status: envelope.status,
+        degraded: envelope.degraded,
+        missing_sources: envelope.missing_sources,
+        unique_works_total: envelope.unique_works_total,
+        single_source_evidence: envelope.single_source_evidence,
+      },
+      papers: papers.map(paper => ({
+        id: paper.id, title: paper.title, abstract: paper.abstract,
+        source: paper.source, doi: paper.doi ?? null, preferred_doi: paper.preferred_doi ?? null, year: paper.year ?? null,
+      })),
+      all_paper_count: searchResult.papers.length,
+      answer_text: answerText || null,
+      compare_error: compareError,
+      latency_ms: Date.now() - startedAt,
+      recorded_at: new Date().toISOString(),
+    })
+    process.stdout.write(`ran: ${query.slice(0, 50)}… [${envelope.status}, papers=${papers.length}, answer=${answerText ? 'yes' : 'no'}]\n`)
+    await sleep(3_500) // arXiv TOU: 1 request / 3s
+  }
+  return records
+}
+
+async function stageRun() {
+  ensureDir(`${KB_SAMPLES}/raw/records.jsonl`)
+  const real = await runQueries(REAL_QUERIES, 'real-use')
+  writeJsonl(`${KB_SAMPLES}/raw/records.jsonl`, real)
+  process.stdout.write(`stage run: ${real.length} real records written\n`)
+}
+
+async function stageGoldset() {
+  const records = existsSync(`${KB_SAMPLES}/raw/records.jsonl`) ? readJsonl(`${KB_SAMPLES}/raw/records.jsonl`) : []
+  const rows = []
+  let labelIndex = 0
+  for (const record of records) {
+    labelIndex += 1
+    const goldIds = record.papers.map(paper => paper.id)
+    const answerable = Boolean(record.answer_text) && goldIds.length >= 2
+    rows.push({
+      id: `GS-${String(labelIndex).padStart(3, '0')}`,
+      query: record.query,
+      reference: record.answer_text,
+      gold_context_ids: goldIds,
+      gold_contexts: record.papers.map(paper => paper.abstract),
+      answerable,
+      labeler: 'WorkBuddy-agent-firstpass',
+      date: '2026-11-11',
+      source_url: record.papers[0]?.doi ? `https://doi.org/${record.papers[0].doi}` : `product://search?q=${encodeURIComponent(record.query)}`,
+      provenance: 'real-use',
+      subset: record.subset ?? (record.envelope.status !== 'full' ? record.envelope.status : null),
+      note: record.compare_error ? `compare_error: ${record.compare_error}` : (answerable ? 'first-pass annotation: gold contexts = retrieved papers used by matrix' : 'unanswerable: insufficient corpus or no supported cell'),
+    })
+  }
+  for (const query of SYNTHETIC_QUERIES) {
+    labelIndex += 1
+    rows.push({
+      id: `GS-${String(labelIndex).padStart(3, '0')}`,
+      query,
+      reference: null,
+      gold_context_ids: [],
+      gold_contexts: [],
+      answerable: false,
+      labeler: 'WorkBuddy-agent-firstpass',
+      date: '2026-11-11',
+      source_url: 'synthetic://constructed-no-context',
+      provenance: 'synthetic',
+      subset: null,
+      note: 'synthetic unanswerable/low-context filler (≤40% bucket per 修正2), never counted as real-use',
+    })
+  }
+  writeJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`, rows)
+  const realCount = rows.filter(row => row.provenance === 'real-use').length
+  const unanswerable = rows.filter(row => !row.answerable).length
+  process.stdout.write(`stage goldset: ${rows.length} rows, real=${realCount} (${(realCount / rows.length * 100).toFixed(0)}%), unanswerable=${unanswerable} (${(unanswerable / rows.length * 100).toFixed(0)}%)\n`)
+}
+
+async function stageJudge() {
+  const rows = readJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`)
+  const results = []
+  for (const row of rows) {
+    if (!row.answerable || !row.reference) {
+      results.push({ id: row.id, bucket_hint: row.provenance, faithfulness: null, total_claims: 0, supported: 0, skipped: 'no reference' })
+      continue
+    }
+    const judgement = await judgeFaithfulness(row.reference, row.gold_contexts)
+    results.push({
+      id: row.id,
+      query: row.query,
+      provenance: row.provenance,
+      bucket_hint: row.subset ?? 'full',
+      ...judgement,
+    })
+    process.stdout.write(`judged ${row.id}: faithfulness=${judgement.faithfulness?.toFixed(2) ?? 'null'} (${judgement.supported}/${judgement.total})\n`)
+    await sleep(1_200)
+  }
+  // V4 counterexamples: same conclusions, contexts rotated → "supported but factually wrong"
+  const answerables = rows.filter(row => row.answerable && row.reference && row.gold_contexts.length > 0)
+  const counterexamples = []
+  for (let i = 0; i < Math.min(5, answerables.length); i += 1) {
+    const row = answerables[i]
+    const wrong = answerables[(i + 1) % answerables.length]
+    const judgement = await judgeFaithfulness(row.reference, wrong.gold_contexts)
+    counterexamples.push({
+      id: `V4-CE-${i + 1}`,
+      conclusion_from: row.id,
+      contexts_from: wrong.id,
+      ...judgement,
+      verdict: 'faithfulness may be high while factually wrong — context truth is not this metric\'s job',
+    })
+    await sleep(1_200)
+  }
+  // Degraded subset: single-source 429 injection on 6 real queries
+  const degradedQueries = rows.filter(row => row.provenance === 'real-use').slice(0, 6).map(row => row.query)
+  const degradedRecords = await runQueries(degradedQueries, 'real-use', 'degraded-10pct', 'export.arxiv.org')
+  const degradedResults = []
+  for (const record of degradedRecords) {
+    if (!record.answer_text) {
+      degradedResults.push({ query: record.query, envelope: record.envelope, faithfulness: null, note: 'no answer produced under degraded retrieval' })
+      continue
+    }
+    const judgement = await judgeFaithfulness(record.answer_text, record.papers.map(paper => paper.abstract))
+    degradedResults.push({
+      query: record.query,
+      envelope: record.envelope,
+      ...judgement,
+      note: 'answer derived from partial sources only; must never be labelled 无证据',
+    })
+  }
+  writeJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`, results)
+  writeJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`, counterexamples)
+  writeJsonl(`${KB_SAMPLES}/degraded-10pct/results.jsonl`, degradedResults)
+  process.stdout.write(`stage judge: ${results.length} results, ${counterexamples.length} counterexamples, ${degradedResults.length} degraded runs\n`)
+}
+
+function stageReport() {
+  const results = readJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`)
+  const degraded = existsSync(`${KB_SAMPLES}/degraded-10pct/results.jsonl`) ? readJsonl(`${KB_SAMPLES}/degraded-10pct/results.jsonl`) : []
+  const goldset = readJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`)
+  const buckets = { full: [], degraded: [], no_evidence_confirmed: [], unavailable: [] }
+  for (const result of results) {
+    if (result.faithfulness === null) continue
+    const bucket = result.bucket_hint === 'degraded-10pct' || result.bucket_hint === 'degraded' ? 'degraded'
+      : result.bucket_hint === 'no_evidence_confirmed' ? 'no_evidence_confirmed'
+        : result.bucket_hint === 'unavailable' ? 'unavailable' : 'full'
+    buckets[bucket].push(result)
+  }
+  for (const result of degraded) {
+    if (result.faithfulness !== null) buckets.degraded.push(result)
+  }
+  const mean = values => values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length
+  const summary = {
+    generated_at: new Date().toISOString(),
+    goldset: {
+      total: goldset.length,
+      real_use: goldset.filter(row => row.provenance === 'real-use').length,
+      synthetic: goldset.filter(row => row.provenance === 'synthetic').length,
+      unanswerable: goldset.filter(row => !row.answerable).length,
+      unanswerable_ratio: goldset.filter(row => !row.answerable).length / goldset.length,
+    },
+    buckets: Object.fromEntries(Object.entries(buckets).map(([name, items]) => [name, {
+      n: items.length,
+      faithfulness_mean: mean(items.map(item => item.faithfulness)),
+      nulls: items.filter(item => item.faithfulness === null).length,
+    }])),
+    v4_counterexamples: existsSync(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`) ? readJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`).length : 0,
+    refusal_note: '拒答正确率需产品拒答行为日志，本轮以 answerable=false 样本留存备查',
+  }
+  ensureDir(`${KB_SAMPLES}/faithfulness/summary.json`)
+  writeFileSync(`${KB_SAMPLES}/faithfulness/summary.json`, JSON.stringify(summary, null, 2))
+  process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
+}
+
+const stage = process.argv[2]
+const stages = { run: stageRun, goldset: stageGoldset, judge: stageJudge, report: stageReport }
+if (!stages[stage]) {
+  process.stderr.write('usage: node dev/goldset-harness.mjs <run|goldset|judge|report>\n')
+  process.exit(1)
+}
+stages[stage]().catch(error => {
+  process.stderr.write(`stage ${stage} failed: ${error?.stack ?? error}\n`)
+  process.exit(1)
+})

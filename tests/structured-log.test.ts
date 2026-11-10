@@ -100,4 +100,24 @@ describe('structured log (subject-5 upgrade of glm.ts:52-54)', () => {
     expect(end!.missing_source_count).toBe(1)
     expect(typeof end!.latency_ms).toBe('number')
   })
+
+  it('search fan-out logs one upstream.call line per source with name + status (CRIT-04 V2c)', async () => {
+    capture()
+    const { searchAll } = await import('../functions/providers/search')
+    await searchAll('learning', {
+      fetch: (input: URL | RequestInfo) => {
+        const host = String(input)
+        if (host.includes('arxiv')) return Promise.resolve(new Response('Rate exceeded.', { status: 429 }))
+        return Promise.resolve(new Response(JSON.stringify({ message: { items: [] } }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        }))
+      },
+    })
+    const recs = records().filter(record => record.event === 'upstream.call')
+    const bySource = Object.fromEntries(recs.map(record => [record.upstream, record]))
+    expect(Object.keys(bySource).sort()).toEqual(['arxiv', 'crossref', 'openalex'])
+    expect(bySource.arxiv.upstream_status).toBe(429)
+    expect(bySource.arxiv.error_code).toBe('UPSTREAM_RATE_LIMITED')
+    expect(bySource.crossref.upstream_status).toBe(200)
+  })
 })
