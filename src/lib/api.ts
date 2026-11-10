@@ -1,6 +1,7 @@
 import { mergePapers, PAPER_SOURCES, PAPER_STATUSES, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
 import {
   isUnavailableReason,
+  type PolicyEvent,
   type SourceFailureDetail,
   type UnavailableReason,
 } from '../../shared/contracts/source-errors'
@@ -114,6 +115,7 @@ type ParsedEnvelope =
     details: SourceFailureDetail[]
     unique_works_total: number
     single_source_evidence: boolean
+    policy_events: PolicyEvent[]
   }
   | {
     status: 'full' | 'degraded' | 'no_evidence_confirmed'
@@ -123,7 +125,28 @@ type ParsedEnvelope =
     details: SourceFailureDetail[]
     unique_works_total: number
     single_source_evidence: boolean
+    policy_events: PolicyEvent[]
   }
+
+/** Validates the optional policy events; a malformed entry rejects the envelope. */
+function parsePolicyEvents(value: unknown): PolicyEvent[] | null {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return null
+  const events: PolicyEvent[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    if (typeof entry.policy_id !== 'string' || entry.policy_id.trim() === '') return null
+    if (typeof entry.action !== 'string' || entry.action.trim() === '') return null
+    if (typeof entry.outcome !== 'string' || entry.outcome.trim() === '') return null
+    if (typeof entry.http_status !== 'number' || !Number.isInteger(entry.http_status)
+      || entry.http_status < 100 || entry.http_status >= 600) return null
+    events.push({
+      policy_id: entry.policy_id, action: entry.action,
+      outcome: entry.outcome, http_status: entry.http_status,
+    })
+  }
+  return events
+}
 
 /** Validates the optional per-source failure details; a malformed entry rejects the envelope. */
 function parseFailureDetails(value: unknown): SourceFailureDetail[] | null {
@@ -148,6 +171,8 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
   if (typeof value.unique_works_total !== 'number' || !Number.isInteger(value.unique_works_total)
     || value.unique_works_total < 0) return null
   if (typeof value.single_source_evidence !== 'boolean') return null
+  const policyEvents = parsePolicyEvents(value.policy_events)
+  if (policyEvents === null) return null
   if (value.status === 'unavailable') {
     if (!isUnavailableReason(value.unavailable_reason)) return null
     return {
@@ -155,6 +180,7 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
       missing: [...missing], details,
       unique_works_total: value.unique_works_total,
       single_source_evidence: value.single_source_evidence,
+      policy_events: policyEvents,
     }
   }
   const rawPapers = Array.isArray(value.papers) ? value.papers : []
@@ -172,6 +198,7 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
     details,
     unique_works_total: value.unique_works_total,
     single_source_evidence: value.single_source_evidence,
+    policy_events: policyEvents,
   }
 }
 

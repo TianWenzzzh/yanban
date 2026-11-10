@@ -134,3 +134,17 @@ Deno.test('T7 reason enum is the closed contract set of eight', () => {
   assert.equal(isUnavailableReason('made_up_code'), false)
   assert.equal(isUnavailableReason(null), false)
 })
+
+Deno.test('T8 policy events round-trip and default to empty', () => {
+  const event = {
+    policy_id: 'gate-llm05', action: 'non-whitelist-domain',
+    outcome: 'POL_AGENT_ACTION_BLOCKED', http_status: 403,
+  }
+  const withEvent = classifySearch(
+    { papers: [paper('1')], failedSources: [], policyEvents: [event] },
+    LIVE_SOURCES,
+  )
+  assert.deepEqual(withEvent.policy_events, [event])
+  const without = classifySearch({ papers: [paper('1')], failedSources: [] }, LIVE_SOURCES)
+  assert.deepEqual(without.policy_events, [])
+})

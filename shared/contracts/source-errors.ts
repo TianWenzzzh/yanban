@@ -37,12 +37,36 @@ export type SourceFailureDetail = {
   reason: UnavailableReason
 }
 
+/**
+ * Closed security log subcodes (spec 06 §0.1). These live only in the observation layer;
+ * the top-level unavailable reasons stay the closed eight and are never extended.
+ */
+export const POLICY_EVENT_CODES = [
+  'POL_AGENT_ACTION_BLOCKED',
+  'SAFE_CONTENT_BLOCKED',
+] as const
+export type PolicyEventCode = (typeof POLICY_EVENT_CODES)[number]
+
+export function isPolicyEventCode(value: unknown): value is PolicyEventCode {
+  return typeof value === 'string' && (POLICY_EVENT_CODES as readonly string[]).includes(value)
+}
+
+/** A single policy/security observation carried in the response body (spec 06 §4.6). */
+export type PolicyEvent = {
+  policy_id: string
+  action: string
+  outcome: string
+  http_status: number
+}
+
 /** Structural input: assignable from providers/search.ts SearchResult without importing it. */
 export type ClassifySearchInput = {
   papers: readonly Paper[]
   failedSources: readonly PaperSource[]
   /** Absent on old-shape payloads; the classifier then falls back to generic upstream_error. */
   failureDetails?: readonly SourceFailureDetail[]
+  /** Observation-only; no producer exists today, so it defaults to an empty list. */
+  policyEvents?: readonly PolicyEvent[]
 }
 
 export type SearchEnvelope = {
@@ -60,6 +84,8 @@ export type SearchEnvelope = {
   unique_works_total: number
   /** True when all returned papers originate from a single source (contract §4). */
   single_source_evidence: boolean
+  /** Security observations for audit/security dashboard; never enters degraded or SLO buckets. */
+  policy_events: PolicyEvent[]
 }
 
 /** Strength from deduplicated work count (contract §4.3): >=2 works strong, one weak, none none. */
@@ -95,6 +121,7 @@ export function classifySearch(
   const failed = [...result.failedSources]
   const papers = [...result.papers]
   const details = [...(result.failureDetails ?? [])]
+  const policy_events = [...(result.policyEvents ?? [])]
   const allFailed = failed.length > 0 && liveSources.every(source => failed.includes(source))
 
   if (allFailed) {
@@ -109,6 +136,7 @@ export function classifySearch(
       unavailable_reason: reasonForAllFailed(details),
       unique_works_total: 0,
       single_source_evidence: false,
+      policy_events,
     }
   }
 
@@ -124,6 +152,7 @@ export function classifySearch(
       unavailable_reason: null,
       unique_works_total: papers.length,
       single_source_evidence: singleSourceEvidence(papers),
+      policy_events,
     }
   }
 
@@ -140,6 +169,7 @@ export function classifySearch(
       unavailable_reason: null,
       unique_works_total: 0,
       single_source_evidence: false,
+      policy_events,
     }
   }
 
@@ -155,6 +185,7 @@ export function classifySearch(
       unavailable_reason: null,
       unique_works_total: papers.length,
       single_source_evidence: singleSourceEvidence(papers),
+      policy_events,
     }
   }
 
@@ -169,5 +200,6 @@ export function classifySearch(
     unavailable_reason: null,
     unique_works_total: 0,
     single_source_evidence: false,
+    policy_events,
   }
 }

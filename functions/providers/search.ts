@@ -1,11 +1,13 @@
 import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
-import type { SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
+import type { PolicyEvent, SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
 
 export type SearchResult = {
   papers: Paper[]
   failedSources: PaperSource[]
   failureDetails: SourceFailureDetail[]
+  /** Observation-only policy events; no producer exists today, so normally absent/empty. */
+  policyEvents?: PolicyEvent[]
 }
 export type SearchDeps = { fetch?: typeof fetch }
 

@@ -24,6 +24,7 @@ const emptyEnvelope = {
   unavailable_reason: null,
   unique_works_total: 0,
   single_source_evidence: false,
+  policy_events: [],
 }
 
 function request(path: string, method = 'GET'): Request {
@@ -166,6 +167,7 @@ describe('search and health routes', () => {
       unavailable_reason: 'upstream_error',
       unique_works_total: 0,
       single_source_evidence: false,
+      policy_events: [],
     })
   })
 
@@ -203,5 +205,18 @@ describe('search and health routes', () => {
       unavailable_reason: null,
     })
     expect(body.papers).toHaveLength(1)
+  })
+
+  it('passes constructed policy events through the envelope unchanged', async () => {
+    const policyEvents = [{
+      policy_id: 'gate-llm05', action: 'non-whitelist-domain',
+      outcome: 'POL_AGENT_ACTION_BLOCKED', http_status: 403,
+    }]
+    const search = vi.fn().mockResolvedValue({
+      papers: [paperFixture], failedSources: [], failureDetails: [], policyEvents,
+    })
+    const response = await createHandler({ search })(request('/search?q=learning'))
+    expect(response.status).toBe(200)
+    expect((await response.json()).policy_events).toEqual(policyEvents)
   })
 })

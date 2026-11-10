@@ -85,6 +85,33 @@ describe('parseSearchEnvelope', () => {
     expect(parseSearchEnvelope({ ...base, single_source_evidence: 'yes' })).toBeNull()
   })
 
+  it('serializes constructed policy events and rejects malformed ones', () => {
+    const event = {
+      policy_id: 'gate-llm05', action: 'non-whitelist-domain',
+      outcome: 'POL_AGENT_ACTION_BLOCKED', http_status: 403,
+    }
+    const parsed = parseSearchEnvelope({
+      status: 'full', papers: [paperPayload], missing_sources: [],
+      unique_works_total: 1, single_source_evidence: true, policy_events: [event],
+    })
+    expect(parsed?.policy_events).toEqual([event])
+
+    const base = {
+      status: 'full', papers: [paperPayload], missing_sources: [],
+      unique_works_total: 1, single_source_evidence: true, policy_events: [event],
+    }
+    expect(parseSearchEnvelope({ ...base, policy_events: 'nope' })).toBeNull()
+    expect(parseSearchEnvelope({
+      ...base, policy_events: [{ ...event, policy_id: '' }],
+    })).toBeNull()
+    expect(parseSearchEnvelope({
+      ...base, policy_events: [{ ...event, http_status: 20 }],
+    })).toBeNull()
+    expect(parseSearchEnvelope({
+      ...base, policy_events: [{ ...event, outcome: '' }],
+    })).toBeNull()
+  })
+
   it('returns null for the old-shape payload and malformed input', () => {
     expect(parseSearchEnvelope({ papers: [], failedSources: [] })).toBeNull()
     expect(parseSearchEnvelope(null)).toBeNull()
