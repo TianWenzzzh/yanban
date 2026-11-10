@@ -4,6 +4,8 @@ export type Paper = {
   key: string; id: string; title: string; abstract: string; authors: string[]
   year: number | null; doi: string | null; url: string; source: PaperSource
   status: PaperStatus; exclusionReason: string
+  /** Canonical DOI after cross-source merge (formal version preferred); absent on stored/input records. */
+  preferred_doi?: string | null
 }
 
 export const PAPER_SOURCES: readonly PaperSource[] = ['crossref', 'openalex', 'arxiv', 'sample']
@@ -35,11 +37,16 @@ export function isPaper(value: unknown): value is Paper {
   return typeof p.exclusionReason === 'string'
 }
 
+/** NFKC + lowercase + strip non-alphanumeric; the shared identity normalization for titles. */
+function normalizedTitle(title: string): string {
+  return title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
 export function paperKey(paper: Pick<Paper, 'doi' | 'title'>): string {
   const doi = (paper.doi ?? '').trim().toLowerCase()
     .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '').replace(/^doi:\s*/, '')
   if (doi) return `doi:${doi}`
-  const title = paper.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const title = normalizedTitle(paper.title)
   return title ? `title:${title}` : ''
 }
 
@@ -48,14 +55,54 @@ function score(paper: Paper): number {
     + Number(Boolean(paper.doi)) * 100 + paper.authors.length
 }
 
+/** Guard against over-merging: same title but years at least 2 apart stay separate (editorial/erratum). */
+function yearGapForbidsMerge(a: Paper, b: Paper): boolean {
+  if (a.year === null || b.year === null) return false // gap cannot be established; title match stands
+  return Math.abs(a.year - b.year) >= 2
+}
+
+/** Formal (non-arxiv) DOI is the preferred citation; fall back to whichever DOI exists. */
+function pickPreferredDoi(a: Paper, b: Paper): string | null {
+  const formal = [a, b].find(p => p.source !== 'arxiv' && p.doi)
+  return formal?.doi ?? a.doi ?? b.doi ?? null
+}
+
+/** Winner-takes-all (existing score rule) plus the canonical preferred_doi; no field-level merging. */
+function combine(current: Paper, incoming: Paper): Paper {
+  const winner = score(incoming) > score(current) ? incoming : current
+  return { ...winner, preferred_doi: pickPreferredDoi(current, incoming) }
+}
+
 export function mergePapers(papers: Paper[]): Paper[] {
-  const merged = new Map<string, Paper>()
+  const byKey = new Map<string, Paper>()
+  const byTitle = new Map<string, Paper>()
   for (const input of papers) {
     const key = paperKey(input)
     if (!key) continue
-    const candidate = { ...input, key, title: input.title.trim(), abstract: input.abstract.trim() }
-    const current = merged.get(key)
-    if (!current || score(candidate) > score(current)) merged.set(key, candidate)
+    const candidate: Paper = {
+      ...input, key,
+      title: input.title.trim(),
+      abstract: input.abstract.trim(),
+      preferred_doi: input.preferred_doi ?? input.doi ?? null,
+    }
+    const current = byKey.get(key)
+    if (current) {
+      const merged = combine(current, candidate)
+      byKey.set(key, merged)
+      byTitle.set(normalizedTitle(merged.title), merged)
+      continue
+    }
+    const titleNorm = normalizedTitle(candidate.title)
+    const titleMatch = titleNorm ? byTitle.get(titleNorm) : undefined
+    if (titleMatch && !yearGapForbidsMerge(titleMatch, candidate)) {
+      const merged = combine(titleMatch, candidate)
+      byKey.set(titleMatch.key, merged)
+      byKey.set(candidate.key, merged) // alias: same work, second DOI key
+      byTitle.set(titleNorm, merged)
+      continue
+    }
+    byKey.set(key, candidate)
+    if (titleNorm) byTitle.set(titleNorm, candidate)
   }
-  return [...merged.values()]
+  return [...new Set(byKey.values())]
 }

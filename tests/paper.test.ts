@@ -22,3 +22,34 @@ describe('paper identity', () => {
     expect(mergePapers([base, full])[0].abstract).toBe('We present ReAct.')
   })
 })
+
+describe('cross-source work merge (P7)', () => {
+  const preprint: Paper = {
+    ...base, id: '2210.03629', title: 'ReAct: Synergizing Reasoning and Acting',
+    year: 2022, doi: null, url: 'https://arxiv.org/abs/2210.03629', source: 'arxiv',
+  }
+  const formal: Paper = {
+    ...base, id: '10.1016/j.artint.2023.104009', key: '',
+    title: 'ReAct: Synergizing Reasoning and Acting', abstract: 'Journal version abstract.',
+    year: 2023, doi: '10.1016/j.artint.2023.104009',
+    url: 'https://doi.org/10.1016/j.artint.2023.104009', source: 'crossref',
+  }
+
+  it('merges preprint and formal version by normalized title, preferring the formal DOI', () => {
+    const merged = mergePapers([preprint, formal])
+    expect(merged).toHaveLength(1)
+    expect(merged[0].preferred_doi).toBe('10.1016/j.artint.2023.104009')
+  })
+
+  it('guardrail: same title with year gap >= 2 never merges', () => {
+    const distant = { ...formal, year: 2025, doi: '10.1000/other', id: '10.1000/other' }
+    const merged = mergePapers([preprint, distant])
+    expect(merged).toHaveLength(2)
+    expect(merged.map(p => p.preferred_doi)).not.toContain('10.1016/j.artint.2023.104009')
+  })
+
+  it('merges when a year is unknown (gap cannot be established)', () => {
+    const undated = { ...formal, year: null }
+    expect(mergePapers([preprint, undated])).toHaveLength(1)
+  })
+})
