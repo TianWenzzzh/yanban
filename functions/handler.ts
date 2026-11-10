@@ -255,6 +255,11 @@ export const createHandler: CreateHandler = (deps = {}) => {
       if (claimResult.slot !== null) {
         try { await deps.quota.release(day, claimResult.slot) } catch { /* best effort */ }
       }
+      // A fetch-level abort can win the race against the deadline rejection; both are the
+      // same timeout to the caller and must map to our own 504 body, never a bare 500.
+      if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
+        return failure('upstream_timeout', ctx(rid))
+      }
       return failure(error instanceof Error ? error.message : 'internal_error', ctx(rid))
     }
   }

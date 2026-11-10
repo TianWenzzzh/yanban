@@ -38,7 +38,10 @@ export async function claimDailyQuota(
   day: string,
   limit = 60,
 ): Promise<QuotaClaim> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // Budget is `limit`, not a fixed 3: each attempt races for one distinct slot, so losing
+  // `limit` races proves the table is full (deterministic under contention) while a fixed
+  // budget could be exhausted by contention before the quota actually filled.
+  for (let attempt = 0; attempt < limit; attempt += 1) {
     let claimedSlots: number[]
     try { claimedSlots = await store.listClaimed(day, limit) }
     catch { return { status: 'unavailable', slot: null } }
@@ -50,6 +53,12 @@ export async function claimDailyQuota(
     catch { return { status: 'unavailable', slot: null } }
     if (claimed) return { status: 'claimed', slot }
   }
+  // Every attempt lost a slot race. Distinguish "the quota itself is full" (429 exhausted)
+  // from "the store could not settle us" (503 unavailable): one last look at the table.
+  try {
+    const again = await store.listClaimed(day, limit)
+    if (new Set(again).size >= limit) return { status: 'exhausted', slot: null }
+  } catch { /* store still unreachable → unavailable below */ }
   return { status: 'unavailable', slot: null }
 }
 

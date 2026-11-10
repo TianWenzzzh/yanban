@@ -79,13 +79,15 @@ describe('claimDailyQuota algorithm', () => {
     expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'unavailable', slot: null })
   })
 
-  it('returns unavailable after three consecutive conflicts', async () => {
+  it('returns unavailable after exhausting the slot budget (bounded by limit, never beyond)', async () => {
     const claim = vi.fn().mockResolvedValue(false)
     const store: QuotaStore = {
       listClaimed: () => Promise.resolve([]), claim, release: () => Promise.resolve(),
     }
     expect(await claimDailyQuota(store, DAY, 60)).toEqual({ status: 'unavailable', slot: null })
-    expect(claim).toHaveBeenCalledTimes(3)
+    // Budget = limit: at most one attempt per distinct slot. Bounded work, then fail-closed —
+    // the old fixed-3 budget gave up under contention before the quota was actually full.
+    expect(claim).toHaveBeenCalledTimes(60)
   })
 
   it('concurrently grants exactly the limit and exhausts the rest (limit 2)', async () => {
