@@ -16,6 +16,9 @@ const honestContent = JSON.stringify([
 
 type Seen = { url: string; init: RequestInit }
 
+/** Log hook now receives an optional details bag; event+requestId assertions project to 2-tuples. */
+const proj = (logs: unknown[][]): unknown[][] => logs.map(l => [l[0], l[1]])
+
 function fakeFetch(makeResponse: () => Response, seen: Seen[] = []) {
   return vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     seen.push({ url: String(input), init: init ?? {} })
@@ -258,7 +261,7 @@ describe('GLM narrow adapter', () => {
     }))
     expect(message).toBe('service_not_configured')
     expect(fetchImpl).not.toHaveBeenCalled()
-    expect(logs).toEqual([
+    expect(proj(logs)).toEqual([
       ['model_call_started', validCompareInput.requestId],
       ['model_call_failed', validCompareInput.requestId],
     ])
@@ -293,7 +296,7 @@ describe('GLM narrow adapter', () => {
     expect(message).toBe(code)
     expect(message).not.toContain('upstream quota text')
     expect(fetchImpl).toHaveBeenCalledTimes(1)
-    expect(logs).toEqual([
+    expect(proj(logs)).toEqual([
       ['model_call_started', validCompareInput.requestId],
       ['model_call_failed', validCompareInput.requestId],
     ])
@@ -330,7 +333,7 @@ describe('GLM narrow adapter', () => {
     expect(settled).toBe('rejected')
     expect(signal?.aborted).toBe(true)
     expect(await rejectionOf(promise)).toBe('upstream_timeout')
-    expect(logs).toEqual([
+    expect(proj(logs)).toEqual([
       ['model_call_started', validCompareInput.requestId],
       ['model_call_failed', validCompareInput.requestId],
     ])
@@ -364,7 +367,7 @@ describe('GLM narrow adapter', () => {
       await vi.advanceTimersByTimeAsync(GLM_TIMEOUT_MS + 1)
       expect(await outcome).toBe('upstream_timeout')
       expect(signal?.aborted).toBe(true)
-      expect(logs).toEqual([
+      expect(proj(logs)).toEqual([
         ['model_call_started', validCompareInput.requestId],
         ['model_call_failed', validCompareInput.requestId],
       ])
@@ -382,13 +385,19 @@ describe('GLM narrow adapter', () => {
   it('logs only the call event and the verified requestId', async () => {
     const logs: unknown[][] = []
     await compareWithGlm(validCompareInput, providerOptions(envelope(honestContent), [], logs))
-    expect(logs).toEqual([
+    expect(proj(logs)).toEqual([
       ['model_call_started', validCompareInput.requestId],
       ['model_call_succeeded', validCompareInput.requestId],
     ])
     for (const entry of logs) {
-      expect(entry).toHaveLength(2)
+      expect(entry.length).toBeGreaterThanOrEqual(2)
+      expect(entry.length).toBeLessThanOrEqual(3)
       expect(['model_call_started', 'model_call_succeeded', 'model_call_failed']).toContain(entry[0])
+      if (entry.length === 3) {
+        const details = entry[2] as Record<string, unknown>
+        const allowed = new Set(['trace_id', 'upstream_status', 'latency_ms', 'prompt_chars', 'error_code'])
+        expect(Object.keys(details).every(key => allowed.has(key))).toBe(true)
+      }
       expect(JSON.stringify(entry)).not.toContain('We present ReAct')
       expect(JSON.stringify(entry)).not.toContain(SECRET)
     }

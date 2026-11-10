@@ -3,9 +3,11 @@ import type { Paper } from './core/paper.ts'
 import type { SearchResult } from './providers/search.ts'
 import { APP_VERSION, DAILY_COMPARE_LIMIT } from './config.ts'
 import { classifySearch } from '../shared/contracts/source-errors.ts'
+import { structuredLog, type LogFields } from '../shared/log/structured-log.ts'
 
 export type CompareInput = {
   requestId: string
+  trace_id?: string
   papers: Array<Pick<Paper, 'id' | 'title' | 'abstract'>>
   columns: ComparisonColumn[]
 }
@@ -58,9 +60,21 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-function failure(code: string): Response {
+function failure(code: string, ctx: LogFields = {}): Response {
   const status = COMPARE_STATUS.get(code)
+  structuredLog(status !== undefined && status >= 500 ? 'ERROR' : 'WARN', 'request.reject', {
+    error_code: code, http_status: status ?? 500, ...ctx,
+  })
   return status === undefined ? json({ error: 'internal_error' }, 500) : json({ error: code }, status)
+}
+
+/** W3C traceparent → trace id; anything unparseable falls back to a fresh id. */
+function traceFromHeader(header: string | null): { traceId: string; spanId: string } {
+  const match = header ? /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/i.exec(header) : null
+  return {
+    traceId: match?.[1]?.toLowerCase() ?? crypto.randomUUID().replace(/-/g, ''),
+    spanId: crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+  }
 }
 
 function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare'): boolean {
@@ -149,9 +163,21 @@ function utcDay(now: Date): string {
 }
 
 export const createHandler: CreateHandler = (deps = {}) => async request => {
+  const startedAt = Date.now()
   const pathname = new URL(request.url).pathname
+  const { traceId, spanId } = traceFromHeader(request.headers.get('traceparent'))
+  const genId = crypto.randomUUID()
+  const routeLabel = matchesRoute(pathname, 'health') ? 'health'
+    : matchesRoute(pathname, 'compare') ? 'compare'
+      : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
+  const ctx = (requestId: string): LogFields => ({
+    request_id: requestId, trace_id: traceId, span_id: spanId,
+    route: routeLabel, method: request.method ?? 'GET', latency_ms: Date.now() - startedAt,
+  })
   if (matchesRoute(pathname, 'health')) {
     if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+    structuredLog('INFO', 'request.start', ctx(genId))
+    structuredLog('INFO', 'request.end', { ...ctx(genId), http_status: 200 })
     return json({
       ok: true,
       version: APP_VERSION,
@@ -166,46 +192,73 @@ export const createHandler: CreateHandler = (deps = {}) => async request => {
       body = await readBoundedBody(request)
     } catch {
       // An upload aborted mid-stream rejects reader.read(); that is bad input, never an internal detail.
-      return failure('invalid_input')
+      return failure('invalid_input', ctx(genId))
     }
-    if (body === 'too_large') return failure('payload_too_large')
+    if (body === 'too_large') return failure('payload_too_large', ctx(genId))
     const input = parseCompareInput(body)
-    if (!input) return failure('invalid_input')
-    if (!deps.compare || !deps.quota) return failure('service_not_configured')
+    if (!input) return failure('invalid_input', ctx(genId))
+    // Contract §4: request_id in logs equals the one in the response body; trace links the arrival span.
+    input.trace_id = traceId
+    const rid = input.requestId
+    structuredLog('INFO', 'request.start', ctx(rid))
+    if (!deps.compare || !deps.quota) return failure('service_not_configured', ctx(rid))
     const day = utcDay(deps.now?.() ?? new Date())
     let claimResult: QuotaClaim
     try {
       claimResult = await deps.quota.claim(day, DAILY_COMPARE_LIMIT)
     } catch {
-      return failure('quota_unavailable')
+      return failure('quota_unavailable', ctx(rid))
     }
-    if (claimResult.status === 'exhausted') return failure('quota_exhausted')
-    if (claimResult.status !== 'claimed') return failure('quota_unavailable')
+    if (claimResult.status === 'exhausted') {
+      structuredLog('WARN', 'quota.reject', {
+        ...ctx(rid),
+        limit_name: 'daily_compare_limit',
+        limit_value: DAILY_COMPARE_LIMIT,
+        observed_value: DAILY_COMPARE_LIMIT + 1,
+        error_code: 'QUOTA_EXCEEDED',
+      })
+      return failure('quota_exhausted', ctx(rid))
+    }
+    if (claimResult.status !== 'claimed') return failure('quota_unavailable', ctx(rid))
     try {
-      return json(await deps.compare(input))
+      const result = await deps.compare(input)
+      structuredLog('INFO', 'request.end', { ...ctx(rid), http_status: 200 })
+      return json(result)
     } catch (error) {
       // Return the slot so a failed compare never consumes a day's quota; a release failure
       // must not mask the original error, so it is swallowed here.
       if (claimResult.slot !== null) {
         try { await deps.quota.release(day, claimResult.slot) } catch { /* best effort */ }
       }
-      return failure(error instanceof Error ? error.message : 'internal_error')
+      return failure(error instanceof Error ? error.message : 'internal_error', ctx(rid))
     }
   }
   if (!matchesRoute(pathname, 'search')) return json({ error: 'not_found' }, 404)
   if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+  structuredLog('INFO', 'request.start', ctx(genId))
+  const rid = genId
   const query = (new URL(request.url).searchParams.get('q') ?? '').trim()
-  if (!query || query.length > 120) return json({ error: 'invalid_input' }, 400)
-  if (!deps.search) return json({ error: 'service_not_configured' }, 503)
+  if (!query || query.length > 120) return failure('invalid_input', ctx(rid))
+  if (!deps.search) return failure('service_not_configured', ctx(rid))
   try {
     const envelope = classifySearch(await deps.search(query), LIVE_SEARCH_SOURCES)
-    if (envelope.status !== 'unavailable') return json(envelope, 200)
+    const httpStatus = envelope.status === 'unavailable'
+      ? (envelope.unavailable_reason === 'extraction_failed' ? 502 : 503)
+      : 200
+    structuredLog(httpStatus === 200 ? 'INFO' : 'ERROR', 'request.end', {
+      ...ctx(rid),
+      http_status: httpStatus,
+      status: envelope.status,
+      unavailable_reason: envelope.unavailable_reason ?? undefined,
+      missing_source_count: envelope.missing_sources?.length ?? 0,
+      result_count: envelope.papers?.length ?? 0,
+    })
     // Contract §3.1: extraction failures are 502; every other all-source failure is 503.
-    return json(envelope, envelope.unavailable_reason === 'extraction_failed' ? 502 : 503)
+    return json(envelope, httpStatus)
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
-      return json({ error: 'upstream_timeout' }, 504)
+      return failure('upstream_timeout', ctx(rid))
     }
-    return json({ error: 'internal_error' }, 500)
+    return failure('internal_error', ctx(rid))
   }
 }

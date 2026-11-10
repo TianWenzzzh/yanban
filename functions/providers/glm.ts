@@ -1,5 +1,6 @@
 import { GLM_MODEL } from '../config.ts'
 import { GLM_TIMEOUT_MS, MAX_OUTPUT_TOKENS } from '../../shared/config/limits.ts'
+import { structuredLog, type LogFields } from '../../shared/log/structured-log.ts'
 import { UNKNOWN, validateMatrixPayload, type ComparisonMatrix } from '../core/matrix.ts'
 import type { Paper } from '../core/paper.ts'
 import type { CompareInput } from '../handler.ts'
@@ -19,10 +20,12 @@ export const GLM_ERROR_CODES = [
 ] as const
 export type GlmErrorCode = (typeof GLM_ERROR_CODES)[number]
 export type GlmEvent = 'model_call_started' | 'model_call_succeeded' | 'model_call_failed'
+/** Contract-log details carried alongside the event; never contains prompt text or credentials. */
+export type GlmLogDetails = LogFields
 export type GlmDeps = {
   fetch?: typeof fetch
   readKey?: () => string | undefined
-  log?: (event: GlmEvent, requestId: string) => void
+  log?: (event: GlmEvent, requestId: string, details?: GlmLogDetails) => void
 }
 export type CompareResult = { requestId: string; matrix: ComparisonMatrix }
 
@@ -51,8 +54,12 @@ function serverApiKey(): string | undefined {
   return deno?.env?.get?.('GLM_API_KEY')
 }
 
-function outputLog(event: GlmEvent, requestId: string): void {
-  console.log(`yanban_model ${event} ${requestId}`)
+/** Default sink: one structured JSON line per event (subject-5 upgrade of the old text log). */
+function outputLog(event: GlmEvent, requestId: string, details: GlmLogDetails = {}): void {
+  const level = event === 'model_call_failed' ? 'ERROR' : event === 'model_call_succeeded' ? 'INFO' : 'INFO'
+  const name = event === 'model_call_started' ? 'llm.call.start'
+    : event === 'model_call_succeeded' ? 'llm.call.end' : 'llm.call.error'
+  structuredLog(level, name, { request_id: requestId, model: GLM_MODEL, upstream: 'glm', ...details })
 }
 
 function fail(code: GlmErrorCode): never {
@@ -122,7 +129,9 @@ function modelContent(envelope: unknown): string {
 export async function compareWithGlm(input: CompareInput, deps: GlmDeps = {}): Promise<CompareResult> {
   const log = deps.log ?? outputLog
   const fetchImpl = deps.fetch ?? globalThis.fetch
-  log('model_call_started', input.requestId)
+  const startedAt = Date.now()
+  // Timeout probe 1 of 2: recorded before the upstream call so a cut-off connection still leaves a start line.
+  log('model_call_started', input.requestId, { trace_id: input.trace_id })
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -135,6 +144,7 @@ export async function compareWithGlm(input: CompareInput, deps: GlmDeps = {}): P
     const key = (deps.readKey ?? serverApiKey)()
     if (!key) fail('service_not_configured')
     const { system, user } = buildComparePrompt(input)
+    const promptChars = system.length + user.length
     const request = fetchImpl(GLM_ENDPOINT, {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -162,10 +172,28 @@ export async function compareWithGlm(input: CompareInput, deps: GlmDeps = {}): P
     const items = modelItems(modelContent(envelope))
     // The validator only reads id/title/abstract, which is exactly what the compare contract carries.
     const matrix = validateMatrixPayload(items, input.papers as Paper[], input.columns)
-    log('model_call_succeeded', input.requestId)
+    log('model_call_succeeded', input.requestId, {
+      trace_id: input.trace_id,
+      upstream_status: 200,
+      latency_ms: Date.now() - startedAt,
+      prompt_chars: promptChars,
+    })
     return { requestId: input.requestId, matrix }
   } catch (error) {
-    log('model_call_failed', input.requestId)
+    // Timeout probe 2 of 2: the catch path is the only place an abort surfaces, so the error
+    // record must be emitted here — a log placed after the throw would never run.
+    const message = error instanceof Error ? error.message : ''
+    const error_code = message === 'upstream_timeout' || (error instanceof Error && error.name === 'AbortError')
+      ? 'UPSTREAM_TIMEOUT'
+      : /rate.?limit/i.test(message) ? 'UPSTREAM_RATE_LIMITED'
+        : /not_configured/i.test(message) ? 'SERVICE_NOT_CONFIGURED'
+          : /invalid_output/i.test(message) ? 'LLM_INVALID_OUTPUT'
+            : 'UPSTREAM_UNREACHABLE'
+    log('model_call_failed', input.requestId, {
+      trace_id: input.trace_id,
+      latency_ms: Date.now() - startedAt,
+      error_code,
+    })
     throw error
   } finally {
     clearTimeout(timer)

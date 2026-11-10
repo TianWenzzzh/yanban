@@ -385,7 +385,7 @@ describe('compare quota slot and response', () => {
     const { compare, deps } = providerDeps()
     await createHandler(deps)(compareRequest(compareBodyWith({ temperature: 1, apiKey: 'nope', key: 'nope' })))
     expect(compare).toHaveBeenCalledTimes(1)
-    expect(Object.keys(compare.mock.calls[0][0] as object).sort()).toEqual(['columns', 'papers', 'requestId'])
+    expect(Object.keys(compare.mock.calls[0][0] as object).sort()).toEqual(['columns', 'papers', 'requestId', 'trace_id'])
   })
 
   it.each(['GET', 'PUT', 'DELETE'])('refuses %s compare with 405', async method => {
