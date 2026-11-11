@@ -29,12 +29,18 @@ export function buildReport(data) {
   const counterexamples = data.counterexamples ?? []
 
   const buckets = { full: [], degraded: [], no_evidence_confirmed: [], unavailable: [] }
+  // Count records dropped from each bucket's mean (non-numeric faithfulness: unanswerable /
+  // synthetic / judge-error). The old `nulls` field counted nulls among already-filtered items,
+  // so it was structurally always 0 and hid the real exclusions.
+  const excluded = { full: 0, degraded: 0, no_evidence_confirmed: 0, unavailable: 0 }
   for (const result of results) {
-    if (!isNum(result.faithfulness)) continue
-    buckets[bucketOf(result.bucket_hint)].push(result)
+    const bucket = bucketOf(result.bucket_hint)
+    if (!isNum(result.faithfulness)) { excluded[bucket] += 1; continue }
+    buckets[bucket].push(result)
   }
   for (const result of degraded) {
     if (isNum(result.faithfulness)) buckets.degraded.push(result)
+    else excluded.degraded += 1
   }
 
   // V5 number 1: structural validation pass rate over every matrix cell the product produced.
@@ -68,7 +74,7 @@ export function buildReport(data) {
     buckets: Object.fromEntries(Object.entries(buckets).map(([name, items]) => [name, {
       n: items.length,
       faithfulness_mean: mean(items.map(item => item.faithfulness)),
-      nulls: items.filter(item => item.faithfulness === null).length,
+      excluded_non_numeric: excluded[name],
     }])),
     quality_metrics: {
       structure_pass_rate: {
@@ -100,7 +106,7 @@ export function buildReport(data) {
     },
     weighted_overview: {
       faithfulness_mean: weightedMean, weights, total_n: totalN,
-      note: 'weighted by bucket n across full+degraded quality buckets; no_evidence_confirmed/unavailable excluded from quality mean per contract §5/§6',
+      note: 'weighted by bucket n across full+degraded; total_n counts clean(full)+injected(degraded) RECORDS, so a goldset question re-run under injection appears in both buckets (total_n is record-count, not unique-question count); the primary full mean is the unique-question clean mean. no_evidence_confirmed/unavailable excluded from quality mean per contract §5/§6',
     },
     v4_counterexamples: counterexamples.length,
   }

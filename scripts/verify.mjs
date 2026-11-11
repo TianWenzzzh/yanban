@@ -28,6 +28,7 @@ mkdirSync(verifyDir, { recursive: true })
 
 const STEPS = [
   { name: 'test', args: [join('node_modules', 'vitest', 'vitest.mjs'), 'run'] },
+  { name: 'deno-contract', cmd: 'deno', args: ['test', join('shared', 'contracts', 'source-errors.test.ts')] },
   { name: 'typecheck', args: [join('node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'] },
   { name: 'build', args: [join('scripts', 'build.mjs')] },
   { name: 'checkDist', args: [join('scripts', 'verify-dist.mjs')] },
@@ -39,10 +40,11 @@ const steps = []
 let overallRc = 0
 
 for (const step of STEPS) {
-  const command = `node ${step.args.join(' ')}`
+  const exe = step.cmd ?? process.execPath
+  const command = `${step.cmd ?? 'node'} ${step.args.join(' ')}`
   console.log(`\n=== [verify] ${step.name}: ${command} ===`)
   const started = Date.now()
-  const result = spawnSync(process.execPath, step.args, {
+  const result = spawnSync(exe, step.args, {
     cwd: projectRoot,
     encoding: 'utf8',
     windowsHide: true,

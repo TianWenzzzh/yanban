@@ -1,7 +1,7 @@
 /**
  * Deno test for the shared contract module. Pure logic, no network, no platform API.
- * STATUS: 待运行 — Deno is not installed on this machine as of 2026-11-10; run with
- * `deno test shared/contracts/source-errors.test.ts` once the environment is ready.
+ * Runs under Deno 2.x default-deny (no allow flags needed): `deno test shared/contracts/source-errors.test.ts`.
+ * Wired into `npm run verify` as the deno-contract step so contract drift cannot hide from the gate.
  */
 import assert from 'node:assert/strict'
 import type { Paper } from '../../functions/core/paper.ts'

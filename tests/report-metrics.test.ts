@@ -7,7 +7,7 @@ type GoldRow = { id: string; provenance: string; answerable: boolean; reference:
 type ResultRow = { id: string; bucket_hint?: string; faithfulness: number | null }
 type DegradedRow = { faithfulness: number | null; envelope?: { status?: string } }
 type ReportInput = { raw: RawRecord[]; goldset: GoldRow[]; results: ResultRow[]; degraded: DegradedRow[]; counterexamples: unknown[] }
-type Bucket = { n: number; faithfulness_mean: number | null; nulls: number }
+type Bucket = { n: number; faithfulness_mean: number | null; excluded_non_numeric: number }
 type Report = {
   goldset: { total: number; real_use: number; synthetic: number; unanswerable: number; unanswerable_ratio: number }
   buckets: Record<'full' | 'degraded' | 'no_evidence_confirmed' | 'unavailable', Bucket>
@@ -68,6 +68,9 @@ describe('buildReport reproduces CRIT-01 V5/V6/V7-4/V8 metrics (contract §5/§6
     expect(report.buckets.no_evidence_confirmed.n).toBe(0)
     expect(report.buckets.no_evidence_confirmed.faithfulness_mean).toBeNull()
     expect(report.buckets.unavailable.faithfulness_mean).toBeNull()
+    // full drops the 3 null-faithfulness fixture rows (GS-002/003/004); degraded drops none.
+    expect(report.buckets.full.excluded_non_numeric).toBe(3)
+    expect(report.buckets.degraded.excluded_non_numeric).toBe(0)
   })
 
   it('gives a weighted overview with explicit weights and total n (V7-4 / §6)', () => {
@@ -125,5 +128,13 @@ describe('buildReport negative controls — the metrics must fire on bad data', 
     const report = buildReport(input)
     expect(report.weighted_overview.faithfulness_mean).toBeNull()
     expect(report.weighted_overview.total_n).toBe(0)
+  })
+
+  it('excluded_non_numeric fires when a degraded record has non-numeric faithfulness', () => {
+    const input = fixture()
+    input.degraded.push({ faithfulness: null, envelope: { status: 'degraded' } })
+    const report = buildReport(input)
+    expect(report.buckets.degraded.n).toBe(1)
+    expect(report.buckets.degraded.excluded_non_numeric).toBe(1)
   })
 })
