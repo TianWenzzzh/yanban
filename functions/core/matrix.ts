@@ -72,8 +72,15 @@ export function validateMatrixPayload(raw: unknown, papers: Paper[], columns: Co
   const items = Array.isArray(raw) ? raw
     : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
       ? (raw as { items: unknown[] }).items : []
-  const byId = new Map(items.filter(item => item && typeof item === 'object')
-    .map(item => [String((item as { id?: unknown }).id ?? ''), item]))
+  // The model may emit one object per (paper, column) instead of one object per paper.
+  // Merge same-id objects so no column is silently dropped; rows still come only from
+  // input papers, so unknown ids remain excluded.
+  const byId = new Map<string, Record<string, unknown>>()
+  for (const item of items.filter(item => item && typeof item === 'object')) {
+    const id = String((item as { id?: unknown }).id ?? '')
+    const prev = byId.get(id)
+    byId.set(id, prev ? { ...prev, ...(item as Record<string, unknown>) } : (item as Record<string, unknown>))
+  }
   let filled = 0
   const rows = papers.map(paper => {
     const item = byId.get(paper.id) as Record<string, unknown> | undefined

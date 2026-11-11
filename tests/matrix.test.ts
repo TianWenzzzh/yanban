@@ -57,6 +57,28 @@ describe('matrix payload alignment', () => {
     expect(matrix.unknown).toBe(1)
     expect(matrix.filled + matrix.unknown).toBe(matrix.total)
   })
+
+  it('merges per-column objects sharing one id (model may emit one object per column)', () => {
+    const twoCols = [{ key: 'method', label: '方法' }, { key: 'data', label: '数据' }]
+    const matrix = validateMatrixPayload([
+      { id: 'p1', method: { answer: '用 CLIP 嵌入 URL', evidence: 'We use CLIP to embed URLs' } },
+      { id: 'p1', data: { answer: 'reach 96.2% accuracy', evidence: '50000 pages' } },
+    ], [papers[0]], twoCols)
+
+    expect(matrix.rows[0].cells.method.value).toBe('用 CLIP 嵌入 URL')
+    expect(matrix.rows[0].cells.data.value).toBe('reach 96.2% accuracy')
+    expect(matrix.filled).toBe(2)
+    expect(matrix.unknown).toBe(0)
+  })
+
+  it('still drops ids not in the input papers when merging', () => {
+    const matrix = validateMatrixPayload([
+      { id: 'p1', method: { answer: '用 CLIP 嵌入 URL', evidence: 'We use CLIP to embed URLs' } },
+      { id: 'intruder', method: { answer: '用 CLIP 嵌入 URL', evidence: 'We use CLIP to embed URLs' } },
+    ], papers, columns)
+    expect(matrix.rows.map(r => r.id)).toEqual(['p1', 'p2'])
+    expect(matrix.filled).toBe(1)
+  })
 })
 
 describe('matrix cache key', () => {
