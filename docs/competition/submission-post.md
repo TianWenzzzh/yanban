@@ -44,9 +44,17 @@
 - **失败测试（TDD）**：每个行为先写 RED 测试再实现 GREEN（如 `task-3-red.txt`→`task-3-green.txt`、`task-8-fix-1-browser-red.txt`→`-green.txt`），RED/GREEN 分文件落盘可核对。
 - **调试**：遇代理基础设施失败/测试红，先控制器实测定位根因再修（`task-11-controller-worksheet.md` 8 步复核）；不吞错、不靠调大超时凑绿。
 - **浏览器 QA**：真实构建产物跑五 suite e2e（48/48）+ 5 编排断言（刷新零重放/示例零模型/导出可解析/console 零未解释/失败无隐藏重试）；1440×900 与 390×844 共 14 面冻结截图控制器逐张目视。
-- **单测与契约**：vitest 265/265（25 文件）＋ Deno 契约 9/9（source-errors.test.ts，已接进 `npm run verify` 的 deno-contract 步，契约漂移不再隐身）；typecheck/build/checkDist 全绿（manifest 20261111T141950Z）。
+- **单测与契约**：vitest 272/272（26 文件）＋ Deno 契约 9/9（source-errors.test.ts，已接进 `npm run verify` 的 deno-contract 步，契约漂移不再隐身）；typecheck/build/checkDist 全绿（manifest 20261111T150736Z）。
 - **工程沉淀（软件 3.0）**：把重复工作流沉淀为项目 Skill `/studyhack-qa`（现读版本→真实 rc→逐张 Read 截图→拒绝把 HTTP 200 当功能通过）与 `/studyhack-release`（固定六阶段、云操作逐项停下问授权）。
 - **Sites 发布**：【待发布】云资源/迁移闸门已按授权执行；公开发布与未登录公网主流程验收待 🛑D/E 授权后补真实截图与链接（本轮云读态被阻，如实标未验证）。
+
+### 证据（可复现数字，口径见 `samples/faithfulness/summary.json`）
+
+- **忠实度** full 桶 0.972（n=21；另 6 条无摘要上下文不可判、25 条非数值已剔除并披露）；金标准集 52 条（真实使用 36＋合成 16）。**标注为 agent 首过（非人工金标），judge 校准待建**，不宣称人工验证。
+- **结构校验通过率** 82/432=0.190（n_records=36）；**引用支撑率** 82/82=1.000（口径=validateCell 通过即 evidence⊆source，构造性，不作独立卖点）。
+- **拒答正确率** 9/9=1.000（真实不可答 9，合成排除）；**伪无证据 V8=0**；**V4 篡改陷阱** 5/5 faithfulness=1 但事实错（指标高≠事实对，如实报）。
+- **工程** vitest 272/272（26 文件）＋Deno 契约 9/9＋e2e 48/48（5 suite）＋5 编排断言＋14 面截图逐张目视。
+- **降级诚实** degraded 桶 0.5（n=2，另 4 条剔除披露）；单源 429→degraded、全源失败→503 不装成功（e2e 验证）。
 
 ### Qoder 账号
 
