@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { searchAll } from '../functions/providers/search.ts'
 import { compareWithGlm } from '../functions/providers/glm.ts'
 import { classifySearch } from '../shared/contracts/source-errors.ts'
+import { buildReport } from './report-metrics.mjs'
 
 const KB_SAMPLES = 'E:/智能体生产化知识库/10_第一梯队_现在就能学/11_评估与忠实度/samples'
 const LIVE_SOURCES = ['crossref', 'openalex', 'arxiv']
@@ -361,38 +362,12 @@ async function stageJudge() {
 }
 
 function stageReport() {
+  const raw = existsSync(`${KB_SAMPLES}/raw/records.jsonl`) ? readJsonl(`${KB_SAMPLES}/raw/records.jsonl`) : []
   const results = readJsonl(`${KB_SAMPLES}/faithfulness/results.jsonl`)
   const degraded = existsSync(`${KB_SAMPLES}/degraded-10pct/results.jsonl`) ? readJsonl(`${KB_SAMPLES}/degraded-10pct/results.jsonl`) : []
   const goldset = readJsonl(`${KB_SAMPLES}/goldset/v1.jsonl`)
-  const buckets = { full: [], degraded: [], no_evidence_confirmed: [], unavailable: [] }
-  for (const result of results) {
-    if (typeof result.faithfulness !== 'number') continue
-    const bucket = result.bucket_hint === 'degraded-10pct' || result.bucket_hint === 'degraded' ? 'degraded'
-      : result.bucket_hint === 'no_evidence_confirmed' ? 'no_evidence_confirmed'
-        : result.bucket_hint === 'unavailable' ? 'unavailable' : 'full'
-    buckets[bucket].push(result)
-  }
-  for (const result of degraded) {
-    if (typeof result.faithfulness === 'number') buckets.degraded.push(result)
-  }
-  const mean = values => values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length
-  const summary = {
-    generated_at: new Date().toISOString(),
-    goldset: {
-      total: goldset.length,
-      real_use: goldset.filter(row => row.provenance === 'real-use').length,
-      synthetic: goldset.filter(row => row.provenance === 'synthetic').length,
-      unanswerable: goldset.filter(row => !row.answerable).length,
-      unanswerable_ratio: goldset.filter(row => !row.answerable).length / goldset.length,
-    },
-    buckets: Object.fromEntries(Object.entries(buckets).map(([name, items]) => [name, {
-      n: items.length,
-      faithfulness_mean: mean(items.map(item => item.faithfulness)),
-      nulls: items.filter(item => item.faithfulness === null).length,
-    }])),
-    v4_counterexamples: existsSync(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`) ? readJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`).length : 0,
-    refusal_note: '拒答正确率需产品拒答行为日志，本轮以 answerable=false 样本留存备查',
-  }
+  const counterexamples = existsSync(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`) ? readJsonl(`${KB_SAMPLES}/faithfulness/counterexamples-v4.jsonl`) : []
+  const summary = buildReport({ raw, goldset, results, degraded, counterexamples })
   ensureDir(`${KB_SAMPLES}/faithfulness/summary.json`)
   writeFileSync(`${KB_SAMPLES}/faithfulness/summary.json`, JSON.stringify(summary, null, 2))
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n')

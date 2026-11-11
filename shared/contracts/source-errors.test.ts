@@ -77,14 +77,17 @@ Deno.test('T2 partial failure with papers: degraded, partial, one missing source
   assert.equal(envelope.unavailable_reason, null)
 })
 
-Deno.test('T3 partial failure with zero papers: no_evidence_confirmed, not degraded', () => {
+Deno.test('T3 partial failure with zero papers: degraded, not pseudo-no-evidence (contract §3)', () => {
   const envelope = classifySearch(
     { papers: [], failedSources: ['arxiv'] },
     LIVE_SOURCES,
   )
-  assert.equal(envelope.status, 'no_evidence_confirmed')
-  assert.equal(envelope.degraded, false)
-  assert.equal(envelope.data_integrity, 'complete')
+  // Contract §3: no_evidence_confirmed is legal only when every source was reachable; a
+  // rejected source may hold the evidence, so zero hits elsewhere stays degraded.
+  assert.equal(envelope.status, 'degraded')
+  assert.equal(envelope.degraded, true)
+  assert.equal(envelope.data_integrity, 'partial')
+  assert.equal(envelope.evidence_strength, 'none')
   assert.equal(envelope.unavailable_reason, null)
 })
 

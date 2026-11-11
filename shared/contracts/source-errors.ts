@@ -9,7 +9,10 @@ import type { Paper, PaperSource } from '../../functions/core/paper.ts'
 
 /* ------------------------------------------------------------------ types (contract §2/§3) */
 
-export type FourStatus = 'full' | 'degraded' | 'no_evidence_confirmed' | 'unavailable'
+/** Closed four-state vocabulary, in contract v2.4 §2 order; the single runtime source. */
+export const FOUR_STATUSES = ['full', 'degraded', 'no_evidence_confirmed', 'unavailable'] as const
+
+export type FourStatus = (typeof FOUR_STATUSES)[number]
 export type DataIntegrity = 'complete' | 'partial' | 'invalid'
 export type EvidenceStrength = 'strong' | 'weak' | 'none'
 

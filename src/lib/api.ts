@@ -1,5 +1,6 @@
 import { mergePapers, PAPER_SOURCES, PAPER_STATUSES, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
 import {
+  FOUR_STATUSES,
   isUnavailableReason,
   type PolicyEvent,
   type SourceFailureDetail,
@@ -104,8 +105,6 @@ export function parseSearchResult(value: unknown): SearchSuccess | null {
   if (value.papers.length > 0 && papers.length === 0) return null
   return { papers: mergePapers(papers), failedSources: [...value.failedSources] as PaperSource[] }
 }
-
-const FOUR_STATUSES = ['full', 'degraded', 'no_evidence_confirmed', 'unavailable'] as const
 
 type ParsedEnvelope =
   | {
