@@ -1,6 +1,6 @@
 # 作品帖草稿 — StudyHack 参赛（competition / submission-post）
 
-> 本文件是**草稿**，与本地绿轮 P16（fefe9c4，verify 20261111T090842Z：263 vitest＋Deno 契约 9/9＋48 e2e）一致。发布到论坛须 🛑G 用户单独授权（runbook Task 17 Step 4），本轮不发帖。
+> 本文件是**草稿**，与本地绿轮 P19（964b3e0，verify 20261111T141950Z：265 vitest＋Deno 契约 9/9＋48 e2e）一致。发布到论坛须 🛑G 用户单独授权（runbook Task 17 Step 4），本轮不发帖。
 > 标 `【待填】` 的是用户本人信息，标 `【待发布】` 的是云授权后才能确定的值，标 `【待验证】` 的是须真实学生/公网实测后才能写的内容——一律不编造。
 > 标题固定（runbook）；正文结构：自我介绍 / 作品是什么 / 为什么做 / 五步以内使用 / Qoder 制作过程 / Qoder 账号 / 公网链接。
 
@@ -44,7 +44,7 @@
 - **失败测试（TDD）**：每个行为先写 RED 测试再实现 GREEN（如 `task-3-red.txt`→`task-3-green.txt`、`task-8-fix-1-browser-red.txt`→`-green.txt`），RED/GREEN 分文件落盘可核对。
 - **调试**：遇代理基础设施失败/测试红，先控制器实测定位根因再修（`task-11-controller-worksheet.md` 8 步复核）；不吞错、不靠调大超时凑绿。
 - **浏览器 QA**：真实构建产物跑五 suite e2e（48/48）+ 5 编排断言（刷新零重放/示例零模型/导出可解析/console 零未解释/失败无隐藏重试）；1440×900 与 390×844 共 14 面冻结截图控制器逐张目视。
-- **单测与契约**：vitest 263/263（25 文件）＋ Deno 契约 9/9（source-errors.test.ts，已接进 `npm run verify` 的 deno-contract 步，契约漂移不再隐身）；typecheck/build/checkDist 全绿（manifest 20261111T090842Z）。
+- **单测与契约**：vitest 265/265（25 文件）＋ Deno 契约 9/9（source-errors.test.ts，已接进 `npm run verify` 的 deno-contract 步，契约漂移不再隐身）；typecheck/build/checkDist 全绿（manifest 20261111T141950Z）。
 - **工程沉淀（软件 3.0）**：把重复工作流沉淀为项目 Skill `/studyhack-qa`（现读版本→真实 rc→逐张 Read 截图→拒绝把 HTTP 200 当功能通过）与 `/studyhack-release`（固定六阶段、云操作逐项停下问授权）。
 - **Sites 发布**：【待发布】云资源/迁移闸门已按授权执行；公开发布与未登录公网主流程验收待 🛑D/E 授权后补真实截图与链接（本轮云读态被阻，如实标未验证）。
 
