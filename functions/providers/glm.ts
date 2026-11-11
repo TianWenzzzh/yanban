@@ -69,8 +69,9 @@ function fail(code: GlmErrorCode): never {
 export function buildComparePrompt(input: CompareInput): { system: string; user: string } {
   const system = [
     '你是文献比较引擎，只比较用户给出的论文摘要。',
-    '只输出一个 JSON 数组：每个对象形如 {"id":"论文ID","列key":{"answer":"结论","evidence":"摘要中的连续原文"}}。',
+    '只输出一个 JSON 数组：每篇论文恰好一个对象，形如 {"id":"论文ID","列key":{"answer":"结论","evidence":"摘要中的连续原文"}}，对象内包含全部比较列，不要按列拆成多个对象。',
     'answer 必须由 evidence 支撑，evidence 必须逐字摘自对应论文的 title 或 abstract，保持连续原文。',
+    'answer 用摘要中出现的原词组织（可截取连续短语），避免改述或引入摘要没有的词，使结论逐词可被摘要支撑。',
     `找不到这样的依据时，answer 必须是「${UNKNOWN}」，evidence 必须是空字符串。`,
     '禁止使用摘要之外的知识，禁止编造数字、数据集名、模型名或指标名。',
     UNTRUSTED_DATA_RULE,
