@@ -33,8 +33,18 @@ export function buildReport(data) {
   // synthetic / judge-error). The old `nulls` field counted nulls among already-filtered items,
   // so it was structurally always 0 and hid the real exclusions.
   const excluded = { full: 0, degraded: 0, no_evidence_confirmed: 0, unavailable: 0 }
+  // Answerable rows whose gold_contexts are all empty are unjudgeable (no evidence to entail
+  // against); a judge run on them yields degenerate scores. Exclude them from the mean and
+  // disclose the count instead of letting degenerate 0/1 values pollute the bucket.
+  const noContext = new Set(goldset
+    .filter(row => row.answerable && row.reference
+      && Array.isArray(row.gold_contexts) && row.gold_contexts.length > 0
+      && !row.gold_contexts.some(c => (c || '').trim()))
+    .map(row => row.id))
+  const excludedNoContext = { full: 0, degraded: 0, no_evidence_confirmed: 0, unavailable: 0 }
   for (const result of results) {
     const bucket = bucketOf(result.bucket_hint)
+    if (noContext.has(result.id)) { excludedNoContext[bucket] += 1; continue }
     if (!isNum(result.faithfulness)) { excluded[bucket] += 1; continue }
     buckets[bucket].push(result)
   }
@@ -75,6 +85,7 @@ export function buildReport(data) {
       n: items.length,
       faithfulness_mean: mean(items.map(item => item.faithfulness)),
       excluded_non_numeric: excluded[name],
+      excluded_no_context: excludedNoContext[name],
     }])),
     quality_metrics: {
       structure_pass_rate: {

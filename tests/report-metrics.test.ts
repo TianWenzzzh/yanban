@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { buildReport as buildReportUntyped } from '../dev/report-metrics.mjs'
 
 type RawRecord = { matrix_stats?: { filled: number; total: number; unknown: number } }
-type GoldRow = { id: string; provenance: string; answerable: boolean; reference: string | null; subset?: string | null }
+type GoldRow = { id: string; provenance: string; answerable: boolean; reference: string | null; subset?: string | null; gold_contexts?: string[] }
 type ResultRow = { id: string; bucket_hint?: string; faithfulness: number | null }
 type DegradedRow = { faithfulness: number | null; envelope?: { status?: string } }
 type ReportInput = { raw: RawRecord[]; goldset: GoldRow[]; results: ResultRow[]; degraded: DegradedRow[]; counterexamples: unknown[] }
-type Bucket = { n: number; faithfulness_mean: number | null; excluded_non_numeric: number }
+type Bucket = { n: number; faithfulness_mean: number | null; excluded_non_numeric: number; excluded_no_context: number }
 type Report = {
   goldset: { total: number; real_use: number; synthetic: number; unanswerable: number; unanswerable_ratio: number }
   buckets: Record<'full' | 'degraded' | 'no_evidence_confirmed' | 'unavailable', Bucket>
@@ -136,5 +136,14 @@ describe('buildReport negative controls — the metrics must fire on bad data', 
     const report = buildReport(input)
     expect(report.buckets.degraded.n).toBe(1)
     expect(report.buckets.degraded.excluded_non_numeric).toBe(1)
+  })
+
+  it('excludes unjudgeable no-context rows from the mean and discloses the count', () => {
+    const input = fixture()
+    input.goldset[0] = { ...input.goldset[0], gold_contexts: ['', ''] }
+    const report = buildReport(input)
+    expect(report.buckets.full.n).toBe(0)
+    expect(report.buckets.full.excluded_no_context).toBe(1)
+    expect(report.buckets.full.faithfulness_mean).toBeNull()
   })
 })
