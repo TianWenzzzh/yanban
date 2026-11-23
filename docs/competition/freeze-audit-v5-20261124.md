@@ -1,6 +1,6 @@
 # 研伴 · 冻结与完成审计（2026-11-24，对照 v5 计划书 §6 逐项）
 
-> 冻结版本 `v0.2.0-roadshow`｜git tag `v0.2.0-roadshow`（提交 `366df6a`，工作树脏文件 0）｜公网 https://yanban-studyhack-4yv4jmtng37.qoder.zone/ ｜入口资产 `/assets/index-dSO8Xvsh.js`（sha256 `8420f9c4…`，**公网与本地 `dist` 逐字节一致**，2026-11-24 现读核对）
+> 冻结版本 `v0.2.0-roadshow`｜git tag `v0.2.0-roadshow`（该 tag 指向的提交哈希与工作树脏文件数以冻结凭据 `freeze/freeze.md` 为准：脏文件 0）｜公网 https://yanban-studyhack-4yv4jmtng37.qoder.zone/ ｜入口资产 `/assets/index-dSO8Xvsh.js`（sha256 `8420f9c4…`，**公网与本地 `dist` 逐字节一致**，2026-11-24 现读核对）
 > 冻结凭据：`artifacts/20261123T163328Z-v5-b3/freeze/`（`freeze.md` 人读版＋`freeze-manifest.json` 机读版：dist 逐文件 sha256/gzip、源码树 sha256、git HEAD/脏文件/tag、verify 与公网验收读数、已知限制）
 > 本批证据目录：`artifacts/20261123T163328Z-v5-b3/`（命令、退出码、原始输出、指纹、签收页）
 > 口径纪律：本文所有数字均带取数命令；未实测项一律标「未闭/未实测」，不拿 fixture 或自动化墙钟冒充人工结论。
