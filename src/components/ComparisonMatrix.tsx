@@ -4,15 +4,19 @@ import type { ComparisonColumn, ComparisonMatrix } from '../../functions/core/ma
 import { UNKNOWN } from '../../functions/core/matrix'
 import { DEFAULT_COLUMNS } from '../../functions/core/project'
 import type { Paper } from '../../functions/core/paper'
+import { MAX_COMPARE_PAPERS, MIN_COMPARE_PAPERS } from '../../functions/shared/config/limits'
+import Skeleton from './Skeleton'
+import './ComparisonMatrix.css'
 
 /** Wording pinned by `e2e/matrix.mjs`: these sentences are the acceptance contract. */
 export const NO_ABSTRACT_NOTE = '缺少摘要，不能比较'
+export const RETRACTED_NOTE = '已撤稿，不能比较'
 export const MAX_SELECTED_NOTE = '最多比较 4 篇，请先取消一篇'
 export const UNKNOWN_CELL_NOTE = '摘要中未找到可核验依据'
 export const PRIVACY_NOTICE = '所选标题、摘要和列将发往文献 Function 与模型提供方；排除理由和完整课题不会发送。'
 
-export const MIN_SELECTED = 2
-export const MAX_SELECTED = 4
+export const MIN_SELECTED = MIN_COMPARE_PAPERS
+export const MAX_SELECTED = MAX_COMPARE_PAPERS
 export const MAX_CUSTOM_COLUMNS = 2
 export const MAX_LABEL_CHARS = 40
 /** The four Task 3 default columns are never removable, so the custom count stays exact. */
@@ -32,8 +36,18 @@ type Props = {
   noticeOpen: boolean
   /** A non-null draft label is the one open custom-column editor row. */
   draftLabel: string | null
+  presetActive: boolean
+  onTogglePreset(): void
+  retryVisible: boolean
+  attributionText: string | null
+  hasDraft: boolean
+  canResume: boolean
+  readingMode: boolean
+  onToggleReading(): void
+  onResume(): void
   onToggle(key: string): void
   onCompare(): void
+  onRetryCompare(): void
   onConfirmNotice(): void
   onCancelNotice(): void
   onOpenDraft(): void
@@ -45,8 +59,9 @@ type Props = {
 
 export default function ComparisonMatrix({
   papers, selection, columns, matrix, statusText, alertText, compareDisabled, loading, isSample,
-  noticeOpen, draftLabel, onToggle, onCompare, onConfirmNotice, onCancelNotice,
+  noticeOpen, draftLabel, presetActive, onTogglePreset, retryVisible, onToggle, onCompare, onRetryCompare, onConfirmNotice, onCancelNotice,
   onOpenDraft, onDraft, onCommitDraft, onRemoveColumn, onOpenEvidence,
+  attributionText, hasDraft, canResume, readingMode, onToggleReading, onResume,
 }: Props) {
   const selectedKeys = new Set(isSample ? papers.map(paper => paper.key) : selection)
   const atMaximum = selectedKeys.size >= MAX_SELECTED
@@ -54,6 +69,12 @@ export default function ComparisonMatrix({
   const canAddColumn = !isSample && customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
   // F5: the same ready state the App receipt describes; the empty guidance must not contradict it.
   const selectionReady = !isSample && selection.length >= MIN_SELECTED && selection.length <= MAX_SELECTED
+  const meterTotal = matrix === null ? 0 : matrix.rows.length * columns.length
+  const meterFilled = matrix === null ? 0 : matrix.rows.reduce((sum, row) => sum + columns.filter(column => {
+    const cell = row.cells[column.key]
+    return cell !== undefined && cell.value !== UNKNOWN
+  }).length, 0)
+  const meterPct = meterTotal === 0 ? 0 : Math.round((meterFilled / meterTotal) * 100)
 
   // F4: the inline alertdialog follows the ProjectSwitcher delete-dialog pattern without a native
   // modal — opening moves focus to the safe default action (取消), closing hands it back to whatever
@@ -76,7 +97,7 @@ export default function ComparisonMatrix({
   }, [noticeOpen])
 
   return (
-    <section className="matrix" aria-labelledby="matrix-title" aria-busy={loading}>
+    <section className={readingMode ? 'matrix reading-mode' : 'matrix'} aria-labelledby="matrix-title" aria-busy={loading}>
       <h2 id="matrix-title">比较矩阵</h2>
 
       <fieldset className="matrix__select">
@@ -85,10 +106,11 @@ export default function ComparisonMatrix({
         <ul className="matrix__options">
           {papers.map(paper => {
             const missingAbstract = paper.abstract === ''
+            const retracted = paper.retracted === true
             // The maximum never hides a paper that is already selected: only the extra ones lock.
             const blocked = !isSample && !selectedKeys.has(paper.key) && atMaximum
             const checked = selectedKeys.has(paper.key)
-            const note = missingAbstract ? NO_ABSTRACT_NOTE : blocked ? MAX_SELECTED_NOTE : null
+            const note = retracted ? RETRACTED_NOTE : missingAbstract ? NO_ABSTRACT_NOTE : blocked ? MAX_SELECTED_NOTE : null
             return (
               <li key={paper.key}>
                 <label className="matrix__option" htmlFor={`select-${paper.key}`}>
@@ -96,7 +118,7 @@ export default function ComparisonMatrix({
                     id={`select-${paper.key}`}
                     type="checkbox"
                     checked={checked}
-                    disabled={isSample || missingAbstract || blocked}
+                    disabled={isSample || missingAbstract || blocked || retracted}
                     onChange={() => onToggle(paper.key)}
                   />
                   <span>《{paper.title}》</span>
@@ -111,9 +133,11 @@ export default function ComparisonMatrix({
 
       <div className="matrix__columns">
         <h3>比较列</h3>
+        <button type="button" aria-pressed={presetActive} onClick={onTogglePreset} disabled={isSample}>审读视角</button>
+        <button type="button" aria-pressed={readingMode} onClick={onToggleReading}>阅读模式</button>
         <ul className="matrix__column-list">
           {columns.map(column => {
-            const removable = !DEFAULT_COLUMN_KEYS.has(column.key)
+            const removable = !presetActive && !DEFAULT_COLUMN_KEYS.has(column.key)
             return (
               <li key={column.key}>
                 <span className="matrix__column">{column.label}</span>
@@ -154,7 +178,16 @@ export default function ComparisonMatrix({
       <div className="matrix__submit">
         <button type="button" onClick={onCompare} disabled={compareDisabled}>开始比较</button>
         <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
-        {alertText !== null && <p role="alert" className="alert">{alertText}</p>}
+        {alertText !== null && (
+          <>
+            <p role="alert" className="alert">{alertText}</p>
+            {attributionText !== null && <p className="failure-attribution">{attributionText}</p>}
+            {retryVisible && <button type="button" onClick={onRetryCompare}>重试</button>}
+          </>
+        )}
+        {hasDraft && (canResume
+          ? <button type="button" className="draft-resume" onClick={onResume}>继续上次未完成的比较</button>
+          : <p className="matrix__hint">课题、文献或比较列已变更，请重新选择后开始比较。</p>)}
       </div>
 
       {noticeOpen && (
@@ -176,6 +209,12 @@ export default function ComparisonMatrix({
         </div>
       )}
 
+      {loading && matrix === null && (
+        <div className="matrix__skeleton" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="skeleton--cell" />)}
+        </div>
+      )}
+
       {matrix === null
         ? (
             <p className="matrix__empty">
@@ -185,7 +224,15 @@ export default function ComparisonMatrix({
             </p>
           )
         : (
-          <div className="matrix__scroll">
+          <>
+            <p className="matrix__meter">
+              <span>证据填格</span>
+              <span className="matrix__meter-bar" aria-hidden="true">
+                <span className="matrix__meter-fill" style={{ width: `${meterPct}%` }} />
+              </span>
+              <span>{meterFilled}/{meterTotal}</span>
+            </p>
+            <div className="matrix__scroll">
             <table className="matrix__table">
               <caption className="visually-hidden">
                 比较矩阵：{matrix.rows.length} 篇论文 × {columns.length} 个比较列
@@ -222,7 +269,8 @@ export default function ComparisonMatrix({
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
     </section>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
 
 // The Task 9 panel keeps the core `ComparisonMatrix` type name for its matrix shape, so the
 // component is bound under its view name rather than shadowing that type.
@@ -6,21 +6,43 @@ import ComparisonMatrixView, {
   DEFAULT_COLUMN_KEYS, MAX_CUSTOM_COLUMNS, MAX_LABEL_CHARS, MAX_SELECTED, MIN_SELECTED,
 } from './components/ComparisonMatrix'
 import EvidenceDrawer from './components/EvidenceDrawer'
-import ExportMenu from './components/ExportMenu'
+import ScreeningFlow from './components/ScreeningFlow'
+import StorylineView from './components/StorylineView'
+import ContrastDemo from './components/ContrastDemo'
+import { REVIEW_PRESET } from '../functions/core/project'
+import ExportMenu, { downloadProjectMarkdown } from './components/ExportMenu'
 import FollowUp from './components/FollowUp'
 import PaperLibrary, { type PendingExclusion } from './components/PaperLibrary'
 import ProjectSwitcher from './components/ProjectSwitcher'
 import TopicSearch from './components/TopicSearch'
 import { LIVE_SOURCES, SEARCH_ERROR_TEXT, searchPapers, type SearchErrorCode } from './lib/api'
 import { createProjectStore } from './lib/store'
-import { applyCheck } from '../functions/core/diff'
-import { projectToMarkdown, visiblePapers, type PaperFilter } from '../functions/core/export'
+import { loadSampleProject } from './demo/loadSample'
+import FlowStepper from './components/FlowStepper'
+import InspectorRail from './components/InspectorRail'
+import CommandPalette, { type PaletteAction } from './components/CommandPalette'
+import Toasts, { type Toast } from './components/Toasts'
+import Icon from './components/Icon'
+import { applyCheck, groupFollowUp } from '../functions/core/diff'
+import { retainScreening } from '../functions/core/screening'
+import { visiblePapers, type PaperFilter } from '../functions/core/export'
 import {
   UNKNOWN, matrixCacheKey, validateMatrixPayload,
   type ComparisonColumn, type ComparisonMatrix, type MatrixCell,
 } from '../functions/core/matrix'
-import type { Paper, PaperSource, PaperStatus } from '../functions/core/paper'
+import { mergePapers, type Paper, type PaperSource, type PaperStatus } from '../functions/core/paper'
+import { citationToPaper, type CitationWork } from '../functions/core/citations'
 import { createProject, type Project } from '../functions/core/project'
+import { dashboardStats } from '../functions/core/dashboard'
+import Dashboard from './components/Dashboard'
+import TransparencyView from './components/TransparencyView'
+import { loadPreset, PRESETS, type PresetId } from './demo/loadSample'
+import { createCompareBatcher, filterCompareCandidates } from '../functions/core/compare-input'
+import { appendDecision, type DecisionKind } from '../functions/core/decision-log'
+import { mergeMatrices } from '../functions/core/draft-resume'
+import { failureInfo } from '../functions/core/failure-info'
+import { createWorkflow } from '../functions/core/workflow'
+import AgentTrace from './components/AgentTrace'
 import { APP_VERSION, productName } from './config'
 
 const EMPTY_RESULT_TEXT = '没有找到论文，可缩短检索式或打开示例课题'
@@ -29,20 +51,17 @@ type Request = { id: number; query: string }
 /** Where the displayed papers come from, so the cache is never presented as a fresh result. */
 type Origin = 'none' | 'search' | 'restored'
 /** One compare submit: the requestId it owns, the cache slot it may write and what it sends. */
-type CompareRequest = { id: string; cacheKey: string; papers: Paper[]; columns: ComparisonColumn[] }
+type CompareRequest = { id: string; query: string; cacheKey: string; papers: Paper[]; columns: ComparisonColumn[]; resumeFrom?: string }
 
-/**
- * All Task 9 state in one nested group. It stays optional so the Task 8 unit-test seam, which
- * pins `State` from a literal through the exported reducer, keeps typechecking: this task's file
- * list does not allow editing `tests/`. `EMPTY_COMPARE` is the only default it ever needs.
- */
 type CompareState = {
   selection: string[]
+  presetActive: boolean
   request: CompareRequest | null
   failure: CompareErrorCode | null
   /** Informed consent for this page session: only a first successful compare grants it. */
   privacyAccepted: boolean
   noticeOpen: boolean
+  resumeKey?: string
   /** The one open custom-column editor row; null when no draft exists. */
   draftLabel: string | null
   columnFailure: string | null
@@ -54,6 +73,7 @@ type CompareState = {
 
 const EMPTY_COMPARE: CompareState = {
   selection: [],
+  presetActive: false,
   request: null,
   failure: null,
   privacyAccepted: false,
@@ -72,7 +92,7 @@ const EMPTY_COMPARE: CompareState = {
 type FollowUpState = {
   request: { id: number; query: string } | null
   nextId: number
-  result: { fresh: Paper[]; failedSources: PaperSource[]; at: string } | null
+  result: { fresh: Paper[]; failedSources: PaperSource[]; at: string; stillVisible: number; excluded: number } | null
   failure: SearchErrorCode | null
 }
 
@@ -86,6 +106,8 @@ type State = {
   request: Request | null
   nextRequestId: number
   failure: SearchErrorCode | null
+  /** Last submitted query, kept even when the search fails (project.query only commits on success). */
+  lastQuery: string
   pending: PendingExclusion
   origin: Origin
   failedSources: PaperSource[]
@@ -111,8 +133,8 @@ type Action =
   | { type: 'selection/toggle'; key: string }
   | { type: 'compare/notice/open' }
   | { type: 'compare/notice/cancel' }
-  | { type: 'compare/submit'; request: CompareRequest }
-  | { type: 'compare/success'; id: string; cacheKey: string; matrix: ComparisonMatrix; at: string }
+  | { type: 'compare/submit'; projectId: string; request: CompareRequest }
+  | { type: 'compare/success'; id: string; cacheKey: string; matrix: ComparisonMatrix; at: string; resumeFrom?: string }
   | { type: 'compare/failure'; id: string; code: CompareErrorCode }
   | { type: 'column/draft/open' }
   | { type: 'column/draft/change'; label: string }
@@ -122,11 +144,19 @@ type Action =
   | { type: 'evidence/close' }
   | { type: 'followup/submit' }
   | { type: 'followup/success'; id: number; papers: Paper[]; failedSources: PaperSource[]; at: string }
+  | { type: 'citation/add'; works: CitationWork[]; at: string }
   | { type: 'followup/failure'; id: number; code: SearchErrorCode }
   | { type: 'followup/stale'; id: number }
   | { type: 'project/switch'; id: string }
   | { type: 'project/create' }
+  | { type: 'sample/open' }
+  | { type: 'preset/open'; id: PresetId }
   | { type: 'project/delete'; id: string }
+  | { type: 'decision/append'; entry: { at: string; kind: DecisionKind; requestId: string; detail: string } }
+  | { type: 'compare/abort'; id: string }
+  | { type: 'draft/resume' }
+  | { type: 'draft/confirm' }
+  | { type: 'compare/preset/toggle' }
 
 type Store = ReturnType<typeof createProjectStore>
 
@@ -322,10 +352,75 @@ function nextColumnIndex(columns: ComparisonColumn[]): number {
   }, 0) + 1
 }
 
+function compareColumns(project: Project, presetActive: boolean) {
+  return presetActive && project.mode === 'live' ? REVIEW_PRESET : project.columns
+}
+
+function sameColumns(a: ComparisonColumn[], b: ComparisonColumn[]) {
+  return a.length === b.length && a.every(({ key, label }, index) => b[index].key === key && b[index].label === label)
+}
+
+function requestStillValid(project: Project, request: CompareRequest) {
+  if (project.mode !== 'live' || project.query !== request.query) return false
+  if (![project.columns, REVIEW_PRESET].some(columns => sameColumns(columns, request.columns))) return false
+  const byKey = new Map(project.papers.map(paper => [paper.key, paper]))
+  const current = request.papers.flatMap(({ key }) => {
+    const paper = byKey.get(key)
+    return paper === undefined ? [] : [paper]
+  })
+  return current.length === request.papers.length && current.length >= MIN_SELECTED
+    && filterCompareCandidates(current).papers.length === current.length
+    && matrixCacheKey(current, request.columns) === request.cacheKey
+}
+
+function resolveDraft(project: Project) {
+  const draft = project.draft
+  if (project.mode !== 'live' || draft === undefined || draft.query !== project.query) return null
+  const papers = project.papers.filter(paper => draft.selection.includes(paper.key))
+  if (papers.length < MIN_SELECTED || papers.length !== draft.selection.length
+    || filterCompareCandidates(papers).papers.length !== papers.length) return null
+  const matches = (columns: ComparisonColumn[]) => columns.length > 0 && columns.length === draft.columnKeys.length
+    && columns.every((column, index) => column.key === draft.columnKeys[index]
+      && (draft.columnLabels === undefined || column.label === draft.columnLabels[index]))
+  const presetActive = matches(REVIEW_PRESET)
+  const columns = compareColumns(project, presetActive)
+  return matches(columns) ? { papers, columns, presetActive, cacheKey: matrixCacheKey(papers, columns) } : null
+}
+
+function compatibleCache(
+  cache: Project['matrixCache'], papers: Paper[], columnSets: ComparisonColumn[][], exactSelection = false,
+) {
+  const byId = new Map(papers.map(paper => [paper.id, paper]))
+  // Cache keys include the validator version, exact source text and column labels.
+  for (const [key, matrix] of Object.entries(cache).reverse()) {
+    if (matrix.rows.length < MIN_SELECTED || matrix.rows.length > MAX_SELECTED
+      || (exactSelection && matrix.rows.length !== papers.length)) continue
+    const columns = columnSets.find(set => sameColumns(set, matrix.columns))
+    if (columns === undefined) continue
+    const ordered = matrix.rows.flatMap(row => {
+      const paper = byId.get(row.id)
+      return paper === undefined ? [] : [paper]
+    })
+    if (ordered.length !== matrix.rows.length || filterCompareCandidates(ordered).papers.length !== ordered.length) continue
+    if (matrixCacheKey(ordered, columns) === key) return { key, papers: ordered, columns }
+  }
+  return null
+}
+
+function restoreCompare(project: Project, privacyAccepted = false): CompareState {
+  const last = project.mode === 'live'
+    ? compatibleCache(project.matrixCache, project.papers, [project.columns, REVIEW_PRESET])
+    : null
+  return {
+    ...EMPTY_COMPARE, privacyAccepted, nextColumnIndex: nextColumnIndex(project.columns),
+    selection: last?.papers.map(paper => paper.key) ?? [], presetActive: last?.columns === REVIEW_PRESET,
+  }
+}
+
 /** The drawer only ever opens for a cell that survived validation in the matrix on screen. */
 function resolveEvidence(project: Project, matrix: ComparisonMatrix, open: { paperId: string; columnKey: string }) {
   const paper = project.papers.find(candidate => candidate.id === open.paperId)
-  const column = project.columns.find(candidate => candidate.key === open.columnKey)
+  const column = matrix.columns.find(candidate => candidate.key === open.columnKey)
   const cell: MatrixCell | undefined = matrix.rows.find(row => row.id === open.paperId)?.cells[open.columnKey]
   if (paper === undefined || column === undefined || cell === undefined || cell.value === UNKNOWN) return null
   return { paper, cell, columnLabel: column.label }
@@ -361,26 +456,34 @@ export function reducer(state: State, action: Action): State {
       // while a different query replaces the running request (its effect cleanup aborts it).
       if (state.request !== null && state.request.query === action.query) return state
       const id = state.nextRequestId + 1
-      return { ...state, nextRequestId: id, request: { id, query: action.query }, failure: null }
+      return { ...state, nextRequestId: id, request: { id, query: action.query }, failure: null, lastQuery: action.query }
     }
 
     case 'search/success': {
       if (state.request === null || state.request.id !== action.id) return state
       const { project } = state
+      const fromSample = project.mode === 'sample'
+      const active = fromSample ? createProject(action.query, action.at) : project
       const nextProject: Project = {
-        ...project,
-        title: project.title === '' ? action.query : project.title,
+        ...active,
+        title: active.title === '' ? action.query : active.title,
         query: action.query,
-        mode: 'live',
-        papers: action.papers,
-        seenKeys: [...new Set([...project.seenKeys, ...action.papers.map(paper => paper.key)])],
+        ...retainScreening(active, action.papers),
+        seenKeys: [...new Set([...active.seenKeys, ...action.papers.map(paper => paper.key)])],
         lastCheckedAt: action.at,
         lastCheckFailedSources: action.failedSources,
         updatedAt: action.at,
       }
+      const selected = nextProject.papers.filter(paper => cmp.selection.includes(paper.key))
+      const selection = filterCompareCandidates(selected).papers.map(paper => paper.key)
+      const request = cmp.request !== null && requestStillValid(nextProject, cmp.request) ? cmp.request : null
       return {
         ...state,
         project: nextProject,
+        projects: fromSample ? [project, ...closed] : state.projects,
+        compare: fromSample
+          ? restoreCompare(nextProject, cmp.privacyAccepted)
+          : { ...cmp, request, selection, lastCommittedKey: null },
         request: null,
         failure: null,
         pending: null,
@@ -460,8 +563,8 @@ export function reducer(state: State, action: Action): State {
 
     case 'selection/toggle': {
       const paper = state.project.papers.find(candidate => candidate.key === action.key)
-      // A paper without an abstract can never enter a comparison, and the maximum is a hard stop.
-      if (paper === undefined || paper.abstract === '') return state
+      // A paper without an abstract, or a retracted paper, can never enter a comparison.
+      if (paper === undefined || paper.abstract === '' || paper.retracted === true) return state
       const selected = new Set(cmp.selection)
       if (selected.has(action.key)) selected.delete(action.key)
       else {
@@ -473,25 +576,47 @@ export function reducer(state: State, action: Action): State {
     }
 
     case 'compare/notice/open':
-      return { ...state, compare: { ...cmp, noticeOpen: true } }
+      return { ...state, compare: { ...cmp, noticeOpen: true, resumeKey: undefined } }
 
     case 'compare/notice/cancel':
-      return cmp.noticeOpen ? { ...state, compare: { ...cmp, noticeOpen: false } } : state
+      return cmp.noticeOpen ? { ...state, compare: { ...cmp, noticeOpen: false, resumeKey: undefined } } : state
 
-    case 'compare/submit':
+    case 'compare/preset/toggle':
+      if (state.project.mode !== 'live') return state
+      return { ...state, compare: { ...cmp, presetActive: !cmp.presetActive, lastCommittedKey: null } }
+
+    case 'compare/submit': {
+      if (state.project.id !== action.projectId || !requestStillValid(state.project, action.request)) return state
+      if (cmp.request?.cacheKey === action.request.cacheKey) return state
+      if (action.request.resumeFrom === undefined && state.project.matrixCache[action.request.cacheKey] !== undefined) return state
       return {
         ...state,
-        compare: { ...cmp, noticeOpen: false, request: action.request, failure: null, columnFailure: null, evidence: null },
+        compare: {
+          ...cmp, noticeOpen: false, resumeKey: undefined, request: action.request,
+          failure: null, columnFailure: null, evidence: null,
+        },
       }
+    }
 
     case 'compare/success': {
       // Only the requestId still on screen may write the matrix, the cache or the receipt.
       if (cmp.request === null || cmp.request.id !== action.id) return state
+      const previous = action.resumeFrom === undefined ? undefined : state.project.matrixCache[action.resumeFrom]
+      const matrix = mergeMatrices(
+        previous === undefined ? undefined : revalidateCachedMatrix(previous, cmp.request.papers, cmp.request.columns),
+        action.matrix,
+      )
+      const matrixCache = { ...state.project.matrixCache }
+      delete matrixCache[action.cacheKey]
+      matrixCache[action.cacheKey] = matrix
+      const completedDraft = cmp.request.query === state.project.query
+        && resolveDraft(state.project)?.cacheKey === action.cacheKey
       return {
         ...state,
         project: {
           ...state.project,
-          matrixCache: { ...state.project.matrixCache, [action.cacheKey]: action.matrix },
+          matrixCache,
+          draft: completedDraft ? undefined : state.project.draft,
           updatedAt: action.at,
         },
         compare: {
@@ -506,8 +631,53 @@ export function reducer(state: State, action: Action): State {
 
     case 'compare/failure': {
       if (cmp.request === null || cmp.request.id !== action.id) return state
+      // U2: an exhausted quota leaves a draft so the next day can continue the same comparison.
+      const project = action.code === 'quota_exhausted' && requestStillValid(state.project, cmp.request)
+        ? {
+          ...state.project,
+          draft: {
+            query: cmp.request.query,
+            selection: cmp.request.papers.map(paper => paper.key),
+            columnKeys: cmp.request.columns.map(column => column.key),
+            columnLabels: cmp.request.columns.map(column => column.label),
+            at: now(),
+          },
+        }
+        : state.project
       // Selection, columns and any earlier cached matrix all survive a failure; nothing retries.
-      return { ...state, compare: { ...cmp, request: null, failure: action.code } }
+      return { ...state, project, compare: { ...cmp, request: null, failure: action.code } }
+    }
+
+    case 'draft/resume': {
+      if (cmp.request !== null || cmp.noticeOpen) return state
+      const draft = resolveDraft(state.project)
+      if (draft === null) return state
+      return {
+        ...state,
+        compare: {
+          ...cmp, selection: draft.papers.map(paper => paper.key), presetActive: draft.presetActive,
+          noticeOpen: true, resumeKey: draft.cacheKey, evidence: null, lastCommittedKey: null,
+        },
+      }
+    }
+
+    case 'draft/confirm': {
+      if (!cmp.noticeOpen || cmp.resumeKey === undefined || cmp.request !== null) return state
+      const draft = resolveDraft(state.project)
+      const papers = state.project.papers.filter(paper => cmp.selection.includes(paper.key))
+      const columns = compareColumns(state.project, cmp.presetActive)
+      if (draft === null || cmp.resumeKey !== draft.cacheKey || matrixCacheKey(papers, columns) !== draft.cacheKey) {
+        return {
+          ...state,
+          compare: { ...cmp, noticeOpen: false, resumeKey: undefined, columnFailure: '比较选项已变更，请重新打开草稿后确认。' },
+        }
+      }
+      const cached = compatibleCache(state.project.matrixCache, draft.papers, [draft.columns], true)
+      return reducer(state, {
+        type: 'compare/submit', projectId: state.project.id,
+        request: { id: crypto.randomUUID(), query: state.project.query, cacheKey: draft.cacheKey,
+          papers: draft.papers, columns: draft.columns, resumeFrom: cached?.key ?? draft.cacheKey },
+      })
     }
 
     case 'column/draft/open':
@@ -579,6 +749,7 @@ export function reducer(state: State, action: Action): State {
       // Only the requestId still on screen may apply a check; a superseded answer writes nothing.
       if (fu.request === null || fu.request.id !== action.id) return state
       const applied = applyCheck(state.project, action.papers, action.at, action.failedSources)
+      const groups = groupFollowUp(state.project, action.papers)
       return {
         ...state,
         project: applied.project,
@@ -587,7 +758,10 @@ export function reducer(state: State, action: Action): State {
         failedSources: action.failedSources,
         followUp: {
           ...fu, request: null, failure: null,
-          result: { fresh: applied.fresh, failedSources: action.failedSources, at: action.at },
+          result: {
+            fresh: applied.fresh, failedSources: action.failedSources, at: action.at,
+            stillVisible: groups.stillVisible.length, excluded: groups.excluded.length,
+          },
         },
       }
     }
@@ -601,6 +775,32 @@ export function reducer(state: State, action: Action): State {
     case 'followup/stale':
       return state
 
+    case 'citation/add': {
+      // T17 W1: lift referenced works into the library, then select the eligible ones up to the
+      // same cap as manual picking. A work with no abstract is stored but never selected.
+      const incoming = action.works.map(citationToPaper)
+      const screened = retainScreening(state.project, mergePapers([...state.project.papers, ...incoming]))
+      const selection = new Set(cmp.selection)
+      for (const paper of incoming) {
+        const stored = screened.papers.find(candidate => candidate.id === paper.id)
+          ?? screened.papers.find(candidate => candidate.key === paper.key)
+        if (stored === undefined || stored.abstract === '' || stored.retracted === true) continue
+        if (selection.has(stored.key)) continue
+        if (selection.size >= MAX_SELECTED) break
+        selection.add(stored.key)
+      }
+      return {
+        ...state,
+        project: {
+          ...state.project,
+          ...screened,
+          seenKeys: [...new Set([...state.project.seenKeys, ...screened.papers.map(paper => paper.key)])],
+          updatedAt: action.at,
+        },
+        compare: { ...cmp, selection: [...selection], lastCommittedKey: null },
+      }
+    }
+
     case 'project/switch': {
       const target = closed.find(project => project.id === action.id)
       if (target === undefined) return state
@@ -610,7 +810,7 @@ export function reducer(state: State, action: Action): State {
         projects: [state.project, ...closed.filter(project => project.id !== action.id)],
         filter: 'all', request: null, failure: null, pending: null,
         origin: 'restored', failedSources: target.lastCheckFailedSources,
-        compare: { ...EMPTY_COMPARE, privacyAccepted: cmp.privacyAccepted, nextColumnIndex: nextColumnIndex(target.columns) },
+        compare: restoreCompare(target, cmp.privacyAccepted),
         followUp: { ...EMPTY_FOLLOWUP },
       }
     }
@@ -628,6 +828,38 @@ export function reducer(state: State, action: Action): State {
       }
     }
 
+    case 'sample/open':
+    case 'preset/open': {
+      if (action.type === 'sample/open' && state.project.mode === 'sample') return state
+      const sample = action.type === 'sample/open' ? loadSampleProject() : loadPreset(action.id)
+      const projects = [state.project, ...closed].flatMap(project => {
+        if (project.id !== sample.id) return [project]
+        // Older builds could turn the preset into a live project without changing its ID.
+        return project.mode === 'live' ? [{ ...project, id: crypto.randomUUID() }] : []
+      })
+      return {
+        ...state,
+        project: sample,
+        projects,
+        filter: 'all', request: null, failure: null, pending: null,
+        origin: 'restored', failedSources: [],
+        compare: restoreCompare(sample, cmp.privacyAccepted),
+        followUp: { ...EMPTY_FOLLOWUP },
+      }
+    }
+
+    case 'decision/append':
+      return {
+        ...state,
+        project: { ...state.project, decisions: appendDecision(state.project.decisions ?? [], action.entry) },
+      }
+
+    case 'compare/abort': {
+      if (cmp.request === null || cmp.request.id !== action.id) return state
+      // An interrupt is not a failure: the selection, columns and cache all survive it.
+      return { ...state, compare: { ...cmp, request: null, failure: null } }
+    }
+
     case 'project/delete': {
       if (action.id !== state.project.id) {
         const remaining = closed.filter(project => project.id !== action.id)
@@ -642,7 +874,7 @@ export function reducer(state: State, action: Action): State {
         filter: 'all', request: null, failure: null, pending: null,
         origin: closed.length > 0 ? 'restored' : 'none',
         failedSources: nextProject.lastCheckFailedSources,
-        compare: { ...EMPTY_COMPARE, privacyAccepted: cmp.privacyAccepted, nextColumnIndex: nextColumnIndex(nextProject.columns) },
+        compare: restoreCompare(nextProject, cmp.privacyAccepted),
         followUp: { ...EMPTY_FOLLOWUP },
       }
     }
@@ -657,6 +889,7 @@ function initialState(store: Store): State {
     request: null,
     nextRequestId: 0,
     failure: null,
+    lastQuery: '',
     pending: null,
     origin: 'none',
     failedSources: [],
@@ -681,18 +914,8 @@ function initialState(store: Store): State {
     projects: stored.slice(1),
     origin: 'restored',
     failedSources: project.lastCheckFailedSources,
-    compare: { ...base.compare as CompareState, nextColumnIndex: nextColumnIndex(project.columns) },
+    compare: restoreCompare(project),
   }
-}
-
-function downloadMarkdown(project: Project, papers: Paper[]) {
-  const name = (project.query || 'yanban').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
-  const url = URL.createObjectURL(new Blob([projectToMarkdown(project, papers)], { type: 'text/markdown;charset=utf-8' }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `${name}.md`
-  anchor.click()
-  URL.revokeObjectURL(url)
 }
 
 export default function App() {
@@ -703,20 +926,57 @@ export default function App() {
   const [state, dispatch] = useReducer(reducer, store, initialState)
   const shownPapers = visiblePapers(state.project, state.filter)
 
+  // G6/U1: the decision ring and the FSM phase are session state; the ring itself persists inside
+  // the project, so no new storage key is introduced.
+  const [workflow, setWorkflow] = useState(() => createWorkflow('idle'))
+  const [traceOpen, setTraceOpen] = useState(false)
+  const [latencyMs, setLatencyMs] = useState<number | null>(null)
+  const compareAbortRef = useRef<AbortController | null>(null)
+  const record = (kind: DecisionKind, requestId: string, detail: string) => {
+    dispatch({ type: 'decision/append', entry: { at: now(), kind, requestId, detail } })
+  }
+
+  // G2 batching: one merge window per burst of submits, so a double click — or a bulk pick followed
+  // by a click — cannot spend two quota slots on the same candidate set.
+  const compareContextRef = useRef<{ projectId: string; query: string; columns: ComparisonColumn[] } | null>(null)
+  const batcherRef = useRef<ReturnType<typeof createCompareBatcher> | null>(null)
+  if (batcherRef.current === null) {
+    batcherRef.current = createCompareBatcher(papers => {
+      const context = compareContextRef.current
+      if (context === null || papers.length < MIN_SELECTED) return
+      const { projectId, query, columns } = context
+      dispatch({
+        type: 'compare/submit', projectId,
+        request: { id: crypto.randomUUID(), query, cacheKey: matrixCacheKey(papers, columns), papers, columns },
+      })
+    })
+  }
+
   // One effect per request identity: replacing the request aborts the previous fetch.
   const { request } = state
   useEffect(() => {
     if (request === null) return
     const controller = new AbortController()
     let cancelled = false
+    const startedAt = Date.now()
+    setWorkflow(machine => machine.send('search'))
+    record('search', `s${request.id}:start`, `检索：${request.query}`)
     void searchPapers(request.query, controller.signal).then(outcome => {
       if (cancelled) return
+      setLatencyMs(Date.now() - startedAt)
       if (outcome.kind === 'stale') dispatch({ type: 'search/stale', id: request.id })
-      else if (outcome.kind === 'error') dispatch({ type: 'search/failure', id: request.id, code: outcome.code })
-      else dispatch({
-        type: 'search/success', id: request.id, query: request.query,
-        papers: outcome.result.papers, failedSources: outcome.result.failedSources, at: now(),
-      })
+      else if (outcome.kind === 'error') {
+        setWorkflow(machine => machine.send('failure'))
+        record('failure', `s${request.id}:failure`, `检索失败：${outcome.code}`)
+        dispatch({ type: 'search/failure', id: request.id, code: outcome.code })
+      } else {
+        setWorkflow(machine => machine.send('results'))
+        record('search', `s${request.id}:result`, `返回 ${outcome.result.papers.length} 篇 · 未返回来源 ${outcome.result.failedSources.length} 个`)
+        dispatch({
+          type: 'search/success', id: request.id, query: request.query,
+          papers: outcome.result.papers, failedSources: outcome.result.failedSources, at: now(),
+        })
+      }
     })
     return () => {
       cancelled = true
@@ -729,17 +989,38 @@ export default function App() {
   useEffect(() => {
     if (compare === null) return
     const controller = new AbortController()
+    compareAbortRef.current = controller
     let cancelled = false
+    const startedAt = Date.now()
+    setWorkflow(machine => machine.send('compare'))
+    record('compare', `${compare.id}:submit`, `发送 ${compare.papers.length} 篇 × ${compare.columns.length} 列`)
     void runCompare(compare, controller.signal).then(outcome => {
       // A superseded or cancelled answer is dropped here and refused again by the reducer guard.
       if (cancelled || outcome.kind === 'stale') return
-      if (outcome.kind === 'error') dispatch({ type: 'compare/failure', id: compare.id, code: outcome.code })
-      else dispatch({
-        type: 'compare/success', id: compare.id, cacheKey: compare.cacheKey, matrix: outcome.matrix, at: now(),
-      })
+      setLatencyMs(Date.now() - startedAt)
+      if (outcome.kind === 'error') {
+        setWorkflow(machine => machine.send('failure'))
+        if (outcome.code === 'quota_exhausted') {
+          setQuotaRemaining(0)
+          record('quota', `${compare.id}:quota`, '今日配额已用完（服务端 fail-closed）')
+        } else if (outcome.code === 'quota_unavailable') {
+          setQuotaRemaining(null)
+          record('quota', `${compare.id}:quota`, '配额基线无法读取，剩余未知')
+        }
+        record('failure', `${compare.id}:failure`, `比较失败：${outcome.code}`)
+        dispatch({ type: 'compare/failure', id: compare.id, code: outcome.code })
+      } else {
+        setWorkflow(machine => machine.send('matrix'))
+        record('compare', `${compare.id}:result`, `填入 ${outcome.matrix.filled}/${outcome.matrix.total} 格 · 未知 ${outcome.matrix.unknown} 格`)
+        dispatch({
+          type: 'compare/success', id: compare.id, cacheKey: compare.cacheKey, matrix: outcome.matrix, at: now(),
+          resumeFrom: compare.resumeFrom,
+        })
+      }
     })
     return () => {
       cancelled = true
+      compareAbortRef.current = null
       controller.abort()
     }
   }, [compare])
@@ -764,6 +1045,7 @@ export default function App() {
         type: 'followup/success', id: followRequest.id,
         papers: outcome.result.papers, failedSources: outcome.result.failedSources, at: now(),
       })
+      record('followup', `f${followRequest.id}:result`, `复查完成 · 新文献 ${outcome.kind === 'ok' ? outcome.result.papers.length : 0} 篇`)
     })
     return () => {
       cancelled = true
@@ -786,6 +1068,23 @@ export default function App() {
     if (!result.ok) dispatch({ type: 'storage/failed' })
   }, [state, store])
 
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 640px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)')
+    const onChange = () => setNarrow(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  const [readingMode, setReadingMode] = useState(false)
+  const [dashboardOpen, setDashboardOpen] = useState(false)
+  const [route, setRoute] = useState(() => window.location.hash)
+  useEffect(() => {
+    const onHash = () => setRoute(window.location.hash)
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const [storylineOpen, setStorylineOpen] = useState(false)
+  const [contrastOpen, setContrastOpen] = useState(false)
   const loading = state.request !== null
   const paperCount = state.project.papers.length
   // Item 10: the server's reachable complete-failure shape is HTTP 200 + zero papers + every live
@@ -829,26 +1128,27 @@ export default function App() {
   const cmp = state.compare ?? EMPTY_COMPARE
   const isSample = state.project.mode === 'sample'
   const selectedPapers = state.project.papers.filter(paper => cmp.selection.includes(paper.key))
-  // The frozen snapshot was validated for the whole paper set, so its own key drives the sample view.
-  const viewPapers = isSample ? state.project.papers : selectedPapers
-  const viewKey = isSample
-    ? matrixCacheKey(state.project.papers, state.project.columns)
-    : selectedPapers.length === 0 ? null : matrixCacheKey(selectedPapers, state.project.columns)
-  const cachedMatrix = viewKey === null ? undefined : state.project.matrixCache[viewKey]
-  // F6: re-validate any cached matrix against the current papers/columns before it reaches the UI.
+  const candidates = filterCompareCandidates(selectedPapers).papers
+  const selectionValid = candidates.length >= MIN_SELECTED && candidates.length === selectedPapers.length
+  const viewColumns = compareColumns(state.project, cmp.presetActive)
+  const sourcePapers = isSample ? state.project.papers : candidates
+  const requestKey = isSample || selectionValid ? matrixCacheKey(sourcePapers, viewColumns) : null
+  const cache = state.project.matrixCache
+  const latest = !isSample && selectionValid ? compatibleCache(cache, candidates, [viewColumns], true) : null
+  const viewKey = isSample ? requestKey : latest?.key ?? null
+  const cachedMatrix = viewKey === null ? undefined : cache[viewKey]
+  const matrixPapers = latest?.papers ?? sourcePapers
   const displayMatrix = cachedMatrix === undefined
     ? undefined
-    : revalidateCachedMatrix(cachedMatrix, viewPapers, state.project.columns)
+    : revalidateCachedMatrix(cachedMatrix, matrixPapers, viewColumns)
   const comparing = cmp.request !== null
-  const selectionValid = selectedPapers.length >= MIN_SELECTED && selectedPapers.length <= MAX_SELECTED
+  const hasDraft = state.project.draft !== undefined && !comparing && !isSample
+  const canResume = hasDraft && resolveDraft(state.project) !== null
   /**
    * While a compare runs the button refuses the identical request; a changed paper set or column
    * set is a different identity and may supersede it, which is what aborts the older fetch.
    */
-  let compareDisabled: boolean
-  if (isSample) compareDisabled = true
-  else if (comparing) compareDisabled = cmp.request?.cacheKey === viewKey
-  else compareDisabled = !selectionValid
+  const compareDisabled = isSample || !selectionValid || cmp.request?.cacheKey === requestKey
 
   const counts = displayMatrix === undefined
     ? ''
@@ -872,23 +1172,16 @@ export default function App() {
     ? `${COMPARE_ERROR_TEXT[cmp.failure]}。已保留你的选择与比较列，未自动重试。`
     : cmp.columnFailure
 
-  function buildRequest(): CompareRequest | null {
-    if (viewKey === null) return null
-    return { id: crypto.randomUUID(), cacheKey: viewKey, papers: selectedPapers, columns: state.project.columns }
+  function offerCompare() {
+    if (isSample || !selectionValid || cachedMatrix !== undefined) return
+    compareContextRef.current = { projectId: state.project.id, query: state.project.query, columns: viewColumns }
+    batcherRef.current?.offer(candidates)
   }
 
   function handleCompare() {
-    if (isSample || !selectionValid) return
-    const pending = buildRequest()
-    if (pending === null) return
-    // The cache key is computed before any request: a hit is shown with zero model calls.
-    if (state.project.matrixCache[pending.cacheKey] !== undefined) return
-    // Before the first successful compare of this session the notice has to be confirmed.
-    if (!cmp.privacyAccepted) {
-      dispatch({ type: 'compare/notice/open' })
-      return
-    }
-    dispatch({ type: 'compare/submit', request: pending })
+    if (isSample || !selectionValid || cachedMatrix !== undefined || cmp.noticeOpen) return
+    if (!cmp.privacyAccepted) dispatch({ type: 'compare/notice/open' })
+    else offerCompare()
   }
 
   const evidence = cmp.evidence === null || displayMatrix === undefined
@@ -911,21 +1204,188 @@ export default function App() {
       : `检查完成：发现 ${fu.result.fresh.length} 篇新文献。`
   }
   const allProjects = [state.project, ...(state.projects ?? [])]
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(() => { try { return sessionStorage.getItem('yanban-inspector') !== 'off' } catch { return true } })
+  const [density, setDensity] = useState<'comfortable' | 'compact'>(() => { try { return sessionStorage.getItem('yanban-density') === 'compact' ? 'compact' : 'comfortable' } catch { return 'comfortable' } })
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const [evidenceSeen, setEvidenceSeen] = useState(false)
+  const [exported, setExported] = useState(false)
+  // G5: today's remaining budget as the server reported it; null means unknown, never zero.
+  const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null)
+  const [activeSection, setActiveSection] = useState('topic')
+  const toastId = useRef(0)
+  const pushToast = (text: string, tone: Toast['tone'] = 'ok') => {
+    const id = ++toastId.current
+    setToasts(list => [...list, { id, text, tone }])
+  }
+  const onBulkPick = (keys: string[]) => {
+    const eligible = keys.filter(key => {
+      const paper = state.project.papers.find(candidate => candidate.key === key)
+      return paper !== undefined && paper.abstract !== '' && !cmp.selection.includes(key)
+    })
+    const room = Math.max(0, MAX_SELECTED - cmp.selection.length)
+    const added = Math.min(eligible.length, room)
+    for (const key of eligible.slice(0, added)) dispatch({ type: 'selection/toggle', key })
+    if (eligible.length > added) pushToast('最多比较 4 篇，请先取消一篇', 'warn')
+    if (added > 0) pushToast(`已加入 ${added} 篇比较`)
+  }
+  const onAddCitation = (work: CitationWork) => {
+    dispatch({ type: 'citation/add', works: [work], at: now() })
+    pushToast(`已把《${work.title}》加入文献库`)
+  }
+  const handleExportMarkdown = () => {
+    const comparison = route !== '#/evidence' && displayMatrix !== undefined
+      ? { matrix: displayMatrix, papers: matrixPapers }
+      : null
+    downloadProjectMarkdown(state.project, shownPapers, comparison)
+    setExported(true)
+    pushToast('已导出课题 Markdown')
+  }
+  // U3: the shortcut table is refreshed every render so the keys always call the current closures.
+  const shortcutsRef = useRef({ compare: handleCompare, exportMarkdown: handleExportMarkdown, follow: () => {} })
+  shortcutsRef.current = {
+    compare: handleCompare,
+    exportMarkdown: handleExportMarkdown,
+    follow: () => dispatch({ type: 'followup/submit' }),
+  }
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try { return sessionStorage.getItem('yanban-theme') === 'dark' ? 'dark' : 'light' } catch { return 'light' }
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { sessionStorage.setItem('yanban-theme', theme) } catch { /* storage unavailable: theme stays session-only */ }
+  }, [theme])
+  useEffect(() => {
+    const nodes = Array.from(document.querySelectorAll('.reveal'))
+    if (!('IntersectionObserver' in window)) { nodes.forEach(node => node.classList.add('is-in')); return undefined }
+    const io = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add('is-in'); io.unobserve(entry.target) }
+    }, { threshold: 0.08 })
+    nodes.forEach(node => io.observe(node))
+    return () => io.disconnect()
+  }, [])
+  useEffect(() => {
+    document.documentElement.dataset.density = density
+    try { sessionStorage.setItem('yanban-density', density) } catch { /* session-only */ }
+  }, [density])
+  useEffect(() => {
+    try { sessionStorage.setItem('yanban-inspector', inspectorOpen ? 'on' : 'off') } catch { /* session-only */ }
+  }, [inspectorOpen])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return
+      const key = event.key.toLowerCase()
+      if (key === 'k') { event.preventDefault(); setPaletteOpen(o => !o); return }
+      if (key === 'enter') { event.preventDefault(); shortcutsRef.current.compare(); return }
+      if (key === 'e') { event.preventDefault(); shortcutsRef.current.exportMarkdown(); return }
+      if (key === 'j') { event.preventDefault(); shortcutsRef.current.follow() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  useEffect(() => {
+    const ids = ['topic', 'library', 'matrix', 'followup', 'export']
+    const els = ids.map(id => document.getElementById(id)).filter((e): e is HTMLElement => e !== null)
+    if (!('IntersectionObserver' in window)) return undefined
+    const spy = new IntersectionObserver(entries => {
+      for (const en of entries) if (en.isIntersecting) setActiveSection(en.target.id)
+    }, { rootMargin: '-40% 0px -55% 0px' })
+    els.forEach(e => spy.observe(e))
+    return () => spy.disconnect()
+  }, [])
+
+  const mx = displayMatrix ?? null
+  const columnStats = mx === null ? [] : viewColumns.map(column => {
+    let filled = 0
+    let unknown = 0
+    for (const row of mx.rows) {
+      const cell = row.cells[column.key]
+      if (cell === undefined || cell.value === UNKNOWN) unknown += 1
+      else filled += 1
+    }
+    return { key: column.key, label: column.label, filled, unknown }
+  })
+  const sourceStats = (['crossref', 'openalex', 'arxiv'] as const).map(name => ({
+    name: name === 'crossref' ? 'Crossref' : name === 'openalex' ? 'OpenAlex' : 'arXiv',
+    ok: isSample || shownPapers.length === 0 ? null : !state.project.lastCheckFailedSources.includes(name),
+  }))
+  const paletteActions: PaletteAction[] = [
+    { id: 'sample', label: '打开示例课题', hint: '零请求冻结示例', run: () => { dispatch({ type: 'sample/open' }); pushToast('已打开冻结示例') } },
+    { id: 'search', label: '检索当前关键词', hint: state.project.query || '先输入关键词', run: () => { if (state.project.query.trim() !== '') dispatch({ type: 'search/submit', query: state.project.query }); else pushToast('请先输入课题关键词', 'warn') } },
+    { id: 'compare', label: '开始比较', hint: '选 2–4 篇有摘要论文', run: () => handleCompare() },
+    { id: 'follow', label: '检查新文献', hint: '手动追新', run: () => dispatch({ type: 'followup/submit' }) },
+    { id: 'export', label: '导出课题 Markdown', hint: '本机生成', run: handleExportMarkdown },
+    { id: 'theme', label: theme === 'dark' ? '切换浅色模式' : '切换暗色模式', hint: '主题', run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
+    { id: 'density', label: density === 'compact' ? '恢复舒适密度' : '切换紧凑密度', hint: '排版密度', run: () => setDensity(density === 'compact' ? 'comfortable' : 'compact') },
+    { id: 'inspector', label: inspectorOpen ? '收起课题概览' : '展开课题概览', hint: '右栏', run: () => setInspectorOpen(o => !o) },
+  ]
+  if (route === '#/evidence') return <TransparencyView />
 
   return (
+    <div className={inspectorOpen ? 'shell shell--inspector' : 'shell'}>
+      <aside className="shell__nav" aria-label="工作台导航">
+        <p className="shell__brand">
+          <span className="shell__mark" aria-hidden="true">研</span>
+          <span className="shell__brand-text"><strong>{productName}</strong><span>课题跟踪工作台</span></span>
+        </p>
+        <ul className="shell__links">
+          {([['topic', 'search', '课题与检索'], ['library', 'list', '文献库'], ['matrix', 'grid', '比较矩阵'], ['followup', 'refresh', '追新'], ['export', 'download', '导出']] as const).map(([id, icon, label]) => (
+            <li key={id}>
+              <a href={`#${id}`} aria-label={label} aria-current={activeSection === id ? 'true' : undefined}>
+                <Icon name={icon} />
+                <span className="shell__label">{label}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <div className="shell__utils">
+          <button type="button" aria-pressed={theme === 'dark'} onClick={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); pushToast(theme === 'dark' ? '已切换浅色模式' : '已切换暗色模式', 'info') }}>
+            <Icon name="theme" /><span className="shell__label">{theme === 'dark' ? '切换浅色模式' : '切换暗色模式'}</span>
+          </button>
+          <button type="button" aria-pressed={density === 'compact'} onClick={() => { setDensity(density === 'compact' ? 'comfortable' : 'compact'); pushToast(density === 'compact' ? '已恢复舒适密度' : '已切换紧凑密度', 'info') }}>
+            <Icon name="density" /><span className="shell__label">{density === 'compact' ? '舒适密度' : '紧凑密度'}</span>
+          </button>
+          <button type="button" onClick={() => setPaletteOpen(true)}>
+            <Icon name="command" /><span className="shell__label">命令面板</span>
+          </button>
+        </div>
+        <p className="shell__fine">状态与排除理由仅存本机浏览器；真实比较每日上限 60 · 服务端 fail-closed。</p>
+      </aside>
+      <div className="shell__main">
     <main className="workbench">
       <header className="topbar">
-        <p className="brand">{productName} · 课题跟踪工作台</p>
-        <p className="badges">
-          <span className="badge badge--mode">{state.project.mode === 'sample' ? '冻结示例' : '真实检索'}</span>
-          <span className="badge">v{APP_VERSION}</span>
-          <span className="badge badge--local">仅存本机</span>
+        <p className="topbar__crumb">
+          <span>{state.project.title === '' ? '未命名课题' : state.project.title}</span>
+          <span className="badge badge--mode" title={state.project.mode === 'sample' ? '冻结示例' : '真实检索'}>
+            {narrow ? (state.project.mode === 'sample' ? '示例' : '真实') : (state.project.mode === 'sample' ? '冻结示例' : '真实检索')}
+          </span>
+          <span className="badge badge--version">v{APP_VERSION}</span>
+          <span className="badge badge--local" title="仅存本机">{narrow ? '本机' : '仅存本机'}</span>
         </p>
+        <div className="topbar__tools">
+          <button type="button" aria-label="命令 Ctrl K：打开命令面板" onClick={() => setPaletteOpen(true)}>命令 <span className="kbd">Ctrl K</span></button>
+          <button type="button" aria-pressed={inspectorOpen} aria-label={`${inspectorOpen ? '收起概览' : '展开概览'}：切换课题概览栏`} onClick={() => setInspectorOpen(o => !o)}>{inspectorOpen ? '收起概览' : '展开概览'}</button>
+        </div>
       </header>
+      <div className="hero">
+        <p className="hero__mark" aria-hidden="true">研</p>
 
       <h1>{state.project.title === '' ? '不只找到论文，更让课题接着走。' : state.project.title}</h1>
       <p className="tagline">真实文献检索、逐篇状态标记与排除理由，全部保存在这台浏览器里。</p>
+      </div>
 
+      <div className="composer">
+        <FlowStepper
+          papers={shownPapers.length}
+          filtered={shownPapers.some(p => p.status !== 'unread' || p.exclusionReason !== '')}
+          matrixTotal={mx === null ? 0 : mx.rows.length * state.project.columns.length}
+          evidenceSeen={evidenceSeen}
+          exported={exported}
+          lastCheckedAt={state.project.lastCheckedAt}
+          phase={workflow.phase}
+        />
+        <p className="composer__helper">用一句自然的话描述课题即可，不需要专业格式；示例与真实路径始终分开标识。</p>
+      <div id="topic" className="reveal">
       <ProjectSwitcher
         projects={allProjects.map(project => ({ id: project.id, title: project.title }))}
         currentId={state.project.id}
@@ -936,27 +1396,63 @@ export default function App() {
 
       <TopicSearch loading={loading} statusText={statusText} onSubmit={query => dispatch({ type: 'search/submit', query })} />
 
-      {state.failure !== null && (
-        <p role="alert" className="alert">
-          {SEARCH_ERROR_TEXT[state.failure]}。
-          {paperCount === 0
-            ? '本次没有可展示的缓存结果，重新检索即可。'
-            : `已保留上次成功的 ${paperCount} 篇结果，未覆盖你的论文库。`}
+      {state.project.mode !== 'sample' && (
+        <p className="sample-entry">
+          <button type="button" onClick={() => dispatch({ type: 'sample/open' })}>打开示例课题</button>
+          <span className="hint">30 秒看懂逐格证据：冻结示例，不发起检索或比较。</span>
         </p>
+      )}
+      <p className="sample-entry sample-entry--presets" aria-label="冻结示例预设">
+        {PRESETS.map(preset => (
+          <button key={preset.id} type="button" onClick={() => dispatch({ type: 'preset/open', id: preset.id })}>
+            {preset.label}
+          </button>
+        ))}
+        <span className="hint">三个冻结预设，零请求；撤稿警示含 1 篇禁选已撤稿。</span>
+      </p>
+
+      <ul className="composer__chips">
+        <li>
+          <button type="button" disabled={loading} onClick={() => dispatch({ type: 'search/submit', query: 'reasoning agents and tool use' })}>
+            试检索：reasoning agents and tool use
+          </button>
+        </li>
+        <li>
+          <button type="button" disabled={loading} onClick={() => dispatch({ type: 'search/submit', query: 'phishing detection TLS certificates' })}>
+            试检索：phishing detection TLS
+          </button>
+        </li>
+      </ul>
+      </div>
+      </div>
+
+      {state.failure !== null && (
+        <>
+          <p role="alert" className="alert">
+            {SEARCH_ERROR_TEXT[state.failure]}。
+            {paperCount === 0
+              ? '本次没有可展示的缓存结果，重新检索即可。'
+              : `已保留上次成功的 ${paperCount} 篇结果，未覆盖你的论文库。`}
+          </p>
+          <button type="button" onClick={() => { if (state.lastQuery !== '') dispatch({ type: 'search/submit', query: state.lastQuery }) }}>重试</button>
+        </>
       )}
       {state.storageWarning !== null && (
         <p role="status" className="notice">
           {state.storageWarning}
-          <button type="button" onClick={() => downloadMarkdown(state.project, shownPapers)}>导出当前课题</button>
+          <button type="button" onClick={handleExportMarkdown}>导出当前课题</button>
         </p>
       )}
       {state.saveWarning && (
         <p role="status" className="notice notice--warn">
           本机保存失败，最近的改动只存在于当前页面。
-          <button type="button" onClick={() => downloadMarkdown(state.project, shownPapers)}>导出当前课题</button>
+          <button type="button" onClick={handleExportMarkdown}>导出当前课题</button>
         </p>
       )}
 
+      <ScreeningFlow papers={shownPapers} />
+
+      <div id="library" className="reveal">
       <PaperLibrary
         papers={shownPapers}
         filter={state.filter}
@@ -964,6 +1460,10 @@ export default function App() {
         emptyText={emptyText}
         loading={loading}
         sourceNote={sourceNote}
+        query={state.project.query}
+        showSampleCta={state.project.papers.length === 0}
+        onOpenSample={() => dispatch({ type: 'sample/open' })}
+        onBulkPick={onBulkPick}
         onFilterChange={filter => dispatch({ type: 'filter/change', filter })}
         onStatusChange={(key, status) => {
           if (status === 'excluded') {
@@ -977,8 +1477,24 @@ export default function App() {
         onExcludeCommit={(key, reason) => dispatch({ type: 'exclude/commit', key, reason, at: now() })}
         onExcludeCancel={() => dispatch({ type: 'exclude/cancel' })}
         onRestore={key => dispatch({ type: 'paper/restore', key, at: now() })}
+        onAddCitation={onAddCitation}
+        selectedIds={selectedPapers.map(paper => paper.id)}
+        selectedCount={cmp.selection.length}
       />
 
+      </div>
+
+      <div className="storyline-toggle">
+        <button type="button" aria-pressed={storylineOpen} onClick={() => setStorylineOpen(open => !open)}>故事线</button>
+        <button type="button" aria-pressed={contrastOpen} onClick={() => setContrastOpen(open => !open)}>对照演示</button>
+        <button type="button" aria-pressed={dashboardOpen} onClick={() => setDashboardOpen(open => !open)}>课题看板</button>
+        <a className="storyline-toggle__link" href="#/evidence">透明页</a>
+      </div>
+      {dashboardOpen && <Dashboard stats={dashboardStats(state.project, displayMatrix ?? null)} />}
+      {storylineOpen && displayMatrix !== undefined && <StorylineView matrix={displayMatrix} />}
+      {contrastOpen && <ContrastDemo />}
+
+      <div id="followup" className="reveal">
       <FollowUp
         disabled={followDisabled}
         loading={followLoading}
@@ -987,13 +1503,19 @@ export default function App() {
         fresh={fu.result?.fresh ?? []}
         failedSources={fu.failure !== null ? [] : (fu.result?.failedSources ?? state.failedSources)}
         lastCheckedAt={state.project.lastCheckedAt}
+        diffSummary={fu.result === null ? null : { stillVisible: fu.result.stillVisible, excluded: fu.result.excluded }}
         onCheck={() => dispatch({ type: 'followup/submit' })}
       />
 
+      </div>
+
+      <div id="matrix" className="reveal">
       <ComparisonMatrixView
         papers={shownPapers}
         selection={cmp.selection}
-        columns={state.project.columns}
+        columns={viewColumns}
+        presetActive={cmp.presetActive && !isSample}
+        onTogglePreset={() => dispatch({ type: 'compare/preset/toggle' })}
         matrix={displayMatrix ?? null}
         statusText={matrixStatus}
         alertText={matrixAlert}
@@ -1004,30 +1526,63 @@ export default function App() {
         draftLabel={cmp.draftLabel}
         onToggle={key => dispatch({ type: 'selection/toggle', key })}
         onCompare={handleCompare}
+        onRetryCompare={handleCompare}
+        retryVisible={cmp.failure !== null}
+        attributionText={cmp.failure === null ? null : failureInfo(cmp.failure).text}
+        hasDraft={hasDraft}
+        canResume={canResume}
+        readingMode={readingMode}
+        onToggleReading={() => setReadingMode(mode => !mode)}
+        onResume={() => {
+          if (!canResume || cmp.noticeOpen) return
+          batcherRef.current?.cancel()
+          dispatch({ type: 'draft/resume' })
+        }}
         onConfirmNotice={() => {
-          if (isSample || !selectionValid) return
-          const pending = buildRequest()
-          if (pending === null) return
-          if (state.project.matrixCache[pending.cacheKey] !== undefined) {
-            // N2: a cache hit is shown with zero requests, and the notice must not stay open over it.
-            dispatch({ type: 'compare/notice/cancel' })
+          if (cmp.resumeKey !== undefined) {
+            dispatch({ type: 'draft/confirm' })
             return
           }
-          dispatch({ type: 'compare/submit', request: pending })
+          if (isSample || !selectionValid) return
+          dispatch({ type: 'compare/notice/cancel' })
+          offerCompare()
         }}
         onCancelNotice={() => dispatch({ type: 'compare/notice/cancel' })}
         onOpenDraft={() => dispatch({ type: 'column/draft/open' })}
         onDraft={label => dispatch({ type: 'column/draft/change', label })}
         onCommitDraft={() => dispatch({ type: 'column/commit', at: now() })}
         onRemoveColumn={key => dispatch({ type: 'column/remove', key, at: now() })}
-        onOpenEvidence={(paperId, columnKey) => dispatch({ type: 'evidence/open', paperId, columnKey })}
+        onOpenEvidence={(paperId, columnKey) => { setEvidenceSeen(true); dispatch({ type: 'evidence/open', paperId, columnKey }) }}
       />
 
+      <AgentTrace
+        decisions={state.project.decisions ?? []}
+        phase={workflow.phase}
+        comparing={comparing}
+        latencyMs={latencyMs}
+        quotaRemaining={quotaRemaining}
+        open={traceOpen}
+        onToggle={() => setTraceOpen(open => !open)}
+        onAbort={() => {
+          const running = state.compare?.request
+          if (running === null || running === undefined) return
+          compareAbortRef.current?.abort()
+          record('abort', `${running.id}:abort`, '用户中断本次比较')
+          setWorkflow(machine => machine.send('idle'))
+          dispatch({ type: 'compare/abort', id: running.id })
+        }}
+      />
+
+      </div>
+
+      <div id="export" className="reveal">
       <ExportMenu
         project={state.project}
         papers={shownPapers}
         matrix={displayMatrix ?? null}
-        columns={state.project.columns}
+        columns={viewColumns}
+        onExportMarkdown={handleExportMarkdown}
+        onExported={kind => { setExported(true); pushToast(kind === 'matrix' ? '已导出比较矩阵 CSV' : '已导出当前文献 CSV') }}
       />
 
       {evidence !== null && (
@@ -1039,9 +1594,28 @@ export default function App() {
         />
       )}
 
+      </div>
+
       <footer className="foot">
         <p>检索结果来自本站 Function；示例课题与真实结果始终分开标识。</p>
       </footer>
     </main>
+      </div>
+      {inspectorOpen && (
+        <InspectorRail
+          projectCount={allProjects.length}
+          paperCount={shownPapers.length}
+          filled={columnStats.reduce((s, c) => s + c.filled, 0)}
+          total={columnStats.reduce((s, c) => s + c.filled + c.unknown, 0)}
+          columns={columnStats}
+          sources={sourceStats}
+          lastCheckedAt={state.project.lastCheckedAt}
+          quotaLimit={60}
+          quotaRemaining={quotaRemaining}
+        />
+      )}
+      {toasts.length > 0 && <Toasts items={toasts} onDismiss={id => setToasts(list => list.filter(t => t.id !== id))} />}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
+    </div>
   )
 }

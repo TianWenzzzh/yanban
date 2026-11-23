@@ -1,0 +1,8 @@
+{
+  "fetchedAt": "2026-11-14T00:00:00.000Z",
+  "papers": [
+    { "id": "r1", "title": "A retracted study on supplements", "abstract": "We report a large effect of supplements on memory.", "authors": ["D. Author"], "year": 2019, "doi": "10.9000/r1", "url": "https://example.org/r1", "retracted": true },
+    { "id": "r2", "title": "A replication attempt", "abstract": "The replication finds no effect of supplements on memory.", "authors": ["E. Replicator"], "year": 2021, "doi": "10.9000/r2", "url": "https://example.org/r2" },
+    { "id": "r3", "title": "Meta-analysis of memory trials", "abstract": "Pooling trials shows small effects of supplements on memory.", "authors": ["F. Meta"], "year": 2022, "doi": "10.9000/r3", "url": "https://example.org/r3" }
+  ]
+}

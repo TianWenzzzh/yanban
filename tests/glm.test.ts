@@ -71,8 +71,8 @@ describe('GLM narrow adapter', () => {
   it('sends the pinned model contract to the fixed endpoint with the secret only in the server request', async () => {
     const seen: Seen[] = []
     const result = await compareWithGlm(validCompareInput, providerOptions(envelope(honestContent), seen))
-    expect(GLM_ENDPOINT).toBe('https://open.bigmodel.cn/api/paas/v4/chat/completions')
-    expect(GLM_MODEL).toBe('glm-4-flash')
+    expect(GLM_ENDPOINT).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions')
+    expect(GLM_MODEL).toBe('glm-5.2-fast-preview')
     expect(seen).toHaveLength(1)
     expect(seen[0].url).toBe(GLM_ENDPOINT)
     expect(seen[0].init.method).toBe('POST')
@@ -83,6 +83,7 @@ describe('GLM narrow adapter', () => {
     expect(payload.model).toBe(GLM_MODEL)
     expect(payload.temperature).toBe(0)
     expect(payload.max_tokens).toBe(1800)
+    expect(payload.enable_thinking).toBe(false)
     expect(payload).not.toHaveProperty('stream')
     expect(payload).not.toHaveProperty('request_id')
     expect(payload).not.toHaveProperty('api_key')
@@ -102,6 +103,7 @@ describe('GLM narrow adapter', () => {
     expect(payload.model).toBe(GLM_MODEL)
     expect(payload.temperature).toBe(0)
     expect(payload.max_tokens).toBe(1800)
+    expect(payload.enable_thinking).toBe(false)
     expect(payload).not.toHaveProperty('top_p')
     expect(payload).not.toHaveProperty('timeoutMs')
     expect(new Headers(seen[0].init.headers).get('authorization')).toBe(`Bearer ${SECRET}`)
@@ -302,6 +304,16 @@ describe('GLM narrow adapter', () => {
     ])
   })
 
+  it('logs UPSTREAM_AUTH_REJECTED for a 401 while keeping the stable response code', async () => {
+    const logs: unknown[][] = []
+    const message = await rejectionOf(compareWithGlm(validCompareInput, {
+      fetch: fakeFetch(upstream(401)), readKey: () => SECRET, log: (...args: unknown[]) => { logs.push(args) },
+    }))
+    expect(message).toBe('service_not_configured')
+    const failed = logs.find(l => l[0] === 'model_call_failed') as unknown[]
+    expect((failed[2] as { error_code: string }).error_code).toBe('UPSTREAM_AUTH_REJECTED')
+  })
+
   it('rejects an unusable response envelope', async () => {
     for (const body of ['{}', '{"choices":[]}', '{"choices":[{}]}', 'not json at all']) {
       const makeResponse = () => new Response(body, {
@@ -395,7 +407,7 @@ describe('GLM narrow adapter', () => {
       expect(['model_call_started', 'model_call_succeeded', 'model_call_failed']).toContain(entry[0])
       if (entry.length === 3) {
         const details = entry[2] as Record<string, unknown>
-        const allowed = new Set(['trace_id', 'upstream_status', 'latency_ms', 'prompt_chars', 'error_code'])
+        const allowed = new Set(['trace_id', 'upstream_status', 'latency_ms', 'prompt_chars', 'spill_chars', 'error_code'])
         expect(Object.keys(details).every(key => allowed.has(key))).toBe(true)
       }
       expect(JSON.stringify(entry)).not.toContain('We present ReAct')

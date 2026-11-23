@@ -48,6 +48,12 @@ describe('cross-source work merge (P7)', () => {
     expect(merged.map(p => p.preferred_doi)).not.toContain('10.1016/j.artint.2023.104009')
   })
 
+  it('keeps a reported retraction when another source carries a longer abstract', () => {
+    const reported = { ...preprint, retracted: true }
+    expect(mergePapers([reported, formal])[0].retracted).toBe(true)
+    expect(mergePapers([formal, reported])[0].retracted).toBe(true)
+  })
+
   it('merges when a year is unknown (gap cannot be established)', () => {
     const undated = { ...formal, year: null }
     expect(mergePapers([preprint, undated])).toHaveLength(1)

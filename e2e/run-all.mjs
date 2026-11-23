@@ -33,6 +33,11 @@ const SUITES = [
   { name: 'follow-up', file: './follow-up.mjs' },
   { name: 'states', file: './states.mjs' },
   { name: 'accessibility', file: './accessibility.mjs' },
+  { name: 'p0-polish', file: './p0-polish.mjs' },
+  { name: 'oss-ui', file: './oss-ui.mjs' },
+  { name: 'agent-flow', file: './agent-flow.mjs' },
+  { name: 't16-surfaces', file: './t16-surfaces.mjs' },
+  { name: 'citations', file: './citations.mjs' },
 ]
 
 function utcStamp(date = new Date()) {

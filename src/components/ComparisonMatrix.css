@@ -1,0 +1,34 @@
+.failure-attribution {
+  margin: 0.4rem 0 0;
+  padding: 0.45rem 0.7rem;
+  border-left: 3px solid var(--site-amber);
+  background: var(--site-warn-bg);
+  color: var(--site-fg);
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+}
+
+.draft-resume {
+  min-height: 44px;
+  margin-top: 0.5rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--site-accent);
+  border-radius: 9px;
+  background: var(--site-surface);
+  color: var(--site-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* U3 reading mode: serif text and a wider measure for long abstract spans. */
+.reading-mode .matrix__cell,
+.reading-mode .matrix__answer {
+  font-family: Georgia, "Songti SC", "SimSun", serif;
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+}
+
+.reading-mode .matrix__scroll {
+  max-width: 68ch;
+}

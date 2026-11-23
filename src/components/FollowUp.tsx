@@ -18,6 +18,7 @@ type Props = {
   fresh: Paper[]
   failedSources: PaperSource[]
   lastCheckedAt: string | null
+  diffSummary: { stillVisible: number; excluded: number } | null
   onCheck(): void
 }
 
@@ -26,7 +27,7 @@ type Props = {
  * papers unseen since the last check. Nothing is pushed automatically and nothing runs on load.
  */
 export default function FollowUp({
-  disabled, loading, statusText, failureText, fresh, failedSources, lastCheckedAt, onCheck,
+  disabled, loading, statusText, failureText, fresh, failedSources, lastCheckedAt, diffSummary, onCheck,
 }: Props) {
   const shown = fresh.slice(0, MAX_FRESH_SHOWN)
   const overflow = fresh.length - shown.length
@@ -42,6 +43,11 @@ export default function FollowUp({
       </div>
 
       {lastCheckedAt !== null && <p className="follow-up__stamp">上次检查：{lastCheckedAt}</p>}
+      {diffSummary !== null && (
+        <p className="follow-up__diff" aria-label="追新分组">
+          新增 {fresh.length} · 仍可见 {diffSummary.stillVisible} · 已排除 {diffSummary.excluded}
+        </p>
+      )}
       {failureText !== null && <p role="alert" className="alert">{failureText}</p>}
       {failedSources.length > 0 && (
         <p className="follow-up__sources">

@@ -4,7 +4,7 @@
  * Usage: deno run --allow-env dev/latency-aggregate.mjs
  */
 const { createHandler } = await import('../functions/handler.ts')
-const { setLogSink } = await import('../shared/log/structured-log.ts')
+const { setLogSink } = await import('../functions/shared/log/structured-log.ts')
 
 const lines = []
 setLogSink(line => { lines.push(line) })

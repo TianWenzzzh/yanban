@@ -22,6 +22,15 @@ describe('parseSearchEnvelope', () => {
     expect(parsed?.single_source_evidence).toBe(true)
   })
 
+  it('retains the live retraction flag for comparison eligibility', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'full', papers: [{ ...paperPayload, retracted: true }], missing_sources: [],
+      unique_works_total: 1, single_source_evidence: false,
+    })
+    expect(parsed?.status).toBe('full')
+    expect(parsed?.papers[0].retracted).toBe(true)
+  })
+
   it('parses a degraded envelope and keeps the missing sources', () => {
     const parsed = parseSearchEnvelope({
       status: 'degraded', degraded: true, data_integrity: 'partial', evidence_strength: 'weak',

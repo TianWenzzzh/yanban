@@ -17,11 +17,13 @@
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { searchAll } from '../functions/providers/search.ts'
 import { compareWithGlm } from '../functions/providers/glm.ts'
-import { classifySearch } from '../shared/contracts/source-errors.ts'
+import { classifySearch } from '../functions/shared/contracts/source-errors.ts'
 import { buildReport } from './report-metrics.mjs'
+import { bm25Rank, rankPapers, recallAtK, expandQuery } from '../functions/core/rank.ts'
 
 const KB_SAMPLES = 'E:/智能体生产化知识库/10_第一梯队_现在就能学/11_评估与忠实度/samples'
 const LIVE_SOURCES = ['crossref', 'openalex', 'arxiv']
@@ -441,8 +443,63 @@ async function stageRejudge() {
   process.stdout.write(`stage rejudge: ${results.length} results refreshed, ${counterexamples.length} counterexamples\n`)
 }
 
+/**
+ * Stage `recall` — OFFLINE retrieval evaluation, zero model calls. Compares the shipped
+ * field-weighted baseline against BM25 on a fixed labelled fixture (synthetic, declared as such).
+ * Reports recall@1/@2/@4 for both arms plus the dual-query expansion fan-out. Not a live-source claim.
+ */
+async function stageRecall() {
+  const D = (id, title, abstract) => ({ id, title, abstract, authors: [], year: 2024 })
+  const cases = [
+    {
+      query: 'reasoning agents tool use',
+      relevant: ['R1', 'R2'],
+      docs: [
+        D('D1', 'Reasoning agents tool use overview', 'We discuss emissions trading and carbon taxes across regions.'),
+        D('R2', 'Reasoning agents', 'A short note on tools.'),
+        D('D2', 'Protein folding benchmarks', 'AlphaFold accuracy on CASP targets is reported.'),
+        D('R1', 'A dense abstract study', 'reasoning agents reasoning agents reasoning agents with tool use; reasoning agents improve tool use.'),
+        D('D3', 'Survey of surveys', 'A meta review of review papers in unrelated fields.'),
+      ],
+    },
+    {
+      query: 'retrieval augmented generation hallucination',
+      relevant: ['G1'],
+      docs: [
+        D('G1', 'Grounded generation', 'retrieval augmented generation reduces hallucination; retrieval augmented generation cites sources; hallucination drops.'),
+        D('X1', 'Retrieval augmented generation hallucination survey', 'A broad overview unrelated to measured hallucination rates.'),
+        D('X2', 'Image segmentation', 'Convolutional masks for medical images.'),
+      ],
+    },
+  ]
+  const rows = cases.map(c => {
+    const baseline = rankPapers(c.docs, c.query)
+    const bm25 = bm25Rank(c.docs, c.query)
+    return {
+      query: c.query,
+      expandedQueries: expandQuery(c.query).length,
+      baseline: { r1: recallAtK(baseline, c.relevant, 1), r2: recallAtK(baseline, c.relevant, 2), r4: recallAtK(baseline, c.relevant, 4) },
+      bm25: { r1: recallAtK(bm25, c.relevant, 1), r2: recallAtK(bm25, c.relevant, 2), r4: recallAtK(bm25, c.relevant, 4) },
+    }
+  })
+  const mean = (arm, k) => rows.reduce((s, r) => s + r[arm][k], 0) / rows.length
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    provenance: 'synthetic offline fixture; zero model calls; not a live-source retrieval claim',
+    cases: rows,
+    meanRecall: {
+      baseline: { r1: mean('baseline', 'r1'), r2: mean('baseline', 'r2'), r4: mean('baseline', 'r4') },
+      bm25: { r1: mean('bm25', 'r1'), r2: mean('bm25', 'r2'), r4: mean('bm25', 'r4') },
+    },
+  }
+  const out = resolve(fileURLToPath(new URL('..', import.meta.url)), 'artifacts', 'recall-eval.json')
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, `${JSON.stringify(summary, null, 2)}\n`)
+  process.stdout.write(`stage recall: baseline r1=${summary.meanRecall.baseline.r1.toFixed(2)} bm25 r1=${summary.meanRecall.bm25.r1.toFixed(2)} -> ${out}\n`)
+}
+
 const stage = process.argv[2]
-const stages = { run: stageRun, recompare: stageRecompare, goldset: stageGoldset, judge: stageJudge, rejudge: stageRejudge, report: stageReport }
+const stages = { run: stageRun, recompare: stageRecompare, goldset: stageGoldset, judge: stageJudge, rejudge: stageRejudge, report: stageReport, recall: stageRecall }
 if (!stages[stage]) {
   process.stderr.write('usage: node dev/goldset-harness.mjs <run|recompare|goldset|judge|rejudge|report>\n')
   process.exit(1)

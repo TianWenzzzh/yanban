@@ -1,6 +1,7 @@
 node_modules/
 dist/
 artifacts/
+.tmp-rec/
 .env*
 !.env.example
 .qoder/design/

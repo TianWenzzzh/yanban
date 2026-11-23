@@ -97,13 +97,19 @@ export function checkDist(distDir) {
     if (DB_EXTENSIONS.some(ext => lowerName.endsWith(ext))) {
       failures.push(`database file not allowed: ${relPath}`)
     }
-    const text = buf.toString('utf8').toLowerCase()
-    for (const token of FORBIDDEN_TOKENS) {
-      if (text.includes(token)) failures.push(`forbidden token "${token}" found in ${relPath}`)
-    }
-    const raw = buf.toString('utf8')
-    for (const name of SECRET_NAMES) {
-      if (raw.includes(name)) failures.push(`secret name "${name}" found in ${relPath}`)
+    // The leak scan targets shipped TEXT (code/markup/data). Binary assets (screenshots, video,
+    // fonts) cannot carry meaningful leaked tokens; scanning their raw bytes yields false positives
+    // (e.g. the byte run "elk" inside a PNG). Fingerprints + gzip above still cover every file.
+    const isBinary = /\.(png|jpe?g|gif|webp|avif|mp4|webm|zip|woff2?|ttf|otf|ico|pdf|wasm)$/.test(lowerName)
+    if (!isBinary) {
+      const text = buf.toString('utf8').toLowerCase()
+      for (const token of FORBIDDEN_TOKENS) {
+        if (text.includes(token)) failures.push(`forbidden token "${token}" found in ${relPath}`)
+      }
+      const raw = buf.toString('utf8')
+      for (const name of SECRET_NAMES) {
+        if (raw.includes(name)) failures.push(`secret name "${name}" found in ${relPath}`)
+      }
     }
   }
 

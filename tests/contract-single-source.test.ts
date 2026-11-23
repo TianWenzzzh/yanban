@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { FOUR_STATUSES } from '../shared/contracts/source-errors'
+import { FOUR_STATUSES } from '../functions/shared/contracts/source-errors'
 
 const apiSource = readFileSync(fileURLToPath(new URL('../src/lib/api.ts', import.meta.url)), 'utf8')
 

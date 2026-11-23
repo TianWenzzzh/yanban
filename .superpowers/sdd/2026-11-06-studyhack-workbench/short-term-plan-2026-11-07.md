@@ -3,23 +3,23 @@
 长期目标：2026-11-30 18:00 截止前交付一个评委未登录即可走通三主流程、证据可核对、工程过程可举证的参赛版，争第一。
 本文件只排「现在 → 下一个里程碑」的短期序列；完整 17 任务规格见 docs/superpowers/plans/2026-11-06-studyhack-workbench.md。
 
-> 交接提示词（新对话粘贴用，自包含）：`handoff-prompt-2026-11-08.md`（同目录）。本文件是它的「当前位置/短期序列」底稿。
+> 接续提示词（新对话粘贴用，自包含）：`handoff-prompt-2026-11-13.md`（同目录，取代 11-08 份）。本文件是它的「当前位置/短期序列」底稿。
 
-## 当前位置（实测更新，2026-11-08 05:06 UTC / 13:06 本地）
+## 当前位置（实测更新，2026-11-13 07:47 UTC / 15:47 本地）
 
 > 旧版（15:42）"Task 11 active / 12–15 brief ready"已 stale。现读任务列表 #23–#27 全 completed、
 > verify manifest 20261107T135047Z 全链 rc 0（48/48）、broad-fix-rereview.md APPROVED 0/0/0、
 > 14:18 UTC dist 复验 rc 0 无漂移 ⇒ Task 11–15 + 整项目 broad 复审（#73）均已关闭。
-> 复探（11-08 03:25 UTC，用户重启 Qoder 后）云读态仍 `sites_request_failed`，无 deletedSites。官方产品团队回复确认：账号接口 `getUserPlan` 200、网络诊断可达、同账号其他项目站点请求正常，但官方回复 #2 进一步澄清为**账号不一致**（站点在另一账号下创建部署、当前账号读不到 ⇒ 非云端故障、不需等云恢复；原「Sites 端点 404 / 服务器侧故障」与「待云恢复」说法均取代，裸 origin 404 仅根路径无路由的正常现象）。已提交官方反馈（accepted）并获两次回复；用户决定本地优先收尾、云端收尾阶段切换/重建后复验读态。新对话只读复探（11-08 05:04 UTC）仍 `sites_request_failed`、无 deletedSites；同期只读复验 dist 指纹无漂移（`artifacts/verify-dist-recheck-20261108T050554Z.log` rc 0）、冻结后 src/functions/dist 零写入、🛑C/D staged inputs 预检全匹配。
+> 云阻塞根因经官方回复 #2 确认为**账号不一致**（非云端故障；原「服务器侧404」「待云恢复」均取代）。**2026-11-13 用户已切回创建号 `01a1b53b-bf3b-7bcd-a480-dc2e9bf217e8`，读态恢复**：`get_context` 返回 sites[]（研伴）、`sites_request_failed` 消失；`get_site` backend ready（database/functions/storage·function_backend）、functions 空/unpublished、secrets 空；`get_publish_status(f7dfc16e…)` canPublish true/published false/无 blocker ⇒ **🛑A/🛑B 完好、🛑C 前置就绪**。重建路径不再需要（地址不变）；不 createNewSite/不删描述文件。反馈已提交并获两次回复（不重复提交）。
 
 - Task 1–15：**全部完成并快照**。三视图、示例/真实路径、search/compare Function、本地持久化、多课题切换、移动/无障碍/异常状态、每日配额槽 fail-closed、一键 verify + 会开火负控、/studyhack-qa + /studyhack-release Skill + Wiki 计划、完整浏览器回归 + 14 面冻结截图均落地。QA 轮 20261107T135047Z 判 PASS（local），VALIDATION-round.md 落盘。
 - 整项目 broad 复审（#73）：独立只读复审 **APPROVED（Critical=0/Important=0/Minor=0）**，3 修复（深度恢复校验/Markdown 纯文本/stale banner 抑制）+ 2 pushback（非模态隐私提示/标题+摘要依据）逐项核实；ledger #73 complete。
-- Task 16（#28，in_progress）：**云端被阻**。🛑A 云资源创建、🛑B 迁移 apply 已执行+核实；🛑C 已授权但**未执行**——云读态持续 `sites_request_failed`（get_context unavailableSites `.研伴.qoder.site`，11-08 03:25 UTC 用户重启后复探仍阻、无 deletedSites）。根因经官方回复 #2 确认为 **账号不一致**（站点属另一账号、当前账号读不到 ⇒ 非云端故障、不需等云恢复；同账号其他项目正常因那些属当前账号）；原「服务器侧404」「待云恢复」说法已取代；已提交官方反馈（accepted）并获两次回复；用户决定本地优先收尾后切换回原账号或显式授权重建 → 控制器复验读态成功才 prepare；🛑D（发布+公开）/🛑E（费用）各自待单独授权。
-- Task 17（#29，pending）：非云材料并行巩固——README.md 已落盘（脚本名对 package.json 核实）、qoder-evidence.md 已填实证版（4 类非云证据 + 恢复链；Sites 发布/学生验证标未验证）、submission-post.md 作品帖草稿已落盘（标题固定，用户项【待填】/公网【待发布】/学生【待验证】，发帖须 🛑G）、rehearsal.md 路演模板已就绪（拟用本地 QA 实证填读数、公网项标未验证）。**未闭**：5 名真实学生（🛑F，依赖公网版）+ 发帖（🛑G）+ §18 终审 + 冻结 + 每周自测，均待用户动作/切换账号或重建发布。
+- Task 16（#28，in_progress）：**云端可读、🛑C 就绪待执行**。🛑A 云资源创建、🛑B 迁移 apply 已执行+核实；账号已切回创建号、读态恢复（见上）。🛑C 已授权、前置就绪，**prepare 是云写入、执行前再向用户确认一次**（重读新鲜 schemaRef → prepare 私有/未发布草稿 → 用户本人 Sites Settings 输 GLM_API_KEY）；🛑D（发布+公开）/🛑E（费用）各自待单独授权。
+- Task 17（#29，pending）：非云材料并行巩固——README.md 已落盘（脚本名对 package.json 核实）、qoder-evidence.md 已填实证版（4 类非云证据 + 恢复链；Sites 发布/学生验证标未验证）、submission-post.md 作品帖草稿已落盘（标题固定，用户项【待填】/公网【待发布】/学生【待验证】，发帖须 🛑G）、rehearsal.md 路演模板已就绪（拟用本地 QA 实证填读数、公网项标未验证）。**未闭**：5 名真实学生（🛑F，依赖公网版）+ 发帖（🛑G）+ §18 终审 + 冻结 + 每周自测，均待 🛑C/D/E 后的公网版 + 用户动作。
 
 ## 短期序列（每步：目标 → 完成判据 → 闸门）
 
-> 状态（11-08 05:06 UTC）：步骤 1–5（Task 11–15）已闭；步骤 6（Task 16）云端被阻于 🛑C（重启后复探仍 `sites_request_failed`，根因账号不一致·官方回复 #2 确认非云端故障、不需等云恢复，已提交官方反馈并获两次回复；用户决定本地优先收尾、云端收尾阶段切换/重建）；步骤 7（Task 17）非云材料并行巩固（README/qoder-evidence/submission-post 已落盘、rehearsal 拟填本地实证）、学生/发帖 gated。下文保留原计划论证。
+> 状态（11-13 07:47 UTC）：步骤 1–5（Task 11–15）已闭；步骤 6（Task 16）账号已切回创建号、云端可读、🛑C 前置就绪（待用户「推进 C」执行 prepare → 用户 Secret → 🛑D/E）；步骤 7（Task 17）非云材料已落盘、学生/发帖 gated 于公网版。下文保留原计划论证。
 
 1. **Task 11 续跑关闭**（进行中）
    - 目标：11 项延期裁决全部 RED→GREEN，移动/异常/无障碍状态完整，真实构建浏览器验收 + 逐张目视。

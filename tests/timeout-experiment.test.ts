@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { compareWithGlm } from '../functions/providers/glm'
 import { createHandler } from '../functions/handler'
-import { setLogSink } from '../shared/log/structured-log'
+import { setLogSink } from '../functions/shared/log/structured-log'
 import { validCompareInput } from './compare-fixtures'
 
 /**

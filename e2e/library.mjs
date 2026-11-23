@@ -16,6 +16,7 @@
  * "search never rewrites the store" rule were superseded by the Task 10 switcher. The scenario now
  * pins switcher reachability, byte-identical closed entries and a normally persisting active entry.
  */
+import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -611,6 +612,22 @@ const multiProjectSeedInit = { content: `
   window.localStorage.setItem('yanban.projects.v1', JSON.stringify([project('p-first-seed', '第一个课题'), project('p-second-seed', '第二个课题')]))
 ` }
 
+async function checkRecoveryDownload(page, recovery) {
+  await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+  await page.getByRole('region', { name: '比较矩阵' }).getByRole('table').waitFor()
+  const regular = page.getByRole('region', { name: '导出' }).getByRole('button', { name: '导出课题 Markdown' })
+  const download = async button => {
+    const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
+    return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) }
+  }
+  const normal = await download(regular)
+  const rescued = await download(recovery)
+  assert(normal.name.endsWith('-sample.md'), 'the sample filename must identify the frozen example')
+  assert(normal.bytes.toString('utf8').includes('\n## 当前比较的证据\n'), 'the sample must include current matrix evidence')
+  assert(rescued.name === normal.name && rescued.bytes.equals(normal.bytes), 'the recovery button must download the same file')
+  return { filename: rescued.name, bytes: rescued.bytes.length }
+}
+
 async function storageWriteFailureScenario(browser, harness) {
   const app = await openApp(browser, harness, () => ok([PAPER_A, PAPER_B]), { initScripts: [setItemThrowInit] })
   const { page } = app
@@ -618,13 +635,16 @@ async function storageWriteFailureScenario(browser, harness) {
     await forms(page).input.waitFor()
     await submitSearch(page, 'quota probe')
     await expectPapers(page, [PAPER_A, PAPER_B], 'rendering continues after the failing save')
-    await page.getByText(/本机保存失败/).waitFor()
-    await expectUntilVisible(page.getByRole('button', { name: '导出当前课题' }), 'export control offered on save failure')
+    const warning = page.getByRole('status').filter({ hasText: '本机保存失败' })
+    const recovery = warning.getByRole('button', { name: '导出当前课题' })
+    await expectUntilVisible(recovery, 'export control offered on save failure')
+    const recoveryDownload = await checkRecoveryDownload(page, recovery)
     const persisted = await page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
     assert(persisted === null, `a failing setItem must not persist anything, stored ${JSON.stringify(persisted)}`)
     const attempts = await page.evaluate(() => window.__t8WriteAttempts)
     assert(attempts >= 1, 'the app must really have attempted the failing persist')
-    return await app.finish()
+    assert(app.trace.searchCalls.length === 1, 'the recovery download must not search')
+    return { ...await app.finish(), recoveryDownload }
   } catch (error) {
     await app.context.close()
     throw error
@@ -637,12 +657,15 @@ async function corruptStorageScenario(browser, harness) {
   const rawStored = () => page.evaluate(() => window.localStorage.getItem('yanban.projects.v1'))
   try {
     await forms(page).input.waitFor()
-    await page.getByText(/无法解析/).waitFor()
-    await expectUntilVisible(page.getByRole('button', { name: '导出当前课题' }), 'export control offered on corrupt storage')
+    const warning = page.getByRole('status').filter({ hasText: '无法解析' })
+    const recovery = warning.getByRole('button', { name: '导出当前课题' })
+    await expectUntilVisible(recovery, 'export control offered on corrupt storage')
     await submitSearch(page, 'corrupt probe')
     await expectPapers(page, [PAPER_A, PAPER_B], 'the page keeps working after a later search')
+    const recoveryDownload = await checkRecoveryDownload(page, recovery)
     assert(await rawStored() === '{corrupt-seed', 'the unreadable raw value must never be overwritten')
-    return await app.finish()
+    assert(app.trace.searchCalls.length === 1, 'the recovery download must not search')
+    return { ...await app.finish(), recoveryDownload }
   } catch (error) {
     await app.context.close()
     throw error
@@ -711,8 +734,83 @@ async function multiProjectStorageScenario(browser, harness) {
   }
 }
 
+async function sampleEntryScenario(browser, harness) {
+  const app = await openApp(browser, harness, () => ok([]))
+  try {
+    const { page } = app
+    const entry = page.getByRole('button', { name: '打开示例课题', exact: true })
+    await entry.click()
+    await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample papers must appear after the real click')
+    assert((await page.locator('.badge--mode').innerText()) === '冻结示例', 'mode badge must read 冻结示例')
+    const matrixStatus = await page.getByRole('region', { name: '比较矩阵' }).getByRole('status').innerText()
+    assert(matrixStatus.includes('8 / 12') && matrixStatus.includes('未知 4'), `sample matrix counts wrong: ${matrixStatus}`)
+    assert(app.trace.searchCalls.length === 0, 'opening the sample must not call search')
+    assert((await entry.count()) === 0, 'the sample entry must hide while the sample is open')
+    return await app.finish()
+  } catch (error) {
+    await app.context.close()
+    throw error
+  }
+}
+
+async function sampleEntrySwitchScenario(browser, harness) {
+  const app = await openApp(browser, harness, () => ok([]))
+  try {
+    const { page } = app
+    await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+    await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample open')
+    await page.getByRole('button', { name: '新建课题' }).click()
+    await until(async () => ({ ok: (await page.getByRole('article').count()) === 0 }), 'new live project empty')
+    assert((await page.locator('.badge--mode').innerText()) === '真实检索', 'new project must be live')
+    await page.getByRole('combobox', { name: '当前课题' }).selectOption('sample-reasoning-and-tools')
+    await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample reachable via switcher')
+    assert(app.trace.searchCalls.length === 0, 'no search calls across sample open/switch')
+    return await app.finish()
+  } catch (error) {
+    await app.context.close()
+    throw error
+  }
+}
+
+async function repeatSearchScreeningScenario(browser, harness) {
+  const updated = { ...PAPER_A, abstract: 'The refreshed literature source includes a corrected abstract.' }
+  const app = await openApp(browser, harness, (_url, index) => [
+    ok([PAPER_A, PAPER_B]), ok([PAPER_B]), ok([updated, PAPER_B]),
+  ][index])
+  const { page } = app
+  try {
+    await submitSearch(page, 'language agents')
+    await expectPapers(page, [PAPER_A, PAPER_B], 'initial search before the exclusion')
+    await excludePaper(page, PAPER_A, '不属于本课题')
+    await expectAbsent(articleFor(page, PAPER_A), 'saved exclusion in the default view')
+
+    await submitSearch(page, 'language agents')
+    await until(async () => {
+      const project = (await readStoredProjects(page))[0]
+      return { ok: project.papers.length === 1 && project.papers[0].id === PAPER_B.id }
+    }, 'second search replaced the visible results with only the returning paper')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expectPapers(page, [PAPER_B], 'narrower results after reload')
+    assert(app.trace.searchCalls.length === 2, 'reload replayed a search while the excluded paper was absent')
+
+    await submitSearch(page, 'language agents')
+    await forms(page).status.getByText(/找到 2 篇/).waitFor()
+    await forms(page).filter.selectOption('excluded')
+    const card = articleFor(page, PAPER_A)
+    assert(await card.count() === 1, 'the returning paper lost its exclusion')
+    await expectValue(await reasonInputOf(page, PAPER_A), '不属于本课题', 'exclusion reason after repeat search')
+    assert(await card.getByText(updated.abstract, { exact: true }).count() === 1, 'repeat search must use fresh metadata')
+    assert(app.trace.searchCalls.length === 3, 'only the three intentional searches may fire')
+    return await app.finish()
+  } catch (error) {
+    await app.context.close()
+    throw error
+  }
+}
+
 const SCENARIOS = [
   ['golden path: search / exclude / restore / reload / screenshots', goldenScenario],
+  ['repeat search retains the excluded reason after absence and reload', repeatSearchScreeningScenario],
   ['excluded reason editor persists', excludedReasonEditorScenario],
   ['partial malformed payload keeps valid papers', partialMalformedPayloadScenario],
   ['loading guard and stale supersession', loadingAndStaleScenario],
@@ -722,6 +820,8 @@ const SCENARIOS = [
   ['storage: setItem failure warns without blocking', storageWriteFailureScenario],
   ['storage: corrupt value is never overwritten', corruptStorageScenario],
   ['storage: both projects stay reachable; the closed entry persists byte-identically (R10-1)', multiProjectStorageScenario],
+  ['sample entry: a real click loads the frozen sample with zero network', sampleEntryScenario],
+  ['sample entry: stays reachable through the switcher after creating a live project', sampleEntrySwitchScenario],
 ]
 
 export async function run(browser, harness) {

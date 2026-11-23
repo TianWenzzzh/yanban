@@ -62,7 +62,7 @@ describe('matrix payload alignment', () => {
     const twoCols = [{ key: 'method', label: '方法' }, { key: 'data', label: '数据' }]
     const matrix = validateMatrixPayload([
       { id: 'p1', method: { answer: '用 CLIP 嵌入 URL', evidence: 'We use CLIP to embed URLs' } },
-      { id: 'p1', data: { answer: 'reach 96.2% accuracy', evidence: '50000 pages' } },
+      { id: 'p1', data: { answer: 'reach 96.2% accuracy', evidence: 'reach 96.2% accuracy on 50000 pages' } },
     ], [papers[0]], twoCols)
 
     expect(matrix.rows[0].cells.method.value).toBe('用 CLIP 嵌入 URL')
@@ -93,7 +93,7 @@ describe('matrix cache key', () => {
   })
 
   it('changes when the validator version changes', () => {
-    expect(matrixCacheKey(papers, columns, '2')).not.toBe(matrixCacheKey(papers, columns))
+    expect(matrixCacheKey(papers, columns, '1')).not.toBe(matrixCacheKey(papers, columns, '2'))
   })
 
   it('stays stable when only paper status changes', () => {

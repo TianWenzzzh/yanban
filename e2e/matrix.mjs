@@ -129,9 +129,9 @@ const EXPECTED_MATRIX_CSV = [
 
 /** Exactly what `papersToCsv` must emit for the two visible (non-excluded) papers. */
 const EXPECTED_PAPERS_CSV = [
-  '"ID","标题","作者","年份","DOI","链接","来源","状态","排除理由","摘要"',
-  `"${LIVE_A.id}","${LIVE_A.title}","Shunyu Yao; Dian Yu","2023","","${LIVE_A.url}","arxiv","unread","",${JSON.stringify(LIVE_A.abstract)}`,
-  `"${LIVE_B.id}","${LIVE_B.title}","Noah Shinn","2023","10.1234/live.b","${LIVE_B.url}","crossref","unread","",${JSON.stringify(LIVE_B.abstract)}`,
+  '"ID","标题","作者","年份","DOI","链接","来源","状态","排除理由","撤稿","摘要"',
+  `"${LIVE_A.id}","${LIVE_A.title}","Shunyu Yao; Dian Yu","2023","","${LIVE_A.url}","arxiv","unread","","未核验",${JSON.stringify(LIVE_A.abstract)}`,
+  `"${LIVE_B.id}","${LIVE_B.title}","Noah Shinn","2023","10.1234/live.b","${LIVE_B.url}","crossref","unread","","未核验",${JSON.stringify(LIVE_B.abstract)}`,
 ].join('\n')
 
 function ok(papers, failedSources = []) {
@@ -165,7 +165,7 @@ function compareResponse(body, cells) {
 }
 
 /** One legal cell for live-a and nothing else, so a race has a unique readable value. */
-const singleLegalCell = value => ({ 'live-a': { method: [value, 'We search over reasoning branches and keep the promising ones'] } })
+const singleLegalCell = value => ({ 'live-a': { method: [value, 'We search over reasoning branches and keep the promising ones; the reported success rate rises by 15 points on Game of 24.'] } })
 
 /**
  * The frozen sample Project, built with the *production* core functions this browser app imports:
@@ -505,11 +505,22 @@ async function sampleMatrixScenario(browser, harness) {
     await expectAbsent(drawer(page), 'sample evidence drawer after close')
     assert(await activeName(page) === triggerName, `close must restore focus to the cell, active ${JSON.stringify(await activeName(page))}`)
 
-    assert(app.trace.compareCalls.length === 0, 'still zero compare calls after the sample interactions')
+    await page.setViewportSize({ width: 390, height: 844 })
+    const markdown = await downloadMarkdownFile(page, () => page.keyboard.press('Control+e'))
+    assert(markdown.name.endsWith('-sample.md'), `sample shortcut filename must say sample: ${markdown.name}`)
+    assert(markdown.text.includes('- 模式：冻结示例'), 'the downloaded document must identify the frozen example')
+    const appendix = markdown.text.split('\n## 当前比较的证据\n')[1] ?? ''
+    assert(appendix.includes('- 来源：sample\n- 文献 ID：2210.03629\n- 链接：https://arxiv.org/abs/2210.03629v3'),
+      'the downloaded sample must identify the paper and the source of its abstract')
+    assert(appendix.includes(`- 方法：${legalValue}\n  - 摘要引句：${evidence}`), 'the downloaded quote must match the drawer')
+    assert(appendix.includes('- 局限：未知'), 'the downloaded sample must preserve unknowns')
+    assert(app.trace.searchCalls.length === 0 && app.trace.compareCalls.length === 0,
+      'sample export must not issue a search or comparison request')
+    await writeEvidence('export-sample-project.md', markdown.text, harness.evidenceDir)
 
     const receipts = await app.finish()
     return {
-      ...receipts,
+      ...receipts, downloadedMarkdown: markdown.name,
       matrix: view.rows.map(row => ({ title: row.head.text, cells: row.cells.map(cell => cell.text) })),
       drawerMarks: marks,
       cached: { filled: seed.matrix.filled, unknown: seed.matrix.unknown, total: seed.matrix.total },
@@ -849,13 +860,17 @@ const EXPORT_INIT = { content: `
   const click = HTMLAnchorElement.prototype.click
   HTMLAnchorElement.prototype.click = function () {
     if (this.hasAttribute('download')) {
-      // Record the download the app triggered and keep the real browser download out of the run.
       window.__t9Export.clicks.push({ href: this.href, name: this.download })
-      return undefined
+      if (this.download.endsWith('.csv')) return undefined
     }
     return click.apply(this, arguments)
   }
 ` }
+
+async function downloadMarkdownFile(page, trigger) {
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 6000 }), trigger()])
+  return { name: file.suggestedFilename(), text: await readFile(await file.path(), 'utf8') }
+}
 
 /** Reads back the Blob the download anchor actually received. */
 async function downloadedText(page, index) {
@@ -889,15 +904,16 @@ async function exportScenario(browser, harness) {
     await page.getByRole('button', { name: '保存排除理由' }).click()
     await expectPapers(page, [LIVE_A, LIVE_B], 'library after excluding the third paper')
 
+    const requestCounts = () => [app.trace.searchCalls.length, app.trace.compareCalls.length]
+    const beforeExport = requestCounts()
+    const exportMarkdown = () => exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
     await exportRegion(page).getByRole('button', { name: '导出比较矩阵 CSV' }).click()
     await exportRegion(page).getByRole('button', { name: '导出当前文献 CSV' }).click()
-    await exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
-    await sleep(200)
+    const markdown = await downloadMarkdownFile(page, exportMarkdown)
 
     assert((await page.evaluate(() => window.__t9Export.clicks)).length === 3, 'three downloads were triggered')
     const matrixCsv = await downloadedText(page, 0)
     const papersCsv = await downloadedText(page, 1)
-    const markdown = await downloadedText(page, 2)
 
     assert(matrixCsv.text === EXPECTED_MATRIX_CSV,
       `matrix CSV must equal the current matrix:\n--- got ---\n${matrixCsv.text}\n--- want ---\n${EXPECTED_MATRIX_CSV}`)
@@ -909,6 +925,18 @@ async function exportScenario(browser, harness) {
     assert(markdown.text.includes('- 模式：真实课题'), 'markdown labels the live project')
     assert(markdown.text.includes(LIVE_A.abstract), 'markdown carries the abstracts')
     assert(markdown.text.includes('超出课题范围'), 'markdown keeps the excluded paper reason')
+    const appendix = markdown.text.split('\n## 当前比较的证据\n')[1] ?? ''
+    const [first, second] = appendix.split('\n### ').slice(1)
+    assert(first?.startsWith(`${LIVE_A.title}\n`), 'the first evidence group identifies the first matrix row')
+    assert(first.includes('- 来源：arxiv\n- 文献 ID：live-a\n- 链接：https://example.test/live-a'), 'the first group cites its own abstract source')
+    assert(first.includes('- 方法：在推理分支上搜索并保留有希望的分支\n  - 摘要引句：We search over reasoning branches and keep the promising ones'),
+      'the method value and the exact cited span belong to the same cell')
+    assert(second?.startsWith(`${LIVE_B.title}\n`), 'the second evidence group identifies the second matrix row')
+    assert(second.includes('- 来源：crossref\n- 文献 ID：live-b\n- DOI：10.1234/live.b\n- 链接：https://example.test/live-b'),
+      'the second group cites its own abstract source and DOI')
+    assert(second.includes('- 方法：未知\n- 数据：HumanEval 编程基准\n  - 摘要引句：the pass rate reaches 91 percent on HumanEval\n- 指标：未知'),
+      'a real quote belongs to its verified cell and cannot rescue a neighboring unsupported cell')
+    assert(!appendix.includes('Toolformer') && !appendix.includes('87%'), 'unsupported model content cannot escape as evidence')
 
     // Every Object URL is created once, handed to the download and revoked.
     const accounting = await page.evaluate(() => window.__t9Export)
@@ -930,6 +958,41 @@ async function exportScenario(browser, harness) {
 
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-export.png')
     await page.screenshot({ path: shot, fullPage: true })
+
+    await page.getByRole('combobox', { name: '论文筛选' }).selectOption('excluded')
+    await expectPapers(page, [LIVE_C], 'library filtered independently of the current comparison')
+    const filtered = await downloadMarkdownFile(page, exportMarkdown)
+    const [bibliography, filteredAppendix] = filtered.text.split('\n## 当前比较的证据\n')
+    assert(bibliography.includes(`## ${LIVE_C.title}\n`) && !bibliography.includes(LIVE_A.title), 'the bibliography tracks the library filter')
+    assert(filteredAppendix === appendix, 'changing the library filter cannot change evidence for the current comparison')
+    const shortcut = await downloadMarkdownFile(page, () => page.keyboard.press('Control+e'))
+    await page.keyboard.press('Control+k')
+    const command = page.getByRole('dialog', { name: '命令面板' }).getByRole('combobox', { name: '搜索命令' })
+    await command.fill('导出课题 Markdown')
+    const palette = await downloadMarkdownFile(page, () => command.press('Enter'))
+    for (const alternative of [shortcut, palette]) {
+      assert(alternative.name === filtered.name && alternative.text === filtered.text,
+        'all Markdown export entry points produce the same download')
+    }
+
+    await page.getByRole('link', { name: '透明页', exact: true }).click()
+    await page.getByRole('heading', { name: '透明页 · 闸门与实测全表' }).waitFor()
+    const transparencyExport = await downloadMarkdownFile(page, () => page.keyboard.press('Control+e'))
+    assert(transparencyExport.name === filtered.name && transparencyExport.text === bibliography.trimEnd(),
+      'the transparency shortcut only exports the bibliography while the matrix is hidden')
+    await page.goBack()
+    await exportRegion(page).waitFor()
+    await page.getByRole('combobox', { name: '论文筛选' }).selectOption('all')
+    await expectPapers(page, [LIVE_A, LIVE_B], 'restore the comparison controls before deselecting')
+    const selected = checkboxFor(page, LIVE_B)
+    assert(await selected.isChecked(), 'the filter must not reset the comparison selection')
+    await selected.press('Space')
+    await until(async () => ({ ok: (await table(page).count()) === 0 }), 'deselecting a paper clears the displayed matrix')
+    const withoutMatrix = await downloadMarkdownFile(page, exportMarkdown)
+    assert(!withoutMatrix.text.includes('## 当前比较的证据'), 'a cached but hidden matrix must not be exported')
+    const afterExport = requestCounts()
+    assert(afterExport.every((count, i) => count === beforeExport[i]), 'exports must not issue search or comparison requests')
+
     await writeEvidence('export-matrix.csv', matrixCsv.text, harness.evidenceDir)
     await writeEvidence('export-papers.csv', papersCsv.text, harness.evidenceDir)
     await writeEvidence('export-project.md', markdown.text, harness.evidenceDir)
@@ -1179,7 +1242,7 @@ async function selectionLimitScenario(browser, harness) {
     // Freeing one slot re-enables the others.
     await checkboxFor(page, LIVE_D).uncheck()
     await until(async () => ({ ok: await checkboxFor(page, LIVE_E).isEnabled() }), 'the fifth paper is selectable again')
-    await checkboxFor(page, LIVE_E).check()
+    await checkBox(page, LIVE_E)
     assert(await checkboxFor(page, LIVE_D).isDisabled(), 'the maximum moved to the new fourth selection')
     assert(app.trace.compareCalls.length === 1, 'changing the selection sends nothing by itself')
 
@@ -1299,8 +1362,10 @@ async function cacheHitNoticeScenario(browser, harness) {
     await expectPapers(page, papers, 'the restored library')
     assert(app.trace.searchCalls.length === 0, 'restoring must not search')
 
-    // Open the notice on the uncached pair [A, C].
-    await selectPapers(page, [papers[0], papers[2]])
+    // Reopening restores [A, B], so replace B before opening the uncached [A, C] notice.
+    assert(await checkboxFor(page, LIVE_A).isChecked() && await checkboxFor(page, LIVE_B).isChecked(), 'the cached pair is restored on reopen')
+    await checkboxFor(page, LIVE_B).uncheck()
+    await checkBox(page, LIVE_C)
     await compareButton(page).click()
     await expectUntilVisible(notice(page), 'privacy notice on the uncached pair')
     assert(app.trace.compareCalls.length === 0, 'opening the notice sends nothing')
@@ -1340,6 +1405,55 @@ async function cacheHitNoticeScenario(browser, harness) {
   }
 }
 
+async function reopenLastComparisonScenario(browser, harness) {
+  const app = await openApp(browser, harness, {
+    search: () => ok([LIVE_A, LIVE_B, LIVE_C]),
+    compare: body => compareResponse(body, {
+      ...CELLS_LEGAL_AND_FABRICATED,
+      'live-a': {
+        ...CELLS_LEGAL_AND_FABRICATED['live-a'],
+        review_data: ['推理任务的测试数据', 'the reported success rate rises by 15 points on Game of 24'],
+      },
+    }),
+  })
+  const { page } = app
+  try {
+    await submitSearch(page, 'reopen comparison probe')
+    await expectPapers(page, [LIVE_A, LIVE_B, LIVE_C], 'library for the two comparisons')
+    await selectPapers(page, [LIVE_A, LIVE_B])
+    await startCompare(page)
+    await receipt(page).getByText(/本次比较完成/).waitFor()
+    await checkboxFor(page, LIVE_B).uncheck()
+    await checkBox(page, LIVE_C)
+    await matrixRegion(page).getByRole('button', { name: '审读视角' }).click()
+    await startCompare(page)
+    await receipt(page).getByText(/本次比较完成/).waitFor()
+    assert(app.trace.compareCalls.length === 2, 'two distinct comparisons must precede the reopen')
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expectPapers(page, [LIVE_A, LIVE_B, LIVE_C], 'restored library')
+    assert(await table(page).count() === 1, 'last completed matrix is not visible after reopening')
+    assert((await receipt(page).innerText()).includes('来自本机缓存'), 'the restored result must be marked as cached')
+    assert(await checkboxFor(page, LIVE_A).isChecked() && await checkboxFor(page, LIVE_C).isChecked(), 'the latest pair must be restored')
+    assert(!(await checkboxFor(page, LIVE_B).isChecked()), 'a paper from an earlier comparison was restored')
+    assert(await table(page).getByRole('columnheader', { name: '测试数据' }).count() === 1, 'restore must keep the review columns')
+    const trigger = table(page).getByRole('button', { name: /查看证据.*测试数据/ })
+    await trigger.click()
+    await expectUntilVisible(drawer(page), 'cached review column evidence')
+    assert((await drawer(page).locator('mark').innerText()) === 'the reported success rate rises by 15 points on Game of 24', 'reopened evidence must show the correct abstract span')
+    const viewport = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }))
+    assert(viewport.width === 390 && viewport.scroll === viewport.width, 'reopened evidence must fit the narrow viewport')
+    const shot = join(harness.evidenceDir, 'mobile-390x844-reopened-evidence.png')
+    await page.screenshot({ path: shot })
+    assert(app.trace.searchCalls.length === 1 && app.trace.compareCalls.length === 2, 'reopening must not resend a request')
+    return { ...await app.finish(), viewport, screenshots: [{ path: shot, viewport: '390x844', state: 'last cached review evidence' }] }
+  } catch (error) {
+    await app.context.close()
+    throw error
+  }
+}
+
 /* ------------------------------------------------------------------ runner */
 
 const SCENARIOS = [
@@ -1348,6 +1462,7 @@ const SCENARIOS = [
   ['live compare: privacy notice, legal drawer, fabricated cells unknown, Escape focus', liveCompareEvidenceScenario],
   ['two rapid submissions: only the current requestId commits', staleRequestIdScenario],
   ['repeat selection/columns served from cache with zero new requests', cacheHitScenario],
+  ['reopening restores the latest compatible comparison and its evidence', reopenLastComparisonScenario],
   ['export: matrix CSV equals the UI, Blob URLs revoked', exportScenario],
   ['custom columns: two maximum, empty/duplicate refused, 40 chars', columnLimitScenario],
   ['failed compare: stable alert, selection kept, no automatic retry', compareFailureScenario],

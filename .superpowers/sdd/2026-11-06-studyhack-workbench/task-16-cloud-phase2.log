@@ -1,0 +1,9 @@
+STEP health {"status":200,"body":{"ok":true,"version":"0.1.0","search":"configured","compare":"configured"}}
+STEP sample-flow {"sampleArticles":3,"sampleBadge":"冻结示例","sampleMatrix":"冻结示例矩阵（快照缓存，不发起比较请求）：填入 8 / 12 格，未知 4 格","drawerText":"证据原文\n关闭证据\n\n比较列：方法\n\nReAct: Synergizing Reasoning and Acting in Language Models\n\n结论：交错生成推理轨迹与任务动作（ReAct）\n\nWhile large language models (LLMs) have demonstrated impressive capabilities across tasks in lan"}
+STEP live-search {"liveArticles":12,"liveAlerts":[]}
+STEP live-compare {"picked":2,"receipt":["选择 2–4 篇有摘要的论文后点击「开始比较」。"],"alerts":["比较服务尚未配置。已保留你的选择与比较列，未自动重试。"]}
+STEP refresh {"articles":12}
+STEP follow-up {"status":["已从本机缓存恢复上次结果：reasoning agents and tool use · 12 篇（部分来源未返回：arxiv）","检查完成：返回的来源中没有新文献。","选择 2–4 篇有摘要的论文后点击「开始比较」。"]}
+STEP concurrent-compares [{"status":400,"body":{"error":"invalid_input"}},{"status":400,"body":{"error":"invalid_input"}},{"status":400,"body":{"error":"invalid_input"}}]
+EVIDENCE_DIR D:\AIC智能体互联\code\yanban-studyhack\artifacts\cloud\20261113T092707Z
+ACCEPTANCE_PHASE2_DONE

@@ -17,7 +17,8 @@
 | ① 计划 | `docs/superpowers/plans/2026-11-06-studyhack-workbench.md`（17 任务）、`docs/superpowers/specs/2026-11-06-studyhack-workbench-design.md`、`.superpowers/sdd/2026-11-06-studyhack-workbench/short-term-plan-2026-11-07.md` | 实测存在 |
 | ② 失败测试（RED） | `task-3-red.txt`、`task-8-fix-1-reducer-red.txt`、`task-8-fix-1-browser-red.txt`、`task-8-fix-1-browser-red-important.txt`（均在 SDD 目录） | 实测存在 |
 | ③ 调试（根因→修复） | `task-11-controller-worksheet.md`、`task-15-controller-worksheet.md`；ledger 恢复段（代理基础设施失败→控制器实测→续跑；broad 复审 runaway→bounded 重派） | 实测存在 |
-| ④ 浏览器 QA | `artifacts/20261107T135047Z-e2e/capture/`（14 面截图，控制器逐张 Read）、各 suite `browser-evidence.json`、`artifacts/20261107T135047Z-verify/VALIDATION-round.md` §3 | 实测存在 |
+| ④ 浏览器 QA | `artifacts/20261113T144704Z-e2e/capture/`（20 面截图含暗色与命令面板，控制器逐张 Read）、各 suite `browser-evidence.json`、`artifacts/20261113T144704Z-verify/VALIDATION-round.md` §4 | 实测存在 |
+| ④+ OSS 批新轮 | `artifacts/20261113T194910Z-e2e/`（72/72、5 断言、28 面含核对面板/筛选计数/故事线/对照演示）、`artifacts/20261113T191541Z-attribution/report.json`、`artifacts/20261113T183629Z-span-impact/`；增补见 `oss-batch-addendum.md` | 实测存在（本地；服务端停发布闸） |
 | ⑤ Sites 发布 | 云资源闸门 🛑A/🛑B 已执行+核实（Site/Functions/DB + 迁移）；**公开发布 🛑D 未授权未执行**，云读态 `sites_request_failed`（官方回复 #2 确认**账号不一致**：站点属另一账号、当前账号读不到 ⇒ 非云端故障、不需等云恢复；已提交官方反馈并获两次回复） | **未验证**（待切换回原账号或重建发布 + 🛑D/E 授权） |
 
 > ①–④ 为本地真实过程证据；⑤ 云端发布臂如实标未验证，不拿本地绿冒充公网验收。
@@ -56,7 +57,7 @@
 | `test-driven-development` | 先写复现/无效输入测试再实现 | `task-3-red.txt`→`task-3-green.txt`；`task-8-fix-1-reducer-red.txt`→`-green.txt`；`task-8-fix-1-browser-red.txt`→`-green.txt`（RED/GREEN 分文件落盘） | 已调 |
 | `systematic-debugging` | 遇 bug/失败先定位根因再修 | `task-11-controller-worksheet.md`（drift check→fresh gates→file:line 核实，先测量后修）；ledger broad 复审 runaway→bounded 重派恢复段 | 已调 |
 | `verification-before-completion` | 宣称完成前重跑命令并贴输出 | manifest `20261107T135047Z-verify/manifest.json` overallRc 0 + 每步 rc 0；14:18 UTC verify-dist 复验 rc 0 | 已调 |
-| `rendered-artifact-visual-verification` | 渲染产物逐张截图目视验收 | `artifacts/20261107T135047Z-e2e/capture/` 14 面（7 face × 1440/390）控制器逐张 Read；`capture-manifest.json` domProbe scrollWidth==clientWidth；VALIDATION-round.md §3 目视表 | 已调 |
+| `rendered-artifact-visual-verification` | 渲染产物逐张截图目视验收 | `artifacts/20261113T144704Z-e2e/capture/` 20 面（10 face × 1440/390，含暗色与命令面板）控制器逐张 Read；`capture-manifest.json` domProbe scrollWidth==clientWidth；VALIDATION-round.md §3 目视表 | 已调 |
 
 配套项目 Skill（由控制器经官方 `skill-creator` 创建，按名引用，正文现读 `.qoder/skills/`）：
 - `studyhack-qa`：现读 `functions/config.ts` 的 `APP_VERSION` → 跑 `npm run verify` 取真实 rc → 逐张 Read 截图 → Deno/云端记为未验证 → **拒绝把 HTTP 200 当功能通过** → 不发布。**本轮已实调**：QA 轮 20261107T135047Z 判 **PASS（local）**，落 `VALIDATION-round.md`；2026-11-09 再次实调复跑，轮 `20261109T040313Z` 同判 **PASS（local）**、指纹不变。
@@ -97,9 +98,11 @@
 
 ## 5. 未验证项（如实陈述，待用户动作 / 切换账号或重建发布）
 
-- **Sites 公开发布（竞赛类别⑤）**：云读态持续 `sites_request_failed`（get_context unavailableSites `.研伴.qoder.site`，14:15 UTC 复探仍阻）。🛑C 已授权但被阻；🛑D（发布+公开访问）/🛑E（费用上限）未授权未执行。官方回复 #2 确认根因为**账号不一致**（站点在另一账号下创建部署、当前账号读不到；非云端故障、不需等云恢复；原「服务器侧404」与「待云恢复」说法均已取代）→ 按用户决定本地优先收尾、云端收尾阶段执行：切换回原账号（首推、地址不变）或显式授权后当前账号重建发布（换地址）→ 控制器复验读态 → 🛑C prepare（私有未发布）→ 用户 Sites Settings 安全输入 GLM_API_KEY → 🛑D/E 逐项授权 → 未登录公网主流程验收 + 截图，届时补本类真实证据。
+- [x] **Sites 公开发布（竞赛类别⑤）**：🛑A–🛑E 逐项授权执行完毕。账号不一致根因经官方回复 #2 确认后切回创建号、读态恢复；🛑C prepare + 用户本人 Sites Settings 输入 GLM_API_KEY；🛑D 发布+公开（含示例入口与网关路由修复）；limit-2 云端负控 3 并发 = [200,429,429] 且 `model_call_started`=2；🛑E 恢复 60 + 费用证据（用户确认 worst-case ≤¥8.4/天）。公网**未登录**三主流程实测通过。证据：`artifacts/cloud/20261113T094906Z/`、`artifacts/cloud/20261113T103515Z/`、`artifacts/cloud/20261113T101129Z-cost/COST-evidence.md`；发布 op `01a1d479-5b28-7a0b-8b15-5047516009d8`。
 - **Deno / edge-Function 运行时兼容性**：本机无 Deno，保留到授权云环境验证。
 - **云配额 fail-closed 实测**：本地负控已绿（handler.ts:169-174 + quota-store.ts:57,63）；云端 limit-2 并发负控（数 get_function_logs `yanban_model model_call_started` ≤2）待 🛑D 发布后实测。
 - **五名学生验证（🛑F）**：须用户邀请 5 名有真实课题的学生，依赖公网版；本轮无真实学生记录，标未验证。
 - **旧质量实验对照表**：若引用须附 G1/G2/GA/GB/GC/GD 完整表（n=36、每组 n=6、实验日期、最低分）；本轮未引用旧实验数字，不将其当参赛版性能结果。
 - **论坛发帖（🛑G）/ 大学生认证**：须用户单独授权 / 本人动作，本轮未执行。
+- **冻结轮（2026-11-24，v0.2.0-roadshow）现读＋取数命令**：`npm run verify` → `artifacts/20261123T163513Z-verify/manifest.json` overallRc=0（六步 rc 全 0：vitest 522/522／Deno 契约 9/9／typecheck／build／checkDist 入口 JS 97030 B＋dist 总量 104791 B gzip／e2e 94/94×10 套件＋5 编排断言＋34 面目视页）；发布动作 `f2025112-4114-4a7b-9c31-8e6d0a4b2f17`、发布操作 `01a20948-5146-7dcb-9d10-279084ffbfe0`（public，入口 `assets/index-dSO8Xvsh.js` sha256 `8420f9c4…`，与本地 `dist` 逐字节一致）；公网未登录 headed 验收 RC=0（`artifacts/cloud/20261123T164127Z-v5-freeze-acceptance/`：真实检索→排除理由经重搜取回→2 篇真实比较填 4/8（未知 4）→逐格证据→Markdown 导出 21244 B 六项内容检查全过→重开恢复→手动追新；0 console error/0 失败请求）；凭据 smoke 5/5（`node scripts/public-smoke.mjs https://yanban-studyhack-4yv4jmtng37.qoder.zone/`）；彩排×3 机器墙钟 F1≈1.0–1.1 s／F2≈9.7–10.6 s／F3≈3.0–5.7 s、合计 13.8–17.3 s 全过（`node dev/rehearsal-timing.mjs https://yanban-studyhack-4yv4jmtng37.qoder.zone/ 3`，`artifacts/20261123T164226Z-rehearsal/`）；离线包 `artifacts/roadshow-pack-20261123T164149Z/`（58/58 sha256 OK）；证据包 `artifacts/evidence-pack-20261123T164150Z.zip` sha256 `b6b01f34…`（`npm run evidence-pack`）；演示视频 `artifacts/demo-video-20261123T164355Z/demo.mp4`（基址＝现役冻结版）；冻结凭据 `artifacts/20261123T163328Z-v5-b3/freeze/`。**诚实缺口**：agent 图像通道对 PNG/JPEG 无可见像素（纯色正对照自证）⇒ 逐帧目视签收由人工完成（签收页 `artifacts/20261123T163328Z-v5-b3/visual-signoff/signoff.html`），人工秒表彩排未实测。
+- **v5 轮（2026-11-14）现读＋取数命令**：e2e **92/92**×10 套件＋5 编排断言＋capture 34 面（`artifacts/20261114T044301Z-e2e/run-all-summary.json`；取数 `node scripts/verify.mjs`）；checkDist initial JS 95266 B / total 103027 B gzip、12 files（`node scripts/verify-dist.mjs`）；T17 W1 引文探索单元 13+9+7+5、e2e 3/3（`node node_modules/vitest/vitest.mjs run tests/citations.test.ts tests/citations-provider.test.ts tests/handler-citations.test.ts tests/citations-reducer.test.ts`、`HEADED=1 node e2e/citations.mjs`）；公网未登录 headed 验收 run1/run2 RC=0、引文真实 OpenAlex rows=12 top 被引 2096（`HEADED=1 node dev/cloud-acceptance2.mjs`，`artifacts/cloud/20261114T045122Z/`）；彩排×3 agent 墙钟 sample 1.464/1.455/1.477 s（`HEADED=1 node dev/cloud-timing.mjs` ×3，`artifacts/cloud/20261114T0453{28,49}Z-timing/`、`…045414Z-timing/`）；证据包 `artifacts/evidence-pack-20261114T045341Z.zip` sha256 `f7c2db2c9c36ff7d7fe1fcc5dbc836cb388d89cb21178564204be307aef80fbe`（`npm run evidence-pack`）；发布 op `01a1d863-1e33-7948-8e58-d673ac3d441c`（public）。

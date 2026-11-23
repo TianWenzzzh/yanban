@@ -1,0 +1,74 @@
+.citations {
+  margin-top: 0.7rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--site-border);
+  border-radius: 10px;
+  background: var(--site-bg);
+}
+
+.citations__status {
+  margin: 0.6rem 0 0;
+  color: var(--site-muted);
+  font-size: 0.85rem;
+}
+
+.citations__hint {
+  margin: 0 0 0.5rem;
+  color: var(--site-muted);
+  font-size: 0.78rem;
+}
+
+.citations__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: citation;
+}
+
+.citations__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px dashed var(--site-border);
+  font-size: 0.85rem;
+}
+
+.citations__item:last-child { border-bottom: 0; }
+
+.citations__title {
+  flex: 1 1 12rem;
+  min-width: 0;
+  color: var(--site-fg);
+  overflow-wrap: anywhere;
+}
+
+.citations__title a { color: var(--site-accent); }
+
+.citations__meta {
+  color: var(--site-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.citations__item button {
+  min-height: 44px;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--site-accent);
+  border-radius: 9px;
+  background: var(--site-surface);
+  color: var(--site-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.citations__item button:disabled {
+  border-color: var(--site-border);
+  color: var(--site-muted);
+  cursor: not-allowed;
+}

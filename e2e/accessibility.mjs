@@ -18,6 +18,7 @@
  * it with A11Y_EVIDENCE=2026-11-07-task-11-a11y-red; the two rounds never share a directory.
  */
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -484,11 +485,73 @@ async function mobileSampleA11yScenario(browser, harness) {
 
 /* ------------------------------------------------------------------ runner */
 
+/* ------------------------------------------------------------------ scenario 5: axe-core gate */
+
+const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
+
+async function axeScenario(browser, harness) {
+  const seed = await sampleSeed()
+  const app = await openApp(browser, harness, {
+    search: () => { throw new Error('the sample must never search') },
+    compare: () => { throw new Error('the sample must never compare') },
+    initScripts: [seedInit(seed.raw)],
+  })
+  const { page } = app
+  try {
+    await forms(page).input.waitFor()
+    // Entrance animations leave opacity < 1 mid-flight, which axe blends into false contrast
+    // failures; reduced motion also exercises the prefers-reduced-motion path.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    // The product CSP is script-src 'self'; inject axe as a same-origin script (routed to the local
+    // axe-core build) instead of an inline tag, which the CSP would (correctly) block.
+    const { readFileSync } = createRequire(import.meta.url)('node:fs')
+    await page.route('**/__axe__.js', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: readFileSync(axePath, 'utf8') }))
+    await page.addScriptTag({ url: `${harness.baseUrl}/__axe__.js` })
+    const results = []
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
+      await sleep(250)
+      const violations = await page.evaluate(async () => {
+        const res = await window.axe.run(document, { resultTypes: ['violations'] })
+        return res.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, target: v.nodes[0]?.target ?? [] }))
+      })
+      results.push({ theme, violations })
+    }
+    const bad = results.flatMap(r => r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ theme: r.theme, ...v })))
+    assert(bad.length === 0, `axe serious/critical violations: ${JSON.stringify(bad)}`)
+    // Extended surfaces: storyline + contrast scanned with no modal open (a modal dims the
+    // background and axe would blend obscured elements into false contrast failures).
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+    await page.getByRole('button', { name: '故事线' }).click()
+    await page.getByRole('button', { name: '对照演示' }).click()
+    await page.locator('.storyline').waitFor()
+    const extended = await page.evaluate(async () => {
+      const res = await window.axe.run(document, { resultTypes: ['violations'] })
+      return res.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ id: v.id, impact: v.impact, target: v.nodes[0]?.target ?? [], message: v.nodes[0]?.any?.[0]?.message ?? '' }))
+    })
+    assert(extended.length === 0, `axe serious/critical on extended surfaces: ${JSON.stringify(extended)}`)
+    // The drawer is scanned in its own scope so background elements are not blended by the modal.
+    await page.locator('.matrix__cell').first().click()
+    const drawer = page.getByRole('dialog', { name: '证据原文' })
+    await drawer.waitFor()
+    const drawerViolations = await page.evaluate(async () => {
+      const dialog = document.querySelector('dialog.drawer')
+      const res = await window.axe.run(dialog, { resultTypes: ['violations'] })
+      return res.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ id: v.id, impact: v.impact, target: v.nodes[0]?.target ?? [] }))
+    })
+    assert(drawerViolations.length === 0, `axe serious/critical inside drawer: ${JSON.stringify(drawerViolations)}`)
+    return { axe: results, extendedViolations: extended.length, drawerViolations: drawerViolations.length }
+  } finally {
+    await app.context.close()
+  }
+}
+
 const SCENARIOS = [
   ['F4: notice focuses 取消, Escape cancels, focus returns to the trigger', noticeFocusEscapeScenario],
   ['F5: notice-open guidance matches the valid selection state', noticeGuidanceScenario],
   ['roles/names/labels carry every state; reduced motion honoured', rolesNamesMotionScenario],
   ['mobile sample: names, overflow, drawer focus restoration at 390px', mobileSampleA11yScenario],
+  ['axe-core: zero serious/critical violations on sample workbench (light + dark)', axeScenario],
 ]
 
 export async function run(browser, harness) {

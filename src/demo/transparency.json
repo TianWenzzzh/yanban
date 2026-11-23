@@ -1,0 +1,62 @@
+{
+  "generatedAt": "2026-11-23T16:35:18.664Z",
+  "gateVersion": "2",
+  "quota": {
+    "dailyCompareLimit": 60,
+    "failClosed": true,
+    "sourceTimeoutMs": 8000
+  },
+  "fillRateTable": [
+    {
+      "arm": "v2＋回填＋排序",
+      "date": "20261113T204125Z",
+      "query": "reasoning agents and tool use",
+      "filled": 4,
+      "total": 8,
+      "rate": 0.5,
+      "receipt": "本次比较完成：填入 4 / 8 格，未知 4 格"
+    },
+    {
+      "arm": "v2＋回填＋排序",
+      "date": "20261113T204125Z",
+      "query": "reasoning agents and tool use",
+      "filled": 4,
+      "total": 8,
+      "rate": 0.5,
+      "receipt": "本次比较完成：填入 4 / 8 格，未知 4 格"
+    }
+  ],
+  "recall": {
+    "baseline": {
+      "r1": 0,
+      "r2": 0.75,
+      "r4": 1
+    },
+    "bm25": {
+      "r1": 0.75,
+      "r2": 0.75,
+      "r4": 1
+    }
+  },
+  "recallProvenance": "synthetic offline fixture; zero model calls; not a live-source retrieval claim",
+  "retraction": {
+    "source": "OpenAlex is_retracted",
+    "crossref": "未核验（源无该字段）",
+    "action": "禁选＋徽标＋导出列"
+  },
+  "backfill": {
+    "source": "OpenAlex filter=doi batch",
+    "emptyAbstractsCloud": 0,
+    "note": "云端验收 20261113T203615Z emptyAbstracts=0"
+  },
+  "knownLimitations": [
+    "摘要级核对：证据闸门只覆盖标题＋摘要，不做全文/PDF 解析。",
+    "填格率为模型能力边界（历史 3–6/16），不以削弱证据防护追填格。",
+    "中文数字/百分号/负号/版本号为审计层提示，不改变 validateCell 判定（0 意外翻格）。",
+    "Crossref 无撤稿字段，标「未核验」，不冒充已核验。",
+    "G1 双调用最坏 ×2 成本；预注册 A/B 决定去留（g1-verify-ab-preregistration.md）。",
+    "离线 recall 为合成 fixture，非_live 源检索声明。",
+    "数据仅存本机浏览器 localStorage 单条目；无账号/云同步。"
+  ],
+  "evidencePack": "npm run evidence-pack 生成 zip＋sha256（透明页内链接，不作作品链接）"
+}

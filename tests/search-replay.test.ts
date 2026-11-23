@@ -56,7 +56,8 @@ describe('EXP-01 replay of real recorded responses (no network)', () => {
     expect(result.failedSources).toContain('arxiv')
     expect(result.failureDetails).toContainEqual({ source: 'arxiv', reason: 'upstream_rate_limited' })
     expect(result.papers.length).toBeGreaterThan(0)
-    expect(replay.calls).toHaveLength(3)
+    expect(replay.calls).toHaveLength(4)
+    expect(replay.calls[3]).toContain('filter=doi:')
   })
 
   it('wraps the replay as a degraded envelope through the real handler', async () => {

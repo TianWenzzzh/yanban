@@ -1,9 +1,11 @@
 {
   "name": "yanban-studyhack",
-  "version": "0.1.0",
+  "version": "0.2.0-roadshow",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "dev:function": "node dev/server.mjs",
@@ -13,6 +15,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify.mjs",
+    "evidence-pack": "node dev/evidence-pack.mjs",
     "test:e2e": "node e2e/run-all.mjs"
   },
   "dependencies": {
@@ -24,6 +27,8 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
+    "axe-core": "^4.14.0",
+    "deno": "^2.9.6",
     "playwright-core": "1.65.0",
     "typescript": "5.9.3",
     "vite": "8.0.16",

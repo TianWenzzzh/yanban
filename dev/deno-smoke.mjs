@@ -11,7 +11,7 @@
 const t0 = performance.now()
 const { createHandler } = await import('../functions/handler.ts')
 const { searchAll } = await import('../functions/providers/search.ts')
-const { GLM_TIMEOUT_MS, SEARCH_TIMEOUT_MS, SEARCH_SOURCE_TIMEOUT_MS } = await import('../shared/config/limits.ts')
+const { GLM_TIMEOUT_MS, SEARCH_TIMEOUT_MS, SEARCH_SOURCE_TIMEOUT_MS } = await import('../functions/shared/config/limits.ts')
 const importMs = Math.round(performance.now() - t0)
 
 const handler = createHandler({ search: query => searchAll(query) })

@@ -1,8 +1,11 @@
 import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
+import { rankPapers } from '../core/rank.ts'
+import { createSourceStrikes } from '../core/source-strikes.ts'
+import { backfillAbstracts } from './backfill.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
-import type { PolicyEvent, SourceFailureDetail, UnavailableReason } from '../../shared/contracts/source-errors.ts'
-import { SEARCH_SOURCE_TIMEOUT_MS, SEARCH_TIMEOUT_MS } from '../../shared/config/limits.ts'
-import { structuredLog } from '../../shared/log/structured-log.ts'
+import type { PolicyEvent, SourceFailureDetail, UnavailableReason } from '../shared/contracts/source-errors.ts'
+import { SEARCH_SOURCE_TIMEOUT_MS, SEARCH_TIMEOUT_MS } from '../shared/config/limits.ts'
+import { structuredLog } from '../shared/log/structured-log.ts'
 
 export type SearchResult = {
   papers: Paper[]
@@ -62,6 +65,8 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
   const normalized = query.trim()
   if (!normalized || normalized.length > 120) throw new Error('invalid_input')
   const fetchImpl = deps.fetch ?? globalThis.fetch
+  // G5b: one strike registry per request, shared by the provider fan-out and the backfill attempt.
+  const strikes = createSourceStrikes()
   const overall = new AbortController()
   let timer: ReturnType<typeof setTimeout>
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -86,12 +91,14 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
       })
       return parsed
     } catch (error) {
+      const reason = failureReason(error)
+      if (reason === 'upstream_timeout') strikes.record(provider.source)
       // Exactly one log line per source per outcome: name + status + reason are what V2c asserts.
       structuredLog('WARN', 'upstream.call', {
         upstream: provider.source,
         upstream_status: upstreamStatus,
         latency_ms: Date.now() - sourceStart,
-        error_code: String(failureReason(error)).toUpperCase(),
+        error_code: String(reason).toUpperCase(),
       })
       throw error
     } finally {
@@ -115,7 +122,12 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
         failureDetails.push({ source, reason: failureReason(result.reason) })
       }
     })
-    return { papers: mergePapers(papers).slice(0, 12), failedSources, failureDetails }
+    const merged = mergePapers(papers)
+    const backfilled = await backfillAbstracts(merged, fetchImpl, overall.signal, strikes)
+    // A source is annotated only once it exhausted its budget: a single timeout stays a plain detail.
+    const annotated = failureDetails.map(detail => strikes.exhausted(detail.source)
+      ? { ...detail, strikes: strikes.strikesOf(detail.source) } : detail)
+    return { papers: rankPapers(backfilled.papers, normalized).slice(0, 12), failedSources, failureDetails: annotated }
   } finally {
     clearTimeout(timer!)
   }

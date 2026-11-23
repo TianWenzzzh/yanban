@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DAILY_COMPARE_LIMIT } from '../functions/config'
+import { APP_VERSION, DAILY_COMPARE_LIMIT } from '../functions/config'
 import { createHandler, type HandlerDeps, type QuotaStatus } from '../functions/handler'
 import { localUnlimitedQuota, type Quota } from '../functions/quota'
 import {
@@ -119,10 +119,10 @@ describe('health dependency visibility (characterization)', () => {
     expect(withoutQuota.status).toBe(200)
     expect(withoutCompare.status).toBe(200)
     expect(await jsonOf(withoutQuota)).toEqual({
-      ok: true, version: '0.1.0', search: 'not_configured', compare: 'not_configured',
+      ok: true, version: APP_VERSION, search: 'not_configured', compare: 'not_configured', compareKey: 'missing', quotaRemaining: null,
     })
     expect(await jsonOf(withoutCompare)).toEqual({
-      ok: true, version: '0.1.0', search: 'not_configured', compare: 'not_configured',
+      ok: true, version: APP_VERSION, search: 'not_configured', compare: 'not_configured', compareKey: 'missing', quotaRemaining: null,
     })
     expect(quota.claim).not.toHaveBeenCalled()
     expect(compare).not.toHaveBeenCalled()
@@ -133,7 +133,7 @@ describe('health dependency visibility (characterization)', () => {
     const { quota } = quotaMock()
     const response = await createHandler({ compare, quota })(healthRequest())
     expect(await jsonOf(response)).toEqual({
-      ok: true, version: '0.1.0', search: 'not_configured', compare: 'configured',
+      ok: true, version: APP_VERSION, search: 'not_configured', compare: 'configured', compareKey: 'missing', quotaRemaining: null,
     })
   })
 })
@@ -425,6 +425,39 @@ describe('compare quota slot and response', () => {
   })
 })
 
+describe('gateway-stripped /app/<route> pathname (observed in production request logs)', () => {
+  it('serves GET health at /app/health', async () => {
+    const { deps } = providerDeps()
+    const response = await createHandler(deps)(new Request('https://site.example/app/health'))
+    expect(response.status).toBe(200)
+  })
+
+  it('serves POST compare at /app/compare', async () => {
+    const { compare, deps } = providerDeps()
+    const response = await createHandler(deps)(new Request('https://site.example/app/compare', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: validCompareBody,
+    }))
+    expect(response.status).toBe(200)
+    expect(compare).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves GET search at /app/search', async () => {
+    const search = vi.fn().mockResolvedValue({ papers: [], failedSources: [] })
+    const response = await createHandler({ search, now: () => new Date('2026-11-06T23:59:30Z') })(
+      new Request('https://site.example/app/search?q=agents'),
+    )
+    expect(response.status).toBe(200)
+    expect(search).toHaveBeenCalledTimes(1)
+  })
+
+  it('still 404s an unknown /app path', async () => {
+    const { deps } = providerDeps()
+    const response = await createHandler(deps)(new Request('https://site.example/app/nope'))
+    expect(response.status).toBe(404)
+    expect(await jsonOf(response)).toEqual({ error: 'not_found' })
+  })
+})
+
 describe('local unlimited quota is an explicit local-only dependency', () => {
   it('claims every slot without a database and keeps the shared quota contract', async () => {
     const quota: Quota = localUnlimitedQuota
@@ -452,7 +485,7 @@ describe('production entry compare wiring', () => {
       new Request('https://site.example/functions/v1/app/health'),
     )
     expect(await jsonOf(response)).toEqual({
-      ok: true, version: '0.1.0', search: 'configured', compare: 'not_configured',
+      ok: true, version: APP_VERSION, search: 'configured', compare: 'not_configured', compareKey: 'missing', quotaRemaining: null,
     })
   })
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { structuredLog, setLogSink, LOG_FIELDS } from '../shared/log/structured-log'
+import { structuredLog, setLogSink, LOG_FIELDS } from '../functions/shared/log/structured-log'
 import { compareWithGlm } from '../functions/providers/glm'
 import { createHandler } from '../functions/handler'
 import { validCompareInput } from './compare-fixtures'

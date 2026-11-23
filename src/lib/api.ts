@@ -5,8 +5,9 @@ import {
   type PolicyEvent,
   type SourceFailureDetail,
   type UnavailableReason,
-} from '../../shared/contracts/source-errors'
-import { SEARCH_TIMEOUT_MS } from '../../shared/config/limits'
+} from '../../functions/shared/contracts/source-errors'
+import { SEARCH_TIMEOUT_MS } from '../../functions/shared/config/limits'
+import { rankCitations, type CitationWork } from '../../functions/core/citations'
 
 /**
  * Browser-side client for the search Function.
@@ -16,7 +17,7 @@ import { SEARCH_TIMEOUT_MS } from '../../shared/config/limits'
  */
 export const SEARCH_PATH = '/functions/v1/app/search'
 
-/** Re-exported; the single value lives in shared/config/limits.ts. */
+/** Re-exported; the single value lives in functions/shared/config/limits.ts. */
 export { SEARCH_TIMEOUT_MS }
 
 export type SearchSuccess = { papers: Paper[]; failedSources: PaperSource[] }
@@ -72,7 +73,7 @@ function httpUrl(value: unknown): string | null {
 
 function toPaper(value: unknown): Paper | null {
   if (!isRecord(value)) return null
-  const { id, title, abstract, authors, year, doi, url, source, status, exclusionReason } = value
+  const { id, title, abstract, authors, year, doi, url, source, status, exclusionReason, retracted } = value
   if (typeof id !== 'string' || id.trim() === '') return null
   if (typeof title !== 'string' || title.trim() === '') return null
   if (typeof abstract !== 'string') return null
@@ -82,11 +83,13 @@ function toPaper(value: unknown): Paper | null {
   if (typeof source !== 'string' || !included(SOURCES, source)) return null
   if (!included(STATUSES, status)) return null
   if (typeof exclusionReason !== 'string') return null
+  if (retracted !== undefined && typeof retracted !== 'boolean') return null
   const link = httpUrl(url)
   if (link === null) return null
   return {
     key: '', id: id.trim(), title, abstract, authors: [...authors] as string[], year: year as number | null,
     doi: doi as string | null, url: link, source, status, exclusionReason,
+    ...(retracted === undefined ? {} : { retracted }),
   }
 }
 
@@ -327,4 +330,101 @@ export const SEARCH_ERROR_TEXT: Record<SearchErrorCode, string> = {
   service_not_configured: '检索服务尚未配置',
   internal_error: '检索服务暂时不可用，检索失败',
   all_sources_failed: '所有文献来源均未返回，无法确认是否有新文献',
+}
+
+/** T17 W1: same-origin citation explorer path; the browser never calls OpenAlex directly (CSP). */
+export const CITATIONS_PATH = '/functions/v1/app/citations'
+
+export type CitationsOutcome =
+  | { kind: 'ok'; citations: CitationWork[] }
+  | { kind: 'stale' }
+  | { kind: 'error'; code: SearchErrorCode }
+
+function toCitationWork(value: unknown): CitationWork | null {
+  if (!isRecord(value)) return null
+  const { id, title, citedByCount, year, doi, url, abstract, retracted } = value
+  if (typeof id !== 'string' || id.trim() === '') return null
+  if (typeof title !== 'string' || title.trim() === '') return null
+  if (typeof citedByCount !== 'number' || !Number.isFinite(citedByCount)) return null
+  if (year !== null && !(typeof year === 'number' && Number.isInteger(year))) return null
+  if (doi !== null && typeof doi !== 'string') return null
+  const link = httpUrl(url)
+  if (link === null) return null
+  return {
+    id: id.trim(), title, citedByCount, year: year as number | null, doi: doi as string | null,
+    url: link, abstract: typeof abstract === 'string' ? abstract : '',
+    retracted: retracted === true ? true : undefined,
+  }
+}
+
+/** Structural gate for the `{ citations }` payload; re-ranks so a tampered order cannot mislead. */
+export function parseCitations(value: unknown): CitationWork[] | null {
+  if (!isRecord(value) || !Array.isArray(value.citations)) return null
+  const works = value.citations.map(toCitationWork).filter((work): work is CitationWork => work !== null)
+  if (value.citations.length > 0 && works.length === 0) return null
+  return rankCitations(works)
+}
+
+/** GET /citations with the same bounded, cancellable, never-surface-the-body contract as search. */
+export async function fetchCitations(workId: string, callerSignal?: AbortSignal): Promise<CitationsOutcome> {
+  const trimmed = workId.trim()
+  if (trimmed === '') return { kind: 'error', code: 'invalid_input' }
+  if (callerSignal?.aborted) return { kind: 'stale' }
+  const timeout = AbortSignal.timeout(SEARCH_TIMEOUT_MS)
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
+  const url = `${CITATIONS_PATH}?${new URLSearchParams({ id: trimmed })}`
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'GET', headers: { accept: 'application/json' },
+      redirect: 'manual', credentials: 'same-origin', signal,
+    })
+  } catch (error) {
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    if (timeout.aborted || isAbortError(error)) return { kind: 'error', code: 'timeout' }
+    return { kind: 'error', code: 'network' }
+  }
+  if (callerSignal?.aborted) { abandon(response); return { kind: 'stale' } }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    abandon(response); return { kind: 'error', code: 'redirect' }
+  }
+  if (response.status === 401) { abandon(response); return { kind: 'error', code: 'unauthorized' } }
+  if (response.status === 403) { abandon(response); return { kind: 'error', code: 'forbidden' } }
+  if (!response.ok) {
+    const code = await stableErrorCode(response)
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    return { kind: 'error', code }
+  }
+  if (!isJson(response.headers.get('content-type') ?? '')) { abandon(response); return { kind: 'error', code: 'invalid_response' } }
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    if (callerSignal?.aborted) return { kind: 'stale' }
+    return { kind: 'error', code: 'invalid_response' }
+  }
+  if (callerSignal?.aborted) return { kind: 'stale' }
+  if (isRecord(payload) && typeof payload.error === 'string') {
+    const code = payload.error
+    return { kind: 'error', code: STABLE_CODES.has(code as SearchErrorCode) ? code as SearchErrorCode : 'internal_error' }
+  }
+  const citations = parseCitations(payload)
+  if (citations === null) return { kind: 'error', code: 'invalid_response' }
+  return { kind: 'ok', citations }
+}
+
+/** Stable wording for the citation explorer's failure states. */
+export const CITATIONS_ERROR_TEXT: Record<SearchErrorCode, string> = {
+  timeout: '引文探索超时，请稍后重试',
+  network: '网络连接异常，引文探索失败',
+  redirect: '引文请求被重定向，已中止',
+  invalid_response: '引文响应格式不正确',
+  invalid_input: '这篇文献暂不支持引文探索',
+  unauthorized: '引文探索未授权',
+  forbidden: '引文服务拒绝本次访问',
+  upstream_timeout: '文献源响应超时，引文探索失败',
+  service_not_configured: '引文探索服务尚未配置',
+  internal_error: '引文探索暂时不可用',
+  all_sources_failed: '文献源未返回，无法探索引文',
 }

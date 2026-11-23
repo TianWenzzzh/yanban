@@ -6,6 +6,8 @@ export type Paper = {
   status: PaperStatus; exclusionReason: string
   /** Canonical DOI after cross-source merge (formal version preferred); absent on stored/input records. */
   preferred_doi?: string | null
+  /** OpenAlex is_retracted; undefined means the source does not report it (unverified, not "clean"). */
+  retracted?: boolean
 }
 
 export const PAPER_SOURCES: readonly PaperSource[] = ['crossref', 'openalex', 'arxiv', 'sample']
@@ -34,7 +36,8 @@ export function isPaper(value: unknown): value is Paper {
   if (typeof p.url !== 'string' || !isHttpUrl(p.url)) return false
   if (typeof p.source !== 'string' || !(PAPER_SOURCES as readonly string[]).includes(p.source)) return false
   if (typeof p.status !== 'string' || !(PAPER_STATUSES as readonly string[]).includes(p.status)) return false
-  return typeof p.exclusionReason === 'string'
+  if (typeof p.exclusionReason !== 'string') return false
+  return p.retracted === undefined || typeof p.retracted === 'boolean'
 }
 
 /** NFKC + lowercase + strip non-alphanumeric; the shared identity normalization for titles. */
@@ -70,7 +73,8 @@ function pickPreferredDoi(a: Paper, b: Paper): string | null {
 /** Winner-takes-all (existing score rule) plus the canonical preferred_doi; no field-level merging. */
 function combine(current: Paper, incoming: Paper): Paper {
   const winner = score(incoming) > score(current) ? incoming : current
-  return { ...winner, preferred_doi: pickPreferredDoi(current, incoming) }
+  const retracted = current.retracted === true || incoming.retracted === true
+  return { ...winner, preferred_doi: pickPreferredDoi(current, incoming), ...(retracted ? { retracted: true } : {}) }
 }
 
 export function mergePapers(papers: Paper[]): Paper[] {

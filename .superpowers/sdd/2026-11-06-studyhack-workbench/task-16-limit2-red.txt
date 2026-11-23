@@ -1,0 +1,102 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/AIC智能体互联/code/yanban-studyhack[39m
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mruns three concurrent compares: exactly two model calls, the third is 429 quota_exhausted
+[22m[39m{"ts":"2026-11-13T08:41:05.493Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"525418a14d6d456191e0abe7e069a7ae","span_id":"e0497b98cdb04b21","route":"compare","method":"POST","latency_ms":1}
+{"ts":"2026-11-13T08:41:05.495Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"73bcf50add3740ee8de91213383b8cb8","span_id":"f7065cabef1b4162","route":"compare","method":"POST","latency_ms":2}
+{"ts":"2026-11-13T08:41:05.495Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dc67246690b4430ab1b229c7beb8705d","span_id":"81da01ed31614768","route":"compare","method":"POST","latency_ms":2}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mruns three concurrent compares: exactly two model calls, the third is 429 quota_exhausted
+[22m[39m{"ts":"2026-11-13T08:41:05.495Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"525418a14d6d456191e0abe7e069a7ae","span_id":"e0497b98cdb04b21","route":"compare","method":"POST","latency_ms":3,"http_status":200}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mruns three concurrent compares: exactly two model calls, the third is 429 quota_exhausted
+[22m[39m{"ts":"2026-11-13T08:41:05.496Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"73bcf50add3740ee8de91213383b8cb8","span_id":"f7065cabef1b4162","route":"compare","method":"POST","latency_ms":3,"http_status":200}
+{"ts":"2026-11-13T08:41:05.496Z","level":"WARN","event":"quota.reject","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dc67246690b4430ab1b229c7beb8705d","span_id":"81da01ed31614768","route":"compare","method":"POST","latency_ms":3,"limit_name":"daily_compare_limit","limit_value":60,"observed_value":61,"error_code":"QUOTA_EXCEEDED"}
+{"ts":"2026-11-13T08:41:05.496Z","level":"WARN","event":"request.reject","error_code":"quota_exhausted","http_status":429,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dc67246690b4430ab1b229c7beb8705d","span_id":"81da01ed31614768","route":"compare","method":"POST","latency_ms":3}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mhonors an injected daily limit of 2 on the real route: two model calls, third 429
+[22m[39m{"ts":"2026-11-13T08:41:05.497Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"be3df7678f864a6593fef61d2a74e1cc","span_id":"c61422e02cbf4ac8","route":"compare","method":"POST","latency_ms":0}
+{"ts":"2026-11-13T08:41:05.497Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"7bed3f9ec65d423eb587e0efff33493b","span_id":"16de036dc1b54bab","route":"compare","method":"POST","latency_ms":0}
+{"ts":"2026-11-13T08:41:05.497Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"092daded7bed41fb8b231580953330ae","span_id":"ce4f292cf91b43df","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mhonors an injected daily limit of 2 on the real route: two model calls, third 429
+[22m[39m{"ts":"2026-11-13T08:41:05.498Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"be3df7678f864a6593fef61d2a74e1cc","span_id":"c61422e02cbf4ac8","route":"compare","method":"POST","latency_ms":1,"http_status":200}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mhonors an injected daily limit of 2 on the real route: two model calls, third 429
+[22m[39m{"ts":"2026-11-13T08:41:05.498Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"7bed3f9ec65d423eb587e0efff33493b","span_id":"16de036dc1b54bab","route":"compare","method":"POST","latency_ms":1,"http_status":200}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mhonors an injected daily limit of 2 on the real route: two model calls, third 429
+[22m[39m{"ts":"2026-11-13T08:41:05.498Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"092daded7bed41fb8b231580953330ae","span_id":"ce4f292cf91b43df","route":"compare","method":"POST","latency_ms":1,"http_status":200}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mreleases the slot and returns the provider code when the compare fails
+[22m[39m{"ts":"2026-11-13T08:41:05.501Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"f62e52fce67f466dac7b5da3eee10c41","span_id":"a144b501076742ea","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mreleases the slot and returns the provider code when the compare fails
+[22m[39m{"ts":"2026-11-13T08:41:05.501Z","level":"ERROR","event":"request.reject","error_code":"upstream_rate_limited","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"f62e52fce67f466dac7b5da3eee10c41","span_id":"a144b501076742ea","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls when listClaimed throws
+[22m[39m{"ts":"2026-11-13T08:41:05.502Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"943796b0d9ff418b945968c2d0f3564a","span_id":"38fddec22d584ede","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls when listClaimed throws
+[22m[39m{"ts":"2026-11-13T08:41:05.502Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"943796b0d9ff418b945968c2d0f3564a","span_id":"38fddec22d584ede","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls when the insert result is unknown
+[22m[39m{"ts":"2026-11-13T08:41:05.503Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"89147b6c37934665aa5e2831cdaa2fe8","span_id":"5852b868b9284d46","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls when the insert result is unknown
+[22m[39m{"ts":"2026-11-13T08:41:05.503Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"89147b6c37934665aa5e2831cdaa2fe8","span_id":"5852b868b9284d46","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls after three consecutive conflicts
+[22m[39m{"ts":"2026-11-13T08:41:05.503Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"ca7e083e7ed048648c9cb7895865eb28","span_id":"82e7ba5f843e473e","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2mfails closed with 503 and zero model calls after three consecutive conflicts
+[22m[39m{"ts":"2026-11-13T08:41:05.504Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"ca7e083e7ed048648c9cb7895865eb28","span_id":"82e7ba5f843e473e","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2muses the server UTC day and daily limit, ignoring client-supplied day and limit
+[22m[39m{"ts":"2026-11-13T08:41:05.504Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"595d7640d0ca42f2a798f3f46f353fb5","span_id":"d87d5230a1d143f1","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/quota.test.ts[2m > [22m[2mdaily quota through the real compare route[2m > [22m[2muses the server UTC day and daily limit, ignoring client-supplied day and limit
+[22m[39m{"ts":"2026-11-13T08:41:05.504Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"595d7640d0ca42f2a798f3f46f353fb5","span_id":"d87d5230a1d143f1","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+ [31m❯[39m tests/quota.test.ts [2m([22m[2m17 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 36[2mms[22m[39m
+   [32m✓[39m claimDailyQuota algorithm [2m(9)[22m
+     [32m✓[39m claims the first free slot[32m 2[2mms[22m[39m
+     [32m✓[39m returns exhausted only when every slot 1..limit is used[32m 0[2mms[22m[39m
+     [32m✓[39m claims a free slot when usage is only partial[32m 0[2mms[22m[39m
+     [32m✓[39m defaults to a limit of 60, matching DAILY_COMPARE_LIMIT[32m 0[2mms[22m[39m
+     [32m✓[39m returns unavailable when listClaimed throws[32m 0[2mms[22m[39m
+     [32m✓[39m returns unavailable when the claim result is unknown (claim throws)[32m 0[2mms[22m[39m
+     [32m✓[39m returns unavailable after exhausting the slot budget (bounded by limit, never beyond)[32m 1[2mms[22m[39m
+     [32m✓[39m concurrently grants exactly the limit and exhausts the rest (limit 2)[32m 1[2mms[22m[39m
+     [32m✓[39m releases a claimed slot so it can be claimed again[32m 0[2mms[22m[39m
+   [31m❯[39m daily quota through the real compare route [2m(7)[22m
+     [32m✓[39m runs three concurrent compares: exactly two model calls, the third is 429 quota_exhausted[32m 22[2mms[22m[39m
+[31m     [31m×[31m honors an injected daily limit of 2 on the real route: two model calls, third 429[39m[32m 4[2mms[22m[39m
+     [32m✓[39m releases the slot and returns the provider code when the compare fails[32m 1[2mms[22m[39m
+     [32m✓[39m fails closed with 503 and zero model calls when listClaimed throws[32m 1[2mms[22m[39m
+     [32m✓[39m fails closed with 503 and zero model calls when the insert result is unknown[32m 1[2mms[22m[39m
+     [32m✓[39m fails closed with 503 and zero model calls after three consecutive conflicts[32m 1[2mms[22m[39m
+     [32m✓[39m uses the server UTC day and daily limit, ignoring client-supplied day and limit[32m 1[2mms[22m[39m
+   [32m✓[39m createDailyQuota wrapper [2m(1)[22m
+     [32m✓[39m exposes the shared Quota contract and delegates claim to claimDailyQuota[32m 0[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/quota.test.ts[2m > [22mdaily quota through the real compare route[2m > [22mhonors an injected daily limit of 2 on the real route: two model calls, third 429
+[31m[1mAssertionError[22m: expected "vi.fn()" to be called 2 times, but got 3 times[39m
+[36m [2m❯[22m tests/quota.test.ts:[2m142:21[22m[39m
+    [90m140|[39m       handler(compareRequest()), handler(compareRequest()), handler(co…
+    [90m141|[39m     ])
+    [90m142|[39m     [34mexpect[39m(compare)[33m.[39m[34mtoHaveBeenCalledTimes[39m([34m2[39m)
+    [90m   |[39m                     [31m^[39m
+    [90m143|[39m     expect(responses.map(response => response.status).sort((a, b) => a…
+    [90m144|[39m     [34mexpect[39m(store[33m.[39mclaimed[33m.[39msize)[33m.[39m[34mtoBe[39m([34m2[39m)
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m16 passed[39m[22m[90m (17)[39m
+[2m   Start at [22m 16:41:05
+[2m   Duration [22m 301ms[2m (transform 47%, tests 31%, import 17%, worker 5%)[22m
+

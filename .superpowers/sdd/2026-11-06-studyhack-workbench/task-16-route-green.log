@@ -1,0 +1,325 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/AIC智能体互联/code/yanban-studyhack[39m
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mdoes not call the model when quota is unavailable
+[22m[39m{"ts":"2026-11-13T09:22:33.872Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"9b0f63777b6a4fb78d4e9d34cf5de0d4","span_id":"e02db76d1d12464c","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mdoes not call the model when quota is unavailable
+[22m[39m{"ts":"2026-11-13T09:22:33.874Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"9b0f63777b6a4fb78d4e9d34cf5de0d4","span_id":"e02db76d1d12464c","route":"compare","method":"POST","latency_ms":3}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mrejects an oversized body before quota or model
+[22m[39m{"ts":"2026-11-13T09:22:33.877Z","level":"WARN","event":"request.reject","error_code":"payload_too_large","http_status":413,"request_id":"ddadd78b-0495-4167-bfcb-c4de3b63d5d8","trace_id":"86f227e6958e4827a79e009b0c13889a","span_id":"0bbfedd43dd84ace","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mdoes not call the model when the daily quota is exhausted
+[22m[39m{"ts":"2026-11-13T09:22:33.878Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"5694a830a1ba4a58895f3f99893d1fec","span_id":"4edcf3e5faee4981","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mdoes not call the model when the daily quota is exhausted
+[22m[39m{"ts":"2026-11-13T09:22:33.878Z","level":"WARN","event":"quota.reject","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"5694a830a1ba4a58895f3f99893d1fec","span_id":"4edcf3e5faee4981","route":"compare","method":"POST","latency_ms":0,"limit_name":"daily_compare_limit","limit_value":60,"observed_value":61,"error_code":"QUOTA_EXCEEDED"}
+{"ts":"2026-11-13T09:22:33.878Z","level":"WARN","event":"request.reject","error_code":"quota_exhausted","http_status":429,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"5694a830a1ba4a58895f3f99893d1fec","span_id":"4edcf3e5faee4981","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mfails closed when the quota claim itself throws
+[22m[39m{"ts":"2026-11-13T09:22:33.880Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bbe46dab62f14d0397c37ceaeb60241d","span_id":"bbf0e76c35094d96","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2mfails closed when the quota claim itself throws
+[22m[39m{"ts":"2026-11-13T09:22:33.880Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bbe46dab62f14d0397c37ceaeb60241d","span_id":"bbf0e76c35094d96","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2manswers a route whose dependency is missing with service_not_configured and never claims a slot
+[22m[39m{"ts":"2026-11-13T09:22:33.881Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"900125717e6542408c221eaca16f9164","span_id":"96bced76a3244513","route":"compare","method":"POST","latency_ms":1}
+{"ts":"2026-11-13T09:22:33.881Z","level":"ERROR","event":"request.reject","error_code":"service_not_configured","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"900125717e6542408c221eaca16f9164","span_id":"96bced76a3244513","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare billing boundary[2m > [22m[2manswers a route whose dependency is missing with service_not_configured and never claims a slot
+[22m[39m{"ts":"2026-11-13T09:22:33.881Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"867b2d55e9894d288e093aafc1d72c0a","span_id":"58c8f460f8e34f0a","route":"compare","method":"POST","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.881Z","level":"ERROR","event":"request.reject","error_code":"service_not_configured","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"867b2d55e9894d288e093aafc1d72c0a","span_id":"58c8f460f8e34f0a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mhealth dependency visibility (characterization)[2m > [22m[2mreports compare as not_configured when only compare or only quota is wired
+[22m[39m{"ts":"2026-11-13T09:22:33.882Z","level":"INFO","event":"request.start","request_id":"0333f79b-8471-4810-91c1-0d8f4d785b7e","trace_id":"a6b006dd94ed4c3eb85e25e5dd7592a0","span_id":"ee68d2c221474aec","route":"health","method":"GET","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.882Z","level":"INFO","event":"request.end","request_id":"0333f79b-8471-4810-91c1-0d8f4d785b7e","trace_id":"a6b006dd94ed4c3eb85e25e5dd7592a0","span_id":"ee68d2c221474aec","route":"health","method":"GET","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mhealth dependency visibility (characterization)[2m > [22m[2mreports compare as not_configured when only compare or only quota is wired
+[22m[39m{"ts":"2026-11-13T09:22:33.882Z","level":"INFO","event":"request.start","request_id":"f0edcae4-3006-4ef5-a67b-936369090164","trace_id":"b92c35117d5a415ebe8b81f0c336aaad","span_id":"6ddfa5d0420441d2","route":"health","method":"GET","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.882Z","level":"INFO","event":"request.end","request_id":"f0edcae4-3006-4ef5-a67b-936369090164","trace_id":"b92c35117d5a415ebe8b81f0c336aaad","span_id":"6ddfa5d0420441d2","route":"health","method":"GET","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mhealth dependency visibility (characterization)[2m > [22m[2mreports compare as configured only when both compare and quota are wired
+[22m[39m{"ts":"2026-11-13T09:22:33.883Z","level":"INFO","event":"request.start","request_id":"d160c2c1-1cd4-4363-8faf-c6b0b6a65161","trace_id":"da8f91a4e87843d0bd63b939f1ccb913","span_id":"c13e3b37dd0f4598","route":"health","method":"GET","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.883Z","level":"INFO","event":"request.end","request_id":"d160c2c1-1cd4-4363-8faf-c6b0b6a65161","trace_id":"da8f91a4e87843d0bd63b939f1ccb913","span_id":"c13e3b37dd0f4598","route":"health","method":"GET","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mcancels a chunked body as soon as it passes 64 KiB
+[22m[39m{"ts":"2026-11-13T09:22:33.884Z","level":"WARN","event":"request.reject","error_code":"payload_too_large","http_status":413,"request_id":"08715737-482f-45ec-9579-542c3058111e","trace_id":"3b282dc32b3541408d501ba2b1969497","span_id":"18b424aa598843f8","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2maccepts exactly 65536 bytes at the inclusive limit
+[22m[39m{"ts":"2026-11-13T09:22:33.885Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"1760d24d-9b99-4880-a749-52d15793027a","trace_id":"be377911b14045b1bb58e08c2cd380e6","span_id":"f3ece126bbf4453d","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mcounts UTF-8 bytes rather than characters
+[22m[39m{"ts":"2026-11-13T09:22:33.886Z","level":"WARN","event":"request.reject","error_code":"payload_too_large","http_status":413,"request_id":"69fb00a2-d90e-479e-97b0-3926b3842a7d","trace_id":"03fe6f3d16d74d61a89420e609f3e2b2","span_id":"ec6336b9cf1c4153","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mrejects an oversized invalid payload with 413, proving the limit runs before validation
+[22m[39m{"ts":"2026-11-13T09:22:33.886Z","level":"WARN","event":"request.reject","error_code":"payload_too_large","http_status":413,"request_id":"80402de2-fdd2-4791-bdeb-f06fd21ba28e","trace_id":"44dfea44cddd4aba902798e5ddd473a4","span_id":"6f95d5f17b1a483f","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mrejects an absent body, undecodable UTF-8 and truncated JSON before quota
+[22m[39m{"ts":"2026-11-13T09:22:33.887Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"8dc08d57-be7e-4947-90ec-a051171d95c0","trace_id":"252911e68ce44c81a1654f58a641d949","span_id":"2419c44e05f1444b","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mrejects an absent body, undecodable UTF-8 and truncated JSON before quota
+[22m[39m{"ts":"2026-11-13T09:22:33.887Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"69d2ddce-716c-4302-9779-bddcb3fdf7d4","trace_id":"1e68a5dbc28c4ca1bb7ef936bbe4be32","span_id":"156f589629d84e1f","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mrejects an absent body, undecodable UTF-8 and truncated JSON before quota
+[22m[39m{"ts":"2026-11-13T09:22:33.887Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"d25ebce2-62ec-46db-abc1-23aa786e5e23","trace_id":"3d6492c3867045ba8fa6d4432d728437","span_id":"4f6a11d6ce86405d","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2manswers a body stream that fails mid-upload with invalid_input and no internals
+[22m[39m{"ts":"2026-11-13T09:22:33.888Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"12f53c18-20f7-41ea-a4f0-324e6df54703","trace_id":"aba3800e9705443587657e955419e5b1","span_id":"c537be3052d84379","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mpads a valid contract body and keeps it inside the limit
+[22m[39m{"ts":"2026-11-13T09:22:33.922Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"14f6718737f647fd8a0ac44e0a00e499","span_id":"a982014f9b2c4170","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare body limit[2m > [22m[2mpads a valid contract body and keeps it inside the limit
+[22m[39m{"ts":"2026-11-13T09:22:33.922Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"14f6718737f647fd8a0ac44e0a00e499","span_id":"a982014f9b2c4170","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects non-uuid requestId with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.923Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"0405865c-59ab-48a7-908d-bb8c32a8405f","trace_id":"38a05d07cc0743a2a96574bbe828c3d0","span_id":"dfb43320fe594c05","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects empty requestId with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.923Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"2a461176-095b-469e-b8a4-27f018af70ea","trace_id":"fc87ee9a76a14a74b7759d3909795419","span_id":"b27c9c881ad0496a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects short requestId with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.924Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"533b67c9-9300-448d-812b-52249017b3bb","trace_id":"4db7820aa8a9422bbde35f6e5d49d29d","span_id":"4bc1757e5e5441bd","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects missing papers with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.924Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"1218908d-a503-4853-ab86-0bf46c4ba930","trace_id":"d0f413f9e3b64298ba7bb58dc0d3ea50","span_id":"6cf83862eca84f66","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects one paper with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.924Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"94485666-05fb-480b-8d5c-9901b1fff061","trace_id":"b462f8303dcc48e5878970b6d905cc48","span_id":"4c68883493704704","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects five papers with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.925Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"accd60c4-005c-469c-8f57-13f4ba5687c4","trace_id":"28d125d11dee42d68d680e6fc9cdcdf5","span_id":"4cb3bb0094994863","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects empty title with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.925Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"f40c3d57-78c8-41b5-9860-3bdbaff15375","trace_id":"ee2b41eee627400488a389e6146a64fc","span_id":"733b4cd93f934d66","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects empty abstract with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.925Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"0ea9a439-9292-4b06-bac0-cac58da4db8c","trace_id":"59cd635f06d44790a574521e0561af46","span_id":"9239761229ce4bb9","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects abstract over 6000 characters with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.926Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"8c223ae8-3e34-456f-911e-a7a4d1d9abad","trace_id":"5e99276ad8994ddb82a5a99593e7c40f","span_id":"a9c59020cfbc46e4","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects title over 500 characters with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.926Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"6c60f194-c1f5-4778-b8bc-74a40bc85a2f","trace_id":"f3ff5f6b3fd1440380f5c6e064114bf9","span_id":"e8db0bf37dd34ea4","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects missing paper id with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.926Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"74da760c-3fc5-46f4-909d-dbaf04d3d38d","trace_id":"7140c41f76df463981243e005a0a5656","span_id":"c13277357d04404a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects non-string abstract with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.927Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"85b827d2-52ca-4a77-b032-18a421933211","trace_id":"7ca93d707e6b4268949aff3f29a391a3","span_id":"e71d465be87e4773","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects paper id over 120 characters with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.927Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"ecba24f1-b45e-44fe-b681-69c2da3d0aac","trace_id":"f205dfc4dd054d88ac606a031ac4ef4b","span_id":"824c159ed7564189","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects no columns with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.927Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"a88464d7-0fc0-4a23-94fa-893cb58822ac","trace_id":"27bbac1669c74ffb91ea9dd21619b3e7","span_id":"dca0098fa5334819","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects seven columns with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.928Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"6e9dae52-0982-47d6-bdc7-3bf1b148fc66","trace_id":"c7babf705a2541c09ab82f6a4e32fb05","span_id":"b31077fb6dee4829","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects duplicate column keys with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.928Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"b970db83-b787-41cb-a782-cd57529dc6f4","trace_id":"5886485815a34478bf2f0db23a13ecfd","span_id":"e2a34978d92e4e29","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects label over 40 characters with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.928Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"6ec60adf-204c-4477-83a6-1518e84e5724","trace_id":"aec9800531af41e0bad710959e7887ac","span_id":"f27ca12b20784ea7","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects missing column key with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.929Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"8701f4a3-b7be-47a4-92a0-7768cedf8903","trace_id":"4401e026c2a64ee69881d557830233d6","span_id":"ef1a0102ccfd46b5","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects array payload with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.929Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"c8d05cf2-f1ba-4b35-a44a-ee2f50dc3cce","trace_id":"45004de39f8d47fcb8debbd30a97ff8f","span_id":"178066c3c36040b5","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects scalar payload with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.929Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"58effec7-92ef-4c20-83a8-48ca4964125c","trace_id":"bdaafdf886444d2f9cef69d0effddfbf","span_id":"0e789c5214aa4187","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mrejects null payload with 400 before reading quota
+[22m[39m{"ts":"2026-11-13T09:22:33.930Z","level":"WARN","event":"request.reject","error_code":"invalid_input","http_status":400,"request_id":"5b970d16-f21a-43f8-b135-660a25c309c3","trace_id":"611a4ab427674b91b54db158e176df9d","span_id":"2dee7ebbb9074b48","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of two papers and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.930Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"a77af698154243be9b3abbc37f600c93","span_id":"ef9d524d7a754931","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of two papers and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.930Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"a77af698154243be9b3abbc37f600c93","span_id":"ef9d524d7a754931","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of four papers and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dab84539edf647ee992fa8841a1b498a","span_id":"8349bd08eb3c4a3e","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of four papers and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dab84539edf647ee992fa8841a1b498a","span_id":"8349bd08eb3c4a3e","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of abstract of exactly 6000 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"38f9fac79a9a4ba4891a85c55ba8424b","span_id":"6a4e6d128e4f4906","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of abstract of exactly 6000 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"38f9fac79a9a4ba4891a85c55ba8424b","span_id":"6a4e6d128e4f4906","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of title of exactly 500 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dd46f081cdaf47478e8bbd186ddec090","span_id":"43c8ce2eaa21444f","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of title of exactly 500 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.931Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"dd46f081cdaf47478e8bbd186ddec090","span_id":"43c8ce2eaa21444f","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of four default plus two custom columns and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"ca9266bbf2d64243bb528208cea1b592","span_id":"276f64e5eaba4614","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of four default plus two custom columns and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"ca9266bbf2d64243bb528208cea1b592","span_id":"276f64e5eaba4614","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of label of exactly 40 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bdb5ca91293f454e96298cef931961ba","span_id":"4d1400361f1f453f","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of label of exactly 40 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bdb5ca91293f454e96298cef931961ba","span_id":"4d1400361f1f453f","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of paper id of exactly 120 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2cb2cbfad0a44d7687de380feac41163","span_id":"26cb379d0b894f99","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of paper id of exactly 120 characters and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.932Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2cb2cbfad0a44d7687de380feac41163","span_id":"26cb379d0b894f99","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of uppercase uuid requestId and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.933Z","level":"INFO","event":"request.start","request_id":"7F2C2375-2E7E-4F0C-A43F-C30F6F3C816F","trace_id":"6db0b98d867040418cd69fbf44ce6d49","span_id":"a28d3b8f13a8488b","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2maccepts the upper bound of uppercase uuid requestId and reaches quota
+[22m[39m{"ts":"2026-11-13T09:22:33.933Z","level":"INFO","event":"request.end","request_id":"7F2C2375-2E7E-4F0C-A43F-C30F6F3C816F","trace_id":"6db0b98d867040418cd69fbf44ce6d49","span_id":"a28d3b8f13a8488b","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mtrims paper fields before validating them
+[22m[39m{"ts":"2026-11-13T09:22:33.933Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"38dcde08b406454ea2dacdfb8dc69d5e","span_id":"405ef3b0b6704ade","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare input contract[2m > [22m[2mtrims paper fields before validating them
+[22m[39m{"ts":"2026-11-13T09:22:33.933Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"38dcde08b406454ea2dacdfb8dc69d5e","span_id":"405ef3b0b6704ade","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mclaims the UTC day with the server-side daily limit
+[22m[39m{"ts":"2026-11-13T09:22:33.934Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"b27b800f0fc94b618221d67560e3ca0c","span_id":"985df40b88134f1e","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mclaims the UTC day with the server-side daily limit
+[22m[39m{"ts":"2026-11-13T09:22:33.934Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"b27b800f0fc94b618221d67560e3ca0c","span_id":"985df40b88134f1e","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mreturns the validated provider result unchanged
+[22m[39m{"ts":"2026-11-13T09:22:33.935Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"76fd340d20654a6b978dd9ef2b8166d5","span_id":"228df3df8f9e4f7c","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mreturns the validated provider result unchanged
+[22m[39m{"ts":"2026-11-13T09:22:33.935Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"76fd340d20654a6b978dd9ef2b8166d5","span_id":"228df3df8f9e4f7c","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider service_not_configured failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.935Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"1dda099054e7488ea780263518f65410","span_id":"e89390f4c32d4855","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider service_not_configured failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.936Z","level":"ERROR","event":"request.reject","error_code":"service_not_configured","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"1dda099054e7488ea780263518f65410","span_id":"e89390f4c32d4855","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider quota_exhausted failure to 429
+[22m[39m{"ts":"2026-11-13T09:22:33.936Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2ffd9ce20a1c48a985a3b8830b131157","span_id":"3bac5db83fc8471e","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider quota_exhausted failure to 429
+[22m[39m{"ts":"2026-11-13T09:22:33.936Z","level":"WARN","event":"request.reject","error_code":"quota_exhausted","http_status":429,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2ffd9ce20a1c48a985a3b8830b131157","span_id":"3bac5db83fc8471e","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider quota_unavailable failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.936Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"88332a4421cf49f7b4d8fb526e1a7b8b","span_id":"c871f691221c4a1a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider quota_unavailable failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.936Z","level":"ERROR","event":"request.reject","error_code":"quota_unavailable","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"88332a4421cf49f7b4d8fb526e1a7b8b","span_id":"c871f691221c4a1a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider upstream_rate_limited failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"40a9a95bdd9541559f4392c04eb6d6e4","span_id":"a6dac4ec4edd43fd","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider upstream_rate_limited failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"ERROR","event":"request.reject","error_code":"upstream_rate_limited","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"40a9a95bdd9541559f4392c04eb6d6e4","span_id":"a6dac4ec4edd43fd","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider upstream_timeout failure to 504
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"55a6e3c08c6c4433a0acc9e57f548783","span_id":"8e92c944f7a94fbf","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider upstream_timeout failure to 504
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"ERROR","event":"request.reject","error_code":"upstream_timeout","http_status":504,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"55a6e3c08c6c4433a0acc9e57f548783","span_id":"8e92c944f7a94fbf","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider llm_invalid_output failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"00f23d7c84e84aec89923a1e8dc01220","span_id":"979bbd7f6f2440c6","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider llm_invalid_output failure to 503
+[22m[39m{"ts":"2026-11-13T09:22:33.937Z","level":"ERROR","event":"request.reject","error_code":"llm_invalid_output","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"00f23d7c84e84aec89923a1e8dc01220","span_id":"979bbd7f6f2440c6","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider internal_error failure to 500
+[22m[39m{"ts":"2026-11-13T09:22:33.938Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"e23fad9142f8451caed0e827f92fa503","span_id":"c4517a92f5aa4556","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mmaps a provider internal_error failure to 500
+[22m[39m{"ts":"2026-11-13T09:22:33.938Z","level":"ERROR","event":"request.reject","error_code":"internal_error","http_status":500,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"e23fad9142f8451caed0e827f92fa503","span_id":"c4517a92f5aa4556","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mhides unknown provider failures behind internal_error without leaking internals
+[22m[39m{"ts":"2026-11-13T09:22:33.939Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2ecddf27e97341ce82328f78366e6d8b","span_id":"9bad83aacd9f45bb","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mhides unknown provider failures behind internal_error without leaking internals
+[22m[39m{"ts":"2026-11-13T09:22:33.940Z","level":"WARN","event":"request.reject","error_code":"upstream said: GLM_API_KEY invalid for 论文","http_status":500,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"2ecddf27e97341ce82328f78366e6d8b","span_id":"9bad83aacd9f45bb","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mnever replays a failed provider call
+[22m[39m{"ts":"2026-11-13T09:22:33.940Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"b3d7664d5dde4cf0ae0bf84174ccd9f3","span_id":"30953630fa814feb","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mnever replays a failed provider call
+[22m[39m{"ts":"2026-11-13T09:22:33.940Z","level":"ERROR","event":"request.reject","error_code":"llm_invalid_output","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"b3d7664d5dde4cf0ae0bf84174ccd9f3","span_id":"30953630fa814feb","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mnever replays a failed provider call
+[22m[39m{"ts":"2026-11-13T09:22:33.941Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"cc66a3ab1aaa4c4b87559a30d3bbc564","span_id":"0b5777df4a024c1a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mnever replays a failed provider call
+[22m[39m{"ts":"2026-11-13T09:22:33.941Z","level":"ERROR","event":"request.reject","error_code":"llm_invalid_output","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"cc66a3ab1aaa4c4b87559a30d3bbc564","span_id":"0b5777df4a024c1a","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mstill returns the failure code when slot release itself fails
+[22m[39m{"ts":"2026-11-13T09:22:33.941Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"4744eeac9c0841f19cb2d000a8781d61","span_id":"e8980e77690a4aac","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mstill returns the failure code when slot release itself fails
+[22m[39m{"ts":"2026-11-13T09:22:33.941Z","level":"ERROR","event":"request.reject","error_code":"upstream_rate_limited","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"4744eeac9c0841f19cb2d000a8781d61","span_id":"e8980e77690a4aac","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mpasses the validated contract to the provider without raw extras
+[22m[39m{"ts":"2026-11-13T09:22:33.942Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"e189d9827d0744f59c4b933314fb8d03","span_id":"5efec908b7164576","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mpasses the validated contract to the provider without raw extras
+[22m[39m{"ts":"2026-11-13T09:22:33.942Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"e189d9827d0744f59c4b933314fb8d03","span_id":"5efec908b7164576","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mserves POST compare under the deployed physical function name
+[22m[39m{"ts":"2026-11-13T09:22:33.943Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"02f8f15b0dc1421091d4d0737820411b","span_id":"8a87c63e64a84fd0","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mserves POST compare under the deployed physical function name
+[22m[39m{"ts":"2026-11-13T09:22:33.943Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"02f8f15b0dc1421091d4d0737820411b","span_id":"8a87c63e64a84fd0","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mserves POST compare at the short /compare path
+[22m[39m{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"fd6d113852cb473ea76647f67851213a","span_id":"0079cd6e17484ca2","route":"compare","method":"POST","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mcompare quota slot and response[2m > [22m[2mserves POST compare at the short /compare path
+[22m[39m{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"fd6d113852cb473ea76647f67851213a","span_id":"0079cd6e17484ca2","route":"compare","method":"POST","latency_ms":1,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mgateway-stripped /app/<route> pathname (observed in production request logs)[2m > [22m[2mserves GET health at /app/health
+[22m[39m{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.start","request_id":"7f762963-338f-443b-862a-6bbf10421076","trace_id":"5b5e04cfe5174443aacfdce164ba6fa6","span_id":"66cdddd2748d4be0","route":"health","method":"GET","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.end","request_id":"7f762963-338f-443b-862a-6bbf10421076","trace_id":"5b5e04cfe5174443aacfdce164ba6fa6","span_id":"66cdddd2748d4be0","route":"health","method":"GET","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mgateway-stripped /app/<route> pathname (observed in production request logs)[2m > [22m[2mserves POST compare at /app/compare
+[22m[39m{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bc8f88e22ed040c8b1d125aa48e079f1","span_id":"0fd6a65395fe499b","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mgateway-stripped /app/<route> pathname (observed in production request logs)[2m > [22m[2mserves POST compare at /app/compare
+[22m[39m{"ts":"2026-11-13T09:22:33.944Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"bc8f88e22ed040c8b1d125aa48e079f1","span_id":"0fd6a65395fe499b","route":"compare","method":"POST","latency_ms":0,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mgateway-stripped /app/<route> pathname (observed in production request logs)[2m > [22m[2mserves GET search at /app/search
+[22m[39m{"ts":"2026-11-13T09:22:33.945Z","level":"INFO","event":"request.start","request_id":"5472a63b-257f-415f-97d3-b64687a96ca6","trace_id":"80c2be0f4adb4b3e8532b2c336e9384c","span_id":"c66bc0f48ae345fa","route":"search","method":"GET","latency_ms":1}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mgateway-stripped /app/<route> pathname (observed in production request logs)[2m > [22m[2mserves GET search at /app/search
+[22m[39m{"ts":"2026-11-13T09:22:33.945Z","level":"INFO","event":"request.end","request_id":"5472a63b-257f-415f-97d3-b64687a96ca6","trace_id":"80c2be0f4adb4b3e8532b2c336e9384c","span_id":"c66bc0f48ae345fa","route":"search","method":"GET","latency_ms":1,"http_status":200,"status":"no_evidence_confirmed","missing_source_count":0,"result_count":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mlocal unlimited quota is an explicit local-only dependency[2m > [22m[2mclaims every slot without a database and keeps the shared quota contract
+[22m[39m{"ts":"2026-11-13T09:22:33.945Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"f7173a2548b54326bf43e3f5cf295c36","span_id":"1010e737d70547e6","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mlocal unlimited quota is an explicit local-only dependency[2m > [22m[2mclaims every slot without a database and keeps the shared quota contract
+[22m[39m{"ts":"2026-11-13T09:22:33.946Z","level":"INFO","event":"request.end","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"f7173a2548b54326bf43e3f5cf295c36","span_id":"1010e737d70547e6","route":"compare","method":"POST","latency_ms":1,"http_status":200}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mproduction entry compare wiring[2m > [22m[2manswers compare with service_not_configured when only search is wired
+[22m[39m{"ts":"2026-11-13T09:22:33.946Z","level":"INFO","event":"request.start","request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"16e3f952cf8b4e21a9cae7f21e3dae61","span_id":"294a3ce16c114e86","route":"compare","method":"POST","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.946Z","level":"ERROR","event":"request.reject","error_code":"service_not_configured","http_status":503,"request_id":"7f2c2375-2e7e-4f0c-a43f-c30f6f3c816f","trace_id":"16e3f952cf8b4e21a9cae7f21e3dae61","span_id":"294a3ce16c114e86","route":"compare","method":"POST","latency_ms":0}
+
+[90mstdout[2m | tests/handler-compare.test.ts[2m > [22m[2mproduction entry compare wiring[2m > [22m[2mreports compare as not configured in health while search is configured
+[22m[39m{"ts":"2026-11-13T09:22:33.946Z","level":"INFO","event":"request.start","request_id":"7bb65570-5afa-449c-9a95-79d54418e263","trace_id":"1ba146ca5d254bfe851559e6e7e1fbae","span_id":"a65155eee56240a9","route":"health","method":"GET","latency_ms":0}
+{"ts":"2026-11-13T09:22:33.946Z","level":"INFO","event":"request.end","request_id":"7bb65570-5afa-449c-9a95-79d54418e263","trace_id":"1ba146ca5d254bfe851559e6e7e1fbae","span_id":"a65155eee56240a9","route":"health","method":"GET","latency_ms":0,"http_status":200}
+
+ [32m✓[39m tests/handler-compare.test.ts [2m([22m[2m71 tests[22m[2m)[22m[32m 95[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m71 passed[39m[22m[90m (71)[39m
+[2m   Start at [22m 17:22:33
+[2m   Duration [22m 385ms[2m (tests 51%, transform 33%, import 14%, worker 3%)[22m
+

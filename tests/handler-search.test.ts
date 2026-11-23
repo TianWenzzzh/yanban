@@ -41,9 +41,11 @@ describe('search and health routes', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       ok: true,
-      version: '0.1.0',
+      version: APP_VERSION,
       search: 'not_configured',
       compare: 'not_configured',
+      compareKey: 'missing',
+      quotaRemaining: null,
     })
   })
 
@@ -65,6 +67,8 @@ describe('search and health routes', () => {
       version: APP_VERSION,
       search: 'configured',
       compare: 'configured',
+      compareKey: 'missing',
+      quotaRemaining: null,
     })
     expect(deps.search).not.toHaveBeenCalled()
     expect(deps.compare).not.toHaveBeenCalled()

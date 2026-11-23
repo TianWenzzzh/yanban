@@ -323,7 +323,10 @@ describe('searchAll', () => {
       'https://api.crossref.org/works',
       'https://api.openalex.org/works',
       'https://export.arxiv.org/api/query',
+      // R2: one batched abstract-backfill list call to the same OpenAlex host, never a new host.
+      'https://api.openalex.org/works',
     ])
+    expect(requests[3].searchParams.get('filter')).toContain('doi:')
     expect(requests[0].searchParams.get('query.bibliographic')).toBe('learning')
     expect(requests[0].searchParams.get('rows')).toBe('12')
     expect(requests[1].searchParams.get('per-page')).toBe('12')

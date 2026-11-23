@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createRateLimiter } from '../functions/platform/rate-limit'
 import { createHandler } from '../functions/handler'
-import { setLogSink } from '../shared/log/structured-log'
+import { setLogSink } from '../functions/shared/log/structured-log'
 import { randomUUID } from 'node:crypto'
 
 function compareBody(): string {

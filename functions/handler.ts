@@ -1,11 +1,15 @@
-import type { ComparisonColumn } from './core/matrix.ts'
+import type { ComparisonColumn, ComparisonMatrix } from './core/matrix.ts'
 import type { Paper } from './core/paper.ts'
+import type { CitationWork } from './core/citations.ts'
 import type { SearchResult } from './providers/search.ts'
-import { APP_VERSION, DAILY_COMPARE_LIMIT } from './config.ts'
-import { RATE_LIMIT_RPM } from '../shared/config/limits.ts'
-import { classifySearch } from '../shared/contracts/source-errors.ts'
-import { structuredLog, type LogFields } from '../shared/log/structured-log.ts'
+import type { VerifyTarget } from './providers/glm.ts'
+import { mergeCellPatch, unknownTargets } from './core/draft-resume.ts'
+import { APP_VERSION, DAILY_COMPARE_LIMIT, VERIFY_PASS_ENABLED } from './config.ts'
+import { MAX_COMPARE_PAPERS, MIN_COMPARE_PAPERS, RATE_LIMIT_RPM } from './shared/config/limits.ts'
+import { classifySearch } from './shared/contracts/source-errors.ts'
+import { structuredLog, type LogFields } from './shared/log/structured-log.ts'
 import { createRateLimiter, type RateLimiter } from './platform/rate-limit.ts'
+import { serverKeyPresent } from './providers/glm.ts'
 
 export type CompareInput = {
   requestId: string
@@ -18,12 +22,20 @@ export type QuotaClaim = { status: QuotaStatus; slot: number | null }
 export type HandlerDeps = {
   search(query: string): Promise<SearchResult>
   compare(input: CompareInput): Promise<unknown>
+  /** G1 call 2: fills only the still-unknown cells; absent means the verify pass is unavailable. */
+  verify?(input: CompareInput, targets: VerifyTarget[]): Promise<ComparisonMatrix>
+  verifyPassEnabled?: boolean
+  /** T17 W1: referenced_works explorer; absent means the citation route is not configured. */
+  citations?(workId: string): Promise<CitationWork[]>
   quota: {
     claim(day: string, limit: number): Promise<QuotaClaim>
     release(day: string, slot: number): Promise<void>
+    /** G5: today's remaining budget, or null when the baseline is missing/corrupt/unreadable. */
+    remaining?(day: string, limit: number): Promise<number | null>
   }
   rateLimit?: RateLimiter
   rateLimitRpm?: number
+  dailyCompareLimit?: number
   now(): Date
 }
 export type Handler = (request: Request) => Promise<Response>
@@ -31,8 +43,6 @@ export type CreateHandler = (deps?: Partial<HandlerDeps>) => Handler
 
 /** 64 KiB of UTF-8 bytes, counted before decoding. */
 const MAX_COMPARE_BODY_BYTES = 64 * 1024
-const MIN_COMPARE_PAPERS = 2
-const MAX_COMPARE_PAPERS = 4
 const MAX_PAPER_ID_CHARS = 120
 const MAX_TITLE_CHARS = 500
 const MAX_ABSTRACT_CHARS = 6000
@@ -82,8 +92,9 @@ function traceFromHeader(header: string | null): { traceId: string; spanId: stri
   }
 }
 
-function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare'): boolean {
-  return pathname === `/${route}` || new RegExp(`^/functions/v1/[^/]+/${route}$`).test(pathname)
+function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare' | 'citations'): boolean {
+  // The published gateway strips /functions/v1 and forwards /app/<route>; local dev keeps the full path.
+  return pathname === `/${route}` || new RegExp(`^/(?:functions/v1/)?[^/]+/${route}$`).test(pathname)
 }
 
 /** Reads the body chunk by chunk and cancels the stream as soon as it passes the byte limit. */
@@ -167,6 +178,36 @@ function utcDay(now: Date): string {
   return now.toISOString().slice(0, 10)
 }
 
+/**
+ * G1: at most one extra model call, and only when the first matrix still has unknown cells AND a
+ * second quota slot can be claimed. A failed verify releases its slot and keeps the first matrix;
+ * the chain therefore never exceeds two calls and never spends quota it could not claim.
+ */
+async function maybeVerifyPass(
+  input: CompareInput,
+  matrix: ComparisonMatrix,
+  day: string,
+  limit: number,
+  deps: Partial<HandlerDeps>,
+): Promise<ComparisonMatrix> {
+  const enabled = deps.verifyPassEnabled ?? VERIFY_PASS_ENABLED
+  if (!enabled || !deps.verify || !deps.quota || matrix.unknown === 0) return matrix
+  const targets = unknownTargets(matrix)
+  if (targets.length === 0) return matrix
+  let claim: QuotaClaim
+  try { claim = await deps.quota.claim(day, limit) } catch { return matrix }
+  if (claim.status !== 'claimed') return matrix
+  try {
+    const patch = await deps.verify(input, targets)
+    return mergeCellPatch(matrix, patch)
+  } catch {
+    if (claim.slot !== null) {
+      try { await deps.quota.release(day, claim.slot) } catch { /* best effort */ }
+    }
+    return matrix
+  }
+}
+
 export const createHandler: CreateHandler = (deps = {}) => {
   // One limiter per handler instance: a per-request limiter would reset its window every call.
   const limiter = deps.rateLimit ?? createRateLimiter()
@@ -192,7 +233,8 @@ export const createHandler: CreateHandler = (deps = {}) => {
   }
   const routeLabel = matchesRoute(pathname, 'health') ? 'health'
     : matchesRoute(pathname, 'compare') ? 'compare'
-      : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
+      : matchesRoute(pathname, 'citations') ? 'citations'
+        : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
   const ctx = (requestId: string): LogFields => ({
     request_id: requestId, trace_id: traceId, span_id: spanId,
     route: routeLabel, method: request.method ?? 'GET', latency_ms: Date.now() - startedAt,
@@ -201,11 +243,21 @@ export const createHandler: CreateHandler = (deps = {}) => {
     if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
     structuredLog('INFO', 'request.start', ctx(genId))
     structuredLog('INFO', 'request.end', { ...ctx(genId), http_status: 200 })
+    let quotaRemaining: number | null = null
+    if (deps.quota?.remaining) {
+      try {
+        quotaRemaining = await deps.quota.remaining(
+          utcDay(deps.now?.() ?? new Date()), deps.dailyCompareLimit ?? DAILY_COMPARE_LIMIT,
+        )
+      } catch { quotaRemaining = null }
+    }
     return json({
       ok: true,
       version: APP_VERSION,
       search: deps.search ? 'configured' : 'not_configured',
       compare: deps.compare && deps.quota ? 'configured' : 'not_configured',
+      compareKey: serverKeyPresent() ? 'present' : 'missing',
+      quotaRemaining,
     })
   }
   if (matchesRoute(pathname, 'compare')) {
@@ -228,9 +280,10 @@ export const createHandler: CreateHandler = (deps = {}) => {
     structuredLog('INFO', 'request.start', ctx(rid))
     if (!deps.compare || !deps.quota) return failure('service_not_configured', ctx(rid))
     const day = utcDay(deps.now?.() ?? new Date())
+    const dailyLimit = deps.dailyCompareLimit ?? DAILY_COMPARE_LIMIT
     let claimResult: QuotaClaim
     try {
-      claimResult = await deps.quota.claim(day, DAILY_COMPARE_LIMIT)
+      claimResult = await deps.quota.claim(day, dailyLimit)
     } catch {
       return failure('quota_unavailable', ctx(rid))
     }
@@ -238,8 +291,8 @@ export const createHandler: CreateHandler = (deps = {}) => {
       structuredLog('WARN', 'quota.reject', {
         ...ctx(rid),
         limit_name: 'daily_compare_limit',
-        limit_value: DAILY_COMPARE_LIMIT,
-        observed_value: DAILY_COMPARE_LIMIT + 1,
+        limit_value: dailyLimit,
+        observed_value: dailyLimit + 1,
         error_code: 'QUOTA_EXCEEDED',
       })
       return failure('quota_exhausted', ctx(rid))
@@ -247,8 +300,9 @@ export const createHandler: CreateHandler = (deps = {}) => {
     if (claimResult.status !== 'claimed') return failure('quota_unavailable', ctx(rid))
     try {
       const result = await deps.compare(input)
+      const matrix = await maybeVerifyPass(input, (result as { matrix: ComparisonMatrix }).matrix, day, dailyLimit, deps)
       structuredLog('INFO', 'request.end', { ...ctx(rid), http_status: 200 })
-      return json(result)
+      return json({ ...(result as object), matrix })
     } catch (error) {
       // Return the slot so a failed compare never consumes a day's quota; a release failure
       // must not mask the original error, so it is swallowed here.
@@ -261,6 +315,30 @@ export const createHandler: CreateHandler = (deps = {}) => {
         return failure('upstream_timeout', ctx(rid))
       }
       return failure(error instanceof Error ? error.message : 'internal_error', ctx(rid))
+    }
+  }
+  if (matchesRoute(pathname, 'citations')) {
+    if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)
+    structuredLog('INFO', 'request.start', ctx(genId))
+    const rid = genId
+    const rateLimitedCitations = rateReject(rid)
+    if (rateLimitedCitations) return rateLimitedCitations
+    const workId = (new URL(request.url).searchParams.get('id') ?? '').trim()
+    if (!workId || workId.length > 200) return failure('invalid_input', ctx(rid))
+    if (!deps.citations) return failure('service_not_configured', ctx(rid))
+    try {
+      const citations = await deps.citations(workId)
+      structuredLog('INFO', 'request.end', { ...ctx(rid), http_status: 200, result_count: citations.length })
+      return json({ citations })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (error instanceof Error && (error.name === 'AbortError' || message === 'upstream_timeout')) {
+        return failure('upstream_timeout', ctx(rid))
+      }
+      // A missing work (404) is bad input; a 429 is the upstream rate limit; anything else is internal.
+      if (message === 'invalid_input' || message === 'upstream_http_404') return failure('invalid_input', ctx(rid))
+      if (message === 'upstream_http_429') return failure('upstream_rate_limited', ctx(rid))
+      return failure('internal_error', ctx(rid))
     }
   }
   if (!matchesRoute(pathname, 'search')) return json({ error: 'not_found' }, 404)

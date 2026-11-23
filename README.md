@@ -17,7 +17,7 @@
 - 环境：Node ≥ 24；浏览器回归使用本机 Edge（playwright-core），不下载浏览器。
 - `npm run verify`：test → typecheck → build → checkDist → 浏览器 e2e（真实构建产物），任一步非零即停，写出 manifest 与证据。
 - `npm run build` 产出 `dist/`；`npm run test:e2e` 在真实 dist 上跑五 suite + 编排断言 + 冻结截图。
-- 自动化测试**不调用真实模型**、不调用真实文献源（全 fixture）；本机不安装 Deno。
+- 自动化测试**不调用真实模型**、不调用真实文献源（全 fixture）；本机已装 Deno 2.9.2，契约测试 9/9 接进 `npm run verify`（deno-contract 步）；云端 Edge Function 兼容性以云端实测为准（已验收，见 `artifacts/cloud/`）。
 
 ## 数据与隐私
 

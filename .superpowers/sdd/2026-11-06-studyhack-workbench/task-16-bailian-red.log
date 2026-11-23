@@ -1,0 +1,82 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mD:/AIC智能体互联/code/yanban-studyhack[39m
+
+ [31m❯[39m tests/glm.test.ts [2m([22m[2m33 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[32m 64[2mms[22m[39m
+   [31m❯[39m GLM narrow adapter [2m(33)[22m
+[31m     [31m×[31m sends the pinned model contract to the fixed endpoint with the secret only in the server request[39m[32m 26[2mms[22m[39m
+[31m     [31m×[31m ignores model parameters smuggled into the input[39m[32m 2[2mms[22m[39m
+     [32m✓[39m never takes credentials from the request payload[32m 1[2mms[22m[39m
+     [32m✓[39m wraps untrusted paper text only inside numbered data blocks[32m 0[2mms[22m[39m
+     [32m✓[39m does not let paper text forge numbered block boundaries[32m 0[2mms[22m[39m
+     [32m✓[39m neutralizes delimiters that would reassemble after one removal pass[32m 0[2mms[22m[39m
+     [32m✓[39m carries column key and label as JSON data, not as instruction lines[32m 0[2mms[22m[39m
+     [32m✓[39m still parses and validates the JSON contract when the abstract injects instructions[32m 0[2mms[22m[39m
+     [32m✓[39m clips every abstract to the model budget[32m 0[2mms[22m[39m
+     [32m✓[39m strips exactly one Markdown JSON code fence[32m 0[2mms[22m[39m
+     [32m✓[39m does not strip a second fence[32m 0[2mms[22m[39m
+     [32m✓[39m rejects invalid JSON before the matrix validator runs[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: null[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: a string[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: an object[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: non-array items[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: object items[32m 0[2mms[22m[39m
+     [32m✓[39m rejects a JSON payload that is not an item list: a number[32m 0[2mms[22m[39m
+     [32m✓[39m keeps a successful empty list as an all-unknown matrix[32m 1[2mms[22m[39m
+     [32m✓[39m validates fabricated numbers to unknown only after a successful model response[32m 0[2mms[22m[39m
+     [32m✓[39m fails closed without a server-side secret and makes no network call[32m 0[2mms[22m[39m
+     [32m✓[39m has no ambient credential source in a non-Deno runtime[32m 0[2mms[22m[39m
+     [32m✓[39m maps 429 rate limiting to a stable code without the upstream body[32m 0[2mms[22m[39m
+     [32m✓[39m maps 401 rejected key to a stable code without the upstream body[32m 0[2mms[22m[39m
+     [32m✓[39m maps 403 rejected key to a stable code without the upstream body[32m 0[2mms[22m[39m
+     [32m✓[39m maps 500 upstream failure to a stable code without the upstream body[32m 0[2mms[22m[39m
+     [32m✓[39m maps 503 unavailable upstream to a stable code without the upstream body[32m 0[2mms[22m[39m
+     [32m✓[39m rejects an unusable response envelope[32m 0[2mms[22m[39m
+     [32m✓[39m aborts a hanging upstream call at the 45 second deadline[32m 2[2mms[22m[39m
+     [32m✓[39m keeps a fetch rejection that lands after the deadline away from the process[32m 23[2mms[22m[39m
+     [32m✓[39m logs only the call event and the verified requestId[32m 1[2mms[22m[39m
+     [32m✓[39m exposes only the stable provider error codes[32m 0[2mms[22m[39m
+     [32m✓[39m calls the upstream exactly once, including on failure[32m 1[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/glm.test.ts[2m > [22mGLM narrow adapter[2m > [22msends the pinned model contract to the fixed endpoint with the secret only in the server request
+[31m[1mAssertionError[22m: expected 'https://open.bigmodel.cn/api/paas/v4/…' to be 'https://dashscope.aliyuncs.com/compat…' // Object.is equality[39m
+
+Expected: [32m"https://[7mdashscope.aliyuncs.com/compatible-mode[27m/v[7m1[27m/chat/completions"[39m
+Received: [31m"https://[7mopen.bigmodel.cn/api/paas[27m/v[7m4[27m/chat/completions"[39m
+
+[36m [2m❯[22m tests/glm.test.ts:[2m74:26[22m[39m
+    [90m 72|[39m     [35mconst[39m seen[33m:[39m [33mSeen[39m[] [33m=[39m []
+    [90m 73|[39m     const result = await compareWithGlm(validCompareInput, providerOpt…
+    [90m 74|[39m     expect(GLM_ENDPOINT).toBe('https://dashscope.aliyuncs.com/compatib…
+    [90m   |[39m                          [31m^[39m
+    [90m 75|[39m     [34mexpect[39m([33mGLM_MODEL[39m)[33m.[39m[34mtoBe[39m([32m'glm-5.2-fast-preview'[39m)
+    [90m 76|[39m     [34mexpect[39m(seen)[33m.[39m[34mtoHaveLength[39m([34m1[39m)
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/glm.test.ts[2m > [22mGLM narrow adapter[2m > [22mignores model parameters smuggled into the input
+[31m[1mAssertionError[22m: expected undefined to be false // Object.is equality[39m
+
+[32m- Expected:[39m
+false
+
+[31m+ Received:[39m
+undefined
+
+[36m [2m❯[22m tests/glm.test.ts:[2m106:37[22m[39m
+    [90m104|[39m     [34mexpect[39m(payload[33m.[39mtemperature)[33m.[39m[34mtoBe[39m([34m0[39m)
+    [90m105|[39m     [34mexpect[39m(payload[33m.[39mmax_tokens)[33m.[39m[34mtoBe[39m([34m1800[39m)
+    [90m106|[39m     [34mexpect[39m(payload[33m.[39menable_thinking)[33m.[39m[34mtoBe[39m([35mfalse[39m)
+    [90m   |[39m                                     [31m^[39m
+    [90m107|[39m     [34mexpect[39m(payload)[33m.[39mnot[33m.[39m[34mtoHaveProperty[39m([32m'top_p'[39m)
+    [90m108|[39m     [34mexpect[39m(payload)[33m.[39mnot[33m.[39m[34mtoHaveProperty[39m([32m'timeoutMs'[39m)
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m31 passed[39m[22m[90m (33)[39m
+[2m   Start at [22m 17:44:48
+[2m   Duration [22m 376ms[2m (transform 43%, tests 39%, import 14%, worker 4%)[22m
+

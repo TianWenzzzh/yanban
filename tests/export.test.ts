@@ -63,6 +63,82 @@ describe('visible papers and export consistency', () => {
   })
 })
 
+describe('project Markdown comparison evidence', () => {
+  it('exports the displayed columns and binds each quote to its paper ID even when the library is filtered', () => {
+    const first = { ...read, source: 'crossref' as const, doi: '10.1234/first' }
+    const second = { ...paper('同名', 'favorite', 'A different abstract.'), title: first.title, source: 'openalex' as const }
+    const current: ComparisonMatrix = {
+      ...matrix,
+      columns: [columns[1], columns[0]],
+      rows: [
+        { ...matrix.rows[0], cells: { ...matrix.rows[0].cells, old: { value: '已移除列的值', evidence: first.abstract } } },
+        { id: second.id, title: second.title, cells: { method: { value: '使用其他方法', evidence: second.abstract } } },
+      ],
+    }
+    const markdown = projectToMarkdown(project, [], { matrix: current, papers: [second, first] })
+    const appendix = markdown.split('## 当前比较的证据\n')[1]
+    expect(appendix).toBeDefined()
+    const [firstRow, secondRow] = appendix.split('### 已读论文\n').slice(1)
+    expect(firstRow).toContain('- 来源：crossref\n- 文献 ID：已读\n- DOI：10.1234/first\n- 链接：https://arxiv.org/abs/已读')
+    expect(firstRow).toContain('- 指标：未知\n- 方法：ReAct\n  - 摘要引句：ReAct abstract')
+    expect(secondRow).toContain('- 来源：openalex\n- 文献 ID：同名')
+    expect(secondRow).toContain('- 方法：使用其他方法\n  - 摘要引句：A different abstract.')
+    expect(secondRow).not.toContain('ReAct abstract')
+    expect(appendix).not.toContain('已移除列的值')
+  })
+
+  it('marks title-only and unsupported cells as unknown instead of attaching a misleading quote', () => {
+    const current: ComparisonMatrix = {
+      ...matrix,
+      rows: [{
+        ...matrix.rows[0],
+        cells: {
+          method: { value: '标题推断值', evidence: read.title },
+          metric: { value: '提高 99%', evidence: 'ReAct abstract' },
+        },
+      }],
+    }
+    const markdown = projectToMarkdown(project, [], { matrix: current, papers: [read] })
+    expect(markdown).toContain('- 方法：未知\n- 指标：未知')
+    expect(markdown).not.toMatch(/摘要引句|标题推断值|提高 99%/)
+  })
+
+  it('uses the source span when whitespace differs and keeps Markdown syntax literal', () => {
+    const source = { ...read, abstract: 'ReAct  uses [memory] and <notes>.' }
+    const current: ComparisonMatrix = {
+      ...matrix,
+      rows: [{
+        ...matrix.rows[0],
+        cells: { method: { value: 'ReAct', evidence: 'ReAct uses [memory] and <notes>.' } },
+      }],
+    }
+    const markdown = projectToMarkdown(project, [], { matrix: current, papers: [source] })
+    expect(markdown).toContain('  - 摘要引句：ReAct  uses \\[memory\\] and \\<notes\\>.')
+  })
+
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('preserves %s inside a multiline abstract quote', (_name, newline) => {
+    const source = { ...read, abstract: `ReAct uses memory.${newline}${newline}It records a trace.` }
+    const current: ComparisonMatrix = {
+      ...matrix,
+      rows: [{
+        ...matrix.rows[0],
+        cells: { method: { value: 'ReAct', evidence: 'ReAct uses memory. It records a trace.' } },
+      }],
+    }
+    const markdown = projectToMarkdown(project, [], { matrix: current, papers: [source] })
+    expect(markdown).toContain(`  - 摘要引句：\n\n        ReAct uses memory.${newline}        ${newline}        It records a trace.\n- 指标：未知`)
+  })
+
+  it('keeps numbered and bulleted column labels at the same list level as other cells', () => {
+    const current: ComparisonMatrix = {
+      ...matrix,
+      columns: [{ key: 'method', label: '1. 方法' }, { key: 'metric', label: '+ 指标' }],
+    }
+    const markdown = projectToMarkdown(project, [], { matrix: current, papers: [read] })
+    expect(markdown).toContain('- 1\\. 方法：ReAct\n  - 摘要引句：ReAct abstract\n- \\+ 指标：未知')
+  })
+})
+
 describe('safe cell escaping', () => {
   it('quotes commas, quotes and newlines in CSV cells', () => {
     const input = { ...read, title: 'A "quoted", title', abstract: 'first line\nsecond line' }

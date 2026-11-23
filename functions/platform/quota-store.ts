@@ -63,6 +63,26 @@ export async function claimDailyQuota(
 }
 
 /**
+ * G5: reads today's remaining budget. A missing or corrupt baseline is `null` (unknown), never 0
+ * and never the full limit — the same discipline the evidence gate applies to an unverifiable cell.
+ */
+export async function readQuotaRemaining(
+  store: QuotaStore,
+  day: string,
+  limit = 60,
+): Promise<number | null> {
+  let slots: number[]
+  try { slots = await store.listClaimed(day, limit) } catch { return null }
+  if (!Array.isArray(slots)) return null
+  const used = new Set<number>()
+  for (const slot of slots) {
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 1 || slot > limit) return null
+    used.add(slot)
+  }
+  return Math.max(0, limit - used.size)
+}
+
+/**
  * Adapts the injected client to the slot algorithm. A returned row means the slot was claimed;
  * empty rows mean a unique-key conflict (false). Any error or transport rejection throws, which
  * claimDailyQuota maps to `{ status: 'unavailable', slot: null }` — an error is never treated

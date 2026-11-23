@@ -1,0 +1,36 @@
+{
+  "label": "构造示例·非真实测量",
+  "query": "reasoning agents and tool use",
+  "abstract": "On held-out ToolTalk, MRIF obtains a Brier score of 0.141; some metrics improved.",
+  "bare": {
+    "title": "裸模型总结（构造示例）",
+    "claims": [
+      "该方法让所有指标都提高了。",
+      "在全部数据集上均优于基线。",
+      "定理常数为 0.999。"
+    ]
+  },
+  "audited": {
+    "title": "研伴核对后（同一摘要）",
+    "rows": [
+      {
+        "claim": "该方法让所有指标都提高了。",
+        "verdict": "过度概括",
+        "span": "some metrics improved",
+        "note": "原文仅称部分指标改善；改写须保留「部分」。"
+      },
+      {
+        "claim": "在全部数据集上均优于基线。",
+        "verdict": "条件丢失",
+        "span": "On held-out ToolTalk",
+        "note": "结论仅限 held-out ToolTalk，不能推广到全部数据集。"
+      },
+      {
+        "claim": "定理常数为 0.999。",
+        "verdict": "原文未出现",
+        "span": "",
+        "note": "摘要无该常数；标未知，不替作者补。"
+      }
+    ]
+  }
+}

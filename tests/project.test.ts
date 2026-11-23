@@ -73,10 +73,21 @@ it('rejects a parseable project whose matrixCache value is malformed instead of 
   expect(storage.getItem('yanban.projects.v1')).toBe(payload)
 })
 
+it('preserves unreadable screening history instead of opening and potentially overwriting it', () => {
+  const payload = JSON.stringify([{
+    ...createProject('topic'),
+    screeningHistory: [{ id: 'p1', source: 'crossref', doi: '10.1/x', status: 'unrecognized', exclusionReason: '' }],
+  }])
+  const storage = memoryStorage({ 'yanban.projects.v1': payload })
+  expect(() => createProjectStore(storage).loadProjects()).toThrow('corrupt_storage')
+  expect(storage.getItem('yanban.projects.v1')).toBe(payload)
+})
+
 it('round-trips a fully valid stored project carrying papers and a cached matrix', () => {
   const project = {
     ...createProject('topic'), papers: [storedPaper()], matrixCache: { k: storedMatrix() },
     seenKeys: ['doi:10.1/x'], lastCheckFailedSources: ['arxiv' as const],
+    screeningHistory: [{ id: 'p2', source: 'crossref' as const, doi: '10.1/y', status: 'excluded' as const, exclusionReason: '缺少对照组' }],
   }
   const storage = memoryStorage()
   const store = createProjectStore(storage)

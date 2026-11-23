@@ -26,9 +26,28 @@ const verifyDir = join(projectRoot, 'artifacts', `${stamp}-verify`)
 const e2eDir = join(projectRoot, 'artifacts', `${stamp}-e2e`)
 mkdirSync(verifyDir, { recursive: true })
 
+// The Deno contract gate needs a Deno runtime. On Windows `spawnSync('deno')` cannot run the
+// npm shim, so resolve the real executable: DENO_BIN -> pinned platform package -> PATH.
+// If none is found the step still fails (never skipped): a missing runtime must not look green.
+function resolveDenoExecutable() {
+  if (process.env.DENO_BIN) return process.env.DENO_BIN
+  const platformPackages = [
+    ['win32', 'x64', 'deno.exe'],
+    ['win32', 'arm64', 'deno.exe'],
+    ['linux', 'x64', 'deno'],
+    ['darwin', 'arm64', 'deno'],
+    ['darwin', 'x64', 'deno'],
+  ]
+  for (const [os, arch, bin] of platformPackages) {
+    const candidate = join(projectRoot, 'node_modules', '@deno', `${os}-${arch}`, bin)
+    if (existsSync(candidate)) return candidate
+  }
+  return 'deno'
+}
+
 const STEPS = [
   { name: 'test', args: [join('node_modules', 'vitest', 'vitest.mjs'), 'run'] },
-  { name: 'deno-contract', cmd: 'deno', args: ['test', join('shared', 'contracts', 'source-errors.test.ts')] },
+  { name: 'deno-contract', cmd: resolveDenoExecutable(), args: ['test', join('functions', 'shared', 'contracts', 'source-errors.test.ts')] },
   { name: 'typecheck', args: [join('node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'] },
   { name: 'build', args: [join('scripts', 'build.mjs')] },
   { name: 'checkDist', args: [join('scripts', 'verify-dist.mjs')] },

@@ -132,6 +132,18 @@ describe('daily quota through the real compare route', () => {
     expect(store.claimed.has(2)).toBe(true)
   })
 
+  it('honors an injected daily limit of 2 on the real route: two model calls, third 429', async () => {
+    const store = memoryStore()
+    const compare = vi.fn().mockResolvedValue(MATRIX_RESULT)
+    const handler = createHandler({ compare, quota: createDailyQuota(store), now: fixedNow, dailyCompareLimit: 2 })
+    const responses = await Promise.all([
+      handler(compareRequest()), handler(compareRequest()), handler(compareRequest()),
+    ])
+    expect(compare).toHaveBeenCalledTimes(2)
+    expect(responses.map(response => response.status).sort((a, b) => a - b)).toEqual([200, 200, 429])
+    expect(store.claimed.size).toBe(2)
+  })
+
   it('releases the slot and returns the provider code when the compare fails', async () => {
     const store = memoryStore()
     const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))

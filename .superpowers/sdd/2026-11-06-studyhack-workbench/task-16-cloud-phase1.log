@@ -1,0 +1,8 @@
+STEP hero-anon {"h1":"不只找到论文，更让课题接着走。"}
+STEP health {"status":403,"body":{"code":"BOT_DETECTED","message":"Access denied. Automated tools are not allowed."}}
+STEP sample-entry-probe {"sampleButtons":0,"sampleLinks":0}
+STEP search-anon {"articles":0,"alertTexts":["检索服务拒绝本次访问。本次没有可展示的缓存结果，重新检索即可。"],"statusTexts":["检索未成功，本机没有可展示的缓存结果。","点击「检查新文献」按当前检索式复查，不会自动推送。","选择 2–4 篇有摘要的论文后点击「开始比较」。"]}
+STEP refresh-anon {"articlesAfterReload":0}
+STEP followup-anon {"skipped":"button disabled"}
+EVIDENCE_DIR D:\AIC智能体互联\code\yanban-studyhack\artifacts\cloud\20261113T090143Z
+ACCEPTANCE_PHASE1_DONE

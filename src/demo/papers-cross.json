@@ -1,0 +1,8 @@
+{
+  "fetchedAt": "2026-11-14T00:00:00.000Z",
+  "papers": [
+    { "id": "x1", "title": "Graph neural networks for molecular property prediction", "abstract": "We predict molecular properties with graph neural networks; the RMSE drops by 12 percent on QM9.", "authors": ["A. Chemist"], "year": 2023, "doi": "10.9000/x1", "url": "https://example.org/x1" },
+    { "id": "x2", "title": "Machine learning force fields for chemistry", "abstract": "Machine learning force fields accelerate molecular dynamics; accuracy remains near DFT.", "authors": ["B. Physicist"], "year": 2024, "doi": "10.9000/x2", "url": "https://example.org/x2" },
+    { "id": "x3", "title": "A chemistry benchmark survey", "abstract": "We survey benchmarks for molecular machine learning.", "authors": ["C. Reviewer"], "year": 2022, "doi": "10.9000/x3", "url": "https://example.org/x3" }
+  ]
+}

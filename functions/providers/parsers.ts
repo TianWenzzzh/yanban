@@ -77,7 +77,7 @@ export function parseCrossref(payload: unknown): Paper[] {
   })
 }
 
-function openAlexAbstract(value: unknown): string {
+export function openAlexAbstract(value: unknown): string {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
   const words: string[] = []
   for (const [word, positions] of Object.entries(value as ObjectValue)) {
@@ -114,6 +114,7 @@ export function parseOpenAlex(payload: unknown): Paper[] {
       id, title, abstract: openAlexAbstract(item.abstract_inverted_index), authors,
       year: year(item.publication_year), doi: text(item.doi, 500) || null,
       url: text(location.landing_page_url) || id,
+      retracted: item.is_retracted === true ? true : undefined,
     })]
   })
 }

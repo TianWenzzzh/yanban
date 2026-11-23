@@ -154,6 +154,43 @@ const FACES = [
     },
   },
   {
+    face: '核对面板', slug: 'drawer-audit', seedSample: true,
+    trigger: 'seed the frozen sample; open the first evidence cell; scroll the token audit + fact-card tools into view',
+    act: async page => {
+      await matrixTable(page).waitFor()
+      await firstCellButton(page).click()
+      await evidenceDrawer(page).waitFor()
+      await page.locator('.drawer__audit').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '筛选计数', slug: 'screening', seedSample: true,
+    trigger: 'seed the frozen sample; scroll the PRISMA-style screening count boxes into view',
+    act: async page => {
+      await page.locator('.screening').waitFor()
+      await page.locator('.screening').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '故事线', slug: 'storyline', seedSample: true,
+    trigger: 'seed the frozen sample; toggle 故事线; scroll the role-chain view into view',
+    act: async page => {
+      await matrixTable(page).waitFor()
+      await page.getByRole('button', { name: '故事线' }).click()
+      await page.locator('.storyline').waitFor()
+      await page.locator('.storyline').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '对照演示', slug: 'contrast', seedSample: true,
+    trigger: 'seed the frozen sample; toggle 对照演示 (constructed example, labelled); scroll into view',
+    act: async page => {
+      await page.getByRole('button', { name: '对照演示' }).click()
+      await page.locator('.contrast').waitFor()
+      await page.locator('.contrast').scrollIntoViewIfNeeded()
+    },
+  },
+  {
     face: '追新', slug: 'follow-up',
     search: index => (index === 0 ? ok([FU_A, FU_B, FU_C]) : ok([FU_A, FU_B, FU_C, FU_D])),
     trigger: 'live search fixture (3 papers) -> 检查新文献 (a 4th is fresh) -> 追新 result; scroll region into view',
@@ -180,12 +217,89 @@ const FACES = [
     },
   },
   {
+    face: '暗色首屏', slug: 'dark-hero', theme: 'dark',
+    trigger: 'persisted dark preference; hero (h1 + tagline + search) at scroll top',
+    act: async page => {
+      await input(page).waitFor()
+      await page.evaluate(() => window.scrollTo(0, 0))
+    },
+  },
+  {
+    face: '暗色矩阵', slug: 'dark-matrix', theme: 'dark', seedSample: true,
+    trigger: 'persisted dark preference; cached 3x4 matrix scrolled into view',
+    act: async page => {
+      await matrixTable(page).waitFor()
+      await matrixRegion(page).scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '命令面板', slug: 'palette',
+    trigger: 'Ctrl+K opens the command palette with real actions',
+    act: async page => {
+      await input(page).waitFor()
+      await page.keyboard.press('Control+k')
+      await page.getByRole('dialog', { name: '命令面板' }).waitFor()
+    },
+  },
+  {
     face: '移动抽屉', slug: 'mobile-drawer', seedSample: true,
     trigger: 'seed the frozen sample; open the evidence drawer (the drawer fitted at 390px); DOM overflow probe recorded at the real viewport',
     act: async page => {
       await matrixTable(page).waitFor()
       await firstCellButton(page).click()
       await evidenceDrawer(page).waitFor()
+    },
+  },
+  {
+    face: '执行轨迹', slug: 'trace',
+    trigger: 'B0 T06/T07/T08: live search fixture (3 papers), then expand 执行轨迹 so the recorded steps, FSM phase pill, latency and quota meters are visible',
+    search: () => ok([ST_A, ST_B]),
+    act: async page => {
+      await input(page).fill('reasoning agents')
+      await searchButton(page).click()
+      await page.locator('.paper__title a').first().waitFor()
+      await page.locator('.trace__toggle').click()
+      await page.locator('.trace__item').first().waitFor()
+      await page.locator('.trace').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '阅读模式', slug: 'reading-mode', seedSample: true,
+    trigger: 'B0 T10: seed the frozen sample; press 阅读模式 (aria-pressed=true) so the matrix switches to the serif wide-measure reading view',
+    act: async page => {
+      await matrixTable(page).waitFor()
+      await page.getByRole('button', { name: '阅读模式' }).click()
+      await page.locator('.reading-mode').waitFor()
+      await matrixRegion(page).scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    face: '失败归因', slug: 'failure-attribution', compareFailure: true,
+    trigger: 'B0 T09/T11: live search fixture, select 2 papers, compare answers 429 quota_exhausted -> attribution line + 继续上次未完成的比较 resume control',
+    search: () => ok([ST_A, ST_B]),
+    act: async page => {
+      await input(page).fill('reasoning agents')
+      await searchButton(page).click()
+      await page.locator('.paper__title a').first().waitFor()
+      const region = matrixRegion(page)
+      const titles = (await page.locator('.paper__title a').allInnerTexts()).slice(0, 2)
+      for (const title of titles) {
+        const box = region.getByRole('checkbox', { name: title })
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          if (await box.isChecked().catch(() => false)) break
+          if (Date.now() >= deadline) throw new Error(`capture: selecting 《${title}》 never stuck`)
+          if (await box.isEnabled().catch(() => false)) await box.click({ timeout: 1_500 }).catch(() => undefined)
+          await sleep(80)
+        }
+      }
+      await region.getByRole('button', { name: '开始比较', exact: true }).click()
+      const confirm = region.getByRole('button', { name: '确认发送并比较' })
+      await confirm.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
+      if (await confirm.count() > 0) await confirm.click()
+      await page.locator('.failure-attribution').waitFor()
+      await page.locator('.draft-resume').waitFor()
+      await page.locator('.failure-attribution').scrollIntoViewIfNeeded()
     },
   },
 ]
@@ -201,6 +315,7 @@ async function captureFace(browser, harness, viewport, face, captureDir, sampleR
     page.on('request', request => { if (!request.url().startsWith(harness.baseUrl)) blocked.push(request.url()) })
 
     if (face.seedSample) await context.addInitScript(seedInit(sampleRaw))
+    if (face.theme) await context.addInitScript(theme => sessionStorage.setItem('yanban-theme', theme), face.theme)
 
     // Same-origin guard: only the preview origin may be reached; everything else is aborted.
     await context.route('**/*', route => {
@@ -219,10 +334,18 @@ async function captureFace(browser, harness, viewport, face, captureDir, sampleR
     })
     await context.route(COMPARE_ROUTE, async route => {
       // No capture face triggers a live compare; fulfil defensively so nothing reaches a real model.
-      try { await route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ requestId: 'capture', matrix: { columns: [], rows: [], filled: 0, total: 0, unknown: 0 } }) }) } catch { /* cancelled */ }
+      try {
+        if (face.compareFailure) {
+          await route.fulfill({ status: 429, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ error: 'quota_exhausted' }) })
+          return
+        }
+        await route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ requestId: 'capture', matrix: { columns: [], rows: [], filled: 0, total: 0, unknown: 0 } }) })
+      } catch { /* cancelled */ }
     })
 
     await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+    // Static evidence: freeze motion so entrance/reveal animations never catch a half-faded frame.
+    await page.evaluate(() => document.documentElement.style.setProperty('--site-motion', '0'))
     await face.act(page)
     await sleep(250) // post-interaction / post-resize repaint settle (instrument discipline)
     const probe = await domProbe(page)

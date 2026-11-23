@@ -1,5 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+import { cellAttribution } from '../../functions/core/attribution'
+import { extractConditions, verbatimSentence } from '../../functions/core/factcard'
+import { evidenceStrength } from '../../functions/core/evidence-strength'
 import type { MatrixCell } from '../../functions/core/matrix'
 import type { Paper } from '../../functions/core/paper'
 
@@ -23,6 +26,8 @@ function highlight(abstract: string, evidence: string): { before: string; matche
   return { before: abstract.slice(0, at), matched: evidence, after: abstract.slice(at + evidence.length) }
 }
 
+const SOURCE_LABEL: Record<string, string> = { crossref: 'Crossref', openalex: 'OpenAlex', arxiv: 'arXiv', sample: '冻结示例' }
+
 export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const originRef = useRef<HTMLElement | null>(null)
@@ -45,6 +50,20 @@ export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Pr
   }, [])
 
   const mark = highlight(paper.abstract, cell.evidence)
+  const [copyState, setCopyState] = useState<'idle' | 'ok' | 'fail'>('idle')
+  const [verbatimState, setVerbatimState] = useState<'idle' | 'ok' | 'fail'>('idle')
+  const citation = `${paper.title}（${paper.year ?? '无年份'}）. 结论：${cell.value}。依据：${cell.evidence === '' ? '无连续原文依据' : cell.evidence}`
+  const copyCitation = () => {
+    if (navigator.clipboard === undefined) { setCopyState('fail'); return }
+    navigator.clipboard.writeText(citation).then(() => setCopyState('ok')).catch(() => setCopyState('fail'))
+  }
+  const copyVerbatim = () => {
+    if (navigator.clipboard === undefined) { setVerbatimState('fail'); return }
+    navigator.clipboard.writeText(verbatimSentence(cell)).then(() => setVerbatimState('ok')).catch(() => setVerbatimState('fail'))
+  }
+  const attribution = cellAttribution(cell, paper.abstract)
+  const conditions = extractConditions(cell.evidence)
+  const STATE_LABEL: Record<string, string> = { span: '在所引原文内', 'abstract-only': '仅摘要他句', missing: '原文未出现' }
 
   return (
     <dialog ref={dialogRef} className="drawer" aria-modal="true" aria-labelledby="drawer-title">
@@ -55,6 +74,7 @@ export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Pr
       <p className="drawer__column">比较列：{columnLabel}</p>
       <h3 className="drawer__paper">{paper.title}</h3>
       <p className="drawer__value">结论：{cell.value}</p>
+      <p className="drawer__note">摘要级核对：依据为摘要连续原文，不承诺页码与全文。</p>
       {mark === null
         ? (
           <>
@@ -63,6 +83,29 @@ export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Pr
           </>
         )
         : <p className="drawer__abstract">{mark.before}<mark>{mark.matched}</mark>{mark.after}</p>}
+      <ul className="drawer__meta">
+        <li>来源：{SOURCE_LABEL[paper.source] ?? paper.source}</li>
+        <li>年份：{paper.year ?? '未知'}</li>
+        {paper.doi !== null && paper.doi !== '' && <li>DOI：{paper.doi}</li>}
+      </ul>
+      <p className="drawer__conditions">适用条件：{conditions.length > 0 ? conditions.join('；') : '原文未声明'}</p>
+      <p className="drawer__strength">证据强度：{evidenceStrength(cell.evidence).label}</p>
+      <section className="drawer__audit" aria-label="数字与专名核对">
+        <h3>数字与专名核对</h3>
+        <ul className="drawer__tokens">
+          {attribution.perToken.map(t => (
+            <li key={t.token} data-state={t.state}>
+              <span className="drawer__token">{t.token}</span>
+              <span className="drawer__token-state">{STATE_LABEL[t.state]}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <div className="drawer__tools">
+        <button type="button" onClick={copyVerbatim}>复制逐字句</button>
+        <button type="button" onClick={copyCitation}>复制引用</button>
+        <p role="status">{verbatimState === 'ok' ? '逐字句已复制：含适用条件与原文。' : verbatimState === 'fail' ? '复制失败：浏览器未允许剪贴板。' : copyState === 'ok' ? '引用已复制到剪贴板。' : copyState === 'fail' ? '复制失败：浏览器未允许剪贴板。' : '默认复制逐字句（条件＋原文）；复制引用为改述句。'}</p>
+      </div>
     </dialog>
   )
 }

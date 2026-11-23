@@ -22,7 +22,7 @@ export default function TopicSearch({ loading, statusText, onSubmit }: Props) {
   // Enter is handled here so a deliberate new query can still supersede a running search
   // while the submit button itself stays disabled against double clicks.
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter') return
+    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey) return
     event.preventDefault()
     const query = value.trim()
     if (query === '') return

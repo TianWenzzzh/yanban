@@ -1,4 +1,5 @@
 import type { Paper } from './paper.ts'
+import { boundaryHas, latinTokens, numericTokens, QUANTIFIERS } from './attribution.ts'
 
 export const UNKNOWN = '未知'
 export type ComparisonColumn = { key: string; label: string }
@@ -37,7 +38,7 @@ export function isComparisonMatrix(value: unknown): value is ComparisonMatrix {
   return typeof matrix.filled === 'number' && typeof matrix.total === 'number' && typeof matrix.unknown === 'number'
 }
 
-export const MATRIX_VALIDATOR_VERSION = '1'
+export const MATRIX_VALIDATOR_VERSION = '2'
 export function matrixCacheKey(
   papers: Paper[], columns: ComparisonColumn[], validator = MATRIX_VALIDATOR_VERSION,
 ): string {
@@ -51,9 +52,13 @@ export function matrixCacheKey(
 const NO_CONTENT = ['未提供', '没有提供', '未提及', '未说明', '未给出', '原文未', 'not provided', '未报告']
 const norm = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-function unsupported(answer: string, source: string): boolean {
-  const tokens = answer.match(/\d+(?:[.,]\d+)?|[A-Za-z][A-Za-z0-9+._-]{1,}/g) ?? []
-  return tokens.some(token => !source.includes(token))
+/** E1/E2 (survey R9): numbers and quantifiers must live in the CITED span, with numeric boundaries
+ *  (paper-qa name_in_text pattern); latin names may still come from anywhere in title+abstract. */
+function unsupported(answer: string, source: string, evidence: string): boolean {
+  const span = norm(evidence)
+  if (numericTokens(answer).some(token => !boundaryHas(span, token))) return true
+  if (QUANTIFIERS.some(q => answer.includes(q) && !evidence.includes(q))) return true
+  return latinTokens(answer).some(token => !norm(source).includes(token))
 }
 
 export function validateCell(input: unknown, source: string): MatrixCell {
@@ -64,7 +69,7 @@ export function validateCell(input: unknown, source: string): MatrixCell {
   const evidence = value.evidence.trim()
   if (!answer || answer === UNKNOWN || NO_CONTENT.some(text => answer.includes(text))) return { value: UNKNOWN, evidence: '' }
   if (answer.length > 160 || evidence.length > 220 || !evidence) return { value: UNKNOWN, evidence: '' }
-  if (!norm(source).includes(norm(evidence)) || unsupported(answer, source)) return { value: UNKNOWN, evidence: '' }
+  if (!norm(source).includes(norm(evidence)) || unsupported(answer, source, evidence)) return { value: UNKNOWN, evidence: '' }
   return { value: answer, evidence }
 }
 

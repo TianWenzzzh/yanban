@@ -1,0 +1,4 @@
+[
+  { "id": "x1", "metric": { "answer": "RMSE drops by 12 percent", "evidence": "the RMSE drops by 12 percent on QM9" } },
+  { "id": "x2", "method": { "answer": "Machine learning force fields", "evidence": "Machine learning force fields accelerate molecular dynamics" } }
+]
