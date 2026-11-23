@@ -13,18 +13,18 @@
 | 队长阿里云学生验证 | ✅ 已完成（2026-11-13 15:35，**12-13 到期**） | 同上；决赛若核验学生身份须 12-13 前重验 |
 | 另两名成员阿里云学生验证 | 🟡 **待你催办**（须本人完成） | 截图落盘 `artifacts/<stamp>-certification/` |
 | 作品发布到 Qoder Sites | ✅ 已完成（2026-11-24，standing 授权后执行） | 入口资产 `assets/index-dSO8Xvsh.js`（sha256 `8420f9c4…`）；公网未登录 headed 验收 RC=0，0 控制台错误/0 失败请求 |
-| 公网未登录主流程验收 | ✅ 已完成 | `artifacts/cloud/20261123T094839Z-candidate-acceptance/` |
- | **公网画面目视签收** | 🟡 **待你签收** | 43 页待签 PDF：`artifacts/cloud/20261123T142757Z-republish/visual-review-pending.pdf`（本会话 agent 侧图像通道无可见像素，正对照已证仪器失效，故目视签收交你） |
-| 演示视频（当前线上版） | ✅ 已重录 | `artifacts/demo-video-20261123T131246Z/demo.mp4`（105.9s，14 条中文字幕，含排除理由步骤）；旧 11-14 版视频作废 |
+| 公网未登录主流程验收 | ✅ 已完成（冻结轮） | `artifacts/cloud/20261123T164127Z-v5-freeze-acceptance/`（RC=0，0 控制台错误/0 失败请求；11-23 轮证据在 `artifacts/cloud/20261123T094839Z-candidate-acceptance/`） |
+| **公网画面目视签收** | 🟡 **待你签收** | 冻结轮可勾选签收页（51 帧，自包含）：`artifacts/20261123T163328Z-v5-b3/visual-signoff/signoff.html`（浏览器打开→逐帧选「通过/有问题/跳过」→点「导出 JSON」）；11-23 轮 43 页待签 PDF 仍在 `artifacts/cloud/20261123T142757Z-republish/visual-review-pending.pdf`（agent 侧图像通道对 PNG/JPEG 无可见像素，纯色正对照已证仪器失效，故目视签收交你） |
+| 演示视频（当前线上版） | ✅ 已重录（冻结版） | `artifacts/demo-video-20261123T164355Z/demo.mp4`（基址＝现役线上冻结版 v0.2.0-roadshow，14 条中文字幕）；11-23 与 11-14 版视频作废 |
 | 真实课题闭环（1 个） | ✅ 已完成（ReAct vs ReAcTable） | `artifacts/cloud/20261123T100500Z-real-topic-react/findings.md` |
-| 帖子草稿与 Q&A | ✅ 已同步到当前线上版本 | `docs/competition/submission-post.md`、`rehearsal.md` |
+| 帖子草稿与 Q&A | ✅ 已同步到冻结版 | `docs/competition/submission-post.md`、`rehearsal.md` |
 | 作者署名 / 动机原话 / Qoder 显示名 / 成员分工 | 🟡 **待你提供** | 见 §2 |
 | Sites 访问白名单申请 | 🟡 **待你提交**（未提交） | 见 §3c；只解除访问次数限制，不改模型配额 |
 | 五名真实学生邀测 | 🟡 **待你邀约** | 工具包 `usability-study-kit.md`；禁止代填 |
 | 论坛作品帖发布 | 🟡 **待你授权并发布** | 见 §3；硬截止 11-30 18:00 |
-| 真实路演计时彩排 ×3 + 离线回退演练 | 🟡 **待你本人执行** | 见 §5；旧视频/旧彩排不能代表当前版本 |
+| 真实路演计时彩排 ×3 + 离线回退演练 | 🟡 **待你本人执行**（机器口径已跑） | 机器墙钟×3 全过（屏流 13.8–17.3 s，`artifacts/20261123T164226Z-rehearsal/`）；**人工口播秒表彩排仍须你本人执行**（见 §5）；旧视频/旧彩排不能代表当前版本 |
 | 429 配额负控在当前线上版复验 | ⛔ 未做（登记） | 为避免耗尽评委当日额度，未执行；见 `acceptance-summary.json` |
-| 冻结（11-24） | ⏳ 待冻结 | 冻结后我不再写入代码/文档/证据 |
+| 冻结（11-24） | ✅ 已冻结 | tag `v0.2.0-roadshow`；冻结凭据 `artifacts/20261123T163328Z-v5-b3/freeze/`（dist 指纹＋源码树 sha256＋verify＋公网验收读数＋已知限制）；**冻结后我不再写入代码/文档/证据**（除初筛修改意见须你授权） |
 
 ## 1. 🛑 认证硬门（R10，不过即取消获奖资格）
 

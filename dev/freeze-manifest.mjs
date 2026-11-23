@@ -167,6 +167,6 @@ const md = [
 ]
 writeFileSync(join(outDir, 'freeze.md'), md.join('\n'), 'utf8')
 console.log(`FREEZE_DIR=${outDir}`)
-console.log(`VERSION=${appVersion} ENTRY_GZIP=${budget.entryJsGzipBytes}/${budget.entryJsLimitBytes} TOTAL_GZIP=${budget.totalGzipBytes}/${budget.totalLimitBytes}`)
+console.log(`FIRST_SCREEN_JS_GZIP=${budget.initialJsGzipBytes}/${budget.initialJsLimitBytes} FIRST_SCREEN_TOTAL_GZIP=${budget.totalGzipBytes}/${budget.totalLimitBytes} GATE=${budget.gateOk ? 'PASS' : 'FAIL ' + JSON.stringify(budget.gateFailures)}`)
 console.log(`SOURCE_TREE_SHA256=${sourceTreeSha256} FILES=${sourceFiles.length} GIT_HEAD=${manifest.git.head} DIRTY=${dirty.length} TAGS=${tags.join(',') || 'none'}`)
 console.log(`VERIFY_RC=${manifest.gates.verifyOverallRc} ACCEPTANCE=${manifest.gates.cloudAcceptanceStatus}`)
