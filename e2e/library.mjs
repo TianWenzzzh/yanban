@@ -16,11 +16,12 @@
  * "search never rewrites the store" rule were superseded by the Task 10 switcher. The scenario now
  * pins switcher reachability, byte-identical closed entries and a normally persisting active entry.
  */
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { assert, capture, closeExportCenter, createProject, isDirectRun, openExportCenter, openLibraryDetails, openToolCards, waitForEntranceAnimations, withHarness, writeEvidence } from './harness.mjs'
 
 /** Task 11 hygiene: LIBRARY_EVIDENCE overrides the folder (RED uses *-red); the historical
  * task-8 evidence directories are never rewritten. */
@@ -117,6 +118,8 @@ async function openApp(browser, harness, mock, { initScripts = [] } = {}) {
   })
 
   await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+  await openToolCards(page, 'matrix')
+  await openLibraryDetails(page)
 
   /**
    * Closes the context and asserts the request guard plus the per-scenario error budget.
@@ -158,7 +161,7 @@ async function openApp(browser, harness, mock, { initScripts = [] } = {}) {
 
 const forms = page => ({
   input: page.getByRole('textbox', { name: '课题关键词' }),
-  button: page.getByRole('button', { name: '检索', exact: true }),
+  button: page.getByRole('button', { name: '发送', exact: true }),
   status: page.getByRole('status'),
   alert: page.getByRole('alert'),
   filter: page.getByRole('combobox', { name: '论文筛选' }),
@@ -168,9 +171,19 @@ async function submitSearch(page, query) {
   const { input, button } = forms(page)
   await input.fill(query)
   await button.click()
+  await openLibraryDetails(page)
 }
 
 const articleFor = (page, paper) => page.getByRole('article').filter({ has: page.getByRole('link', { name: paper.title }) })
+
+/** Two frames that claim different states must not be the same bytes; otherwise one of them proves nothing. */
+async function assertFramesDiffer(first, second, claim) {
+  const { createHash } = await import('node:crypto')
+  const shaOf = async path => createHash('sha256').update(await readFile(path)).digest('hex')
+  const [a, b] = [await shaOf(first), await shaOf(second)]
+  assert(a !== b, `${claim}: ${first} and ${second} are byte-identical (${a.slice(0, 12)}), so one frame is not evidence of its state`)
+  return { first: a, second: b }
+}
 
 async function visibleTitles(page) {
   return page.getByRole('article').getByRole('link').evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))
@@ -257,11 +270,12 @@ async function goldenScenario(browser, harness) {
   const { input, button, status, filter } = forms(page)
   try {
     await input.waitFor()
-    assert(await button.isEnabled(), 'search button starts enabled')
+    assert(await button.isDisabled(), 'send starts disabled while the composer input is empty')
 
-    // A blank query never hits the network.
+    // A blank query never hits the network: send stays disabled and Enter is guarded.
     await input.fill('   ')
-    await button.click()
+    assert(await button.isDisabled(), 'blank query must keep the send action disabled')
+    await input.press('Enter')
     assert(app.trace.searchCalls.length === 0, 'blank query must not submit a search')
 
     await submitSearch(page, 'language agents')
@@ -278,7 +292,7 @@ async function goldenScenario(browser, harness) {
     // Desktop evidence frame: search form, receipt, both papers and the open exclusion editor.
     const desktopList = join(harness.evidenceDir, 'desktop-1440x1000.png')
     await expectPapers(page, [PAPER_A, PAPER_B], 'before the desktop screenshot')
-    await page.screenshot({ path: desktopList, fullPage: true })
+    await capture(page, desktopList, { fullPage: true })
 
     await page.getByRole('button', { name: '保存排除理由' }).click()
 
@@ -317,6 +331,8 @@ async function goldenScenario(browser, harness) {
     assert(persisted?.exclusionReason === '不相关', 'persisted reason is 不相关')
 
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'matrix')
+    await openLibraryDetails(page)
     await expectPapers(page, [PAPER_B], 'default list after reload')
     await filter.selectOption('excluded')
     await expectUntilVisible(articleFor(page, PAPER_A), 'excluded paper after reload')
@@ -325,12 +341,14 @@ async function goldenScenario(browser, harness) {
 
     // Screenshots: desktop excluded view after the reload, then the mobile list.
     const desktopExcluded = join(harness.evidenceDir, 'desktop-1440x1000-excluded.png')
-    await page.screenshot({ path: desktopExcluded, fullPage: true })
+    const reloadEntrance = await waitForEntranceAnimations(page)
+    await capture(page, desktopExcluded, { fullPage: true, reveal: await reasonInputOf(page, PAPER_A) })
 
     await articleFor(page, PAPER_A).getByRole('button', { name: /^恢复/ }).click()
     await expectAbsent(articleFor(page, PAPER_A), 'restored paper before the mobile shot')
     await filter.selectOption('all')
     await page.setViewportSize({ width: 390, height: 844 })
+    await openLibraryDetails(page)
     await expectPapers(page, [PAPER_A, PAPER_B], 'mobile screenshot state')
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -340,20 +358,24 @@ async function goldenScenario(browser, harness) {
     assert(metrics.scrollWidth <= metrics.innerWidth,
       `mobile horizontal overflow: scrollWidth ${metrics.scrollWidth} > innerWidth ${metrics.innerWidth}`)
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844.png')
-    await page.screenshot({ path: mobileShot, fullPage: false })
-    // Same 390 px width, but tall enough to inspect the cards and the exclusion controls.
+    await capture(page, mobileShot, { fullPage: false })
+    // The list scrolls inside its own container, so a full-page shot is the same bytes as the
+    // first screen unless the second card is brought into view first.
     const mobileFull = join(harness.evidenceDir, 'mobile-390x844-full.png')
-    await page.screenshot({ path: mobileFull, fullPage: true })
+    await capture(page, mobileFull, { fullPage: true, reveal: articleFor(page, PAPER_B) })
+    const mobileFrameHashes = await assertFramesDiffer(mobileShot, mobileFull, 'mobile first screen vs second card')
 
     const evidence = await app.finish()
     return {
       ...evidence,
       mobileMetrics: metrics,
+      mobileFrameHashes,
+      reloadEntrance,
       screenshots: [
         { path: desktopList, viewport: '1440x1000', state: 'both papers with the pending exclusion reason' },
         { path: desktopExcluded, viewport: '1440x1000', state: '已排除 filter after reload with the persisted reason' },
         { path: mobileShot, viewport: '390x844', state: 'default filter, first screen, no horizontal overflow' },
-        { path: mobileFull, viewport: '390x844', state: 'default filter, full page at 390 px width' },
+        { path: mobileFull, viewport: '390x844', state: 'same list scrolled to the second card, proving the inner container scrolls' },
       ],
     }
   } catch (error) {
@@ -372,6 +394,7 @@ async function loadingAndStaleScenario(browser, harness) {
     await input.waitFor()
     await input.fill('slow first query')
     await button.click()
+    await openLibraryDetails(page)
     await status.getByText(/正在检索/).waitFor()
     assert(await button.isDisabled(), 'search button must be disabled while loading')
     assert(app.trace.searchCalls.length === 1, 'first search issued')
@@ -416,6 +439,8 @@ async function emptyResultScenario(browser, harness) {
     await expectAbsent(page.getByRole('article'), 'articles after an empty success')
     // The empty success is still a success: it must survive a reload as the cached state.
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'matrix')
+    await openLibraryDetails(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 0 }), 'articles still present after reload')
     return await app.finish()
   } catch (error) {
@@ -443,7 +468,12 @@ async function failureKeepsCacheScenario(browser, harness) {
     const bodyText = await page.locator('body').innerText()
     assert(bodyText.includes('缓存'), `cached-result marker must be visible; body started with:\n${bodyText.slice(0, 400)}`)
     assert(bodyText.includes('cached query'), 'the last successful query stays labelled')
-    assert(!bodyText.includes('failing query'), 'a failed query must not be presented as the successful one')
+    // The failed attempt is echoed as the user's own conversation message; the success receipts
+    // (composer status + Agent status lines) must still name only the last successful query.
+    const receiptText = await page.locator('.topic-search [role="status"]').innerText()
+    const agentStatusTexts = await page.locator('.message--agent .message__status').allInnerTexts()
+    assert(!receiptText.includes('failing query') && agentStatusTexts.every(text => !text.includes('failing query')),
+      'a failed query must not be presented as the successful one')
     assert(app.trace.searchCalls.length === 2, 'each search issued exactly once')
     const projects = await readStoredProjects(page)
     assert(projects[0].query === 'cached query', 'failed search does not overwrite the stored query')
@@ -537,16 +567,27 @@ async function excludedReasonEditorScenario(browser, harness) {
       `cancel must not change the stored reason, got ${JSON.stringify(afterCancel)}`)
 
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'matrix')
+    await openLibraryDetails(page)
     await filter.selectOption('excluded')
     await expectUntilVisible(articleFor(page, PAPER_A), 'excluded paper after reload')
     await expectValue(await reasonInputOf(page, PAPER_A), '主题不匹配', 'edited reason after reload')
     await expectValue(await statusSelectOf(page, PAPER_A), 'excluded', 'the paper remains excluded after reload')
     // Visual evidence of the path this round fixes: an excluded row whose reason was edited and saved.
     const editedShot = join(harness.evidenceDir, 'desktop-1440x1000-excluded-reason-edited.png')
-    await page.screenshot({ path: editedShot, fullPage: true })
+    const reloadEntrance = await waitForEntranceAnimations(page)
+    // The sticky composer paints over the reason row in a full-page shot, so bring the edited row
+    // into the first viewport; without this the frame is byte-identical to the plain excluded shot.
+    await capture(page, editedShot, { fullPage: true, reveal: await reasonInputOf(page, PAPER_A) })
+    const excludedShot = join(harness.evidenceDir, 'desktop-1440x1000-excluded.png')
+    const editedFrameHashes = existsSync(excludedShot)
+      ? await assertFramesDiffer(excludedShot, editedShot, 'persisted reason vs plain excluded row')
+      : { skipped: 'golden-path excluded frame not present in this evidence dir' }
     const evidence = await app.finish()
     return {
       ...evidence,
+      reloadEntrance,
+      editedFrameHashes,
       screenshots: [{ path: editedShot, viewport: '1440x1000', state: '已排除 filter, edited reason 主题不匹配 saved and persisted after reload' }],
     }
   } catch (error) {
@@ -573,7 +614,7 @@ async function partialMalformedPayloadScenario(browser, harness) {
     assert(app.trace.searchCalls.length === 1, `the partial payload issued exactly one request, saw ${app.trace.searchCalls.length}`)
     // Visual evidence: one valid card rendered, receipt counts it as a success, no failure region.
     const partialShot = join(harness.evidenceDir, 'desktop-1440x1000-partial-payload.png')
-    await page.screenshot({ path: partialShot, fullPage: true })
+    await capture(page, partialShot, { fullPage: true })
 
     await submitSearch(page, 'all malformed')
     await alert.getByText(/格式/).waitFor()
@@ -613,14 +654,18 @@ const multiProjectSeedInit = { content: `
 ` }
 
 async function checkRecoveryDownload(page, recovery) {
+  await createProject(page)
   await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+  await openToolCards(page, 'matrix')
   await page.getByRole('region', { name: '比较矩阵' }).getByRole('table').waitFor()
-  const regular = page.getByRole('region', { name: '导出' }).getByRole('button', { name: '导出课题 Markdown' })
+  await openExportCenter(page)
+  const regular = page.locator('.export-center').getByRole('button', { name: '导出课题 Markdown' })
   const download = async button => {
     const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
     return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) }
   }
   const normal = await download(regular)
+  await closeExportCenter(page)
   const rescued = await download(recovery)
   assert(normal.name.endsWith('-sample.md'), 'the sample filename must identify the frozen example')
   assert(normal.bytes.toString('utf8').includes('\n## 当前比较的证据\n'), 'the sample must include current matrix evidence')
@@ -740,8 +785,10 @@ async function sampleEntryScenario(browser, harness) {
     const { page } = app
     const entry = page.getByRole('button', { name: '打开示例课题', exact: true })
     await entry.click()
+    await openLibraryDetails(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample papers must appear after the real click')
     assert((await page.locator('.badge--mode').innerText()) === '冻结示例', 'mode badge must read 冻结示例')
+    await openToolCards(page, 'matrix')
     const matrixStatus = await page.getByRole('region', { name: '比较矩阵' }).getByRole('status').innerText()
     assert(matrixStatus.includes('8 / 12') && matrixStatus.includes('未知 4'), `sample matrix counts wrong: ${matrixStatus}`)
     assert(app.trace.searchCalls.length === 0, 'opening the sample must not call search')
@@ -758,11 +805,13 @@ async function sampleEntrySwitchScenario(browser, harness) {
   try {
     const { page } = app
     await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+    await openLibraryDetails(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample open')
-    await page.getByRole('button', { name: '新建课题' }).click()
+    await createProject(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 0 }), 'new live project empty')
     assert((await page.locator('.badge--mode').innerText()) === '真实检索', 'new project must be live')
     await page.getByRole('combobox', { name: '当前课题' }).selectOption('sample-reasoning-and-tools')
+    await openLibraryDetails(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 3 }), 'sample reachable via switcher')
     assert(app.trace.searchCalls.length === 0, 'no search calls across sample open/switch')
     return await app.finish()
@@ -790,11 +839,13 @@ async function repeatSearchScreeningScenario(browser, harness) {
       return { ok: project.papers.length === 1 && project.papers[0].id === PAPER_B.id }
     }, 'second search replaced the visible results with only the returning paper')
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'matrix')
+    await openLibraryDetails(page)
     await expectPapers(page, [PAPER_B], 'narrower results after reload')
     assert(app.trace.searchCalls.length === 2, 'reload replayed a search while the excluded paper was absent')
 
     await submitSearch(page, 'language agents')
-    await forms(page).status.getByText(/找到 2 篇/).waitFor()
+    await forms(page).status.getByText(/找到 2 篇/).waitFor({ state: 'attached' })
     await forms(page).filter.selectOption('excluded')
     const card = articleFor(page, PAPER_A)
     assert(await card.count() === 1, 'the returning paper lost its exclusion')

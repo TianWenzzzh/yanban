@@ -54,10 +54,11 @@ export type StepperFacts = {
   lastCheckedAt: string | null
 }
 
-/**
- * The stepper stays a pure function of the real facts — a step flips only when the state earns it.
- * The FSM phase is carried alongside so the trace panel can show what the machine is doing now.
- */
+const PHASE_STEP: Partial<Record<WorkflowPhase, number>> = {
+  searching: 0, screening: 1, comparing: 2, verifying: 3,
+}
+
+/** Completed steps come from facts; an active FSM phase determines the current step. */
 export function deriveStepper(facts: StepperFacts, phase: WorkflowPhase): {
   done: boolean[]; current: number; phase: WorkflowPhase
 } {
@@ -65,5 +66,6 @@ export function deriveStepper(facts: StepperFacts, phase: WorkflowPhase): {
     facts.papers > 0, facts.filtered, facts.matrixTotal > 0,
     facts.evidenceSeen, facts.exported, facts.lastCheckedAt !== null,
   ]
-  return { done, current: done.findIndex(flag => !flag), phase }
+  const firstUnfinished = done.findIndex(flag => !flag)
+  return { done, current: PHASE_STEP[phase] ?? firstUnfinished, phase }
 }

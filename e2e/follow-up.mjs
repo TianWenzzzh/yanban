@@ -32,7 +32,7 @@ import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
 import { matrixCacheKey } from '../functions/core/matrix.ts'
 import { paperKey } from '../functions/core/paper.ts'
 
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { activateTool, assert, capture, createProject, isDirectRun, openLibraryDetails, openToolCards, prepareFullPageCapture, waitForEntranceAnimations, withHarness, writeEvidence } from './harness.mjs'
 
 const evidenceDir = resolve(
   dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
@@ -151,6 +151,8 @@ async function openApp(browser, harness, { search, compare, initScripts = [] }) 
   })
 
   await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+  await openToolCards(page, 'followup')
+  await openLibraryDetails(page)
 
   const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
     await context.close()
@@ -197,7 +199,7 @@ async function until(probe, message) {
 
 const forms = page => ({
   input: page.getByRole('textbox', { name: '课题关键词' }),
-  search: page.getByRole('button', { name: '检索', exact: true }),
+  search: page.getByRole('button', { name: '发送', exact: true }),
 })
 const followRegion = page => page.getByRole('region', { name: '追新' })
 const followButton = page => followRegion(page).getByRole('button', { name: '检查新文献', exact: true })
@@ -280,7 +282,7 @@ async function diffScenario(browser, harness) {
 
     // Desktop evidence: the follow-up result state showing only the new paper.
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-follow-up.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    await capture(page, desktopShot, { fullPage: true })
 
     // Check 3: identical results report nothing new.
     await checkFollow(page)
@@ -294,6 +296,10 @@ async function diffScenario(browser, harness) {
     await page.setViewportSize({ width: 390, height: 844 })
     // Settle the post-resize repaint: the opacity-composited disabled button otherwise captures blank (visual-probe evidence).
     await sleep(300)
+    if (await page.locator('.shell__tools').getAttribute('data-open') !== 'true') {
+      await page.getByRole('button', { name: /课题工具栏/ }).click()
+    }
+    await page.waitForFunction(() => document.querySelector('.shell__tools')?.getAttribute('data-open') === 'true')
     await expectUntilVisible(followRegion(page), 'follow-up region at 390px')
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
@@ -301,12 +307,14 @@ async function diffScenario(browser, harness) {
     assert(metrics.scrollWidth <= metrics.innerWidth,
       `mobile horizontal overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-follow-up.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true })
     await page.setViewportSize({ width: 1440, height: 1000 })
 
     // Reload restores the merged library and stamps, with zero replayed requests.
     const callsBeforeReload = app.trace.searchCalls.length
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'followup')
+    await openLibraryDetails(page)
     await forms(page).input.waitFor()
     const expectedLibrary = [FU_A, FU_B, FU_C, FU_D].map(p => p.title).sort()
     await until(async () => ({
@@ -492,10 +500,11 @@ async function switcherScenario(browser, harness) {
 
     // Desktop switcher evidence with both projects listed.
     const switcherShot = join(harness.evidenceDir, 'desktop-1440x1000-switcher.png')
-    await page.screenshot({ path: switcherShot, fullPage: true })
+    const switcherCapture = await prepareFullPageCapture(page)
+    await capture(page, switcherShot, { fullPage: true })
 
     // Create a new empty project: zero requests, empty library.
-    await page.getByRole('button', { name: '新建课题' }).click()
+    await createProject(page)
     await until(async () => ({ ok: (await page.getByRole('article').count()) === 0 }), 'a new project starts empty')
     assert(app.trace.searchCalls.length === 0, 'creating must not search')
     const options = await switcherSelect(page).locator('option').count()
@@ -506,7 +515,7 @@ async function switcherScenario(browser, harness) {
     await expectUntilVisible(deleteDialog(page), 'delete confirmation dialog')
     assert(await activeText(page) === '取消', `the dialog must default focus to cancel, got ${JSON.stringify(await activeText(page))}`)
     const dialogShot = join(harness.evidenceDir, 'desktop-1440x1000-delete-dialog.png')
-    await page.screenshot({ path: dialogShot })
+    await capture(page, dialogShot)
 
     // Cancel keeps the project.
     await deleteDialog(page).getByRole('button', { name: '取消', exact: true }).click()
@@ -525,28 +534,30 @@ async function switcherScenario(browser, harness) {
     assert(stored.length === 2 && !stored.some(project => project.title === ''), 'the empty project is gone, the two seeds survive')
     assert(stored.some(project => project.id === 'p-alpha') && stored.some(project => project.id === 'p-beta'), 'unopened projects are never discarded')
 
-    // Mobile evidence: switcher + delete dialog at 390px.
+    // Mobile evidence: switcher + delete dialog at 390px. The rail is a drawer there, so the
+    // reader opens it before touching the project controls.
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
+    await page.getByRole('button', { name: '打开导航' }).click()
     await expectUntilVisible(switcherSelect(page), 'switcher at 390px')
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
     }))
     assert(metrics.scrollWidth <= metrics.innerWidth, `mobile overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
     const mobileSwitcher = join(harness.evidenceDir, 'mobile-390x844-switcher.png')
-    await page.screenshot({ path: mobileSwitcher, fullPage: true })
+    await capture(page, mobileSwitcher, { fullPage: true })
     await page.getByRole('button', { name: '删除当前课题' }).click()
     await expectUntilVisible(deleteDialog(page), 'delete dialog at 390px')
     const box = await deleteDialog(page).boundingBox()
     assert(box !== null && box.width <= metrics.innerWidth && box.x >= -1, `the dialog fits the viewport, got ${JSON.stringify(box)}`)
     const mobileDialog = join(harness.evidenceDir, 'mobile-390x844-delete-dialog.png')
-    await page.screenshot({ path: mobileDialog, fullPage: false })
+    await capture(page, mobileDialog, { fullPage: false })
     await deleteDialog(page).getByRole('button', { name: '取消', exact: true }).click()
     await expectAbsent(deleteDialog(page), 'mobile dialog after cancel')
 
     const receipts = await app.finish()
     return {
-      ...receipts, mobileMetrics: metrics,
+      ...receipts, mobileMetrics: metrics, switcherCapture,
       screenshots: [
         { path: switcherShot, viewport: '1440x1000', state: 'project switcher with both seeded projects' },
         { path: dialogShot, viewport: '1440x1000', state: 'delete confirmation dialog, cancel focused' },
@@ -650,6 +661,8 @@ async function tamperedCacheScenario(browser, harness) {
   const { page } = app
   try {
     await forms(page).input.waitFor()
+    // The tampered-cache assertions read the comparison matrix, which now lives in its own tab panel.
+    await activateTool(page, 'matrix')
     await until(async () => ({ ok: (await matrixRegion(page).locator('table').count()) === 1 }), 'the cached matrix renders')
     const regionText = await matrixRegion(page).innerText()
     assert(!regionText.includes('ToolformerX'), `the fabricated name must be re-validated to 未知: ${regionText}`)
@@ -661,7 +674,7 @@ async function tamperedCacheScenario(browser, harness) {
     assert(unknownCells === 3, `three cells must fall back to 未知, got ${unknownCells}`)
     assert(app.trace.searchCalls.length === 0 && app.trace.compareCalls.length === 0, 'the sample cache path issues no requests')
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-tampered-cache.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    await capture(page, shot, { fullPage: true })
     const receipts = await app.finish()
     return { ...receipts, unknownCells, screenshots: [{ path: shot, viewport: '1440x1000', state: 'tampered cache re-validated: fabricated cells render 未知' }] }
   } catch (error) {
@@ -712,9 +725,13 @@ async function degenerateFullFailureScenario(browser, harness) {
 
     // Evidence: the full-failure alert state on desktop and mobile.
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-all-sources-failed.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    await capture(page, desktopShot, { fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
+    if (await page.locator('.shell__tools').getAttribute('data-open') !== 'true') {
+      await page.getByRole('button', { name: /课题工具栏/ }).click()
+    }
+    await page.waitForFunction(() => document.querySelector('.shell__tools')?.getAttribute('data-open') === 'true')
     await expectUntilVisible(followRegion(page), 'follow-up region at 390px')
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
@@ -722,7 +739,7 @@ async function degenerateFullFailureScenario(browser, harness) {
     assert(metrics.scrollWidth <= metrics.innerWidth,
       `mobile horizontal overflow: ${metrics.scrollWidth} > ${metrics.innerWidth}`)
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-all-sources-failed.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true })
     await page.setViewportSize({ width: 1440, height: 1000 })
 
     const receipts = await app.finish()
@@ -801,6 +818,8 @@ async function reloadWarningScenario(browser, harness) {
     const callsBeforeReload = app.trace.searchCalls.length
 
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await openToolCards(page, 'followup')
+    await openLibraryDetails(page)
     await forms(page).input.waitFor()
     await until(async () => ({
       ok: (await followRegion(page).innerText()).includes('arXiv'),
@@ -815,10 +834,12 @@ async function reloadWarningScenario(browser, harness) {
     assert(JSON.stringify(storedAfter.lastCheckFailedSources) === JSON.stringify(['arxiv']), 'reload keeps the persisted warning')
 
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-reload-warning.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    const reloadEntrance = await waitForEntranceAnimations(page)
+    await capture(page, shot, { fullPage: true })
     const receipts = await app.finish()
     return {
       ...receipts, regionText,
+      reloadEntrance,
       screenshots: [{ path: shot, viewport: '1440x1000', state: 'after reload: persisted arXiv warning restored, fresh list gone' }],
     }
   } catch (error) {
@@ -848,6 +869,7 @@ async function searchInvalidatesFollowUpScenario(browser, harness) {
     // A new TopicSearch submit succeeds and updates the library: the old follow-up receipt is void.
     await forms(page).input.fill(queryB)
     await forms(page).search.click()
+    await openLibraryDetails(page)
     await until(async () => ({
       ok: JSON.stringify(await libraryTitles(page)) === JSON.stringify([FU_B.title]),
       value: await libraryTitles(page),

@@ -9,6 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { openLibraryDetails, openToolCards } from '../e2e/harness.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASE = 'https://yanban-studyhack-4yv4jmtng37.qoder.zone'
@@ -32,6 +33,8 @@ try {
   await page.getByRole('heading', { level: 1 }).waitFor()
   mark('t1_loaded')
   await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+  await openToolCards(page)
+  await openLibraryDetails(page)
   await page.getByRole('article').first().waitFor()
   mark('t2_sample_papers')
   await page.getByRole('region', { name: '比较矩阵' }).getByRole('button', { name: /^查看证据：/ }).first().click()
@@ -43,7 +46,8 @@ try {
   // revisit leg: live project search, then reload and manual follow-up
   await page.getByRole('button', { name: '新建课题' }).click()
   await page.getByRole('textbox', { name: '课题关键词' }).fill('reasoning agents and tool use')
-  await page.getByRole('button', { name: '检索', exact: true }).click()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await openLibraryDetails(page)
   await page.getByRole('article').first().waitFor()
   mark('t5_live_search_done')
 

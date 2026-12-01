@@ -4,6 +4,7 @@ import type { ComparisonColumn, ComparisonMatrix } from '../../functions/core/ma
 import { UNKNOWN } from '../../functions/core/matrix'
 import { DEFAULT_COLUMNS } from '../../functions/core/project'
 import type { Paper } from '../../functions/core/paper'
+import { isRetractedOrUpdated } from '../../functions/core/evalcard'
 import { MAX_COMPARE_PAPERS, MIN_COMPARE_PAPERS } from '../../functions/shared/config/limits'
 import Skeleton from './Skeleton'
 import './ComparisonMatrix.css'
@@ -33,6 +34,7 @@ type Props = {
   compareDisabled: boolean
   loading: boolean
   isSample: boolean
+  customProvider?: string
   noticeOpen: boolean
   /** A non-null draft label is the one open custom-column editor row. */
   draftLabel: string | null
@@ -60,6 +62,7 @@ type Props = {
 export default function ComparisonMatrix({
   papers, selection, columns, matrix, statusText, alertText, compareDisabled, loading, isSample,
   noticeOpen, draftLabel, presetActive, onTogglePreset, retryVisible, onToggle, onCompare, onRetryCompare, onConfirmNotice, onCancelNotice,
+  customProvider,
   onOpenDraft, onDraft, onCommitDraft, onRemoveColumn, onOpenEvidence,
   attributionText, hasDraft, canResume, readingMode, onToggleReading, onResume,
 }: Props) {
@@ -67,8 +70,7 @@ export default function ComparisonMatrix({
   const atMaximum = selectedKeys.size >= MAX_SELECTED
   const customColumns = columns.filter(column => !DEFAULT_COLUMN_KEYS.has(column.key))
   const canAddColumn = !isSample && customColumns.length < MAX_CUSTOM_COLUMNS && draftLabel === null
-  // F5: the same ready state the App receipt describes; the empty guidance must not contradict it.
-  const selectionReady = !isSample && selection.length >= MIN_SELECTED && selection.length <= MAX_SELECTED
+  // F5: the App status receipt is the single source of selection guidance.
   const meterTotal = matrix === null ? 0 : matrix.rows.length * columns.length
   const meterFilled = matrix === null ? 0 : matrix.rows.reduce((sum, row) => sum + columns.filter(column => {
     const cell = row.cells[column.key]
@@ -105,8 +107,8 @@ export default function ComparisonMatrix({
         {papers.length === 0 && <p className="matrix__hint">先检索或打开一个课题，再选择论文比较。</p>}
         <ul className="matrix__options">
           {papers.map(paper => {
-            const missingAbstract = paper.abstract === ''
-            const retracted = paper.retracted === true
+            const missingAbstract = paper.abstract.trim() === ''
+            const retracted = isRetractedOrUpdated(paper)
             // The maximum never hides a paper that is already selected: only the extra ones lock.
             const blocked = !isSample && !selectedKeys.has(paper.key) && atMaximum
             const checked = selectedKeys.has(paper.key)
@@ -176,7 +178,7 @@ export default function ComparisonMatrix({
       </div>
 
       <div className="matrix__submit">
-        <button type="button" onClick={onCompare} disabled={compareDisabled}>开始比较</button>
+        <button type="button" className="btn--primary" onClick={onCompare} disabled={compareDisabled}>开始比较</button>
         <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
         {alertText !== null && (
           <>
@@ -199,12 +201,22 @@ export default function ComparisonMatrix({
             if (event.key === 'Escape') {
               event.preventDefault()
               onCancelNotice()
+              return
+            }
+            if (event.key === 'Tab') {
+              // A modal alertdialog must not let Tab walk into the background shell behind it.
+              const focusable = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')]
+              if (focusable.length === 0) return
+              event.preventDefault()
+              const index = focusable.indexOf(document.activeElement as HTMLButtonElement)
+              const step = event.shiftKey ? -1 : 1
+              focusable[(index + step + focusable.length) % focusable.length]?.focus()
             }
           }}
         >
           <h3 id="privacy-title">发送前请确认</h3>
-          <p>{PRIVACY_NOTICE}</p>
-          <button type="button" onClick={onConfirmNotice}>确认发送并比较</button>
+          <p>{customProvider === undefined ? PRIVACY_NOTICE : `所选标题、摘要和列将从浏览器直接发往 ${customProvider}；API Key 只用于该提供方，排除理由和完整课题不会发送。`}</p>
+          <button type="button" className="btn--primary" onClick={onConfirmNotice}>确认发送并比较</button>
           <button ref={cancelRef} type="button" onClick={onCancelNotice}>取消</button>
         </div>
       )}
@@ -215,18 +227,10 @@ export default function ComparisonMatrix({
         </div>
       )}
 
-      {matrix === null
-        ? (
-            <p className="matrix__empty">
-              {noticeOpen && selectionReady
-                ? '选择已就绪，请确认发送或取消本次比较。'
-                : `选择 ${MIN_SELECTED}–${MAX_SELECTED} 篇有摘要的论文后点击「开始比较」。`}
-            </p>
-          )
-        : (
+      {matrix !== null && (
           <>
             <p className="matrix__meter">
-              <span>证据填格</span>
+              <span>引句填格（逐字命中，不证明语义蕴含）</span>
               <span className="matrix__meter-bar" aria-hidden="true">
                 <span className="matrix__meter-fill" style={{ width: `${meterPct}%` }} />
               </span>

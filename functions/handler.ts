@@ -5,11 +5,13 @@ import type { SearchResult } from './providers/search.ts'
 import type { VerifyTarget } from './providers/glm.ts'
 import { mergeCellPatch, unknownTargets } from './core/draft-resume.ts'
 import { APP_VERSION, DAILY_COMPARE_LIMIT, VERIFY_PASS_ENABLED } from './config.ts'
-import { MAX_COMPARE_PAPERS, MIN_COMPARE_PAPERS, RATE_LIMIT_RPM } from './shared/config/limits.ts'
+import { MAX_COMPARE_PAPERS, MIN_COMPARE_PAPERS, RATE_LIMIT_GLOBAL_RPM, RATE_LIMIT_RPM } from './shared/config/limits.ts'
 import { classifySearch } from './shared/contracts/source-errors.ts'
 import { structuredLog, type LogFields } from './shared/log/structured-log.ts'
 import { createRateLimiter, type RateLimiter } from './platform/rate-limit.ts'
 import { serverKeyPresent } from './providers/glm.ts'
+import { handleMcp } from './mcp.ts'
+import { readBoundedBody } from './shared/http-body.ts'
 
 export type CompareInput = {
   requestId: string
@@ -92,40 +94,20 @@ function traceFromHeader(header: string | null): { traceId: string; spanId: stri
   }
 }
 
-function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare' | 'citations'): boolean {
+function matchesRoute(pathname: string, route: 'search' | 'health' | 'compare' | 'citations' | 'mcp'): boolean {
   // The published gateway strips /functions/v1 and forwards /app/<route>; local dev keeps the full path.
   return pathname === `/${route}` || new RegExp(`^/(?:functions/v1/)?[^/]+/${route}$`).test(pathname)
 }
 
-/** Reads the body chunk by chunk and cancels the stream as soon as it passes the byte limit. */
-async function readBoundedBody(request: Request): Promise<Uint8Array | 'too_large'> {
-  const stream = request.body
-  if (!stream) return new Uint8Array(0)
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  let received = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (!value) continue
-    received += value.byteLength
-    if (received > MAX_COMPARE_BODY_BYTES) {
-      await reader.cancel()
-      return 'too_large'
-    }
-    chunks.push(value)
-  }
-  const bytes = new Uint8Array(received)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
-}
-
 function text(value: unknown): string | null {
   return typeof value === 'string' ? value.trim() : null
+}
+
+function isTransientCompareFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'AbortError'
+    || error.message === 'upstream_timeout'
+    || error.message === 'upstream_rate_limited'
 }
 
 /** Structural validation of the compare contract; returns null for every rejected payload. */
@@ -180,50 +162,49 @@ function utcDay(now: Date): string {
 
 /**
  * G1: at most one extra model call, and only when the first matrix still has unknown cells AND a
- * second quota slot can be claimed. A failed verify releases its slot and keeps the first matrix;
- * the chain therefore never exceeds two calls and never spends quota it could not claim.
+ * second quota slot can be claimed. Failed attempts keep their claimed slot, so the daily claim
+ * limit is a hard attempt budget across successes, retries and verify calls.
  */
+export type VerifyStatus = 'attempted' | 'skipped' | 'failed' | 'quota-blocked'
+
 async function maybeVerifyPass(
   input: CompareInput,
   matrix: ComparisonMatrix,
   day: string,
   limit: number,
   deps: Partial<HandlerDeps>,
-): Promise<ComparisonMatrix> {
+): Promise<{ matrix: ComparisonMatrix; verify: VerifyStatus }> {
   const enabled = deps.verifyPassEnabled ?? VERIFY_PASS_ENABLED
-  if (!enabled || !deps.verify || !deps.quota || matrix.unknown === 0) return matrix
+  if (!enabled || !deps.verify || !deps.quota) return { matrix, verify: 'skipped' }
   const targets = unknownTargets(matrix)
-  if (targets.length === 0) return matrix
+  if (matrix.unknown === 0 || targets.length === 0) return { matrix, verify: 'skipped' }
   let claim: QuotaClaim
-  try { claim = await deps.quota.claim(day, limit) } catch { return matrix }
-  if (claim.status !== 'claimed') return matrix
+  try { claim = await deps.quota.claim(day, limit) } catch { return { matrix, verify: 'quota-blocked' } }
+  if (claim.status !== 'claimed') return { matrix, verify: 'quota-blocked' }
   try {
     const patch = await deps.verify(input, targets)
-    return mergeCellPatch(matrix, patch)
+    return { matrix: mergeCellPatch(matrix, patch), verify: 'attempted' }
   } catch {
-    if (claim.slot !== null) {
-      try { await deps.quota.release(day, claim.slot) } catch { /* best effort */ }
-    }
-    return matrix
+    return { matrix, verify: 'failed' }
   }
 }
 
 export const createHandler: CreateHandler = (deps = {}) => {
   // One limiter per handler instance: a per-request limiter would reset its window every call.
-  const limiter = deps.rateLimit ?? createRateLimiter()
+  const limiter = deps.rateLimit ?? createRateLimiter(60_000, Date.now, RATE_LIMIT_GLOBAL_RPM)
   const rpmLimit = deps.rateLimitRpm ?? RATE_LIMIT_RPM
   return async request => {
   const startedAt = Date.now()
   const pathname = new URL(request.url).pathname
   const { traceId, spanId } = traceFromHeader(request.headers.get('traceparent'))
   const genId = crypto.randomUUID()
-  const subject = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local'
+  const subject = 'handler-instance'
   const rateReject = (rid: string): Response | null => {
     const decision = limiter.check(subject, rpmLimit)
     if (decision.allowed) return null
     structuredLog('WARN', 'quota.reject', {
       ...ctx(rid),
-      limit_name: 'rate_limit_rpm',
+      limit_name: decision.scope === 'global' ? 'rate_limit_global_rpm' : 'rate_limit_rpm',
       limit_value: decision.limit,
       observed_value: decision.observed,
       window_ms: decision.windowMs,
@@ -234,7 +215,8 @@ export const createHandler: CreateHandler = (deps = {}) => {
   const routeLabel = matchesRoute(pathname, 'health') ? 'health'
     : matchesRoute(pathname, 'compare') ? 'compare'
       : matchesRoute(pathname, 'citations') ? 'citations'
-        : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
+        : matchesRoute(pathname, 'mcp') ? 'mcp'
+          : matchesRoute(pathname, 'search') ? 'search' : 'not_found'
   const ctx = (requestId: string): LogFields => ({
     request_id: requestId, trace_id: traceId, span_id: spanId,
     route: routeLabel, method: request.method ?? 'GET', latency_ms: Date.now() - startedAt,
@@ -260,13 +242,16 @@ export const createHandler: CreateHandler = (deps = {}) => {
       quotaRemaining,
     })
   }
+  if (matchesRoute(pathname, 'mcp')) {
+    return handleMcp(request, { search: deps.search, rateLimited: () => rateReject(genId) !== null })
+  }
   if (matchesRoute(pathname, 'compare')) {
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
     const rateLimitedCompare = rateReject(genId)
     if (rateLimitedCompare) return rateLimitedCompare
     let body: Uint8Array | 'too_large'
     try {
-      body = await readBoundedBody(request)
+      body = await readBoundedBody(request, MAX_COMPARE_BODY_BYTES)
     } catch {
       // An upload aborted mid-stream rejects reader.read(); that is bad input, never an internal detail.
       return failure('invalid_input', ctx(genId))
@@ -298,24 +283,43 @@ export const createHandler: CreateHandler = (deps = {}) => {
       return failure('quota_exhausted', ctx(rid))
     }
     if (claimResult.status !== 'claimed') return failure('quota_unavailable', ctx(rid))
-    try {
-      const result = await deps.compare(input)
-      const matrix = await maybeVerifyPass(input, (result as { matrix: ComparisonMatrix }).matrix, day, dailyLimit, deps)
-      structuredLog('INFO', 'request.end', { ...ctx(rid), http_status: 200 })
-      return json({ ...(result as object), matrix })
-    } catch (error) {
-      // Return the slot so a failed compare never consumes a day's quota; a release failure
-      // must not mask the original error, so it is swallowed here.
-      if (claimResult.slot !== null) {
-        try { await deps.quota.release(day, claimResult.slot) } catch { /* best effort */ }
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const result = await deps.compare(input)
+        const firstMatrix = (result as { matrix: ComparisonMatrix }).matrix
+        const verified = attempt === 1
+          ? await maybeVerifyPass(input, firstMatrix, day, dailyLimit, deps)
+          : { matrix: firstMatrix, verify: 'skipped' as VerifyStatus }
+        const matrix = verified.matrix
+        structuredLog('INFO', 'request.end', { ...ctx(rid), http_status: 200 })
+        if (deps.quota.remaining === undefined) return json({ ...(result as object), matrix, verify: verified.verify })
+        let quotaRemaining: number | null = null
+        try {
+          quotaRemaining = await deps.quota.remaining(day, dailyLimit)
+        } catch {
+          // The paid comparison already succeeded; an observability read must not turn it into a failure.
+        }
+        return json({ ...(result as object), matrix, verify: verified.verify, quotaRemaining })
+      } catch (error) {
+        // Failed attempts keep their claimed slot: the daily claim limit is a hard attempt budget.
+        if (attempt === 2 || !isTransientCompareFailure(error)) {
+          // A fetch-level abort can win the race against the deadline rejection; both are the
+          // same timeout to the caller and must map to our own 504 body, never a bare 500.
+          if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
+            return failure('upstream_timeout', ctx(rid))
+          }
+          return failure(error instanceof Error ? error.message : 'internal_error', ctx(rid))
+        }
+        try {
+          claimResult = await deps.quota.claim(day, dailyLimit)
+        } catch {
+          return failure('quota_unavailable', ctx(rid))
+        }
+        if (claimResult.status === 'exhausted') return failure('quota_exhausted', ctx(rid))
+        if (claimResult.status !== 'claimed') return failure('quota_unavailable', ctx(rid))
       }
-      // A fetch-level abort can win the race against the deadline rejection; both are the
-      // same timeout to the caller and must map to our own 504 body, never a bare 500.
-      if (error instanceof Error && (error.name === 'AbortError' || error.message === 'upstream_timeout')) {
-        return failure('upstream_timeout', ctx(rid))
-      }
-      return failure(error instanceof Error ? error.message : 'internal_error', ctx(rid))
     }
+    return failure('internal_error', ctx(rid))
   }
   if (matchesRoute(pathname, 'citations')) {
     if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405)

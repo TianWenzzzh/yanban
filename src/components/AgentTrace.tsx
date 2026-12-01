@@ -28,6 +28,16 @@ function clock(at: string): string {
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(11, 19)
 }
 
+function quotaDelta(decisions: readonly DecisionEntry[], index: number): number | null {
+  const current = decisions[index].quotaRemaining
+  if (typeof current !== 'number') return null
+  for (let previous = index - 1; previous >= 0; previous -= 1) {
+    const baseline = decisions[previous].quotaRemaining
+    if (typeof baseline === 'number') return current - baseline
+  }
+  return null
+}
+
 /** U1: every step the agent took, with its latency and quota reading, plus a real interrupt. */
 export default function AgentTrace({ decisions, phase, comparing, latencyMs, quotaRemaining, open, onToggle, onAbort }: Props) {
   return (
@@ -49,13 +59,22 @@ export default function AgentTrace({ decisions, phase, comparing, latencyMs, quo
             ? <p className="trace__empty">还没有执行记录。检索或比较后，每一步都会记在这里（仅存本机）。</p>
             : (
               <ol className="trace__list">
-                {decisions.map((decision, index) => (
-                  <li key={`${decision.requestId}-${decision.kind}-${index}`} className="trace__item" data-kind={decision.kind}>
-                    <span className="trace__kind">{KIND_LABEL[decision.kind]}</span>
-                    <time className="trace__at" dateTime={decision.at}>{clock(decision.at)}</time>
-                    <span className="trace__detail">{decision.detail}</span>
-                  </li>
-                ))}
+                {decisions.map((decision, index) => {
+                  const delta = quotaDelta(decisions, index)
+                  return (
+                    <li key={`${decision.requestId}-${decision.kind}-${index}`} className="trace__item" data-kind={decision.kind}>
+                      <span className="trace__kind">{decision.kind === 'search' && decision.requestId.endsWith(':result') ? '结果' : KIND_LABEL[decision.kind]}</span>
+                      <time className="trace__at" dateTime={decision.at}>{clock(decision.at)}</time>
+                      <span className="trace__detail">{decision.detail}</span>
+                      <span className="trace__observations">
+                        <span className="trace__step-latency">时延：{decision.latencyMs == null ? '未知' : `${decision.latencyMs} ms`}</span>
+                        <span className="trace__step-quota">
+                          剩余{decision.quotaRemaining == null ? '未知' : ` ${decision.quotaRemaining} 次`} · Δ{delta === null ? '未知' : ` ${delta} 次`}
+                        </span>
+                      </span>
+                    </li>
+                  )
+                })}
               </ol>
             )}
         </div>

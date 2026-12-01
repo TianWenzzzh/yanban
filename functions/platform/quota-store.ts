@@ -93,13 +93,15 @@ export function createQuotaStore(db: QuotaDb): QuotaStore {
     async listClaimed(day, limit) {
       const result = await db.from('compare_quota').select('slot').eq('day', day).limit(limit)
       if (result.error) throw new Error('quota read failed')
-      return (result.data ?? []).map(row => row.slot as number)
+      if (result.data === null) throw new Error('quota read returned no result')
+      return result.data.map(row => row.slot as number)
     },
     async claim(day, slot) {
       const result = await db.from('compare_quota')
         .insertIfAbsent({ day, slot }, { onConflict: 'day,slot' }).select('id')
       if (result.error) throw new Error('quota write failed')
-      return (result.data ?? []).length > 0
+      if (result.data === null) throw new Error('quota claim returned no result')
+      return result.data.length > 0
     },
     async release(day, slot) {
       const result = await db.from('compare_quota').delete().eq('day', day).eq('slot', slot)

@@ -73,6 +73,11 @@ describe('createQuotaStore.claim', () => {
     const { db } = fakeDb(new Error('network down'))
     await expect(createQuotaStore(db).claim('2026-11-07', 5)).rejects.toThrow('network down')
   })
+
+  it('does not treat a missing insert result without an error as a quota conflict', async () => {
+    const { db } = fakeDb({ data: null, error: null })
+    await expect(createQuotaStore(db).claim('2026-11-07', 5)).rejects.toThrow('quota claim returned no result')
+  })
 })
 
 describe('createQuotaStore.listClaimed', () => {
@@ -96,6 +101,11 @@ describe('createQuotaStore.listClaimed', () => {
   it('throws when the read transport rejects', async () => {
     const { db } = fakeDb(new Error('read failed'))
     await expect(createQuotaStore(db).listClaimed('2026-11-07', 60)).rejects.toThrow('read failed')
+  })
+
+  it('does not convert a missing baseline without an error into an empty quota ledger', async () => {
+    const { db } = fakeDb({ data: null, error: null })
+    await expect(createQuotaStore(db).listClaimed('2026-11-07', 60)).rejects.toThrow('quota read returned no result')
   })
 })
 

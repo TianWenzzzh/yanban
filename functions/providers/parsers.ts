@@ -39,6 +39,11 @@ function year(value: unknown): number | null {
   return Number.isInteger(parsed) && parsed >= 1000 && parsed <= 9999 ? parsed : null
 }
 
+function citedBy(value: unknown): number | undefined {
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
 function makePaper(source: PaperSource, input: Omit<Paper, 'key' | 'source' | 'status' | 'exclusionReason'>): Paper {
   const paper: Paper = { ...input, key: '', source, status: 'unread', exclusionReason: '' }
   return { ...paper, key: paperKey(paper) }
@@ -69,10 +74,18 @@ export function parseCrossref(payload: unknown): Paper[] {
     const dateParts = item.issued && typeof item.issued === 'object'
       ? (item.issued as ObjectValue)['date-parts'] : null
     const issuedYear = Array.isArray(dateParts) && Array.isArray(dateParts[0]) ? dateParts[0][0] : null
+    const updates = Array.isArray(item['update-to']) ? item['update-to'] as ObjectValue[] : []
+    const retraction = updates.find(u => text(u?.type, 100).toLowerCase() === 'retraction')
+    const containerTitle = Array.isArray(item['container-title']) ? text(item['container-title'][0], 500) : ''
     return [makePaper('crossref', {
       id: text(doi || url), title,
       abstract: cleanMarkup(item.abstract, MAX_ABSTRACT),
       authors: authorsFromCrossref(item.author), year: year(issuedYear), doi, url,
+      citedBy: citedBy(item['is-referenced-by-count']),
+      venue: containerTitle || null,
+      publisher: normalizedText(item.publisher, 500) || null,
+      type: text(item.type, 100) || null,
+      ...(retraction ? { retracted: true, retractionNotice: text(retraction.DOI, 500) || null } : {}),
     })]
   })
 }
@@ -102,6 +115,30 @@ export function parseOpenAlex(payload: unknown): Paper[] {
     if (!title || !id) return []
     const location = item.primary_location && typeof item.primary_location === 'object'
       ? item.primary_location as ObjectValue : {}
+    const venueSource = location.source && typeof location.source === 'object'
+      ? location.source as ObjectValue : {}
+    const openAccess = item.open_access && typeof item.open_access === 'object'
+      ? item.open_access as ObjectValue : {}
+    const countsByYear = Array.isArray(item.counts_by_year)
+      ? (item.counts_by_year as ObjectValue[]).slice(-5).flatMap(entry => {
+        const y = year(entry?.year)
+        const c = citedBy(entry?.cited_by_count)
+        return y !== null && c !== undefined ? [{ year: y, count: c }] : []
+      })
+      : undefined
+    const designs = Array.isArray(item.study_designs)
+      ? (item.study_designs as unknown[]).flatMap(d => typeof d === 'string' && d ? [d] : [])
+      : undefined
+    const fwci = typeof item.fwci === 'number' && Number.isFinite(item.fwci) ? item.fwci : null
+    // Live API returns an object {value, is_in_top_1_percent, is_in_top_10_percent}; older
+    // payloads may carry a bare number. Accept both, range-check, else null (unknown).
+    const percentileRaw = item.citation_normalized_percentile
+    const percentileValue = typeof percentileRaw === 'number'
+      ? percentileRaw
+      : percentileRaw && typeof percentileRaw === 'object' && typeof (percentileRaw as ObjectValue).value === 'number'
+        ? (percentileRaw as ObjectValue).value as number
+        : null
+    const percentile = percentileValue !== null && percentileValue >= 0 && percentileValue <= 1 ? percentileValue : null
     const authorships = Array.isArray(item.authorships) ? item.authorships : []
     const authors = authorships.slice(0, 50).flatMap(authorship => {
       if (!authorship || typeof authorship !== 'object') return []
@@ -115,6 +152,14 @@ export function parseOpenAlex(payload: unknown): Paper[] {
       year: year(item.publication_year), doi: text(item.doi, 500) || null,
       url: text(location.landing_page_url) || id,
       retracted: item.is_retracted === true ? true : undefined,
+      citedBy: citedBy(item.cited_by_count),
+      venue: normalizedText(venueSource.display_name, 500) || null,
+      issn: text(venueSource.issn_l, 20) || null,
+      type: text(item.type, 100) || null,
+      ...(typeof openAccess.is_oa === 'boolean' ? { oa: openAccess.is_oa } : {}),
+      fwci, percentile,
+      ...(countsByYear !== undefined ? { citesByYear: countsByYear } : {}),
+      ...(designs !== undefined && designs.length > 0 ? { designs } : {}),
     })]
   })
 }

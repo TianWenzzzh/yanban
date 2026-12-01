@@ -14,6 +14,7 @@ type Props = {
   /** One-line receipt for the `role="status"` region. */
   statusText: string
   failureText: string | null
+  attributionText: string | null
   /** The full fresh list from `applyCheck`; this component caps the rendered rows. */
   fresh: Paper[]
   failedSources: PaperSource[]
@@ -27,7 +28,7 @@ type Props = {
  * papers unseen since the last check. Nothing is pushed automatically and nothing runs on load.
  */
 export default function FollowUp({
-  disabled, loading, statusText, failureText, fresh, failedSources, lastCheckedAt, diffSummary, onCheck,
+  disabled, loading, statusText, failureText, attributionText, fresh, failedSources, lastCheckedAt, diffSummary, onCheck,
 }: Props) {
   const shown = fresh.slice(0, MAX_FRESH_SHOWN)
   const overflow = fresh.length - shown.length
@@ -38,7 +39,7 @@ export default function FollowUp({
       <p className="follow-up__hint">不会自动推送，点击时检查。按当前课题的检索式复查，只报告相对已见集合的新文献。</p>
 
       <div className="follow-up__submit">
-        <button type="button" onClick={onCheck} disabled={disabled || loading}>检查新文献</button>
+        <button type="button" className="btn--primary" onClick={onCheck} disabled={disabled || loading}>检查新文献</button>
         <p role="status" aria-live="polite" data-state={loading ? 'loading' : 'idle'}>{statusText}</p>
       </div>
 
@@ -48,7 +49,12 @@ export default function FollowUp({
           新增 {fresh.length} · 仍可见 {diffSummary.stillVisible} · 已排除 {diffSummary.excluded}
         </p>
       )}
-      {failureText !== null && <p role="alert" className="alert">{failureText}</p>}
+      {failureText !== null && (
+        <>
+          <p role="alert" className="alert">{failureText}</p>
+          {attributionText !== null && <p className="failure-attribution">{attributionText}</p>}
+        </>
+      )}
       {failedSources.length > 0 && (
         <p className="follow-up__sources">
           部分来源未返回：{failedSources.map(source => SOURCE_LABELS[source]).join('、')}，结果可能不完整。

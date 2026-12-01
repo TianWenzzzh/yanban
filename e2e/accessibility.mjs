@@ -26,7 +26,7 @@ import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
 import { matrixCacheKey, validateMatrixPayload } from '../functions/core/matrix.ts'
 import { paperKey } from '../functions/core/paper.ts'
 
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { activateTool, assert, capture, isDirectRun, openLibraryDetails, openToolCards, withHarness, writeEvidence } from './harness.mjs'
 
 const evidenceDir = resolve(
   dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
@@ -40,6 +40,7 @@ const COMPARE_ROUTE = /\/functions\/v1\/app\/compare(?:\?.*)?$/
 const OLD_GUIDANCE = '选择 2–4 篇有摘要的论文后点击'
 const READY_GUIDANCE = '选择已就绪，请确认发送或取消本次比较。'
 const SETTLE_TIMEOUT_MS = 5_000
+const TOOL_KEYS = ['screening', 'matrix', 'followup', 'writing', 'trace', 'dashboard', 'storyline', 'mindmap', 'contrast', 'overview', 'assistant']
 
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 
@@ -147,6 +148,10 @@ async function openApp(browser, harness, { search, compare, initScripts = [] }) 
   })
 
   await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+  // The rail is a single-panel tab workspace now; the notice/guidance/drawer scenarios assert
+  // inside the matrix panel, so make it the active tool up front.
+  await openToolCards(page, 'matrix')
+  await openLibraryDetails(page)
 
   const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
     await context.close()
@@ -193,7 +198,7 @@ async function until(probe, message) {
 
 const forms = page => ({
   input: page.getByRole('textbox', { name: '课题关键词' }),
-  search: page.getByRole('button', { name: '检索', exact: true }),
+  search: page.getByRole('button', { name: '发送', exact: true }),
 })
 const matrixRegion = page => page.getByRole('region', { name: '比较矩阵' })
 const notice = page => matrixRegion(page).getByRole('alertdialog')
@@ -204,6 +209,7 @@ const checkboxFor = (page, paper) => matrixRegion(page).getByRole('checkbox', { 
 async function submitSearch(page, query) {
   await forms(page).input.fill(query)
   await forms(page).search.click()
+  await openLibraryDetails(page)
 }
 async function expectPapers(page, papers, where) {
   const expected = papers.map(paper => paper.title).sort()
@@ -259,6 +265,18 @@ async function auditNamesAndLabels(page) {
   })
 }
 
+/** Only the active tabpanel is exposed, so visit every tool tab to keep the old all-cards coverage. */
+async function auditAllToolTabs(page) {
+  const combined = { unnamedButtons: [], unlabelledFields: [] }
+  for (const key of TOOL_KEYS) {
+    await activateTool(page, key)
+    const audit = await auditNamesAndLabels(page)
+    combined.unnamedButtons.push(...audit.unnamedButtons)
+    combined.unlabelledFields.push(...audit.unlabelledFields)
+  }
+  return combined
+}
+
 /* ------------------------------------------------------------------ scenario 1: F4 notice focus + Escape */
 
 async function noticeFocusEscapeScenario(browser, harness) {
@@ -282,10 +300,29 @@ async function noticeFocusEscapeScenario(browser, harness) {
     assert(await activeName(page) === '取消', `F4: the default focus is 取消, got ${JSON.stringify(await activeName(page))}`)
     assert(app.trace.compareCalls.length === 0, 'opening the notice sends nothing')
     const focusShot = join(harness.evidenceDir, 'desktop-1440x1000-notice-focus.png')
-    await page.screenshot({ path: focusShot, fullPage: true })
+    await capture(page, focusShot, { fullPage: true })
+
+    // The pointer-opened frame above cannot show a ring: `:focus-visible` only matches once the
+    // modality is keyboard. Press Tab inside the dialog and require the ring to be painted.
+    await page.keyboard.press('Tab')
+    assert(await focusInsideNotice(page), 'F4: Tab inside the alertdialog must keep focus trapped in the notice')
+    const ring = await page.evaluate(() => {
+      const el = document.activeElement
+      const style = getComputedStyle(el)
+      return {
+        name: (el?.textContent ?? '').trim().slice(0, 12),
+        focusVisible: el?.matches(':focus-visible') ?? false,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+      }
+    })
+    assert(ring.focusVisible === true && ring.outlineStyle !== 'none' && parseFloat(ring.outlineWidth) >= 2,
+      `keyboard focus inside the notice must be visible: ${JSON.stringify(ring)}`)
+    const keyboardShot = join(harness.evidenceDir, 'desktop-1440x1000-notice-focus-keyboard.png')
+    await capture(page, keyboardShot, { fullPage: true })
 
     // Escape cancels and hands focus back to the trigger button.
-    await page.keyboard.press('Escape')
+    await notice(page).getByRole('button', { name: '取消', exact: true }).press('Escape')
     await expectAbsent(notice(page), 'notice after Escape')
     assert(await activeName(page) === '开始比较',
       `F4: Escape must restore focus to the trigger, got ${JSON.stringify(await activeName(page))}`)
@@ -342,8 +379,9 @@ async function noticeGuidanceScenario(browser, harness) {
       `F5: the state-consistent guidance is required, got: ${regionText}`)
     const receiptText = await matrixRegion(page).getByRole('status').innerText()
     assert(receiptText === READY_GUIDANCE, `F5: the status receipt states the ready state, got: ${receiptText}`)
+    assert(regionText.split(READY_GUIDANCE).length - 1 === 1, 'F5: ready guidance must appear exactly once')
     const guidanceShot = join(harness.evidenceDir, 'desktop-1440x1000-notice-guidance.png')
-    await page.screenshot({ path: guidanceShot, fullPage: true })
+    await capture(page, guidanceShot, { fullPage: true })
 
     // Negative control: with an invalid selection the original guidance is consistent again.
     await notice(page).getByRole('button', { name: '取消' }).click()
@@ -353,6 +391,7 @@ async function noticeGuidanceScenario(browser, harness) {
     const invalidText = await matrixRegion(page).innerText()
     assert(invalidText.includes(OLD_GUIDANCE),
       `with one selected paper the original guidance is the consistent one, got: ${invalidText}`)
+    assert(invalidText.split(OLD_GUIDANCE).length - 1 === 1, 'selection guidance must appear exactly once')
     assert(app.trace.compareCalls.length === 0, 'no request on this path')
 
     const receipts = await app.finish()
@@ -376,23 +415,34 @@ async function rolesNamesMotionScenario(browser, harness) {
   const { page } = app
   try {
     await forms(page).input.waitFor()
-    // Every status region carries text: colour is never the only state channel.
-    const statuses = await page.getByRole('status').evaluateAll(nodes => nodes.map(node => ({
+    // Every status region carries text: colour is never the only state channel. The idle search
+    // receipt stays empty until a real state exists (clarity contract), so audit the receipts once
+    // the first search has settled. Only the active tabpanel is exposed, so read the matrix receipt
+    // from its tab and the follow-up receipt from its own panel; the search receipt stays in the main column.
+    const readStatuses = scope => scope.evaluateAll(nodes => nodes.map(node => ({
       text: (node.textContent ?? '').trim(), state: node.getAttribute('data-state'),
     })))
-    assert(statuses.length >= 3, `search/matrix/follow-up receipts exist, saw ${statuses.length}`)
-    assert(statuses.every(status => status.text !== ''), 'every status region has textual content')
+    const idleStatus = (await page.locator('.topic-search').getByRole('status').innerText()).trim()
+    assert(idleStatus === '', `the idle search receipt must stay empty until a real state exists: ${idleStatus}`)
 
-    const initialAudit = await auditNamesAndLabels(page)
+    const initialAudit = await auditAllToolTabs(page)
     assert(initialAudit.unnamedButtons.length === 0, `unnamed buttons: ${JSON.stringify(initialAudit.unnamedButtons)}`)
     assert(initialAudit.unlabelledFields.length === 0, `unlabelled fields: ${JSON.stringify(initialAudit.unlabelledFields)}`)
 
     // Loading is expressed in text plus data-state, not colour alone.
     await forms(page).input.fill('roles probe')
     await forms(page).search.click()
+    await openLibraryDetails(page)
     await page.locator('.topic-search').getByRole('status').getByText(/正在检索/).waitFor()
     assert(await forms(page).search.isDisabled(), 'loading disables the submit')
     await page.locator('.topic-search').getByRole('status').getByText(/检索完成/).waitFor()
+
+    await activateTool(page, 'matrix')
+    const statuses = await readStatuses(page.getByRole('status'))
+    await activateTool(page, 'followup')
+    statuses.push(...await readStatuses(page.locator('.tool-workspace__section[data-tool="followup"]').getByRole('status')))
+    assert(statuses.length >= 3, `search/matrix/follow-up receipts exist, saw ${statuses.length}`)
+    assert(statuses.every(status => status.text !== ''), 'every status region has textual content')
 
     // Failure is a role=alert with stable text.
     await submitSearch(page, 'failing roles probe')
@@ -409,11 +459,13 @@ async function rolesNamesMotionScenario(browser, harness) {
     })
     assert(motion.transitionDuration === '0s', `reduced motion must disable transitions, got ${JSON.stringify(motion)}`)
 
-    const finalAudit = await auditNamesAndLabels(page)
+    const finalAudit = await auditAllToolTabs(page)
     assert(finalAudit.unnamedButtons.length === 0 && finalAudit.unlabelledFields.length === 0,
       `names/labels after the failure state: ${JSON.stringify(finalAudit)}`)
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-roles-alert.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    // The frame exists to prove reduced motion is honoured, so motion-suppression here is the claim,
+    // not a blind spot: declare it (run-all records instrumentInert for such frames).
+    await capture(page, shot, { fullPage: true, staticByDesign: true })
     const receipts = await app.finish({ allowedStatuses: [500] })
     return {
       ...receipts, statuses, motion, alert: alertText,
@@ -439,6 +491,7 @@ async function mobileSampleA11yScenario(browser, harness) {
     await forms(page).input.waitFor()
     await expectPapers(page, seed.papers, 'sample library')
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: '展开工具：切换课题工具栏' }).click()
     await sleep(300)
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
@@ -448,7 +501,7 @@ async function mobileSampleA11yScenario(browser, harness) {
     assert(audit.unnamedButtons.length === 0, `mobile unnamed buttons: ${JSON.stringify(audit.unnamedButtons)}`)
     assert(audit.unlabelledFields.length === 0, `mobile unlabelled fields: ${JSON.stringify(audit.unlabelledFields)}`)
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-sample.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true })
 
     // Drawer: focus moves in, Escape closes and restores the cell focus at 390px.
     const trigger = matrixRegion(page).getByRole('button', { name: /^查看证据：《ReAct/ }).first()
@@ -464,7 +517,7 @@ async function mobileSampleA11yScenario(browser, harness) {
     })
     assert(hittable, 'the drawer never covers its close button at 390px')
     const drawerShot = join(harness.evidenceDir, 'mobile-390x844-sample-drawer.png')
-    await page.screenshot({ path: drawerShot, fullPage: false })
+    await capture(page, drawerShot, { fullPage: false })
     await page.keyboard.press('Escape')
     await expectAbsent(drawer(page), 'drawer after Escape')
     assert(await activeName(page) === triggerName, 'Escape restores the cell focus at 390px')
@@ -499,6 +552,9 @@ async function axeScenario(browser, harness) {
   const { page } = app
   try {
     await forms(page).input.waitFor()
+    // The library lives in the Agent details now; open it so axe scans the same paper cards the
+    // flat library used to expose.
+    await openLibraryDetails(page)
     // Entrance animations leave opacity < 1 mid-flight, which axe blends into false contrast
     // failures; reduced motion also exercises the prefers-reduced-motion path.
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -519,18 +575,45 @@ async function axeScenario(browser, harness) {
     }
     const bad = results.flatMap(r => r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ theme: r.theme, ...v })))
     assert(bad.length === 0, `axe serious/critical violations: ${JSON.stringify(bad)}`)
-    // Extended surfaces: storyline + contrast scanned with no modal open (a modal dims the
-    // background and axe would blend obscured elements into false contrast failures).
+    // A whole-page scan only sees the active tabpanel now. Activate every tool tab and scan its
+    // panel in both themes so matrix/followup/trace (and all other) controls keep the coverage
+    // the stacked disclosure cards used to expose in a single scan. The extended-surface scan
+    // below re-checks the storyline/contrast panel surfaces the rail icons now activate.
+    const panels = []
+    for (const key of TOOL_KEYS) {
+      await activateTool(page, key)
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
+        await sleep(250)
+        const violations = await page.evaluate(async tool => {
+          const panel = document.querySelector(`.tool-workspace__section[data-tool="${tool}"]`)
+          const res = await window.axe.run(panel, { resultTypes: ['violations'] })
+          return res.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, target: v.nodes[0]?.target ?? [] }))
+        }, key)
+        panels.push({ tool: key, theme, violations })
+      }
+    }
+    const panelBad = panels.flatMap(r => r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ tool: r.tool, theme: r.theme, ...v })))
+    assert(panelBad.length === 0, `axe serious/critical per tool panel: ${JSON.stringify(panelBad)}`)
+    // Extended surfaces: the rail icons activate the storyline/contrast panels themselves (the old
+    // sidebar wiring is gone). Scan each activated panel surface — the same per-panel scope the loop
+    // above uses, and the whole-page scan already covers the shared shell chrome — with no modal
+    // open, so background elements are not blended into false contrast failures.
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
-    await page.getByRole('button', { name: '故事线' }).click()
-    await page.getByRole('button', { name: '对照演示' }).click()
-    await page.locator('.storyline').waitFor()
-    const extended = await page.evaluate(async () => {
-      const res = await window.axe.run(document, { resultTypes: ['violations'] })
+    const scanSurface = () => page.evaluate(async () => {
+      const panel = document.querySelector('.tool-workspace__section:not([hidden])')
+      const res = await window.axe.run(panel, { resultTypes: ['violations'] })
       return res.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ id: v.id, impact: v.impact, target: v.nodes[0]?.target ?? [], message: v.nodes[0]?.any?.[0]?.message ?? '' }))
     })
+    await activateTool(page, 'storyline')
+    await page.locator('.storyline').waitFor()
+    const storylineViolations = await scanSurface()
+    await activateTool(page, 'contrast')
+    await page.locator('.contrast').waitFor()
+    const extended = [...storylineViolations, ...await scanSurface()]
     assert(extended.length === 0, `axe serious/critical on extended surfaces: ${JSON.stringify(extended)}`)
     // The drawer is scanned in its own scope so background elements are not blended by the modal.
+    await activateTool(page, 'matrix')
     await page.locator('.matrix__cell').first().click()
     const drawer = page.getByRole('dialog', { name: '证据原文' })
     await drawer.waitFor()
@@ -540,9 +623,58 @@ async function axeScenario(browser, harness) {
       return res.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => ({ id: v.id, impact: v.impact, target: v.nodes[0]?.target ?? [] }))
     })
     assert(drawerViolations.length === 0, `axe serious/critical inside drawer: ${JSON.stringify(drawerViolations)}`)
-    return { axe: results, extendedViolations: extended.length, drawerViolations: drawerViolations.length }
+    return { axe: results, panels, extendedViolations: extended.length, drawerViolations: drawerViolations.length }
   } finally {
     await app.context.close()
+  }
+}
+
+/* ------------------------------------------------------------------ scenario 6: axe at 390px */
+
+/**
+ * The desktop axe run cannot see the mobile shell: the nav utility row is icon-only, so those
+ * buttons lose their accessible name unless they carry one. This scenario pins that.
+ */
+async function mobileAxeScenario(browser, harness) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    locale: 'zh-CN',
+    isMobile: true,
+    hasTouch: true,
+  })
+  context.setDefaultTimeout(6_000)
+  const page = await context.newPage()
+  const consoleErrors = []
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
+  try {
+    await page.goto(harness.baseUrl, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('heading', { level: 1 }).waitFor()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    // Same-origin axe injection (the product CSP blocks inline scripts).
+    const { readFileSync } = createRequire(import.meta.url)('node:fs')
+    await page.route('**/__axe__.js', route => route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: readFileSync(axePath),
+    }))
+    await page.addScriptTag({ url: `${harness.baseUrl}/__axe__.js` })
+    const results = []
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
+      await sleep(250)
+      const violations = await page.evaluate(async () => {
+        const res = await window.axe.run(document, { resultTypes: ['violations'] })
+        return res.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, target: v.nodes[0]?.target ?? [] }))
+      })
+      results.push({ theme, violations })
+    }
+    const bad = results.flatMap(r => r.violations
+      .filter(v => v.impact === 'serious' || v.impact === 'critical')
+      .map(v => ({ theme: r.theme, ...v })))
+    assert(bad.length === 0, `axe serious/critical at 390px: ${JSON.stringify(bad)}`)
+    return { viewport: '390x844', themes: results.map(r => r.theme), consoleErrors }
+  } finally {
+    await context.close()
   }
 }
 
@@ -552,6 +684,7 @@ const SCENARIOS = [
   ['roles/names/labels carry every state; reduced motion honoured', rolesNamesMotionScenario],
   ['mobile sample: names, overflow, drawer focus restoration at 390px', mobileSampleA11yScenario],
   ['axe-core: zero serious/critical violations on sample workbench (light + dark)', axeScenario],
+  ['axe-core at 390px: zero serious/critical violations (mobile shell)', mobileAxeScenario],
 ]
 
 export async function run(browser, harness) {

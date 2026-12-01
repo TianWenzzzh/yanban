@@ -22,8 +22,11 @@ export const SEARCH_TIMEOUT_MS = 12_000
 /** limit_name: source_timeout_ms — per-source budget; parallel sources take the max, not the sum. */
 export const SEARCH_SOURCE_TIMEOUT_MS = 8_000
 
-/** limit_name: rate_limit_rpm — per-subject burst guard (requests/minute). Pending a load-test baseline. */
+/** limit_name: rate_limit_rpm — single-handler-instance shared burst guard (requests/minute). Pending a load-test baseline. */
 export const RATE_LIMIT_RPM = 30
+
+/** Aggregate burst guard; bounds fan-out even when client-supplied subjects rotate. Pending load-test baseline. */
+export const RATE_LIMIT_GLOBAL_RPM = 300
 
 /** limit_name: min_compare_papers — smallest legal comparison batch (verbatim from handler.ts). */
 export const MIN_COMPARE_PAPERS = 2

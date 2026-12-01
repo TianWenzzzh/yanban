@@ -1,6 +1,7 @@
 import { mergePapers, PAPER_SOURCES, PAPER_STATUSES, type Paper, type PaperSource, type PaperStatus } from '../../functions/core/paper'
 import {
   FOUR_STATUSES,
+  isSourceFailureDetail,
   isUnavailableReason,
   type PolicyEvent,
   type SourceFailureDetail,
@@ -20,7 +21,11 @@ export const SEARCH_PATH = '/functions/v1/app/search'
 /** Re-exported; the single value lives in functions/shared/config/limits.ts. */
 export { SEARCH_TIMEOUT_MS }
 
-export type SearchSuccess = { papers: Paper[]; failedSources: PaperSource[] }
+export type SearchSuccess = {
+  papers: Paper[]
+  failedSources: PaperSource[]
+  failureDetails?: SourceFailureDetail[]
+}
 
 /** Narrow client errors; the raw upstream body never leaves this module. */
 export type SearchErrorCode =
@@ -41,7 +46,7 @@ export type SearchOutcome =
   | { kind: 'ok'; result: SearchSuccess }
   /** Superseded or caller-aborted request: a sentinel that must never render or dispatch success. */
   | { kind: 'stale' }
-  | { kind: 'error'; code: SearchErrorCode }
+  | { kind: 'error'; code: SearchErrorCode; failureDetails?: SourceFailureDetail[] }
 
 const SOURCES: readonly PaperSource[] = PAPER_SOURCES
 /** The server's live providers only; `sample` is a client-side frozen fixture, never a live source. */
@@ -74,6 +79,28 @@ function httpUrl(value: unknown): string | null {
 function toPaper(value: unknown): Paper | null {
   if (!isRecord(value)) return null
   const { id, title, abstract, authors, year, doi, url, source, status, exclusionReason, retracted } = value
+  const optionalString = (v: unknown): string | null | undefined =>
+    v === undefined ? undefined : v === null ? null : typeof v === 'string' ? v : undefined
+  const venue = optionalString(value.venue)
+  const issn = optionalString(value.issn)
+  const type = optionalString(value.type)
+  const publisher = optionalString(value.publisher)
+  const retractionNotice = optionalString(value.retractionNotice)
+  if (venue === undefined && value.venue !== undefined) return null
+  if (issn === undefined && value.issn !== undefined) return null
+  if (type === undefined && value.type !== undefined) return null
+  if (publisher === undefined && value.publisher !== undefined) return null
+  if (retractionNotice === undefined && value.retractionNotice !== undefined) return null
+  const oa = value.oa
+  if (oa !== undefined && typeof oa !== 'boolean') return null
+  const fwci = value.fwci
+  if (fwci !== undefined && fwci !== null && !(typeof fwci === 'number' && Number.isFinite(fwci))) return null
+  const percentile = value.percentile
+  if (percentile !== undefined && percentile !== null && !(typeof percentile === 'number' && percentile >= 0 && percentile <= 1)) return null
+  const designs = value.designs
+  if (designs !== undefined && !(Array.isArray(designs) && designs.every(d => typeof d === 'string'))) return null
+  const citesByYear = value.citesByYear
+  if (citesByYear !== undefined && !(Array.isArray(citesByYear) && citesByYear.every(y => isRecord(y) && typeof y.year === 'number' && typeof y.count === 'number'))) return null
   if (typeof id !== 'string' || id.trim() === '') return null
   if (typeof title !== 'string' || title.trim() === '') return null
   if (typeof abstract !== 'string') return null
@@ -90,6 +117,16 @@ function toPaper(value: unknown): Paper | null {
     key: '', id: id.trim(), title, abstract, authors: [...authors] as string[], year: year as number | null,
     doi: doi as string | null, url: link, source, status, exclusionReason,
     ...(retracted === undefined ? {} : { retracted }),
+    ...(venue !== undefined ? { venue } : {}),
+    ...(issn !== undefined ? { issn } : {}),
+    ...(type !== undefined ? { type } : {}),
+    ...(publisher !== undefined ? { publisher } : {}),
+    ...(retractionNotice !== undefined ? { retractionNotice } : {}),
+    ...(oa !== undefined ? { oa } : {}),
+    ...(fwci !== undefined ? { fwci: fwci as number | null } : {}),
+    ...(percentile !== undefined ? { percentile: percentile as number | null } : {}),
+    ...(designs !== undefined ? { designs: designs as string[] } : {}),
+    ...(citesByYear !== undefined ? { citesByYear: citesByYear as Array<{ year: number; count: number }> } : {}),
   }
 }
 
@@ -157,9 +194,9 @@ function parseFailureDetails(value: unknown): SourceFailureDetail[] | null {
   if (!Array.isArray(value)) return null
   const details: SourceFailureDetail[] = []
   for (const entry of value) {
-    if (!isRecord(entry)) return null
-    if (!included(SOURCES, entry.source) || !isUnavailableReason(entry.reason)) return null
-    details.push({ source: entry.source, reason: entry.reason })
+    if (!isSourceFailureDetail(entry)) return null
+    details.push({ source: entry.source, reason: entry.reason,
+      ...(entry.strikes === undefined ? {} : { strikes: entry.strikes }) })
   }
   return details
 }
@@ -191,7 +228,7 @@ export function parseSearchEnvelope(value: unknown): ParsedEnvelope | null {
   if (rawPapers.length > 0 && papers.length === 0) return null
   // Cross-check the envelope's own invariants; a mismatched status is a malformed payload.
   if (value.status === 'full' && papers.length === 0) return null
-  if (value.status === 'degraded' && (missing.length === 0 || papers.length === 0)) return null
+  if (value.status === 'degraded' && missing.length === 0) return null
   if (value.status === 'no_evidence_confirmed' && papers.length > 0) return null
   return {
     status: value.status as 'full' | 'degraded' | 'no_evidence_confirmed',
@@ -288,9 +325,11 @@ export async function searchPapers(query: string, callerSignal?: AbortSignal): P
   const envelope = parseSearchEnvelope(payload)
   if (envelope) {
     if (envelope.status === 'unavailable') {
-      return { kind: 'error', code: reasonToClientCode(envelope.reason) }
+      return { kind: 'error', code: reasonToClientCode(envelope.reason), failureDetails: envelope.details }
     }
-    return { kind: 'ok', result: { papers: envelope.papers, failedSources: envelope.missing } }
+    return { kind: 'ok', result: {
+      papers: envelope.papers, failedSources: envelope.missing, failureDetails: envelope.details,
+    } }
   }
   const result = parseSearchResult(payload)
   if (result === null) return { kind: 'error', code: 'invalid_response' }

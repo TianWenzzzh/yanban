@@ -1,62 +1,78 @@
-# 研伴 · 冻结与完成审计（2026-11-24，对照 v5 计划书 §6 逐项）
+# 研伴 · 当前发布与 B3 材料同步审计（2026-11-30）
 
-> 冻结版本 `v0.2.0-roadshow`｜git tag `v0.2.0-roadshow`（该 tag 指向的提交哈希与工作树脏文件数以冻结凭据 `freeze/freeze.md` 为准：脏文件 0）｜公网 https://yanban-studyhack-4yv4jmtng37.qoder.zone/ ｜入口资产 `/assets/index-dSO8Xvsh.js`（sha256 `8420f9c4…`，**公网与本地 `dist` 逐字节一致**，2026-11-24 现读核对）
-> 冻结凭据：`artifacts/20261123T163328Z-v5-b3/freeze/`（`freeze.md` 人读版＋`freeze-manifest.json` 机读版：dist 逐文件 sha256/gzip、源码树 sha256、git HEAD/脏文件/tag、verify 与公网验收读数、已知限制）
-> 本批证据目录：`artifacts/20261123T163328Z-v5-b3/`（命令、退出码、原始输出、指纹、签收页）
-> 口径纪律：本文所有数字均带取数命令；未实测项一律标「未闭/未实测」，不拿 fixture 或自动化墙钟冒充人工结论。
+> 文件名保留为历史入口。当前权威为 **2026-11-30 右栏拖拽修复版** `v0.2.1-roadshow`：入口 `/assets/index-Zm04mwe-.js`，CSS `/assets/index-Ds7vjBrB.css`，action `adc91f1e-eabf-4536-ba2b-9dbe3a45a1fe`／publish operation `01a22976-f0a8-76db-8bf2-f7cf6bc0a35e`；published/public/committed/active。
+> 发布前闸 `artifacts/20261129T222953Z-verify/manifest.json` overallRc=0：930/930（85 文件）、Deno 9/9、e2e 216/216×22、编排断言 5/5、capture 40；首屏 JS 129608 B gzip、总 144234 B gzip，dist 18 文件。
+> 公网资源 `artifacts/20261129T224104Z-public-resize/public-fingerprint.json`：dist 18、非 HTML 17/17 原始字节一致、mismatch=0；HTML 仅平台 watermark/CSP 注入差异。规范化回执、release fingerprint 与当前 dist 经 `release-identity.json` 三方对账 PASS。
+> 当前 action 已验资产身份、拖拽与完整公网主流程：拖拽匿名 headed 16/16 PASS；DPR 1.75 下分隔线两侧外扩 14px 均命中并真实拖动 40px（460→500），1920/2560 达 640/853；4 张拖拽截图逐张 Read；0 console error／0 request failure。`artifacts/cloud/20261129T230352Z/evidence.json` 覆盖示例、真实检索/比较、刷新、追新与并发；`artifacts/cloud/20261129T230728Z/evidence.json` 覆盖再次真实比较、真实导出与排除后追新。两轮共 12 图逐张 Read，真实比较均 5/16、未知 11，真实导出未知格 11/11，排除后追新增 0/已排除 1。
+> 当前版 58 帧签收、专门彩排/录像与离线包未重出。历史 T15 的 58 帧 pending/freeze BLOCKED、`artifacts/cloud/20261129T125434Z/` 与 `20261129T132120Z/` 完整业务回执、`artifacts/20261129T125940Z-v5-t15-signoff/` 71 文件离线包只对应旧入口 `/assets/index-BOz3e-sa.js`，不得继承为当前 action 验收。
 
-## 1. 计划书 §6 完成审计清单（逐项）
+## 1. 计划书 §6 与本轮材料状态（不是 T01–T18 完成审计）
 
-| §6 项 | 状态 | 证据（路径／取数命令） |
+| §6 / B3 项 | 2026-11-30 状态 | 证据 |
 |---|---|---|
-| B0 十一任务红绿留痕＋负控 | ✅ 已闭（11-14） | `artifacts/20261114T023200Z-v5-b0/`（18 枚变异负控摘要）；台账 `progress.md` 2026-11-14 段 |
-| verify 全绿 | ✅ | `artifacts/20261123T163513Z-verify/manifest.json` overallRc=0（六步 rc 全 0：vitest 522/522＝49 文件、Deno 契约 9/9、e2e 94/94×10 套件、5/5 编排断言、34 面目视页）。取数 `npm run verify` |
-| 面数增补**目视** | 🟡 **部分未闭（如实登记）** | 本机 agent 侧图像通道对 PNG/JPEG **无可见像素**（纯色正对照 `.tmp-rec/control-red.png` 与其 JPEG 转换版自证仪器失效）⇒ **不宣称逐张目视通过**；改以像素读数＋DOM 探针留证（94 场景 unexplainedConsole=0／unexplainedFailures=0；429 检索与失败比较 0 次隐藏重试）；人工逐帧签收页 `artifacts/20261123T163328Z-v5-b3/visual-signoff/signoff.html`（51 帧，自包含 11 MB） |
-| G1 闸状态明确 | ✅ on | `functions/config.ts` `VERIFY_PASS_ENABLED = true`；预注册与全表 `docs/competition/g1-verify-ab-preregistration.md`（云端臂 B 9/16＝0.5625 ≥ 阈值 0.400，P1/P2 PASS ⇒ 保持 on） |
-| A/B 全表 | ✅ | 同上文档（两臂全表＋取数命令）；11-23 二次发布轮独立验收 `artifacts/cloud/20261123T142757Z-republish/` |
-| 透明页 / 证据包 / 帖子 8 图 | ✅ | 透明页 `/#/evidence`（构建期注入 `dev/transparency.mjs`，只含实测读数与已知限制）；证据包 `artifacts/evidence-pack-20261123T164150Z.zip`（13 文件，sha256 `b6b01f34…`）；帖子 12 张配图 `public/shots/` 随站发布于 `/shots/`（11-23 轮公网与本地逐字节比对 12/12 一致） |
-| 认证 / 作者 / 🛑G 发帖 | ⛔ **未闭（用户侧停止条件）** | 天池实名与阿里云大学生认证、作者署名/动机原话/Qoder 显示名/成员分工、论坛作品帖发布（硬截止 11-30 18:00）——均需用户本人身份与凭据，逐项见 `docs/competition/user-actions-v5.md` |
-| 彩排 ×3 ＋ Q&A | 🟡 机器口径已闭、人工未闭 | 机器墙钟×3 **3/3 PASS**（F1 1.0–1.1 s／F2 9.7–10.6 s／F3 3.0–5.7 s／合计 13.8–17.3 s；判据 C1–C5 跑前写死于 `dev/rehearsal-timing.mjs` 文件头），证据 `artifacts/20261123T164226Z-rehearsal/`；Q&A 14 问 `docs/competition/rehearsal.md`；**人工口播秒表彩排未执行**（须用户本人） |
-| 冻结指纹 | ✅ | tag `v0.2.0-roadshow`；`artifacts/20261123T163328Z-v5-b3/freeze/freeze.md`（首屏 JS 97030 B／首屏总载荷 104791 B gzip，资源门 0 违例；源码树 sha256 `2f86e6bb…`，187 文件；git HEAD `366df6a`，脏文件 0） |
-| ledger 追记 | ✅ | `progress.md`：11-23 轮（按落盘产物追记）＋ 11-24 轮（读数、负控、DECISION 行、冻结声明） |
-| **T14 离线 RSI-lite 跑批** | ⛔ **未执行（登记）** | 预注册 `docs/competition/prompt-evolve-preregistration.md` 与脚本 `dev/prompt-evolve.mjs` 已就位，但**无任何跑批产物**（`artifacts/` 内无 prompt-evolve 目录）；且本机 key 为**智谱**（百炼 401／智谱 200，2026-11-24 现读）⇒ 本地无法跑现役百炼模型。**不宣称已做**；顺延至冻结后授权窗口 |
+| B0 十一任务红绿留痕＋负控 | 历史轮已闭 | `artifacts/20261114T023200Z-v5-b0/` |
+| 当前发布前 verify | PASS | `artifacts/20261129T222953Z-verify/manifest.json`；930/930、216/216×22 |
+| 当前公网分步验收 | PASS（仅拖拽与资产身份） | `artifacts/20261129T224104Z-public-resize/evidence.json`；16/16 |
+| 当前完整业务主流程复验 | PASS（分运行） | `artifacts/cloud/20261129T230352Z/evidence.json`、`artifacts/cloud/20261129T230728Z/evidence.json`；真实比较均 5/16、未知 11，导出未知格 11/11，排除后追新增 0/已排除 1 |
+| 当前公网资源身份 | PASS | `artifacts/20261129T224104Z-public-resize/public-fingerprint.json`；17/17、mismatch=0 |
+| 当前发布身份三方对账 | PASS | `artifacts/20261129T224104Z-public-resize/release-identity.json` |
+| 当前视觉材料 | 16 张验收图已 Read；58 帧未重出 | 4 张拖拽＋8 张主流程＋4 张补验；两份 cloud evidence |
+| 当前彩排 / 录像 / 离线包 | 未重出 | 历史 T15 71 文件包不是当前离线包 |
+| 当前 freeze manifest | 未生成 | 历史 T15 pending freeze 不代替当前版 |
+| G1 闸状态 | on；当前 v3/abstract-only A/B 未闭 | `functions/config.ts`、`g1-verify-ab-preregistration.md` §6.1 |
+| 透明页 / 14 图 / 当前证据包 | 透明页与 14 图存在；内容含历史轮素材；当前证据包未重打 | 历史回执 `artifacts/20261129T125940Z-v5-t15-signoff/evidence-pack-receipt.json` |
+| 认证 / 作者 / 发帖 | 用户侧未闭 | `docs/competition/user-actions-v5.md` |
+| T14 离线 RSI-lite | BLOCKED、无 winner | `artifacts/prompt-evolve-20261123T201918Z/failure.json` |
+| Phase 0 两臂诊断 | PARTIAL，未完成 | 6/144、两次 timeout、RUN_LIMIT、RC=1 |
+| T01–T18 逐项完成审计 | 已建立；仍有明确未闭项 | `implementation-plan-v5-20261114.md` §6 与完成审计 |
 
-## 2. 本批（冻结）红绿、负控与读数
+## 2. 当前红绿、负控与读数
 
 | 项 | 结果 | 证据 |
 |---|---|---|
-| 基线 verify 首跑 | 🔴 红：deno-contract rc=1（durationMs=5、空 stdout/stderr ⇒ `spawnSync deno ENOENT`，**本机缺 deno 运行时**，非代码回归；11-23 同门 rc=0/588 ms） | `artifacts/20261123T162358Z-verify/manifest.json` |
-| 门修复＋负控 | ✅ 门修复：verify 显式解析 deno 可执行文件（`DENO_BIN` → 钉住的平台包 → PATH），**缺运行时仍判红不跳过**；deno 钉为 devDependency。**负控红**：`DENO_BIN=C:/nonexistent/deno.exe` ⇒ deno-contract rc=1、整体 rc=1 | `artifacts/20261123T163328Z-v5-b3/negctl-deno-missing.log` |
-| 版本 bump（TDD） | RED① 5 例（硬编码 `0.1.0` 的健康端点断言）→ GREEN 105/105；RED② `tests/smoke.test.ts` 版本形状断言 `/^0\.1\./` 亦红 ⇒ 改为**精确钉** `0.2.0-roadshow`（更严，非放宽）；5 处硬编码改为引用常量 | `red-version-bump.log`、`green-version-bump.log`、`red-verify-version-shape.log` |
-| 冻结树 verify | ✅ overallRc=0（六步 rc 全 0） | `artifacts/20261123T163513Z-verify/manifest.json`、`verify-frozen-tree.log` |
-| 发布 | ✅ published=true（action `f2025112-4114-4a7b-9c31-8e6d0a4b2f17`／op `01a20948-5146-7dcb-9d10-279084ffbfe0`，public，地址不变，回滚点 993c11d0；未改 Secret／未迁移数据库／未启用 QCA） | `prepare-inputs.json` ＋ 平台 `get_publish_status` |
-| 公网未登录 headed 验收 | ✅ RC=0：真实检索→排除理由写入并经重搜取回→2 篇真实比较（填 4/8、未知 4，HTTP 200）→逐格证据抽屉含逐字原文与来源→**真实 Markdown 导出 21244 B**（结论/引句/来源/链接/排除理由六项检查全过）→重开后课题与矩阵恢复→手动追新；**0 控制台错误、0 失败请求**；当日配额余 45 | `artifacts/cloud/20261123T164127Z-v5-freeze-acceptance/`、`public-acceptance.log` |
-| 凭据 smoke | ✅ 5/5 | `node scripts/public-smoke.mjs https://yanban-studyhack-4yv4jmtng37.qoder.zone/` |
-| 彩排 ×3 | ✅ 3/3，C1–C5 全过 | `artifacts/20261123T164226Z-rehearsal/`、`rehearsal-x3.log` |
-| 配图与现役版本一致性 | ✅ bundle 规范化（版本串＋构建时间戳）后 **0 字节差异** ⇒ 应用代码同源，唯一可见差异是页眉版本徽标 | `bundle-equivalence.json` |
-| 冻结凭据口径 | ✅ 直接复用权威门 `checkDist()`（首屏 97030／总载荷 104791 B，0 违例）；自造口径会造出假红，已修 | `freeze/freeze.md` |
+| 拖拽命中原问题 RED | test rc=1；线外 -14px 命中 `shell__main` | `artifacts/20261130-resize-grip-red.log` |
+| 拖拽修复 GREEN | 8/8；DPR 1.75 双侧 ±14px 实拖、grip/title 断言 | `artifacts/20261130-resize-grip-green.log` |
+| 当前发布前全量闸 | RC=0；930/930、216/216×22、capture 40 | `artifacts/20261129T222953Z-verify/manifest.json` |
+| 当前发布 | published/succeeded/committed/public | `artifacts/20261129T224104Z-public-resize/publish-status-normalized.json` |
+| 当前 dist 门 | RC=0；18 文件、129608/144234 B gzip | `artifacts/20261129T222953Z-verify/checkDist.log` |
+| 当前发布身份对账 | PASS；dist 与发布清单一致、公网验收 PASS | `artifacts/20261129T224104Z-public-resize/release-identity.json` |
+| 当前公网拖拽 | 16/16；0 console／0 request failure；4 图已 Read | `artifacts/20261129T224104Z-public-resize/evidence.json` |
+| 当前完整业务主流程 | 主流程与补验真实比较均 5/16、未知 11；真实导出未知格 11/11；排除后追新增 0/已排除 1 | `artifacts/cloud/20261129T230352Z/evidence.json`、`artifacts/cloud/20261129T230728Z/evidence.json`；当前 action 两轮分证 |
+| 历史 T15 完整业务主流程 | 主流程 5/16；补验另一次 7/16、真实导出未知格 9/9、排除后追新增 0/已排除 1 | `artifacts/cloud/20261129T125434Z/evidence.json`、`artifacts/cloud/20261129T132120Z/evidence.json`；非当前 action |
+| 历史 T15 截图 / freeze | 58/58 已 Read；PDF 58/58；freeze 业务门 BLOCKED | `artifacts/20261129T125940Z-v5-t15-signoff/machine-visual-review.json`、`freeze/freeze-manifest.json` |
+| 历史 T15 离线包 | 71 文件、manifest RC=0、dist 匹配；Function 非发布时快照 | `artifacts/20261129T125940Z-v5-t15-signoff/roadshow-pack-receipt.json` |
 
-## 3. 已知限制（如实登记，不粉饰）
+## 3. 已知限制（不粉饰）
 
-1. agent 图像通道对 PNG/JPEG 全盲 ⇒ 逐帧目视签收未闭；人工签收页已备好（`visual-signoff/signoff.html`，逐帧勾选后导出 JSON）。
-2. 人工口播秒表彩排未实测；机器墙钟（13.8–17.3 s）只是舞台时长**下界**，不等于人工计时。
-3. 429 配额耗尽负控未在当前线上版复验（为保护评委当日额度刻意不触发）。
-4. 真实课题填格率随课题波动（实测 2/8～11/16）；本轮**未改判定口径**（改口径会同时动填格率与诚实性硬门，属独立决策）。
-5. 单源失败会漏检该源独有论文（降级证据留存，未修）。
-6. T14 离线 RSI-lite 跑批未执行（无产物，见 §1）。
-7. 五名学生真人验证未做；作者信息与 🛑G 发帖待用户本人执行。
-8. Phase 0/1（模型诊断 → 换模型/上 JSON Schema）顺延至冻结后授权窗口；**不宣称运行时 RSI**（两参考仓均未实现）。
+1. 当前完整真实检索/比较/导出主流程与补验已通过；两轮真实检索均 degraded/partial，真实比较均 5/16、未知 11，真实导出未知格 11/11。历史 T15 的补验 7/16、未知 9 只作历史。
+2. 当前 16 张验收图由 agent 逐张 Read；当前版 58 帧、PDF、freeze manifest 未重出，历史 T15 人工 verdict 全 pending 也不能代替。
+3. 当前版专门彩排、录像与离线包未重出；历史 T15 71 文件包 Function 来自当时工作树而非发布时快照。
+4. 发布前精确源码快照未生成，平台不回传云端 Function 源码，云端字节身份不可验证。
+5. 429 耗尽与数据库故障路径未复验；未消耗共享公开配额制造负控。`quotaRemaining` 是共享读数。
+6. Phase 0 PARTIAL 6/144、RUN_LIMIT、RC=1；T14 BLOCKED、winner=null；无运行时 RSI。
+7. 人工口播彩排×3、离线回退、5 名学生、认证、作者信息与发帖未闭。
+8. 本文件只同步当前发布与 B3 材料，不证明 T01–T18 全部完成。
 
-## 4. 取数命令（全部可复算）
+## 4. 取数命令（只读；从项目根执行）
 
+```bash
+node -e 'const x=require("./artifacts/20261129T222953Z-verify/manifest.json");console.log(JSON.stringify({rc:x.overallRc,steps:x.steps.map(s=>[s.name,s.rc]),e2e:[x.e2e.totalPassed,x.e2e.totalScenarios,x.e2e.suites.length]},null,2))'
+node -e 'const x=require("./artifacts/20261129T224104Z-public-resize/release-identity.json");console.log(JSON.stringify(x,null,2))'
+node -e 'const x=require("./artifacts/20261129T224104Z-public-resize/public-fingerprint.json");console.log(JSON.stringify({dist:x.distFileCount,nonHtml:x.nonHtmlFileCount,mismatches:x.mismatches,html:x.html},null,2))'
+node -e 'const x=require("./artifacts/20261129T224104Z-public-resize/evidence.json");console.log(JSON.stringify({status:x.status,checks:x.checks.map(c=>({name:c.name,passed:c.passed})),console:x.consoleErrors,requestFailures:x.requestFailures},null,2))'
+node -e 'const x=require("./artifacts/cloud/20261129T230352Z/evidence.json");console.log(JSON.stringify({stamp:x.stamp,base:x.base,steps:x.steps,console:x.console,requestFailures:x.requestFailures},null,2))'
+node -e 'const x=require("./artifacts/cloud/20261129T230728Z/evidence.json");console.log(JSON.stringify({stamp:x.stamp,base:x.base,steps:x.steps,console:x.console,requestFailures:x.requestFailures},null,2))'
 ```
-npm run verify
-node scripts/public-smoke.mjs https://yanban-studyhack-4yv4jmtng37.qoder.zone/
-node dev/rehearsal-timing.mjs https://yanban-studyhack-4yv4jmtng37.qoder.zone/ 3
-node dev/freeze-manifest.mjs --verify artifacts/20261123T163513Z-verify/manifest.json \
-     --acceptance artifacts/cloud/20261123T164127Z-v5-freeze-acceptance/acceptance-summary.json --out <dir>
-node dev/visual-signoff.mjs <图片目录> --out <签收页目录>
-node dev/shot-diff.mjs --a <a.png> --b <b.png> [--expect x,y,w,h]
-npm run evidence-pack
-node dev/roadshow-pack.mjs
-```
+
+## 5. 历史轮次（保留，不作为当前成绩）
+
+- **2026-11-29 T15**：入口 `/assets/index-BOz3e-sa.js`，CSS `/assets/index-BA8NojHR.css`，action `96c230e6-91b2-4ff7-b03e-0808c05cc875`／publish operation `01a2275e-1e59-7d23-b62a-22c128a2869b`；889/889、215/215×22、121800/134794 B gzip。`artifacts/cloud/20261129T125434Z/evidence.json` 主流程与 `artifacts/cloud/20261129T132120Z/evidence.json` 补验、`artifacts/20261129T125940Z-v5-t15-signoff/` 58 帧/71 文件离线包只对应 T15。
+- **2026-11-29 pre-grip 画布发布**：action `fe56874e-71eb-40a9-8951-db7346fd3cec`／publish operation `01a22961-443e-7deb-aeae-b502bc032682`，入口 `/assets/index-DxsVdVew.js`；拖拽柄命中区过窄，后被当前 44px 命中区修复取代。
+- **2026-11-29 D4 故障与恢复**：`artifacts/cloud/20261129T101700Z/evidence.json` 为 Function 缺 `bundle.eszip` 的失败轮；恢复探针与全流程回执分别为 `artifacts/20261129T124000Z-v5-d4-material-truth/search-probe-summary.json`、`artifacts/cloud/20261129T125434Z/evidence.json`。
+- **2026-11-29 B9**：入口 `/assets/index-B9PV6lrU.js`，action `259940b4-0242-4b72-a7e9-f8622ccaf49b`，publish operation `01a22690-047a-74f2-86f0-1ac594873326`；878/878、215/215×22、120977/133944 B gzip。
+- **2026-11-26 发布**：入口 `/assets/index-CBIGiyax.js`，SHA `06863837d484422bd5b354be76e312a4b0f73f567271b12b75b6f00204ec77f6`；action `b7db14da-b99d-40f1-b86f-f646c40cb5cf`，publish operation `01a21491-2a8e-7250-bd29-509f73224244`；发布闸 762/762、工具后闸 769/769、e2e 160/160×14，105428/115668 B gzip。
+- **2026-11-26 acceptance/彩排/录像**：`artifacts/cloud/20261125T211514Z-blank-abstract-release/acceptance.json` 14/14、零模型真实检索；`artifacts/20261125T212606Z-rehearsal/rehearsal.json` 3/3、14641/15030/15281 ms、5/8；`artifacts/demo-video-20261125T213141Z/` 91.96 s、6/8、导出 21142 B。分运行，不合并。
+- **2026-11-26 52 帧/离线包/pending freeze**：`artifacts/20261125T213148Z-b16-final/`，acceptance 6＋capture 34＋post 12；frameSetSha256 `e8adbfae7c5e619b3bc622b03b6e4d9c459b97005b22a3423bbf5bc83129fd04`；PDF 7174916 B、SHA `5cdf85f564b049d12c3109d548d4b3778016c6912240304b3e574f58bf78d9a3`、52/52 页；`artifacts/roadshow-pack-20261125T214149Z/` 61 文件、8/8；pending freeze 业务门 BLOCKED。
+- **Bf 身份与绿轮**：入口 `/assets/index-BfUIrr7C.js`，323906 B，SHA `b3742445ffaa29abebce6acd1e3baa62286d1c44d256dcaab6e85171093ac97b`；action `6a0350f4-15b5-4db9-98dc-0d12b59e16bf`，publish operation `01a20cd7-617e-77e9-9f1a-1d5c989c7716`。`artifacts/20261124T090923Z-verify/manifest.json`：672/672、Deno 9/9、e2e 113/113×12、capture 34，99714/108588 B gzip。
+- **Bf 公网/53 帧/彩排/视频/离线包**：`artifacts/cloud/20261124T072100Z-v4-ui-acceptance/`、`artifacts/cloud/20261124T092300Z-visual-signoff/`、`artifacts/20261124T014534Z-rehearsal/`、`artifacts/demo-video-20261124T020050Z/`、`artifacts/roadshow-pack-20261124T092242Z/`；历史 PDF 54 页、9190182 B、SHA `2bf5727ca368f0f793724876901ec4cde3e98d9a10f0f7a49538eb7b291ed2f4`。不合并、不挑最好值。
+- **更早发布**：`20261123T193800Z-release-final/`、`20261123T193134Z-verify/`、`20261123T194000Z-v5-final-acceptance/`、`20261123T163328Z-v5-b3/freeze/` 均为历史身份。

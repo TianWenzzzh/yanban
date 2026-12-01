@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { parseSearchEnvelope } from '../src/lib/api'
+import { describe, expect, it, vi } from 'vitest'
+import { parseSearchEnvelope, searchPapers } from '../src/lib/api'
 
 const paperPayload = {
   key: 'k1', id: 'p1', title: 'A title', abstract: 'An abstract', authors: ['X'],
@@ -84,6 +84,29 @@ describe('parseSearchEnvelope', () => {
     })).toBeNull()
   })
 
+  it('retains real source strikes and rejects fabricated strike counts', () => {
+    const base = {
+      status: 'unavailable', papers: [], missing_sources: ['crossref', 'openalex', 'arxiv'],
+      unavailable_reason: 'upstream_timeout', unique_works_total: 0, single_source_evidence: false,
+    }
+    const parsed = parseSearchEnvelope({
+      ...base,
+      failure_details: [
+        { source: 'crossref', reason: 'upstream_timeout', strikes: 2 },
+        { source: 'arxiv', reason: 'upstream_rate_limited' },
+      ],
+    })
+    expect(parsed?.details).toEqual([
+      { source: 'crossref', reason: 'upstream_timeout', strikes: 2 },
+      { source: 'arxiv', reason: 'upstream_rate_limited' },
+    ])
+    for (const strikes of [0, 3, -1, 1.5, '2']) {
+      expect(parseSearchEnvelope({
+        ...base, failure_details: [{ source: 'crossref', reason: 'upstream_timeout', strikes }],
+      })).toBeNull()
+    }
+  })
+
   it('rejects malformed provenance fields', () => {
     const base = {
       status: 'full', papers: [paperPayload], missing_sources: [],
@@ -125,5 +148,59 @@ describe('parseSearchEnvelope', () => {
     expect(parseSearchEnvelope({ papers: [], failedSources: [] })).toBeNull()
     expect(parseSearchEnvelope(null)).toBeNull()
     expect(parseSearchEnvelope({ status: 'full' })).toBeNull()
+  })
+
+  it('accepts a legal degraded-empty envelope with missing sources', () => {
+    const parsed = parseSearchEnvelope({
+      status: 'degraded', degraded: true, data_integrity: 'partial', evidence_strength: 'none',
+      papers: [], missing_sources: ['openalex'], unavailable_reason: null,
+      failure_details: [{ source: 'openalex', reason: 'upstream_rate_limited' }],
+      unique_works_total: 0, single_source_evidence: false,
+    })
+    expect(parsed?.status).toBe('degraded')
+    expect(parsed?.papers).toEqual([])
+    expect(parsed?.missing).toEqual(['openalex'])
+    expect(parsed?.details).toEqual([{ source: 'openalex', reason: 'upstream_rate_limited' }])
+  })
+
+  it('still rejects status/paper invariants that are not legal empty successes', () => {
+    const base = { unique_works_total: 0, single_source_evidence: false }
+    expect(parseSearchEnvelope({ ...base, status: 'degraded', papers: [], missing_sources: [] })).toBeNull()
+    expect(parseSearchEnvelope({ ...base, status: 'full', papers: [], missing_sources: [] })).toBeNull()
+    expect(parseSearchEnvelope({ ...base, status: 'no_evidence_confirmed', papers: [paperPayload], missing_sources: [] })).toBeNull()
+  })
+})
+
+describe('searchPapers failure observations', () => {
+  it('carries unavailable source details into the client error outcome', async () => {
+    const failureDetails = [{ source: 'crossref', reason: 'upstream_timeout', strikes: 2 }]
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      status: 'unavailable', papers: [], missing_sources: ['crossref', 'openalex', 'arxiv'],
+      unavailable_reason: 'upstream_timeout', failure_details: failureDetails,
+      unique_works_total: 0, single_source_evidence: false,
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    try {
+      expect(await searchPapers('reasoning agents')).toEqual({
+        kind: 'error', code: 'upstream_timeout', failureDetails,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('surfaces a legal degraded-empty envelope as an empty ok result, not invalid_response', async () => {
+    const failureDetails = [{ source: 'openalex', reason: 'upstream_rate_limited' }]
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      status: 'degraded', degraded: true, data_integrity: 'partial', evidence_strength: 'none',
+      papers: [], missing_sources: ['openalex'], unavailable_reason: null,
+      failure_details: failureDetails, unique_works_total: 0, single_source_evidence: false,
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    try {
+      expect(await searchPapers('reasoning agents')).toEqual({
+        kind: 'ok', result: { papers: [], failedSources: ['openalex'], failureDetails },
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

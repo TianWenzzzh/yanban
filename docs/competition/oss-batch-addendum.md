@@ -42,3 +42,9 @@
 - 填格 A/B 两轮按 `fillrate-ab-preregistration.md` 执行完毕：新臂 4/8×2＝0.500 ≥ 阈值 0.283（基线宏平均 0.3542）⇒ P2 过；P1/P3 过 ⇒ **不回退闸门 v2**。全表与仪器失败留痕见预注册文档 §6；证据 artifacts/cloud/20261113T204125Z-fillrate/。
 - 🛑F 五人 usability / 作者信息 / 🛑G 发帖 / RepoWiki 触发：用户侧动作，步骤见 runbook 与 v2 方案 D8。
 - 冻结 11-24；周自检 12-01/08/15 用 28 面 manifest。
+
+## 5. 2026-11-24 摘要-only v3 更正（追加）
+
+§1–§4 的 v2/title+abstract 闸门与 A/B 是历史结果，不改写。当前生产校验器为 v3：模型输入标题与摘要，但 evidence 只认 abstract 连续原文，标题不能作为证据；旧缓存因 validator 版本变化失效。
+
+真实字节负控已证明：把生产 matrix/prompt 植回 title+abstract 时两条新回归精确红，原始 Buffer 还原后 23/23 绿，SHA-256 一致。证据：`artifacts/20261123T235503Z-v5-b6/negative-control.json`。该负控证明校验器会开火，不证明当前模型填格效果；v3 真实 A/B 尚未完成。

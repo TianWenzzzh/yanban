@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  MAX_MODEL_ABSTRACT_CHARS, buildComparePrompt, buildVerifyPrompt, compareWithGlm, verifySpillChars,
+  MAX_MODEL_ABSTRACT_CHARS, buildComparePrompt, buildVerifyPrompt, compareWithGlm, verifySpillChars, verifyWithGlm,
 } from '../functions/providers/glm'
 import { compareInputWith } from './compare-fixtures'
 
@@ -130,6 +130,41 @@ describe('T03 spill accounting in the call log', () => {
     expect(succeeded?.[2].spill_chars).toBe(overflow + 'We present ReAct.'.length)
     expect(typeof succeeded?.[2].prompt_chars).toBe('number')
     expect(JSON.stringify(logs)).not.toContain('test-key')
+  })
+
+  it('logs the resolved abstracts omitted by the verify call as spill', async () => {
+    const input = twoPapers()
+    const logs: Array<[string, string, Record<string, unknown>]> = []
+    const content = JSON.stringify([{ id: 'p2', dataset: { answer: 'Beta', evidence: 'Beta' } }])
+    await verifyWithGlm(input, targets, {
+      fetch: async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+      readKey: () => 'test-key',
+      log: (...args) => { logs.push(args as [string, string, Record<string, unknown>]) },
+    })
+    const succeeded = logs.find(entry => entry[0] === 'model_call_succeeded')
+    expect(succeeded?.[2].spill_chars).toBe(verifySpillChars(input, targets))
+    expect(succeeded?.[2].spill_chars).toBe(RESOLVED.length)
+  })
+
+  it('combines resolved-abstract spill and target cap overflow in the verify call log', async () => {
+    const overflow = 25
+    const input = compareInputWith({
+      papers: [
+        { id: 'p1', title: 'Alpha', abstract: RESOLVED },
+        { id: 'p2', title: 'Beta', abstract: 'Beta ' + 'b'.repeat(MAX_MODEL_ABSTRACT_CHARS + overflow) },
+      ],
+      columns: [{ key: 'method', label: '方法' }, { key: 'dataset', label: '数据' }],
+    })
+    const logs: Array<[string, string, Record<string, unknown>]> = []
+    const content = JSON.stringify([{ id: 'p2', dataset: { answer: 'Beta', evidence: 'Beta' } }])
+    await verifyWithGlm(input, targets, {
+      fetch: async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+      readKey: () => 'test-key',
+      log: (...args) => { logs.push(args as [string, string, Record<string, unknown>]) },
+    })
+    const succeeded = logs.find(entry => entry[0] === 'model_call_succeeded')
+    expect(succeeded?.[2].spill_chars).toBe(RESOLVED.length + overflow + 'Beta '.length)
+    expect(succeeded?.[2].spill_chars).toBe(verifySpillChars(input, targets))
   })
 
   it('logs zero spill when every abstract fits the budget', async () => {

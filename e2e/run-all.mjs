@@ -18,11 +18,13 @@
  * Usage: node e2e/run-all.mjs [outputDir]   (default: artifacts/<UTC>-e2e)
  * Writes run-all-summary.json with per-suite PASS counts + the five assertions; exits 1 on any failure.
  */
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { withHarness, writeEvidence } from './harness.mjs'
+import { DECOR_ANIMATION_NAMES, withHarness, writeEvidence } from './harness.mjs'
 import { capture } from './capture.mjs'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,6 +32,14 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SUITES = [
   { name: 'library', file: './library.mjs' },
   { name: 'matrix', file: './matrix.mjs' },
+  { name: 'writing', file: './writing.mjs' },
+  { name: 'tool-workspace', file: './tool-workspace.mjs' },
+  { name: 'export-center', file: './export-center.mjs' },
+  { name: 'shell-lock', file: './shell-lock.mjs' },
+  { name: 'shell-polish', file: './shell-polish.mjs' },
+  { name: 'ui-clarity', file: './ui-clarity.mjs' },
+  { name: 'ui-polish', file: './ui-polish.mjs' },
+  { name: 'eval-card', file: './eval-card.mjs' },
   { name: 'follow-up', file: './follow-up.mjs' },
   { name: 'states', file: './states.mjs' },
   { name: 'accessibility', file: './accessibility.mjs' },
@@ -38,6 +48,10 @@ const SUITES = [
   { name: 'agent-flow', file: './agent-flow.mjs' },
   { name: 't16-surfaces', file: './t16-surfaces.mjs' },
   { name: 'citations', file: './citations.mjs' },
+  { name: 'csp', file: './csp.mjs' },
+  { name: 'shell-ia', file: './shell-ia.mjs' },
+  { name: 'layout-v5', file: './layout-v5.mjs' },
+  { name: 'conversation', file: './conversation.mjs' },
 ]
 
 function utcStamp(date = new Date()) {
@@ -47,6 +61,132 @@ function utcStamp(date = new Date()) {
 
 const outputDir = process.argv[2] ? resolve(process.argv[2]) : join(projectRoot, 'artifacts', `${utcStamp()}-e2e`)
 
+/* Hygiene guard v2 (reviewer F3/F15). The previous version searched for the literal `page.screenshot`
+ * token and therefore matched none of the 20 real raw sites, whose receivers were named `trace` /
+ * `derivedPage` / `toolsPage` / `longPage` or went through a locator chain. It now walks recursively and
+ * matches any receiver; the harness additionally hides the method at runtime, so a suite cannot bypass
+ * this gate by running standalone. `harness.mjs` is the only exemption because it owns the trap and the
+ * raw access. The counts land in run-all-summary.json so prose never quotes a hand-copied number. */
+const SCREENSHOT_GATE_EXEMPT = ['harness.mjs']
+const screenshotAudit = (() => {
+  const files = []
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.mjs')) files.push(full)
+    }
+  }
+  walk(join(projectRoot, 'e2e'))
+  const rawSites = []
+  const perFile = []
+  for (const file of files) {
+    const name = basename(file)
+    const text = readFileSync(file, 'utf8')
+    const instrumented = (text.match(/await\s+capture(?:Element|Frame)?\(/g) ?? []).length
+    const hits = SCREENSHOT_GATE_EXEMPT.includes(name) ? [] : text.match(/\.\s*screenshot\s*\(/g) ?? []
+    if (hits.length > 0) rawSites.push(`${name}:${hits.length}`)
+    if (instrumented > 0 || hits.length > 0) perFile.push({ file: name, instrumented, raw: hits.length })
+  }
+  const instrumentCallSites = perFile.reduce((sum, entry) => sum + entry.instrumented, 0)
+  return { filesScanned: files.length, gateExempt: SCREENSHOT_GATE_EXEMPT, rawSites, instrumentCallSites, perFile }
+})()
+if (screenshotAudit.rawSites.length > 0) {
+  throw new Error(`e2e hygiene: raw screenshot() call sites ${screenshotAudit.rawSites.join(', ')} — use capture()/captureElement() from harness.mjs`)
+}
+
+/* Byte-identical frames across suites (reviewer F8): three frames in one earlier round were the same
+ * bytes while each scenario claimed a different state. Duplicate bytes can be legitimate, so they are
+ * allowed only when declared with a reason in e2e/duplicate-frames.json; an undeclared group fails,
+ * because a frame mix-up looks exactly like that. */
+const DUPLICATE_POLICY_FILE = join(projectRoot, 'e2e', 'duplicate-frames.json')
+
+function collectPngs(dir) {
+  const out = []
+  const walk = current => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.png')) out.push(full)
+    }
+  }
+  walk(dir)
+  return out
+}
+
+function auditDuplicateFrames(dir) {
+  const byHash = new Map()
+  for (const file of collectPngs(dir)) {
+    const sha = createHash('sha256').update(readFileSync(file)).digest('hex')
+    const rel = relative(dir, file).split(sep).join('/')
+    if (!byHash.has(sha)) byHash.set(sha, [])
+    byHash.get(sha).push(rel)
+  }
+  const groups = [...byHash.entries()]
+    .filter(([, frames]) => frames.length > 1)
+    .map(([sha, frames]) => ({ sha: sha.slice(0, 12), frames: frames.sort() }))
+  const policy = existsSync(DUPLICATE_POLICY_FILE)
+    ? JSON.parse(readFileSync(DUPLICATE_POLICY_FILE, 'utf8'))
+    : { declarations: [] }
+  const declared = new Set(policy.declarations.flatMap(entry => entry.frames))
+  const allFrames = new Set([...byHash.values()].flat())
+  const undeclared = groups.filter(group => !group.frames.every(frame => declared.has(frame)))
+  return {
+    totalPng: byHash.size,
+    duplicateGroups: groups.length,
+    declaredFrames: declared.size,
+    // a declared frame that is no longer byte-identical means the whitelist went stale: not a failure,
+    // but it has to be visible here instead of rotting silently inside the policy file
+    staleDeclarations: [...declared].filter(frame => !allFrames.has(frame)),
+    undeclared: undeclared.map(group => group.frames.join(' == ')),
+    groups,
+  }
+}
+
+/* Instrument bypass provenance (reviewer F4): a green run must be able to prove the waits were armed,
+ * and a run with a switch set must not be usable as a release gate. */
+const instrumentEnv = Object.fromEntries(Object.keys(process.env)
+  .filter(key => key.startsWith('YANBAN_'))
+  .sort()
+  .map(key => [key, process.env[key]]))
+const instrumentBypassed = Object.keys(instrumentEnv)
+  .some(key => key.startsWith('YANBAN_CAPTURE_NO_') || key === 'YANBAN_CAPTURE_INERT_OK')
+if (instrumentBypassed) {
+  console.log(`[run-all] WARNING: instrument switches set (${JSON.stringify(instrumentEnv)}) — this run is a negative control, not a release gate`)
+}
+
+/* Animation registry gate (reviewer F12): the capture instrument may only ignore *named* decorative
+ * animations, so every animation declared in CSS must be registered as either must-settle or decorative. */
+const SETTLED_ANIMATION_NAMES = ['rise', 'agent-stream']
+const animationRegistry = (() => {
+  const cssFiles = []
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.css')) cssFiles.push(full)
+    }
+  }
+  walk(join(projectRoot, 'src'))
+  const declared = new Set()
+  const endless = new Set()
+  for (const file of cssFiles) {
+    const text = readFileSync(file, 'utf8')
+    for (const match of text.matchAll(/animation:\s*([A-Za-z0-9_-]+)[^;]*/g)) {
+      declared.add(match[1])
+      if (/\binfinite\b/.test(match[0])) endless.add(match[1])
+    }
+  }
+  declared.delete('none')
+  const unregistered = [...declared].filter(name =>
+    !SETTLED_ANIMATION_NAMES.includes(name) && !DECOR_ANIMATION_NAMES.includes(name))
+  const endlessUndecorated = [...endless].filter(name => !DECOR_ANIMATION_NAMES.includes(name))
+  return { cssFiles: cssFiles.length, declared: [...declared], endless: [...endless], unregistered, endlessUndecorated }
+})()
+if (animationRegistry.unregistered.length > 0 || animationRegistry.endlessUndecorated.length > 0) {
+  throw new Error(`animation registry: unregistered ${animationRegistry.unregistered.join(',') || '-'}; endless-but-not-decorative ${animationRegistry.endlessUndecorated.join(',') || '-'} (register in harness DECOR_ANIMATION_NAMES or must-settle list)`)
+}
+
 /* ------------------------------------------------------------------ evidence normalization
  * GOTCHA (verified 现读): the suites do NOT share one evidence shape. `library` writes searchCalls as
  * an ARRAY of URL strings and omits compareCalls; matrix/follow-up/states/accessibility write both as
@@ -54,6 +194,19 @@ const outputDir = process.argv[2] ? resolve(process.argv[2]) : join(projectRoot,
 const searchCount = sc => Array.isArray(sc.searchCalls) ? sc.searchCalls.length : (typeof sc.searchCalls === 'number' ? sc.searchCalls : 0)
 const compareCount = sc => Array.isArray(sc.compareCalls) ? sc.compareCalls.length : (typeof sc.compareCalls === 'number' ? sc.compareCalls : 0)
 const arr = value => Array.isArray(value) ? value : []
+
+export function summarizeEvidence(evidence) {
+  const scenarios = arr(evidence?.scenarios)
+  const failures = arr(evidence?.failures)
+  const failureNames = new Set(failures.map(failure => failure.name))
+  const scenarioNames = new Set(scenarios.map(scenario => scenario.name))
+  const passed = scenarios.filter(scenario =>
+    scenario.status === 'PASS' && !failureNames.has(scenario.name)).length
+  return {
+    passed,
+    total: scenarios.length + failures.filter(failure => !scenarioNames.has(failure.name)).length,
+  }
+}
 
 function flatten(aggregated) {
   const out = []
@@ -243,11 +396,17 @@ async function main() {
       let passed = 0
       let total = 0
       let evidence = null
+      let evidenceMissing = false
       try {
         evidence = JSON.parse(await readFile(join(sub, 'browser-evidence.json'), 'utf8'))
-        passed = evidence.scenarios.length
-        total = evidence.scenarios.length + evidence.failures.length
-      } catch { /* suite did not produce evidence (e.g. crashed before writing) */ }
+        const counts = summarizeEvidence(evidence)
+        passed = counts.passed
+        total = counts.total
+      } catch { evidenceMissing = true }
+      if (evidenceMissing || total === 0 || passed !== total) {
+        status = 'FAIL'
+        error = error ?? (evidenceMissing ? 'browser-evidence.json missing/unreadable' : `evidence incomplete: ${passed}/${total}`)
+      }
       aggregated[suite.name] = evidence
       const durationMs = Date.now() - started
       results.push({ name: suite.name, status, passed, total, durationMs, error, evidenceDir: sub })
@@ -277,11 +436,17 @@ async function main() {
   }, { outputDir })
 
   const { results: suites, assertions, captureResult } = run
+  const frameAudit = auditDuplicateFrames(outputDir)
+  const frames = captureResult.frames ?? []
+  const inertFrames = frames.filter(frame => frame.instrumentInert === true).map(frame => frame.path)
+  const fullPageNoOps = frames.filter(frame => frame.fullPage === true && frame.fullPageEffective === false)
+    .map(frame => frame.path)
   // R15-3: every assertion is wired into overallRc, alongside suite status and capture status.
   const suiteFail = suites.some(suite => suite.status === 'FAIL')
   const assertionFail = assertions.some(a => a.status === 'FAIL')
   const captureFail = captureResult.status === 'FAIL'
-  const overallRc = (suiteFail || assertionFail || captureFail) ? 1 : 0
+  const frameFail = frameAudit.undeclared.length > 0 || inertFrames.length > 0 || instrumentBypassed
+  const overallRc = (suiteFail || assertionFail || captureFail || frameFail) ? 1 : 0
   const totalPassed = suites.reduce((sum, suite) => sum + suite.passed, 0)
   const totalScenarios = suites.reduce((sum, suite) => sum + suite.total, 0)
   const summary = {
@@ -293,9 +458,24 @@ async function main() {
     suites,
     assertions,
     capture: captureResult,
+    // machine-read instrument state; docs cite this instead of copying numbers (reviewer F4/F15)
+    instrument: {
+      env: instrumentEnv,
+      bypassed: instrumentBypassed,
+      screenshotAudit,
+      animationRegistry,
+      framesCaptured: frames.length,
+      // honest scope: these per-frame readings cover the capture suite (the published 40-frame pack);
+      // suite frames stay inside each suite's own evidence directory
+      framesScope: 'capture suite only',
+      inertFrames,
+      fullPageNoOps,
+      frameAudit: { ...frameAudit, groups: frameAudit.groups.filter(group => group.frames.length > 1) },
+    },
   }
   await writeEvidence('run-all-summary.json', summary, outputDir)
   console.log(`\n[run-all] overall rc=${overallRc}; scenarios ${totalPassed}/${totalScenarios} passed across ${suites.length} suites; assertions ${assertions.filter(a => a.status === 'PASS').length}/${assertions.length} PASS; capture ${captureResult.status}`)
+  console.log(`[run-all] instrument: bypass=${instrumentBypassed} frames=${frames.length} inert=${inertFrames.length} fullPageNoOp=${fullPageNoOps.length} dupGroups=${frameAudit.duplicateGroups} dupUndeclared=${frameAudit.undeclared.length} dupStale=${frameAudit.staleDeclarations.length} captureSites=${screenshotAudit.instrumentCallSites} rawSites=${screenshotAudit.rawSites.length} animations=${animationRegistry.declared.join(',')}`)
   console.log(`[run-all] summary: ${join(outputDir, 'run-all-summary.json')}`)
   process.exitCode = overallRc
 }

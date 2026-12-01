@@ -27,6 +27,7 @@ const server = createServer(async (incoming, outgoing) => {
   }
 })
 
-server.listen(8000, '127.0.0.1', () => {
-  console.log('StudyHack function development server: http://127.0.0.1:8000')
+const functionPort = Number(process.env.FUNCTION_PORT || 18081)
+server.listen(functionPort, '127.0.0.1', () => {
+  console.log(`StudyHack function development server: http://127.0.0.1:${functionPort}`)
 })

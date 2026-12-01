@@ -174,3 +174,7 @@ Recommendation: accept pushback; no code change.
 - Per override, isPaper was verified against the Paper type and the store load/save path (toPaper),
   not every downstream consumer. Cached-cell evidence re-validation (F6) was confirmed via
   validateCell + EvidenceDrawer.highlight, not by tracing every matrix render site.
+
+## 2026-11-24 后续更正（不抹除上述历史评审）
+
+Finding #5 当时把 title+abstract 当作已披露契约。后续按 `.qoder/rules/product.md` 与填格率预注册 P1 复核，确认证据只能来自摘要连续原文；现役矩阵、导出、prompt 与归因已统一为 abstract-only，validator 升为 v3。历史评审保留原判定，但不再作为当前证据契约的权威依据。负控与还原：`artifacts/20261123T235503Z-v5-b6/negative-control.json`。

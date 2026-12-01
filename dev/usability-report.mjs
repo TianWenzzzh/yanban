@@ -20,7 +20,10 @@ const median = (xs) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 const tasks = taskIds.map(id => {
-  const rows = records.map(r => (r.tasks ?? []).find(t => t.id === id)).filter(Boolean)
+  const rows = records.map(r => {
+    const t = (r.tasks ?? []).find(t => t.id === id)
+    return t ? { ...t, participant: t.participant ?? r.participant ?? '?' } : null
+  }).filter(Boolean)
   const ok = rows.filter(t => t.success === 1)
   return {
     id,

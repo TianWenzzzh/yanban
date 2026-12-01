@@ -144,14 +144,14 @@ describe('daily quota through the real compare route', () => {
     expect(store.claimed.size).toBe(2)
   })
 
-  it('releases the slot and returns the provider code when the compare fails', async () => {
+  it('keeps claimed slots and returns the provider code when the compare fails', async () => {
     const store = memoryStore()
     const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
     const handler = createHandler({ compare, quota: createDailyQuota(store), now: fixedNow })
     const response = await handler(compareRequest())
     expect(response.status).toBe(503)
     expect(await jsonOf(response)).toEqual({ error: 'upstream_rate_limited' })
-    expect(store.claimed.size).toBe(0)
+    expect(store.claimed.size).toBe(2)
   })
 
   it('fails closed with 503 and zero model calls when listClaimed throws', async () => {

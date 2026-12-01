@@ -13,16 +13,19 @@
  *  C2 real flow    : F2 total <= 180_000 ms
  *  C3 roadshow len : F1+F2+F3 total <= 190_000 ms (3 min +/- 10 s)
  *  C4 stability    : all N iterations satisfy C1..C3 (no iteration may be dropped to reach a pass)
- *  C5 hygiene      : 0 console errors and 0 failed requests per iteration
+ *  C5 hygiene      : 0 console errors and 0 failed requests per iteration, including the F3 revisit page
+ *  C6 restoration  : the comparison matrix is restored from this browser's local state on F3
  *  A run that misses any criterion is reported as MISS, with the readings; it is never averaged away.
  *
  * Usage: node dev/rehearsal-timing.mjs [baseUrl] [iterations]
  *        default baseUrl = the public site, iterations = 3
  */
 import { chromium } from 'playwright-core'
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pickComparePapers, readCompareSelectionDiagnostics, rehearsalIterationPassed, verifyPublicReleaseIdentity, waitUntilEnabled } from './rehearsal-flow.mjs'
+import { activateTool, openExportCenter, openLibraryDetails, openToolCards } from '../e2e/harness.mjs'
 
 const CRITERIA = {
   C1_sampleFlowMaxMs: 30_000,
@@ -31,6 +34,7 @@ const CRITERIA = {
   C4_allIterationsPass: true,
   C5_consoleErrors: 0,
   C5_failedRequests: 0,
+  C6_restoredFromLocal: true,
 }
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -49,8 +53,20 @@ if (!edge) throw new Error(`no local Edge executable found; probed:\n${EDGE_CAND
 
 const now = () => Date.now()
 const report = { base, iterations, criteria: CRITERIA, startedAt: new Date().toISOString(), runs: [] }
+const releaseFingerprint = process.env.RELEASE_FINGERPRINT || 'artifacts/20261130T020200Z-deadline-release/release-fingerprint.json'
+const fingerprint = JSON.parse(readFileSync(join(root, releaseFingerprint), 'utf8'))
+try {
+  report.releaseIdentity = await verifyPublicReleaseIdentity(base, fingerprint)
+  report.releaseFingerprint = releaseFingerprint
+  writeFileSync(join(out, 'release-identity.json'), JSON.stringify(report.releaseIdentity, null, 2), 'utf8')
+} catch (error) {
+  const failure = { status: 'FAIL', base, releaseFingerprint, error: String(error?.message || error) }
+  writeFileSync(join(out, 'release-identity.json'), JSON.stringify(failure, null, 2), 'utf8')
+  console.error(`RELEASE_IDENTITY_FAILED=${failure.error}`)
+  process.exit(1)
+}
 
-const browser = await chromium.launch({ headless: false, executablePath: edge })
+const browser = await chromium.launch({ headless: process.env.HEADED !== '1', executablePath: edge })
 try {
   for (let i = 1; i <= iterations; i++) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
@@ -69,7 +85,8 @@ try {
       steps.push({ name, ms, ...(value ?? {}) })
       return value
     }
-    const run = { iteration: i, steps: [], consoleErrors, failedRequests }
+    const run = { iteration: i, consoleErrors, failedRequests }
+    run.steps = steps
 
     try {
       await mark('open', async () => {
@@ -84,6 +101,7 @@ try {
         const sample = page.getByRole('button', { name: '打开示例课题', exact: true }).first()
         await sample.click()
         await page.getByText('冻结示例', { exact: true }).first().waitFor({ timeout: 30000 })
+        await openToolCards(page)
         const matrix = page.getByRole('region', { name: '比较矩阵' })
         const evidenceCell = matrix.getByRole('button', { name: /^查看证据：/ }).first()
         const hasEvidence = await evidenceCell.count()
@@ -104,29 +122,32 @@ try {
         const detail = { compareStatus: null, filled: null, total: null, exportBytes: null }
         await page.getByRole('textbox', { name: '课题关键词' }).fill('reasoning agents and tool use')
         const searchPending = page.waitForResponse(r => r.url().includes('/functions/v1/app/search') && r.request().method() === 'GET', { timeout: 60000 })
-        await page.getByRole('button', { name: '检索', exact: true }).click()
+        searchPending.catch(() => {})
+        await page.getByRole('button', { name: '发送', exact: true }).click()
+        await openLibraryDetails(page)
         const searchResponse = await searchPending
         await page.getByRole('article').first().waitFor()
         detail.papers = await page.getByRole('article').count()
         detail.searchStatus = searchResponse.status()
 
         const matrix = page.getByRole('region', { name: '比较矩阵' })
-        const boxes = matrix.getByRole('checkbox')
-        const boxCount = await boxes.count()
-        let picked = 0
-        for (let b = 0; b < boxCount && picked < 2; b++) {
-          const box = boxes.nth(b)
-          if (!(await box.isEnabled())) continue
-          for (let attempt = 0; attempt < 3; attempt++) {
-            await box.click()
-            if (await box.isChecked()) break
-            await page.waitForTimeout(200)
+        await activateTool(page, 'matrix')
+        const compareButton = matrix.getByRole('button', { name: '开始比较', exact: true })
+        try {
+          detail.picked = await pickComparePapers(matrix, 2)
+          detail.selectionDiagnostics = await readCompareSelectionDiagnostics(page)
+          await waitUntilEnabled(compareButton)
+        } catch (error) {
+          try {
+            run.selectionDiagnostics = await readCompareSelectionDiagnostics(page)
+          } catch (diagnosticError) {
+            run.selectionDiagnostics = { unavailable: true, error: String(diagnosticError?.message || diagnosticError) }
           }
-          if (await box.isChecked()) picked++
+          throw error
         }
-        detail.picked = picked
         const comparePending = page.waitForResponse(r => r.url().includes('/functions/v1/app/compare') && r.request().method() === 'POST', { timeout: 90000 })
-        await page.getByRole('button', { name: '开始比较', exact: true }).click()
+        comparePending.catch(() => {})
+        await compareButton.click()
         const notice = matrix.getByRole('alertdialog')
         if (await notice.count()) await notice.getByRole('button', { name: '确认发送并比较' }).click()
         const compareResponse = await comparePending
@@ -145,12 +166,14 @@ try {
           detail.quoteChars = (await drawer.locator('mark').innerText()).trim().length
           await page.getByRole('button', { name: '关闭证据' }).click()
         }
+        await openExportCenter(page)
         const downloadPending = page.waitForEvent('download')
         await page.getByRole('button', { name: '导出课题 Markdown', exact: true }).click()
         const download = await downloadPending
         const downloadPath = join(out, `rehearsal-${i}-${download.suggestedFilename()}`)
         await download.saveAs(downloadPath)
         detail.exportBytes = existsSync(downloadPath) ? (await import('node:fs')).statSync(downloadPath).size : null
+        await page.getByRole('button', { name: '返回工作台', exact: true }).click()
         return { totalMs: now() - t0, ...detail }
       })
 
@@ -158,11 +181,16 @@ try {
       const f3 = await mark('F3_revisit', async () => {
         const t0 = now()
         const page2 = await context.newPage()
+        page2.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)) })
+        page2.on('requestfailed', r => failedRequests.push({ url: r.url().slice(0, 160), error: r.failure()?.errorText }))
         await page2.goto(base, { waitUntil: 'domcontentloaded', timeout: 60000 })
         await page2.getByRole('heading', { level: 1 }).waitFor()
+        await openLibraryDetails(page2)
+        await openToolCards(page2)
         await page2.getByRole('article').first().waitFor({ timeout: 20000 }).catch(() => {})
         const restored = await page2.getByRole('region', { name: '比较矩阵' }).getByRole('status').allInnerTexts()
         const followPending = page2.waitForResponse(r => r.url().includes('/functions/v1/app/search') && r.request().method() === 'GET', { timeout: 60000 })
+        followPending.catch(() => {})
         await page2.getByRole('button', { name: '检查新文献' }).click()
         await followPending
         await page2.getByRole('status').filter({ hasText: '检查完成' }).waitFor({ timeout: 60000 })
@@ -186,11 +214,11 @@ try {
         C2: totals.F2_ms <= CRITERIA.C2_realFlowMaxMs,
         C3: totals.roadshowTotal_ms <= CRITERIA.C3_roadshowTotalMaxMs,
         C5: consoleErrors.length === CRITERIA.C5_consoleErrors && failedRequests.length === CRITERIA.C5_failedRequests,
+        C6: f3.restoredFromLocal === CRITERIA.C6_restoredFromLocal,
       }
-      run.steps = steps
       run.totals = totals
       run.checks = checks
-      run.pass = Object.values(checks).every(Boolean)
+      run.pass = rehearsalIterationPassed({ checks, restoredFromLocal: f3.restoredFromLocal })
       run.compare = { filled: f2.filled, total: f2.total, status: f2.compareStatus, papers: f2.papers }
       report.runs.push(run)
       console.log(`iteration ${i}: F1=${totals.F1_ms}ms F2=${totals.F2_ms}ms F3=${totals.F3_ms}ms total=${totals.roadshowTotal_ms}ms checks=${JSON.stringify(checks)}`)
@@ -227,7 +255,7 @@ const lines = [
   '|---|---|---|---|---|---|',
   ...report.runs.map(r => `| ${r.iteration} | ${r.totals?.F1_ms ?? '-'} | ${r.totals?.F2_ms ?? '-'} | ${r.totals?.F3_ms ?? '-'} | ${r.totals?.roadshowTotal_ms ?? '-'} | ${r.pass ? 'PASS' : 'FAIL'} |`),
   '',
-  `判据（跑前写死）：C1 F1≤${CRITERIA.C1_sampleFlowMaxMs}ms；C2 F2≤${CRITERIA.C2_realFlowMaxMs}ms；C3 合计≤${CRITERIA.C3_roadshowTotalMaxMs}ms；C4 ${iterations} 遍全过；C5 console error 0 且失败请求 0。`,
+  `判据（跑前写死）：C1 F1≤${CRITERIA.C1_sampleFlowMaxMs}ms；C2 F2≤${CRITERIA.C2_realFlowMaxMs}ms；C3 合计≤${CRITERIA.C3_roadshowTotalMaxMs}ms；C4 ${iterations} 遍全过；C5 两页 console error 0 且失败请求 0；C6 F3 本机矩阵恢复=true。`,
   '',
   '⚠️ 口径：以上为**屏流自动墙钟**，不含人工口播时间 ⇒ 是舞台时长的**下界**，不等于人工秒表计时；人工彩排仍须用户本人执行并记录。',
   '',

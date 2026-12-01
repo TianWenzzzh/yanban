@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import Icon from './Icon'
 
 type ProjectEntry = { id: string; title: string }
 
@@ -47,7 +48,7 @@ export default function ProjectSwitcher({ projects, currentId, onSwitch, onCreat
     <section className="switcher" aria-labelledby="switcher-title">
       <h2 id="switcher-title" className="visually-hidden">课题切换</h2>
       <div className="switcher__row">
-        <label htmlFor="project-switcher">当前课题</label>
+        <label htmlFor="project-switcher" className="visually-hidden">当前课题</label>
         <select
           id="project-switcher"
           value={currentId}
@@ -58,11 +59,14 @@ export default function ProjectSwitcher({ projects, currentId, onSwitch, onCreat
           ))}
         </select>
         <div className="switcher__actions">
-          <button type="button" onClick={onCreate}>新建课题</button>
-          <button type="button" className="switcher__delete" onClick={() => setConfirmOpen(true)}>删除当前课题</button>
+          <button type="button" className="switcher__icon" aria-label="新建课题" title="新建课题" onClick={onCreate}>
+            <Icon name="plus" />
+          </button>
+          <button type="button" className="switcher__icon switcher__delete" aria-label="删除当前课题" title="删除当前课题" onClick={() => setConfirmOpen(true)}>
+            <Icon name="trash" />
+          </button>
         </div>
       </div>
-      <p className="switcher__hint">课题只保存在这台浏览器里，切换与刷新只恢复状态，不会自动检索或比较。</p>
 
       {confirmOpen && (
         <dialog ref={dialogRef} className="switcher__dialog" aria-modal="true" aria-labelledby="delete-title">

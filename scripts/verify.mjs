@@ -10,11 +10,25 @@
  * Usage: npm run verify  (== node scripts/verify.mjs)
  */
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/* Reviewer F4: `npm run verify` is the release gate, so an instrument switch left in the parent shell
+ * must not be able to disarm it. The negative-control driver sets its switches per suite explicitly,
+ * therefore clearing them here only removes accidents -- and the cleared list is recorded in the
+ * manifest so the evidence says what was neutralised. */
+const instrumentEnv = { ...process.env }
+const instrumentSwitchesCleared = []
+for (const key of Object.keys(instrumentEnv)) {
+  if (key.startsWith('YANBAN_CAPTURE_NO_') || key === 'YANBAN_CAPTURE_INERT_OK') {
+    instrumentSwitchesCleared.push(key)
+    delete instrumentEnv[key]
+  }
+}
 
 function utcStamp(date = new Date()) {
   const p = n => String(n).padStart(2, '0')
@@ -68,6 +82,7 @@ for (const step of STEPS) {
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
+    env: instrumentEnv,
   })
   const durationMs = Date.now() - started
   const rc = typeof result.status === 'number' ? result.status : 1
@@ -92,11 +107,30 @@ const summaryPath = join(e2eDir, 'run-all-summary.json')
 if (existsSync(summaryPath)) {
   try {
     const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
-    e2e = { outputDir: e2eDir, overallRc: summary.overallRc, totalPassed: summary.totalPassed, totalScenarios: summary.totalScenarios, suites: summary.suites }
+    e2e = {
+      outputDir: e2eDir,
+      overallRc: summary.overallRc,
+      totalPassed: summary.totalPassed,
+      totalScenarios: summary.totalScenarios,
+      suites: summary.suites,
+      // machine-read instrument state (reviewer F4/F15); freeze refuses a run that reports bypass
+      instrument: summary.instrument ?? null,
+    }
   } catch (error) {
     e2e = { outputDir: e2eDir, parseError: error instanceof Error ? error.message : String(error) }
   }
 }
+
+/* Reviewer F14: the instrument itself was never pinned anywhere, so "measured" claims could not be
+ * reproduced from the repository (13 suites are still untracked and HEAD has no capture()). Record the
+ * exact bytes the green run was produced with. */
+const INSTRUMENT_FILES = ['e2e/harness.mjs', 'e2e/run-all.mjs', 'e2e/capture.mjs', 'scripts/verify.mjs']
+const instrumentFingerprints = Object.fromEntries(INSTRUMENT_FILES.map(rel => {
+  const path = join(projectRoot, rel)
+  return [rel, existsSync(path)
+    ? createHash('sha256').update(readFileSync(path)).digest('hex')
+    : 'MISSING']
+}))
 
 const manifest = {
   stamp,
@@ -105,6 +139,10 @@ const manifest = {
   overallRc,
   steps,
   e2e,
+  instrument: {
+    fingerprints: instrumentFingerprints,
+    switchesClearedFromParentEnv: instrumentSwitchesCleared,
+  },
 }
 const manifestPath = join(verifyDir, 'manifest.json')
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')

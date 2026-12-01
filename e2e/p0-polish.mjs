@@ -4,8 +4,8 @@
  *
  * Checks:
  *  C1 favicon: dist/index.html carries a non-empty inline SVG icon (B3)
- *  C2 mobile semantic badges: version badge hidden at 390px; mode/local badges short, untruncated,
- *     full text in title (B1)
+ *  C2 mobile disclosures: the footer mode chip stays visible and untruncated; the version moved
+ *     to the left nav bottom and must stay reachable through the 390px drawer (B1, v5 visual review)
  *  C3 mobile matrix: row header stays visible after 200px horizontal scroll (B5)
  *  C4 library abstract: clamped by default with an aria-expanded toggle that really expands (B6)
  *  C5 evidence drawer: states the abstract-level granularity (E7)
@@ -19,7 +19,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { activateTool, assert, isDirectRun, openLibraryDetails, openToolCards, withHarness, writeEvidence } from './harness.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const evidenceDir = resolve(root, 'artifacts', process.env.P0_EVIDENCE || '2026-11-13-p0-polish-red')
@@ -51,12 +51,12 @@ export async function run(browser, harness) {
   async function check(name, fn, bag = { consoleMessages: [], requestFailures: [], declaredResourceErrors: [] }, counts = { searchCalls: 0, compareCalls: 0 }) {
     try {
       await fn()
-      scenarios.push({ name, ...counts, consoleMessages: bag.consoleMessages, requestFailures: bag.requestFailures, declaredResourceErrors: bag.declaredResourceErrors })
+      scenarios.push({ name, status: 'PASS', ...counts, consoleMessages: bag.consoleMessages, requestFailures: bag.requestFailures, declaredResourceErrors: bag.declaredResourceErrors })
       console.log(`[p0] PASS ${name}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       failures.push({ name, error: message })
-      scenarios.push({ name, ...counts, consoleMessages: bag.consoleMessages, requestFailures: bag.requestFailures, declaredResourceErrors: bag.declaredResourceErrors, failed: true })
+      scenarios.push({ name, status: 'FAIL', ...counts, consoleMessages: bag.consoleMessages, requestFailures: bag.requestFailures, declaredResourceErrors: bag.declaredResourceErrors, failed: true })
       console.log(`[p0] FAIL ${name}: ${message}`)
     }
   }
@@ -73,29 +73,119 @@ export async function run(browser, harness) {
   watch(mobile, mobileBag)
   await mobile.goto(harness.baseUrl)
   await mobile.locator('#topic').getByRole('button', { name: '打开示例课题' }).click()
-  await mobile.waitForSelector('.matrix__table')
+  await mobile.getByRole('button', { name: '展开工具：切换课题工具栏' }).click()
+  await mobile.waitForFunction(() => document.querySelector('.shell__tools')?.getAttribute('data-open') === 'true')
+  await openToolCards(mobile, 'matrix')
+  await mobile.waitForSelector('.matrix__table', { state: 'attached' })
+  await mobile.locator('.shell__tools').getByRole('button', { name: '关闭工具', exact: true }).click()
+  await openLibraryDetails(mobile)
 
-  await check('C2 mobile badges short and untruncated', async () => {
-    const badges = await mobile.evaluate(() => Array.from(document.querySelectorAll('.topbar__crumb .badge')).map(el => ({
-      text: el.textContent ?? '', title: el.getAttribute('title') ?? '', hidden: getComputedStyle(el).display === 'none',
-      over: el.scrollWidth > el.clientWidth + 1,
+  await check('C2 mobile mode chip visible, version reachable in the drawer', async () => {
+    // The topbar badges are gone: the mode chip now lives in the footer and the version sits at
+    // the left nav bottom (a drawer at 390px). Both disclosures must stay reachable, untruncated.
+    const chip = await mobile.evaluate(() => {
+      const el = document.querySelector('.foot .badge--mode')
+      if (el === null) return null
+      const rect = el.getBoundingClientRect()
+      return {
+        text: el.textContent ?? '', title: el.getAttribute('title') ?? '',
+        over: el.scrollWidth > el.clientWidth + 1,
+        visible: rect.width > 0 && rect.top >= 0 && rect.bottom <= innerHeight,
+      }
+    })
+    assert(chip !== null && chip.visible, 'the footer mode chip must remain visible at 390px')
+    assert(chip.text === '冻结示例', `the sample mode chip must read 冻结示例, got ${JSON.stringify(chip?.text)}`)
+    assert(!chip.over, `mode chip is truncated at 390px: "${chip.text}"`)
+    assert(chip.title.length >= chip.text.length, 'the mode chip must keep its full text in title')
+    const footText = await mobile.locator('.foot').innerText()
+    assert(footText.includes('仅存本机'), `the storage disclosure must stay visible in the footer: ${footText}`)
+    // Version info must remain reachable on mobile: open the nav drawer and read the left bottom.
+    await mobile.getByRole('button', { name: '打开导航', exact: true }).click()
+    await mobile.waitForFunction(() => {
+      const nav = document.querySelector('.shell__nav')
+      return nav !== null && nav.getBoundingClientRect().left >= -1
+    }, undefined, { timeout: 5_000 })
+    const version = await mobile.evaluate(() => {
+      const el = document.querySelector('.shell__nav .shell__version')
+      if (el === null) return null
+      const rect = el.getBoundingClientRect()
+      return {
+        text: el.textContent ?? '', over: el.scrollWidth > el.clientWidth + 1,
+        visible: rect.width > 0 && rect.left >= -1 && rect.right <= innerWidth + 1,
+      }
+    })
+    assert(version !== null && version.visible, 'the drawer must expose the version at the left bottom')
+    assert(/^v\d/.test(version.text), `version text must keep the semver prefix, got ${JSON.stringify(version.text)}`)
+    assert(!version.over, `version is truncated at 390px: "${version.text}"`)
+    // Close the drawer again so the scrim cannot swallow the clicks of the following scenarios.
+    await mobile.keyboard.press('Escape')
+    await mobile.waitForFunction(() => {
+      const nav = document.querySelector('.shell__nav')
+      return nav !== null && nav.getBoundingClientRect().right <= 1
+    }, undefined, { timeout: 5_000 })
+  }, mobileBag)
+
+  await check('C8 mobile project title wraps without clipping', async () => {
+    const title = await mobile.evaluate(() => {
+      const el = document.querySelector('.topbar__crumb > span:first-child')
+      return { client: el.clientWidth, scroll: el.scrollWidth, whiteSpace: getComputedStyle(el).whiteSpace }
+    })
+    assert(title.scroll <= title.client + 1, `project title is clipped at 390px (${title.scroll}>${title.client})`)
+    assert(title.whiteSpace !== 'nowrap', 'project title still uses hard nowrap truncation')
+  }, mobileBag)
+
+  await check('C9 mobile navigation drawer keeps every section reachable', async () => {
+    // The view switches moved into the rail, so mobile now opens a drawer instead of a tab strip.
+    const menu = mobile.getByRole('button', { name: '打开导航' })
+    assert(await menu.count() === 1, 'mobile must expose the navigation toggle')
+    await menu.click()
+    await mobile.waitForFunction(() => {
+      const nav = document.querySelector('.shell__nav')
+      return nav !== null && nav.getBoundingClientRect().left >= -1
+    }, undefined, { timeout: 5_000 })
+    const drawer = mobile.locator('.shell__nav')
+    const groups = await drawer.evaluate(node => [...node.querySelectorAll('.shell__group')].map(group => ({
+      title: group.querySelector('.shell__group-title')?.textContent ?? '',
+      width: group.getBoundingClientRect().width,
+      left: group.getBoundingClientRect().left,
+      right: group.getBoundingClientRect().right,
+      viewportWidth: innerWidth,
+      targets: group.querySelectorAll('a, button').length,
     })))
-    const version = badges.find(b => /^v\d/.test(b.text))
-    assert(version !== undefined && version.hidden, 'version badge must be hidden at 390px')
-    const semantic = badges.filter(b => !/^v\d/.test(b.text))
-    assert(semantic.length === 2, `expected 2 semantic badges, got ${semantic.length}`)
-    for (const b of semantic) {
-      assert(!b.over, `badge "${b.text}" is ellipsized at 390px`)
-      assert(b.text.length <= 3, `badge "${b.text}" must use the short mobile label`)
-      assert(b.title.length > b.text.length, `badge "${b.text}" must keep full text in title`)
+    assert(groups.length === 2, `the drawer must show the two navigation groups, got ${JSON.stringify(groups.map(g => g.title))}`)
+    assert(JSON.stringify(groups.map(g => g.title)) === JSON.stringify(['对话', '扩展']),
+      `unexpected navigation groups: ${JSON.stringify(groups.map(g => g.title))}`)
+    for (const group of groups) {
+      assert(group.targets >= 1, `section "${group.title}" has no reachable target`)
+      assert(group.width > 0 && group.left >= -1 && group.right <= group.viewportWidth + 1,
+        `section "${group.title}" escapes the drawer: ${JSON.stringify(group)}`)
     }
+    const itemHeights = await drawer.locator('.shell__items a, .shell__items button').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().height))
+    assert(itemHeights.every(height => height >= 44), `drawer items must keep a 44px touch target: ${JSON.stringify(itemHeights)}`)
+    // Close the drawer again so the scrim cannot swallow the clicks of the following scenarios.
+    await mobile.keyboard.press('Escape')
+    await mobile.waitForFunction(() => {
+      const nav = document.querySelector('.shell__nav')
+      return nav !== null && nav.getBoundingClientRect().right <= 1
+    }, undefined, { timeout: 5_000 })
   }, mobileBag)
 
   await check('C3 mobile matrix row header sticky', async () => {
+    await mobile.getByRole('button', { name: '展开工具：切换课题工具栏' }).click()
+    await mobile.waitForFunction(() => document.querySelector('.shell__tools')?.getAttribute('data-open') === 'true')
+    await openToolCards(mobile, 'matrix')
+    const before = await mobile.evaluate(() => {
+      const sc = document.querySelector('.matrix__scroll')
+      return { client: sc.clientWidth, scroll: sc.scrollWidth, page: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }
+    })
+    assert(before.scroll > before.client, 'wide matrix is not scrollable inside its own container')
+    assert(before.page <= before.viewport, `matrix widened the page (${before.page}>${before.viewport})`)
     await mobile.evaluate(() => { const sc = document.querySelector('.matrix__scroll'); sc.scrollLeft = 200 })
     await sleep(150)
     const x = await mobile.evaluate(() => document.querySelector('.matrix__table tbody th[scope="row"]').getBoundingClientRect().x)
     assert(x >= 0, `row header scrolled out of view (x=${x}) after 200px horizontal scroll`)
+    await mobile.locator('.shell__tools').getByRole('button', { name: '关闭工具' }).click()
   }, mobileBag)
 
   await check('C4 abstract clamped with working toggle', async () => {
@@ -107,7 +197,14 @@ export async function run(browser, harness) {
       return { h: el.clientHeight, line: parseFloat(getComputedStyle(el).lineHeight) }
     })
     assert(before.h <= 3 * before.line + 1, `abstract not clamped to 3 lines (clientHeight=${before.h}, line=${before.line})`)
-    await toggle.click()
+    // At 390px the bottom-anchored composer can cover the library controls; prefer a real pointer
+    // click and fall back to keyboard activation (a valid user path) when it is intercepted.
+    try {
+      await toggle.click({ timeout: 2_000 })
+    } catch {
+      await toggle.focus()
+      await toggle.press('Enter')
+    }
     await sleep(100)
     const after = await mobile.evaluate(() => document.querySelector('.paper__abstract').clientHeight)
     assert(after > before.h, `toggle did not expand abstract (${before.h} -> ${after})`)
@@ -115,6 +212,11 @@ export async function run(browser, harness) {
   }, mobileBag)
 
   await check('C5 drawer states abstract-level granularity', async () => {
+    if (await mobile.locator('.shell__tools').getAttribute('data-open') !== 'true') {
+      await mobile.getByRole('button', { name: '展开工具：切换课题工具栏' }).click()
+      await mobile.waitForFunction(() => document.querySelector('.shell__tools')?.getAttribute('data-open') === 'true')
+    }
+    await openToolCards(mobile, 'matrix')
     await mobile.locator('.matrix__cell').first().click()
     await mobile.waitForSelector('dialog.drawer')
     const text = await mobile.locator('dialog.drawer').innerText()
@@ -130,12 +232,16 @@ export async function run(browser, harness) {
   watch(desk, kpiBag)
   await desk.route(SEARCH_ROUTE, route => { kpiCounts.searchCalls += 1; return route.fulfill(okBody([P_A, P_B])) })
   await desk.goto(harness.baseUrl)
+  // 检查新文献 lives in the follow-up panel; the KPI receipt is read from the overview panel below.
+  await openToolCards(desk, 'followup')
   await desk.fill('#topic-query', 'tool use')
-  await desk.getByRole('button', { name: '检索', exact: true }).click()
+  await desk.getByRole('button', { name: '发送', exact: true }).click()
+  await openLibraryDetails(desk)
   await desk.waitForSelector('.paper')
   await desk.getByRole('button', { name: '检查新文献' }).click()
   await desk.waitForSelector('.follow-up__stamp')
   await check('C6 follow-up KPI value untruncated', async () => {
+    await activateTool(desk, 'overview')
     const over = await desk.evaluate(() => {
       const kpis = Array.from(document.querySelectorAll('.kpi'))
       const k = kpis.find(el => el.querySelector('.kpi__label')?.textContent === '上次追新')
@@ -157,13 +263,15 @@ export async function run(browser, harness) {
     return route.fulfill(okBody([P_A, P_B]))
   })
   await retry.goto(harness.baseUrl)
+  await openToolCards(retry, 'screening')
   await retry.fill('#topic-query', 'tool use')
-  await retry.getByRole('button', { name: '检索', exact: true }).click()
+  await retry.getByRole('button', { name: '发送', exact: true }).click()
   await retry.waitForSelector('[role="alert"]')
   await check('C7 named retry button re-issues once', async () => {
     const btn = retry.getByRole('button', { name: '重试' })
     assert(await btn.count() === 1, 'failed search offers no named 重试 button')
     await btn.click()
+    await openLibraryDetails(retry)
     await retry.locator('.topic-search').getByRole('status').filter({ hasText: /检索完成/ }).waitFor({ timeout: 6000 })
     for (const { title } of [P_A, P_B]) {
       await retry.getByRole('article').getByRole('link', { name: title, exact: true }).waitFor({ timeout: 6000 })
@@ -173,7 +281,7 @@ export async function run(browser, harness) {
   }, retryBag, retryCounts)
   await retry.close()
 
-  /* C8 — explicit user-clicked retry after a failed compare */
+  /* C10 — explicit user-clicked retry after a failed compare */
   const cmpBag = { consoleMessages: [], requestFailures: [], declaredResourceErrors: [{ type: 'error', text: 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)' }] }
   const cmpCounts = { searchCalls: 0, compareCalls: 0 }
   const cmp = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -191,8 +299,9 @@ export async function run(browser, harness) {
     return route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ requestId: body.requestId, matrix: { columns: body.columns, rows, filled: total, total, unknown: 0 } }) })
   })
   await cmp.goto(harness.baseUrl)
+  await openToolCards(cmp, 'matrix')
   await cmp.fill('#topic-query', 'tool use')
-  await cmp.getByRole('button', { name: '检索', exact: true }).click()
+  await cmp.getByRole('button', { name: '发送', exact: true }).click()
   await cmp.waitForSelector('.matrix__option input')
   for (const i of [0, 1]) {
     const box = cmp.locator('.matrix__option input').nth(i)
@@ -201,7 +310,7 @@ export async function run(browser, harness) {
   await cmp.getByRole('button', { name: '开始比较' }).click()
   await cmp.getByRole('button', { name: '确认发送并比较' }).click()
   await cmp.waitForSelector('.matrix__submit [role="alert"]')
-  await check('C8 named compare retry re-issues once', async () => {
+  await check('C10 named compare retry re-issues once', async () => {
     const btn = cmp.getByRole('button', { name: '重试' })
     assert(await btn.count() === 1, 'failed compare offers no named 重试 button')
     // Scroll-spy re-renders can drop a click that lands on a replaced node; retry until it sticks.

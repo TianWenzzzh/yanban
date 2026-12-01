@@ -32,7 +32,7 @@ import { DEFAULT_COLUMNS } from '../functions/core/project.ts'
 import { matrixCacheKey, validateMatrixPayload } from '../functions/core/matrix.ts'
 import { paperKey } from '../functions/core/paper.ts'
 
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { assert, capture, captureElement, closeExportCenter, createProject, isDirectRun, openExportCenter, openLibraryDetails, openToolCards, withHarness, writeEvidence } from './harness.mjs'
 
 const evidenceDir = resolve(
   dirname(fileURLToPath(import.meta.url)), '..', 'artifacts',
@@ -223,6 +223,8 @@ async function openApp(browser, harness, { search, compare, initScripts = [], of
   }
 
   await page.goto(`${harness.baseUrl}/`, { waitUntil: 'domcontentloaded' })
+  await openToolCards(page, 'matrix')
+  await openLibraryDetails(page)
 
   const finish = async ({ abortedRequests = 0, allowedStatuses = [] } = {}) => {
     await context.close()
@@ -269,11 +271,11 @@ async function until(probe, message, timeoutMs = SETTLE_TIMEOUT_MS) {
 
 const forms = page => ({
   input: page.getByRole('textbox', { name: '课题关键词' }),
-  search: page.getByRole('button', { name: '检索', exact: true }),
+  search: page.getByRole('button', { name: '发送', exact: true }),
 })
 const searchReceipt = page => page.locator('.topic-search').getByRole('status')
 const matrixRegion = page => page.getByRole('region', { name: '比较矩阵' })
-const exportRegion = page => page.getByRole('region', { name: '导出' })
+const exportRegion = page => page.locator('.export-center')
 const notice = page => matrixRegion(page).getByRole('alertdialog')
 const drawer = page => page.getByRole('dialog', { name: '证据原文' })
 const table = page => matrixRegion(page).locator('table')
@@ -284,6 +286,7 @@ const matrixFailure = page => matrixRegion(page).getByRole('alert')
 async function submitSearch(page, query) {
   await forms(page).input.fill(query)
   await forms(page).search.click()
+  await openLibraryDetails(page)
 }
 async function visibleTitles(page) {
   return (await page.getByRole('article').getByRole('link').evaluateAll(nodes => nodes.map(node => node.textContent ?? ''))).sort()
@@ -368,6 +371,7 @@ async function search429Scenario(browser, harness) {
     await forms(page).input.waitFor()
     await forms(page).input.fill('rate limit probe')
     await forms(page).search.click()
+    await openLibraryDetails(page)
     // Loading state: textual receipt (not colour alone) plus the disabled submit.
     await searchReceipt(page).getByText(/正在检索/).waitFor()
     assert(await searchReceipt(page).getAttribute('data-state') === 'loading', 'the loading receipt carries data-state=loading')
@@ -388,12 +392,12 @@ async function search429Scenario(browser, harness) {
     assert(stored.query === 'rate limit probe' && stored.papers.length === 2, 'the failed search did not overwrite the store')
 
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-search-429.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    await capture(page, desktopShot, { fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300) // post-resize repaint settle (instrument discipline R10-F1-INST)
     const metrics = await assertNoOverflow(page, 'search 429 at 390px')
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-search-429.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true, reveal: page.getByRole('alert').first() })
 
     const receipts = await app.finish({ allowedStatuses: [429] })
     return {
@@ -429,7 +433,7 @@ async function compareTimeoutScenario(browser, harness) {
 
     await matrixFailure(page).getByText(/比较超时/).waitFor({ timeout: 50_000 })
     const alertText = await matrixFailure(page).innerText()
-    assert(alertText.includes('未自动重试'), `the timeout alert keeps the no-retry receipt, got: ${alertText}`)
+    assert(alertText.includes('未自动重新提交'), `the timeout alert distinguishes server retry from client resubmission, got: ${alertText}`)
     assert((await table(page).count()) === 0, 'a timed-out compare shows no matrix')
     assert(await checkboxFor(page, ST_A).isChecked() && await checkboxFor(page, ST_B).isChecked(), 'the selection survives the timeout')
     assert(app.trace.compareCalls.length === 1, 'exactly one compare request was issued')
@@ -437,7 +441,7 @@ async function compareTimeoutScenario(browser, harness) {
     assert(Object.keys(stored.matrixCache).length === 0, 'nothing was cached from the timed-out compare')
 
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-compare-timeout.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    await capture(page, shot, { fullPage: true })
     const receipts = await app.finish({ abortedRequests: 1 })
     return { ...receipts, alert: alertText, screenshots: [{ path: shot, viewport: '1440x1000', state: 'client 45s compare timeout: stable alert, selection kept' }] }
   } catch (error) {
@@ -496,7 +500,7 @@ async function invalidModelResponseScenario(browser, harness) {
     assert(Object.keys(stored.matrixCache).length === 0, 'no invalid answer was cached')
 
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-invalid-model-response.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    await capture(page, shot, { fullPage: true })
     const receipts = await app.finish()
     return { ...receipts, readings, screenshots: [{ path: shot, viewport: '1440x1000', state: 'illegal model responses refused with the stable invalid_response alert' }] }
   } catch (error) {
@@ -525,12 +529,13 @@ async function noAbstractScenario(browser, harness) {
     assert(app.trace.compareCalls.length === 0, 'no request is possible')
 
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-no-abstract.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    const unselectableCard = page.getByRole('article').filter({ hasText: ST_NO_ABSTRACT.title })
+    await capture(page, desktopShot, { fullPage: true, reveal: unselectableCard })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
     const metrics = await assertNoOverflow(page, 'no-abstract at 390px')
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-no-abstract.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true, reveal: unselectableCard })
     const receipts = await app.finish()
     return {
       ...receipts, mobileMetrics: metrics,
@@ -565,18 +570,31 @@ async function storageWriteFailureScenario(browser, harness) {
     assert(persisted === null, `a failing setItem must not persist anything, stored ${JSON.stringify(persisted)}`)
     const attempts = await page.evaluate(() => window.__t11WriteAttempts)
     assert(attempts >= 1, 'the app really attempted the failing persist')
+    const warningViewport = await warning.evaluate(node => {
+      const rect = node.getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, height: innerHeight, inViewport: rect.top >= 0 && rect.bottom <= innerHeight }
+    })
+    assert(warningViewport.inViewport, `the desktop save-failure warning must be inside the captured viewport: ${JSON.stringify(warningViewport)}`)
+    const warningPaint = await until(() => warning.evaluate(node => ({
+      opacity: Number(getComputedStyle(node).opacity),
+      animationCount: node.getAnimations().length,
+    })).then(value => ({ ok: value.opacity === 1, value })), 'the save-failure warning never became fully painted')
+    assert(warningPaint.opacity === 1, `the save-failure warning must be fully painted before capture: ${JSON.stringify(warningPaint)}`)
 
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-storage-failure.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    const warningShot = join(harness.evidenceDir, 'desktop-1440x1000-storage-warning.png')
+    await captureElement(page, warning, warningShot)
+    await capture(page, desktopShot, { fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
     const metrics = await assertNoOverflow(page, 'storage failure at 390px')
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-storage-failure.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true })
     const receipts = await app.finish()
     return {
-      ...receipts, writeAttempts: attempts, mobileMetrics: metrics,
+      ...receipts, writeAttempts: attempts, mobileMetrics: metrics, warningViewport, warningPaint,
       screenshots: [
+        { path: warningShot, viewport: '1440x1000', state: 'save-failure warning and export escape hatch, element capture' },
         { path: desktopShot, viewport: '1440x1000', state: 'save failure: role=status warning + export escape hatch' },
         { path: mobileShot, viewport: '390x844', state: 'the same warning at 390px' },
       ],
@@ -613,18 +631,18 @@ async function offlineSampleScenario(browser, harness) {
     await expectUntilVisible(drawer(page), 'offline evidence drawer')
     await drawer(page).getByRole('heading', { name: react.title }).waitFor()
     const drawerShot = join(harness.evidenceDir, 'desktop-1440x1000-offline-drawer.png')
-    await page.screenshot({ path: drawerShot })
+    await capture(page, drawerShot)
     await page.keyboard.press('Escape')
     await expectAbsent(drawer(page), 'offline drawer after Escape')
     assert(await activeName(page) === triggerName, 'Escape restores focus to the cell offline')
 
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-offline-sample.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    await capture(page, desktopShot, { fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
     const metrics = await assertNoOverflow(page, 'offline sample at 390px')
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-offline-sample.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true })
     const receipts = await app.finish()
     return {
       ...receipts, mobileMetrics: metrics,
@@ -655,6 +673,7 @@ async function exportNamingScenario(browser, harness) {
     await expectPapers(page, seed.papers, 'sample library before the exports')
     await until(async () => ({ ok: (await table(page).count()) === 1 }), 'sample matrix before the exports')
 
+    await openExportCenter(page)
     await exportRegion(page).getByRole('button', { name: '导出当前文献 CSV' }).click()
     await exportRegion(page).getByRole('button', { name: '导出比较矩阵 CSV' }).click()
     await exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
@@ -668,9 +687,11 @@ async function exportNamingScenario(browser, harness) {
     assert(/-sample\.md$/.test(sampleClicks[2].name), `markdown name, got ${sampleClicks[2].name}`)
 
     // Live mode negative control: a fresh live project exports without the frozen marker.
-    await page.getByRole('button', { name: '新建课题' }).click()
+    await closeExportCenter(page)
+    await createProject(page)
     await submitSearch(page, 'export live probe')
     await expectPapers(page, [ST_A, ST_B], 'live library before the exports')
+    await openExportCenter(page)
     assert(await exportRegion(page).getByRole('button', { name: '导出比较矩阵 CSV' }).isDisabled(), 'no live matrix yet')
     await exportRegion(page).getByRole('button', { name: '导出当前文献 CSV' }).click()
     await exportRegion(page).getByRole('button', { name: '导出课题 Markdown' }).click()
@@ -684,7 +705,7 @@ async function exportNamingScenario(browser, harness) {
     assert(liveClicks[1].name === 'export live probe.md', `live markdown name, got ${liveClicks[1].name}`)
 
     const shot = join(harness.evidenceDir, 'desktop-1440x1000-export-naming.png')
-    await page.screenshot({ path: shot, fullPage: true })
+    await capture(page, shot, { fullPage: true })
     const receipts = await app.finish()
     return {
       ...receipts, sampleNames: sampleClicks.map(click => click.name), liveNames: liveClicks.map(click => click.name),
@@ -727,12 +748,12 @@ async function allSourcesFailedSearchScenario(browser, harness) {
     assert(app.trace.searchCalls.length === 1, 'exactly one search request')
 
     const desktopShot = join(harness.evidenceDir, 'desktop-1440x1000-search-all-sources-failed.png')
-    await page.screenshot({ path: desktopShot, fullPage: true })
+    await capture(page, desktopShot, { fullPage: true, reveal: '.library__empty' })
     await page.setViewportSize({ width: 390, height: 844 })
     await sleep(300)
     const metrics = await assertNoOverflow(page, 'all-sources-failed search at 390px')
     const mobileShot = join(harness.evidenceDir, 'mobile-390x844-search-all-sources-failed.png')
-    await page.screenshot({ path: mobileShot, fullPage: true })
+    await capture(page, mobileShot, { fullPage: true, reveal: '.library__empty' })
     const receipts = await app.finish()
     return {
       ...receipts, receipt: receiptText, emptyText, mobileMetrics: metrics,
@@ -800,15 +821,19 @@ async function mobileTouchTargetsScenario(browser, harness) {
     await until(async () => ({ ok: (await table(page).count()) === 1 }), 'the five-column matrix renders')
 
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: '展开工具：切换课题工具栏' }).click()
     await sleep(300)
     const metrics = await assertNoOverflow(page, 'mobile matrix at 390px')
 
     // Touch targets: every visible button/select/text input >=44x44; a checkbox's label is its target.
     const targets = await page.evaluate(() => {
       const out = []
-      for (const el of document.querySelectorAll('button, select, input[type="text"], input[type="checkbox"]')) {
+      for (const el of document.querySelectorAll('button, select, textarea, input[type="text"], input[type="checkbox"]')) {
         const rect = el.getBoundingClientRect()
         if (rect.width === 0 || rect.height === 0) continue
+        // Closed drawers are translated off-screen; their compact icon controls are neither
+        // visible nor touchable here, so the 44px rule applies only to targets inside the viewport.
+        if (rect.right <= 0 || rect.left >= innerWidth || rect.bottom <= 0 || rect.top >= innerHeight) continue
         const label = el.closest('label')
         const target = el.type === 'checkbox' && label ? label.getBoundingClientRect() : rect
         out.push({
@@ -825,7 +850,7 @@ async function mobileTouchTargetsScenario(browser, harness) {
     assert(unnamed.length === 0, `every button needs an accessible name, unnamed: ${JSON.stringify(unnamed)}`)
 
     const matrixShot = join(harness.evidenceDir, 'mobile-390x844-matrix-touch.png')
-    await page.screenshot({ path: matrixShot, fullPage: true })
+    await capture(page, matrixShot, { fullPage: true })
 
     // The drawer fits and never covers its own close button.
     await matrixRegion(page).getByRole('button', { name: /^查看证据：《Tree of Thoughts/ }).first().click()
@@ -841,7 +866,7 @@ async function mobileTouchTargetsScenario(browser, harness) {
     })
     assert(hittable, 'the drawer must not cover its close button')
     const drawerShot = join(harness.evidenceDir, 'mobile-390x844-drawer-close.png')
-    await page.screenshot({ path: drawerShot, fullPage: false })
+    await capture(page, drawerShot, { fullPage: false })
     await closeButton.click()
     await expectAbsent(drawer(page), 'drawer after clicking close at 390px')
     await assertNoOverflow(page, 'after closing the drawer')

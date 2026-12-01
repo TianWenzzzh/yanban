@@ -5,7 +5,7 @@
  *
  * Runtime dependencies: none. The Paper import is type-only and erased at emit.
  */
-import type { Paper, PaperSource } from '../../core/paper.ts'
+import { PAPER_SOURCES, type Paper, type PaperSource } from '../../core/paper.ts'
 
 /* ------------------------------------------------------------------ types (contract §2/§3) */
 
@@ -34,12 +34,24 @@ export function isUnavailableReason(value: unknown): value is UnavailableReason 
   return typeof value === 'string' && (UNAVAILABLE_REASONS as readonly string[]).includes(value)
 }
 
+export const MAX_SOURCE_STRIKES = 2
+
 /** Per-source failure with a contract reason; produced by searchAll from provider rejections. */
 export type SourceFailureDetail = {
   source: PaperSource
   reason: UnavailableReason
   /** G5b: present only when the source exhausted its strike budget within this request. */
   strikes?: number
+}
+
+export function isSourceFailureDetail(value: unknown): value is SourceFailureDetail {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const detail = value as Record<string, unknown>
+  return typeof detail.source === 'string' && detail.source !== 'sample'
+    && (PAPER_SOURCES as readonly string[]).includes(detail.source)
+    && isUnavailableReason(detail.reason)
+    && (detail.strikes === undefined || (Number.isInteger(detail.strikes)
+      && (detail.strikes as number) >= 1 && (detail.strikes as number) <= MAX_SOURCE_STRIKES))
 }
 
 /**

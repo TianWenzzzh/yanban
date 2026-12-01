@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ComparisonMatrix } from '../functions/core/matrix'
 import type { Paper, PaperStatus } from '../functions/core/paper'
 import { createProject } from '../functions/core/project'
-import { matrixToCsv, papersToCsv, projectToMarkdown, visiblePapers } from '../functions/core/export'
+import { matrixToCsv, papersToCsv, projectToMarkdown, visiblePapers, projectToPackage, parseProjectPackage, annotationsToJson } from '../functions/core/export'
 
 function paper(id: string, status: PaperStatus, abstract = 'ReAct abstract'): Paper {
   return {
@@ -25,6 +25,70 @@ const matrix: ComparisonMatrix = {
   }],
   filled: 1, total: 2, unknown: 1,
 }
+
+describe('B1 export evidence span', () => {
+  it('prints a recomputable original-abstract span for accepted evidence', () => {
+    const md = projectToMarkdown(project, [read], { matrix, papers: [read] })
+    expect(md).toContain('证据区间：摘要第 0–14 字符')
+    expect(read.abstract.slice(0, 14)).toBe('ReAct abstract')
+  })
+
+  it('omits the span line for unknown cells', () => {
+    const md = projectToMarkdown(project, [read], { matrix, papers: [read] })
+    const metricSection = md.split('- 指标：')[1] ?? ''
+    expect(metricSection).not.toContain('证据区间')
+  })
+})
+
+describe('B3 project package round-trip', () => {
+  it('exports a hashed package and re-imports to the same project state', async () => {
+    const text = await projectToPackage(project, [read], { matrix, papers: [read] })
+    const parsed = await parseProjectPackage(text)
+    expect(parsed.project.title).toBe(project.title)
+    expect(parsed.papers.map(p => p.id)).toEqual([read.id])
+    expect(parsed.comparison?.matrix.filled).toBe(1)
+  })
+
+  it('rejects a tampered payload byte (hash mismatch)', async () => {
+    const text = await projectToPackage(project, [read], null)
+    const obj = JSON.parse(text)
+    obj.payload.project.title = 'evil'
+    await expect(parseProjectPackage(JSON.stringify(obj))).rejects.toThrow(/hash/)
+  })
+
+  it('rejects wrong kind or missing schemaVersion', async () => {
+    await expect(parseProjectPackage(JSON.stringify({ kind: 'other', schemaVersion: 1 }))).rejects.toThrow(/kind|schema/)
+    await expect(parseProjectPackage(JSON.stringify({ kind: 'yanban-project-package' }))).rejects.toThrow(/schema/)
+  })
+
+  it('rejects non-JSON input', async () => {
+    await expect(parseProjectPackage('not json')).rejects.toThrow()
+  })
+
+  it('rejects hash-valid packages whose project/papers/comparison shape is invalid', async () => {
+    const badProject = await projectToPackage({} as never, [read], null)
+    const badPapers = await projectToPackage(project, 'not-an-array' as never, null)
+    const badComparison = await projectToPackage(project, [read], 42 as never)
+    await expect(parseProjectPackage(badProject)).rejects.toThrow(/shape/)
+    await expect(parseProjectPackage(badPapers)).rejects.toThrow(/shape/)
+    await expect(parseProjectPackage(badComparison)).rejects.toThrow(/shape/)
+  })
+})
+
+describe('B2 annotation span export', () => {
+  it('anchors each annotation to its original-abstract sentence span', () => {
+    const annotated = { ...project, annotations: { [read.key]: { 0: '我的批注' } }, annotationCats: { [read.key]: { 0: 'method' } } }
+    const out = JSON.parse(annotationsToJson(annotated))
+    expect(out[read.key]['0']).toEqual({ note: '我的批注', category: 'method', spanStart: 0, spanEnd: 14 })
+  })
+
+  it('leaves span null when the sentence index cannot be located', () => {
+    const annotated = { ...project, annotations: { [read.key]: { 5: '越界句' } } }
+    const out = JSON.parse(annotationsToJson(annotated))
+    expect(out[read.key]['5'].spanStart).toBeNull()
+    expect(out[read.key]['5'].spanEnd).toBeNull()
+  })
+})
 
 describe('visible papers and export consistency', () => {
   it('hides excluded papers by default but keeps papers without abstracts', () => {
@@ -52,6 +116,16 @@ describe('visible papers and export consistency', () => {
     expect(matrixToCsv(staleMatrix, columns)).toBe(
       '"论文","方法","指标"\n"已读论文","ReAct","未知"',
     )
+  })
+
+  it('revalidates cells against papers when papers are supplied, matching Markdown honesty', () => {
+    const unvalidated: ComparisonMatrix = {
+      ...matrix,
+      rows: [{ ...matrix.rows[0], cells: { ...matrix.rows[0].cells, method: { value: 'fabricated claim', evidence: 'not in the abstract' } } }],
+    }
+    const csv = matrixToCsv(unvalidated, columns, [read])
+    expect(csv).toContain('"未知"')
+    expect(csv).not.toContain('fabricated claim')
   })
 
   it('renders Markdown headings and fields as plain text, not CSV-quoted cells', () => {
@@ -126,7 +200,7 @@ describe('project Markdown comparison evidence', () => {
       }],
     }
     const markdown = projectToMarkdown(project, [], { matrix: current, papers: [source] })
-    expect(markdown).toContain(`  - 摘要引句：\n\n        ReAct uses memory.${newline}        ${newline}        It records a trace.\n- 指标：未知`)
+    expect(markdown).toContain(`  - 摘要引句：\n\n        ReAct uses memory.${newline}        ${newline}        It records a trace.\n  - 证据区间：摘要第 0–${source.abstract.length} 字符（slice 可复算）\n- 指标：未知`)
   })
 
   it('keeps numbered and bulleted column labels at the same list level as other cells', () => {
@@ -135,7 +209,7 @@ describe('project Markdown comparison evidence', () => {
       columns: [{ key: 'method', label: '1. 方法' }, { key: 'metric', label: '+ 指标' }],
     }
     const markdown = projectToMarkdown(project, [], { matrix: current, papers: [read] })
-    expect(markdown).toContain('- 1\\. 方法：ReAct\n  - 摘要引句：ReAct abstract\n- \\+ 指标：未知')
+    expect(markdown).toContain('- 1\\. 方法：ReAct\n  - 摘要引句：ReAct abstract\n  - 证据区间：摘要第 0–14 字符（slice 可复算）\n- \\+ 指标：未知')
   })
 })
 

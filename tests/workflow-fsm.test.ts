@@ -97,9 +97,23 @@ describe('T08 stepper derivation stays a pure function of the real facts', () =>
     expect(progress.current).toBe(-1)
   })
 
-  it('points at the first unfinished step', () => {
-    const progress = deriveStepper({ ...facts, papers: 12, filtered: true }, 'screening')
+  it('points at the first unfinished step when the FSM has no active phase', () => {
+    const progress = deriveStepper({ ...facts, papers: 12, filtered: true }, 'idle')
     expect(progress.done).toEqual([true, true, false, false, false, false])
+    expect(progress.current).toBe(2)
+  })
+
+  it.each([
+    ['searching', 0], ['screening', 1], ['comparing', 2], ['verifying', 3],
+  ] as Array<[WorkflowPhase, number]>)('derives the current step from FSM phase %s', (phase, current) => {
+    const progress = deriveStepper(facts, phase)
+    expect(progress.current).toBe(current)
+    expect(progress.phase).toBe(phase)
+  })
+
+  it('negative control: ignoring the FSM phase would point at the wrong current step', () => {
+    const progress = deriveStepper({ ...facts, papers: 12 }, 'comparing')
+    expect(progress.done[0]).toBe(true)
     expect(progress.current).toBe(2)
   })
 

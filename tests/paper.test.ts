@@ -58,4 +58,18 @@ describe('cross-source work merge (P7)', () => {
     const undated = { ...formal, year: null }
     expect(mergePapers([preprint, undated])).toHaveLength(1)
   })
+
+  it('does not merge same-title same-year records with conflicting formal DOIs', () => {
+    const alice: Paper = { ...formal, id: '10.1/a', key: '', year: 2024, doi: '10.1/a', authors: ['Alice'], source: 'crossref' }
+    const bob: Paper = { ...formal, id: '10.1/b', key: '', year: 2024, doi: '10.1/b', authors: ['Bob'], source: 'openalex' }
+    expect(mergePapers([alice, bob])).toHaveLength(2)
+  })
+
+  it('still merges an arXiv preprint DOI with its formal version', () => {
+    const arxivDoi: Paper = { ...preprint, doi: '10.48550/arXiv.2210.03629', year: 2022 }
+    const formalSameYear: Paper = { ...formal, year: 2022 }
+    const merged = mergePapers([arxivDoi, formalSameYear])
+    expect(merged).toHaveLength(1)
+    expect(merged[0].preferred_doi).toBe('10.1016/j.artint.2023.104009')
+  })
 })

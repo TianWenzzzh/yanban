@@ -76,7 +76,7 @@ function harness(opts: {
   return { handler, call, compare, verify, ...q }
 }
 
-const body = async (response: Response) => await response.json() as { requestId: string; matrix: ComparisonMatrix }
+const body = async (response: Response) => await response.json() as { requestId: string; matrix: ComparisonMatrix; verify: string }
 
 describe('T12 G1 generate-verify double call', () => {
   it('pins the production flag on (standing cost authorization) while tests can inject off', () => {
@@ -90,6 +90,7 @@ describe('T12 G1 generate-verify double call', () => {
     expect(h.verify).not.toHaveBeenCalled()
     expect(h.claims).toEqual([1])
     expect(result.matrix.filled).toBe(1)
+    expect(result.verify).toBe('skipped')
   })
 
   it('flag on with unknown cells: second call fills only unknown cells and claims a second slot', async () => {
@@ -101,11 +102,13 @@ describe('T12 G1 generate-verify double call', () => {
     expect(h.compare).toHaveBeenCalledTimes(1)
     expect(h.verify).toHaveBeenCalledTimes(1)
     expect(h.claims).toEqual([1, 2])
+    expect(h.compare.mock.calls.length + h.verify.mock.calls.length).toBe(h.claims.length)
     expect(h.releases).toEqual([])
     expect(result.matrix.rows[0].cells.method.value).toBe('ReAct')
     expect(result.matrix.rows[0].cells.dataset.value).toBe('HotpotQA')
     expect(result.matrix.rows[1].cells.method.value).toBe('Reflexion')
     expect(result.matrix.filled).toBe(3)
+    expect(result.verify).toBe('attempted')
   })
 
   it('the verify call receives only the unknown cells as targets', async () => {
@@ -126,12 +129,23 @@ describe('T12 G1 generate-verify double call', () => {
     expect(result.matrix.filled).toBe(4)
   })
 
+  it('an inconsistent unknown count cannot trigger an empty-target second call', async () => {
+    const first = matrix({ p1: { method: 'ReAct', dataset: 'HotpotQA' }, p2: { method: 'Reflexion', dataset: 'HumanEval' } })
+    first.unknown = 1
+    const h = harness({ first })
+    const result = await body(await h.call())
+    expect(h.verify).not.toHaveBeenCalled()
+    expect(h.claims).toEqual([1])
+    expect(result.matrix).toEqual(first)
+  })
+
   it('second quota claim exhausted: keep the first matrix, no second model call', async () => {
     const h = harness({ first: matrix({ p1: { method: 'ReAct' } }), second: 'exhausted' })
     const result = await body(await h.call())
     expect(h.verify).not.toHaveBeenCalled()
     expect(h.claims).toEqual([1, 2])
     expect(result.matrix.filled).toBe(1)
+    expect(result.verify).toBe('quota-blocked')
   })
 
   it('second quota claim unavailable: keep the first matrix, no second model call', async () => {
@@ -139,14 +153,16 @@ describe('T12 G1 generate-verify double call', () => {
     const result = await body(await h.call())
     expect(h.verify).not.toHaveBeenCalled()
     expect(result.matrix.filled).toBe(1)
+    expect(result.verify).toBe('quota-blocked')
   })
 
-  it('verify failure releases the second slot and keeps the first matrix', async () => {
+  it('verify failure keeps the second slot and reports failed', async () => {
     const h = harness({ first: matrix({ p1: { method: 'ReAct' } }), verifyThrows: true })
     const result = await body(await h.call())
     expect(h.verify).toHaveBeenCalledTimes(1)
-    expect(h.releases).toEqual([2])
+    expect(h.releases).toEqual([])
     expect(result.matrix.filled).toBe(1)
+    expect(result.verify).toBe('failed')
   })
 
   it('the chain never exceeds two model calls', async () => {
@@ -162,6 +178,92 @@ describe('T12 G1 generate-verify double call', () => {
     })
     const result = await body(await h.call())
     expect(result.matrix.rows[0].cells.method.value).toBe('ReAct')
+  })
+})
+
+describe('T12 bounded transient retry', () => {
+  function retryHarness(compare: (input: CompareInput) => Promise<unknown>, second: 'claimed' | 'exhausted' | 'unavailable' = 'claimed') {
+    const q = quotaMock(second)
+    const verify = vi.fn(async () => matrix({}))
+    const handler = createHandler({
+      compare, verify, quota: q.quota, verifyPassEnabled: true,
+      now: () => new Date('2026-11-14T00:00:00Z'),
+    })
+    const call = () => handler(new Request('https://site.example/functions/v1/app/compare', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input()),
+    }))
+    return { call, verify, ...q }
+  }
+
+  it('retries a timeout once, claims each attempt, and skips verify after the retry succeeds', async () => {
+    const compare = vi.fn()
+      .mockRejectedValueOnce(new Error('upstream_timeout'))
+      .mockResolvedValueOnce({ requestId: REQUEST_ID, matrix: matrix({ p1: { method: 'ReAct' } }) })
+    const h = retryHarness(compare)
+    const response = await h.call()
+    expect(response.status).toBe(200)
+    expect(compare).toHaveBeenCalledTimes(2)
+    expect(h.claims).toEqual([1, 2])
+    expect(h.releases).toEqual([])
+    expect(h.verify).not.toHaveBeenCalled()
+    expect(compare.mock.calls.length + h.verify.mock.calls.length).toBeLessThanOrEqual(2)
+  })
+
+  it.each([
+    ['upstream_timeout', 504],
+    ['upstream_rate_limited', 503],
+  ] as const)('releases both slots and returns %s after two attempts without a third call', async (code, status) => {
+    const compare = vi.fn().mockRejectedValue(new Error(code))
+    const h = retryHarness(compare)
+    const response = await h.call()
+    expect(response.status).toBe(status)
+    expect(await response.json()).toEqual({ error: code })
+    expect(compare).toHaveBeenCalledTimes(2)
+    expect(h.claims).toEqual([1, 2])
+    expect(h.releases).toEqual([])
+    expect(h.verify).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a permanent provider failure', async () => {
+    const compare = vi.fn().mockRejectedValue(new Error('service_not_configured'))
+    const h = retryHarness(compare)
+    const response = await h.call()
+    expect(response.status).toBe(503)
+    expect(compare).toHaveBeenCalledTimes(1)
+    expect(h.claims).toEqual([1])
+    expect(h.releases).toEqual([])
+  })
+
+  it.each([
+    ['exhausted', 429, 'quota_exhausted'],
+    ['unavailable', 503, 'quota_unavailable'],
+  ] as const)('stops before the retry model call when its slot is %s', async (second, status, error) => {
+    const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
+    const h = retryHarness(compare, second)
+    const response = await h.call()
+    expect(response.status).toBe(status)
+    expect(await response.json()).toEqual({ error })
+    expect(compare).toHaveBeenCalledTimes(1)
+    expect(h.claims).toEqual([1, 2])
+    expect(h.releases).toEqual([])
+  })
+
+  it('fails closed when the retry quota claim throws', async () => {
+    const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
+    const q = quotaMock()
+    q.quota.claim = vi.fn()
+      .mockResolvedValueOnce({ status: 'claimed', slot: 1 })
+      .mockRejectedValueOnce(new Error('database unavailable'))
+    const handler = createHandler({
+      compare, quota: q.quota, now: () => new Date('2026-11-14T00:00:00Z'),
+    })
+    const response = await handler(new Request('https://site.example/functions/v1/app/compare', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input()),
+    }))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: 'quota_unavailable' })
+    expect(compare).toHaveBeenCalledTimes(1)
+    expect(q.releases).toEqual([])
   })
 })
 

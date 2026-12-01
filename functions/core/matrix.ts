@@ -1,7 +1,7 @@
 import type { Paper } from './paper.ts'
-import { boundaryHas, latinTokens, numericTokens, QUANTIFIERS } from './attribution.ts'
+import { diagnoseCell, diagnoseMatrixPayload } from './diagnose.ts'
 
-export const UNKNOWN = '未知'
+export { UNKNOWN } from './diagnose.ts'
 export type ComparisonColumn = { key: string; label: string }
 export type MatrixCell = { value: string; evidence: string }
 export type ComparisonMatrix = {
@@ -38,7 +38,7 @@ export function isComparisonMatrix(value: unknown): value is ComparisonMatrix {
   return typeof matrix.filled === 'number' && typeof matrix.total === 'number' && typeof matrix.unknown === 'number'
 }
 
-export const MATRIX_VALIDATOR_VERSION = '2'
+export const MATRIX_VALIDATOR_VERSION = '3'
 export function matrixCacheKey(
   papers: Paper[], columns: ComparisonColumn[], validator = MATRIX_VALIDATOR_VERSION,
 ): string {
@@ -49,53 +49,10 @@ export function matrixCacheKey(
   })
 }
 
-const NO_CONTENT = ['未提供', '没有提供', '未提及', '未说明', '未给出', '原文未', 'not provided', '未报告']
-const norm = (text: string) => text.replace(/\s+/g, ' ').trim()
-
-/** E1/E2 (survey R9): numbers and quantifiers must live in the CITED span, with numeric boundaries
- *  (paper-qa name_in_text pattern); latin names may still come from anywhere in title+abstract. */
-function unsupported(answer: string, source: string, evidence: string): boolean {
-  const span = norm(evidence)
-  if (numericTokens(answer).some(token => !boundaryHas(span, token))) return true
-  if (QUANTIFIERS.some(q => answer.includes(q) && !evidence.includes(q))) return true
-  return latinTokens(answer).some(token => !norm(source).includes(token))
-}
-
 export function validateCell(input: unknown, source: string): MatrixCell {
-  if (!input || typeof input !== 'object') return { value: UNKNOWN, evidence: '' }
-  const value = input as Record<string, unknown>
-  if (typeof value.answer !== 'string' || typeof value.evidence !== 'string') return { value: UNKNOWN, evidence: '' }
-  const answer = value.answer.trim()
-  const evidence = value.evidence.trim()
-  if (!answer || answer === UNKNOWN || NO_CONTENT.some(text => answer.includes(text))) return { value: UNKNOWN, evidence: '' }
-  if (answer.length > 160 || evidence.length > 220 || !evidence) return { value: UNKNOWN, evidence: '' }
-  if (!norm(source).includes(norm(evidence)) || unsupported(answer, source, evidence)) return { value: UNKNOWN, evidence: '' }
-  return { value: answer, evidence }
+  return diagnoseCell(input, source).cell
 }
 
 export function validateMatrixPayload(raw: unknown, papers: Paper[], columns: ComparisonColumn[]): ComparisonMatrix {
-  const items = Array.isArray(raw) ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
-      ? (raw as { items: unknown[] }).items : []
-  // The model may emit one object per (paper, column) instead of one object per paper.
-  // Merge same-id objects so no column is silently dropped; rows still come only from
-  // input papers, so unknown ids remain excluded.
-  const byId = new Map<string, Record<string, unknown>>()
-  for (const item of items.filter(item => item && typeof item === 'object')) {
-    const id = String((item as { id?: unknown }).id ?? '')
-    const prev = byId.get(id)
-    byId.set(id, prev ? { ...prev, ...(item as Record<string, unknown>) } : (item as Record<string, unknown>))
-  }
-  let filled = 0
-  const rows = papers.map(paper => {
-    const item = byId.get(paper.id) as Record<string, unknown> | undefined
-    const cells: Record<string, MatrixCell> = {}
-    for (const column of columns) {
-      cells[column.key] = validateCell(item?.[column.key], `${paper.title}\n${paper.abstract}`)
-      if (cells[column.key].value !== UNKNOWN) filled += 1
-    }
-    return { id: paper.id, title: paper.title, cells }
-  })
-  const total = papers.length * columns.length
-  return { columns, rows, filled, total, unknown: total - filled }
+  return diagnoseMatrixPayload(raw, papers, columns).matrix
 }

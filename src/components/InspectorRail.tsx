@@ -11,9 +11,10 @@ type Props = {
   lastCheckedAt: string | null
   quotaLimit: number
   quotaRemaining: number | null
+  customProvider?: string
 }
 
-const HUES = ['var(--site-accent)', 'var(--site-accent-2)', 'var(--site-amber)', 'var(--site-info)', 'var(--site-success)', 'var(--site-danger)']
+const EVIDENCE_HUE = 'var(--site-accent)'
 
 function pct(a: number, b: number): number {
   return b === 0 ? 0 : Math.round((a / b) * 100)
@@ -26,7 +27,7 @@ export function quotaRemainingText(remaining: number | null, limit: number): str
   return `真实比较每日上限 ${limit} 次 · ${rest} · 服务端 fail-closed；凭据不进浏览器。`
 }
 
-export default function InspectorRail({ projectCount, paperCount, filled, total, columns, sources, lastCheckedAt, quotaLimit, quotaRemaining }: Props) {
+export default function InspectorRail({ projectCount, paperCount, filled, total, columns, sources, lastCheckedAt, quotaLimit, quotaRemaining, customProvider }: Props) {
   const kpis = [
     { label: '本机课题', value: String(projectCount), cap: '仅存此浏览器' },
     { label: '当前论文', value: String(paperCount), cap: '含缓存与示例标识' },
@@ -51,14 +52,14 @@ export default function InspectorRail({ projectCount, paperCount, filled, total,
           ? <p className="inspector__empty">尚无矩阵；比较后这里按列显示覆盖度。</p>
           : (
             <ul className="coverage">
-              {columns.map((c, i) => {
+              {columns.map(c => {
                 const sum = c.filled + c.unknown
                 return (
                   <li key={c.key} className="coverage__row">
                     <span className="coverage__name">{c.label}</span>
                     <span className="coverage__val">{c.filled}/{sum}</span>
                     <span className="coverage__track">
-                      <span className="coverage__fill" style={{ width: `${pct(c.filled, sum)}%`, background: HUES[i % HUES.length] }} />
+                      <span className="coverage__fill" style={{ width: `${pct(c.filled, sum)}%`, background: EVIDENCE_HUE }} />
                     </span>
                   </li>
                 )
@@ -78,7 +79,9 @@ export default function InspectorRail({ projectCount, paperCount, filled, total,
           ))}
         </ul>
       </section>
-      <p className="inspector__note">{quotaRemainingText(quotaRemaining, quotaLimit)}</p>
+      <p className="inspector__note">{customProvider === undefined
+        ? quotaRemainingText(quotaRemaining, quotaLimit)
+        : `当前使用 ${customProvider} 自定义 API · 不占本站比较配额 · Key 仅保留在当前标签页。`}</p>
     </aside>
   )
 }

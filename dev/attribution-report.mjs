@@ -34,7 +34,7 @@ for (const dir of readdirSync(cloud).filter(d => /^\d{8}T\d{6}Z/.test(d))) {
     for (const row of b.matrix.rows) {
       const paper = papers.get(row.id)
       if (paper === undefined) { undecidable += Object.values(row.cells ?? {}).filter(c => c && c.value !== '未知' && c.evidence).length; continue }
-      const abstract = `${paper.title}\n${paper.abstract}`
+      const abstract = paper.abstract
       for (const cell of Object.values(row.cells ?? {})) {
         if (!cell || cell.value === '未知' || cell.evidence === '') { unknown += 1; continue }
         const attribution = cellAttribution(cell, abstract)

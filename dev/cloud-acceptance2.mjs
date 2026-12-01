@@ -1,14 +1,15 @@
 /**
  * Unauthenticated cloud acceptance phase 2 (headed real Edge, anonymous context).
- * Covers: sample entry click + evidence drawer, real search, UI compare (1 quota slot),
- * refresh persistence, manual follow-up, then 3 concurrent compares (negative control).
+ * Covers: sample entry click + evidence drawer + independent export, real search,
+ * UI compare, refresh persistence, manual follow-up, then 3 concurrent compares.
  * Run: HEADED=1 node dev/cloud-acceptance2.mjs
  */
 import { existsSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { activateTool, createProject, openExportCenter, openLibraryDetails, openToolCards, waitForEntranceAnimations } from '../e2e/harness.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASE = 'https://yanban-studyhack-4yv4jmtng37.qoder.zone'
@@ -23,11 +24,14 @@ const out = join(root, 'artifacts', 'cloud', stamp)
 await mkdir(out, { recursive: true })
 
 const browser = await chromium.launch({ headless: process.env.HEADED !== '1', executablePath: EDGE })
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', acceptDownloads: true })
 const page = await context.newPage()
 page.setDefaultTimeout(20000)
 const consoleMsgs = []
+const requestFailures = []
 const functionCalls = []
+page.on('requestfailed', request => requestFailures.push({ url: request.url(), error: request.failure()?.errorText ?? 'unknown' }))
+page.on('pageerror', error => consoleMsgs.push({ type: 'pageerror', text: String(error) }))
 page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') consoleMsgs.push({ type: m.type(), text: m.text() }) })
 page.on('response', async r => {
   if (!r.url().includes('/functions/v1/')) return
@@ -43,6 +47,7 @@ const matrixRegion = () => page.getByRole('region', { name: '比较矩阵' })
 try {
   await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 60000 })
   await page.getByRole('heading', { level: 1 }).waitFor()
+  await waitForEntranceAnimations(page)
   const health = await page.evaluate(async () => {
     const r = await fetch('/functions/v1/app/health')
     return { status: r.status, body: await r.json() }
@@ -51,9 +56,12 @@ try {
 
   // 1) sample main flow by real click
   await page.getByRole('button', { name: '打开示例课题', exact: true }).click()
+  await openToolCards(page)
+  await openLibraryDetails(page)
   await page.getByRole('article').first().waitFor()
   const sampleArticles = await page.getByRole('article').count()
   const sampleBadge = await page.locator('.badge--mode').innerText()
+  await activateTool(page, 'matrix')
   const sampleMatrix = await matrixRegion().getByRole('status').innerText()
   await shot('10-sample')
   const evidenceCell = matrixRegion().getByRole('button', { name: /^查看证据：/ }).first()
@@ -66,13 +74,30 @@ try {
   step('sample-flow', { sampleArticles, sampleBadge, sampleMatrix, drawerText, drawerHasAudit })
   if (!drawerHasAudit) throw new Error('evidence drawer must show the token audit panel (数字与专名核对)')
 
-  // 2) real search in a fresh live project
-  await page.getByRole('button', { name: '新建课题' }).click()
+  // 2) independent export center from the history entry, then back to the workbench
+  await openExportCenter(page)
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: '导出写作工作稿 Markdown', exact: true }).click(),
+  ])
+  const worksheet = await readFile(await download.path(), 'utf8')
+  if (!download.suggestedFilename().endsWith('-writing.md') || !worksheet.includes('### 待你撰写') || !worksheet.includes('不编译')) {
+    throw new Error('export center must produce the human-boundary writing worksheet')
+  }
+  await shot('11b-export-center')
+  await page.getByRole('button', { name: '返回工作台', exact: true }).click()
+  await page.locator('.composer').waitFor()
+  step('export-flow', { filename: download.suggestedFilename(), humanBoundary: true })
+
+  // 3) real search in a fresh live project
+  await createProject(page)
   await page.getByRole('textbox', { name: '课题关键词' }).fill('reasoning agents and tool use')
-  await page.getByRole('button', { name: '检索', exact: true }).click()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await openLibraryDetails(page)
   await page.waitForTimeout(20000)
   const liveArticles = await page.getByRole('article').count()
   const liveAlerts = await page.getByRole('alert').allInnerTexts()
+  if (liveArticles < 2 || liveAlerts.length > 0) throw new Error(`live search did not produce a usable library: articles=${liveArticles}, alerts=${JSON.stringify(liveAlerts)}`)
   // R2 policy裁决读数：回填生效时空摘要数应显著低于基线 8/12；若 OpenAlex 需 key 则回填 fail-closed，空摘要数维持基线。
   const emptyAbstracts = await page.locator('.paper__abstract', { hasText: '暂无摘要。' }).count()
   await shot('12-live-search')
@@ -98,6 +123,7 @@ try {
   step('citations-explorer', citationResult)
 
   // 3) UI compare (consumes one quota slot)
+  await activateTool(page, 'matrix')
   let compareResult = { skipped: true }
   if (liveArticles >= 2) {
     const pick = async () => {
@@ -120,7 +146,8 @@ try {
     let picked = await pick()
     if (picked < 2) {
       await page.getByRole('textbox', { name: '课题关键词' }).fill('phishing detection TLS certificates')
-      await page.getByRole('button', { name: '检索', exact: true }).click()
+      await page.getByRole('button', { name: '发送', exact: true }).click()
+      await openLibraryDetails(page)
       await page.getByRole('article').first().waitFor()
       picked = await pick()
     }
@@ -133,17 +160,22 @@ try {
     await shot('13-live-compare')
     compareResult = { picked, receipt, alerts }
   }
+  if (compareResult.skipped || compareResult.picked < 2 || compareResult.alerts.length > 0) {
+    throw new Error(`live compare did not complete cleanly: ${JSON.stringify(compareResult)}`)
+  }
   step('live-compare', compareResult)
 
   // 4) refresh persistence
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.getByRole('heading', { level: 1 }).waitFor()
+  await page.locator('.composer').waitFor()
+  await openLibraryDetails(page)
   await page.waitForTimeout(3000)
   step('refresh', { articles: await page.getByRole('article').count() })
   await shot('14-refresh')
 
   // 5) manual follow-up
-  const follow = page.getByRole('button', { name: '检查新文献' })
+  await activateTool(page, 'followup')
+  const follow = page.getByRole('region', { name: '追新' }).getByRole('button', { name: '检查新文献', exact: true })
   if (await follow.isEnabled()) {
     await follow.click()
     await page.waitForTimeout(20000)
@@ -151,7 +183,7 @@ try {
     await shot('15-followup')
   } else step('follow-up', { skipped: 'disabled' })
 
-  // 6) three concurrent compares (negative control; one slot left)
+  // 6) three concurrent compares verify independent slot claims without exhausting the daily budget
   const concurrent = await page.evaluate(async () => {
     const body = {
       requestId: crypto.randomUUID(),
@@ -170,11 +202,15 @@ try {
     }))
     return results
   })
-  step('concurrent-compares', concurrent)
+  if (concurrent.length !== 3 || concurrent.some(result => result.status !== 200 || result.body?.matrix?.total !== 2)) {
+    throw new Error(`concurrent compares did not all complete cleanly: ${JSON.stringify(concurrent)}`)
+  }
+  step('concurrent-compares', { results: concurrent })
   await shot('16-after-concurrent')
 
   evidence.functionCalls = functionCalls
   evidence.console = consoleMsgs
+  evidence.requestFailures = requestFailures
   await writeFile(join(out, 'evidence.json'), JSON.stringify(evidence, null, 2))
   console.log('EVIDENCE_DIR', out)
   console.log('ACCEPTANCE_PHASE2_DONE')

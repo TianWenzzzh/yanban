@@ -1,5 +1,6 @@
 import { mergePapers, type Paper, type PaperSource } from '../core/paper.ts'
-import { rankPapers } from '../core/rank.ts'
+import { bm25Rank, expandQuery, extractTopic, rankBilingual } from '../core/rank.ts'
+import { translateQuery } from '../core/lexicon.ts'
 import { createSourceStrikes } from '../core/source-strikes.ts'
 import { backfillAbstracts } from './backfill.ts'
 import { parseArxiv, parseCrossref, parseOpenAlex } from './parsers.ts'
@@ -11,6 +12,8 @@ export type SearchResult = {
   papers: Paper[]
   failedSources: PaperSource[]
   failureDetails: SourceFailureDetail[]
+  /** Abstract backfill failed even though search routes succeeded; kept separate from failedSources. */
+  backfillFailed?: boolean
   /** Observation-only policy events; no producer exists today, so normally absent/empty. */
   policyEvents?: PolicyEvent[]
 }
@@ -72,7 +75,24 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => { overall.abort(); reject(new Error('upstream_timeout')) }, SEARCH_TIMEOUT_MS)
   })
-  const requests = providers.map(async provider => {
+  const topic = extractTopic(normalized)
+  const expandedQueries = expandQuery(topic)
+  const expandedTerms = [...new Set(expandedQueries.slice(1).map(expanded => expanded.slice(topic.length).trim()))]
+  const plan = translateQuery(topic)
+  const routeQueries = plan.english !== ''
+    ? [plan.english, topic]
+    : expandedTerms.length > 0
+      ? [topic, expandedTerms.join(' ')]
+      : [topic]
+  if (plan.english !== '') {
+    structuredLog('INFO', 'query.plan', { mapped_term_count: plan.mapped.length, unmapped_terms: plan.unmapped.join('／'), english_route: plan.english })
+  }
+  const hasCjk = /[一-龥]/
+  const routesFor = (provider: Provider): string[] =>
+    plan.english !== '' && provider.source !== 'crossref'
+      ? routeQueries.filter(route => !hasCjk.test(route))
+      : routeQueries
+  const fetchRoute = async (provider: Provider, routeQuery: string): Promise<Paper[]> => {
     const controller = new AbortController()
     const abort = () => controller.abort()
     const sourceTimer = setTimeout(abort, SEARCH_SOURCE_TIMEOUT_MS)
@@ -80,7 +100,7 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
     const sourceStart = Date.now()
     let upstreamStatus = 0
     try {
-      const response = await fetchImpl(provider.url(normalized), { signal: controller.signal })
+      const response = await fetchImpl(provider.url(routeQuery), { signal: controller.signal })
       upstreamStatus = response.status
       if (!response.ok) throw new Error(`upstream_http_${response.status}`)
       const parsed = (await provider.parse(response)).slice(0, 12)
@@ -93,7 +113,6 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
     } catch (error) {
       const reason = failureReason(error)
       if (reason === 'upstream_timeout') strikes.record(provider.source)
-      // Exactly one log line per source per outcome: name + status + reason are what V2c asserts.
       structuredLog('WARN', 'upstream.call', {
         upstream: provider.source,
         upstream_status: upstreamStatus,
@@ -105,29 +124,39 @@ export async function searchAll(query: string, deps: SearchDeps = {}): Promise<S
       clearTimeout(sourceTimer)
       overall.signal.removeEventListener('abort', abort)
     }
-  })
+  }
   try {
-    // Each provider races the shared deadline individually, so a provider that already
-    // fulfilled keeps its papers when the deadline fires; only pending ones settle failed.
-    const settled = await Promise.allSettled(requests.map(request => Promise.race([request, deadline])))
+    // A source survives when either query route succeeds, including an empty successful response.
+    const settled = await Promise.all(providers.map(provider => Promise.allSettled(
+      routesFor(provider).map(routeQuery => Promise.race([fetchRoute(provider, routeQuery), deadline])),
+    )))
     const failedSources: PaperSource[] = []
     const failureDetails: SourceFailureDetail[] = []
     const papers: Paper[] = []
-    settled.forEach((result, index) => {
-      if (result.status === 'fulfilled') {
-        papers.push(...result.value)
-      } else {
-        const source = providers[index].source
-        failedSources.push(source)
-        failureDetails.push({ source, reason: failureReason(result.reason) })
+    settled.forEach((routes, index) => {
+      const succeeded = routes.some(result => result.status === 'fulfilled')
+      if (succeeded) {
+        for (const result of routes) {
+          if (result.status === 'fulfilled') papers.push(...result.value)
+        }
+        return
       }
+      const source = providers[index].source
+      const firstFailure = routes[0]
+      failedSources.push(source)
+      failureDetails.push({ source, reason: failureReason(firstFailure.status === 'rejected' ? firstFailure.reason : undefined) })
     })
     const merged = mergePapers(papers)
     const backfilled = await backfillAbstracts(merged, fetchImpl, overall.signal, strikes)
     // A source is annotated only once it exhausted its budget: a single timeout stays a plain detail.
     const annotated = failureDetails.map(detail => strikes.exhausted(detail.source)
       ? { ...detail, strikes: strikes.strikesOf(detail.source) } : detail)
-    return { papers: rankPapers(backfilled.papers, normalized).slice(0, 12), failedSources, failureDetails: annotated }
+    const rankingQuery = plan.english !== '' ? `${plan.english} ${topic}` : expandedQueries.join(' ')
+    const ranked = plan.english !== ''
+      ? rankBilingual(backfilled.papers, plan, topic)
+      : bm25Rank(backfilled.papers, rankingQuery)
+    if (backfilled.failed) structuredLog('WARN', 'backfill.failed', { error_code: 'BACKFILL_FAILED' })
+    return { papers: ranked.slice(0, 12), failedSources, failureDetails: annotated, backfillFailed: backfilled.failed }
   } finally {
     clearTimeout(timer!)
   }

@@ -29,7 +29,22 @@
 - 失败轮（key 缺失/超成本）保留退出码与日志，不写胜者。
 - 结论与是否采纳写 ledger；**采纳新 prompt 须另走发布闸**，本脚本不自动改产品代码。
 
+## 4.1 2026-11-30 双端点回退（跑前登记）
+
+- 触发：生产端点凭据被上游拒绝（`UPSTREAM_AUTH_REJECTED` → `service_not_configured`），不是脚本或判据失败。
+- 回退：保持 §1 的三个变体、§2 的金标与确定性 oracle、§3 的 P1/P2/P3 全部不变，仅把离线评测模型改为当前可用的智谱百炼兼容端点与 `glm-4-plus`。
+- 边界：该轮是**离线 prompt 变体评测的回退臂**，不能把结论外推到生产 `glm-5.2-fast-preview`，也不得据此自动改产品 prompt。
+- 留痕：结果文件的 `provider` 字段记录端点与模型；失败/限流轮原样保留。
+
+## 4.2 2026-11-30 第二回退臂（跑前登记）
+
+- 触发：§4.1 的 `glm-4-plus` 回退臂两次均在首调用返回 `UPSTREAM_RATE_LIMITED`，未进入任何变体评分；同一端点当日 Phase 0 的 `glm-4-flash` 臂有成功记录。
+- 跑前选择：仅将离线评测模型改为同一智谱百炼兼容端点上的 `glm-4-flash`；§1 三个变体、§2 冻结 goldset 与确定性 oracle、§3 P1/P2/P3 全部不变。
+- 边界：这是第二个**离线回退臂**，结论只适用于该端点/模型组合，不能外推到生产 `glm-5.2-fast-preview`，不得据此自动改产品 prompt。
+- 留痕：结果文件的 `provider` 字段记录端点与模型；失败/限流轮原样保留，胜者仍由既定 P1/P2 决定。
+
 ## 5. 结果（跑后填写，跑前留空）
 
 - **2026-11-14  harness/自测轮（无模型）**：`tests/prompt-evolve.test.ts` 8/8 GREEN（RED 首跑 RC=1 留痕）；`node dev/prompt-evolve.mjs --selftest` PASS（winner 拒绝降 macroPrecision 的 greedy；植入 title/numeric/benchmark 泄漏均被 `assertNoGoldsetLeakage` 捕获＝负控会红）；typecheck RC=0。证据 `artifacts/20261114T045900Z-v5-b2-t14/{RED,GREEN,selftest,typecheck}.log`。
 - **2026-11-14 真实模型轮：BLOCKED（凭据）**。两次尝试（本进程 env key；source repo 外旧仓 .env，不读值）均 `UPSTREAM_AUTH_REJECTED`→`service_not_configured`（`eval-run.log`/`eval-run2.log`）。云端站 Secret 有效但不可提取（设计禁止）。**未写胜者、未采纳任何新 prompt**；§3 判据未改。待用户提供有效本地 key 或授权云窗口后跑 ≤8 比较/轮并回填本节。
+- **2026-11-30 第二回退臂：COMPLETE（`glm-4-flash`，3 次比较）**。端点 `https://open.bigmodel.cn/api/paas/v4/chat/completions`；base、cite-first、short-answer 均为 filled=5/total=8、fillRate=0.625、macroPrecision=1.000；按 §3 取先序 base 为 winner。三次上游均 HTTP 200，退出码 0。**未采纳任何新 prompt，未改产品代码，未宣称运行时 RSI；结论仅适用于该端点/模型组合，不外推到生产 `glm-5.2-fast-preview`。** 证据：`artifacts/prompt-evolve-20261130T121518Z/result.json`、`artifacts/20261130T121500Z-prompt-evolve-flash.log`。

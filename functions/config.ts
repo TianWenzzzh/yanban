@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.2.0-roadshow'
+export const APP_VERSION = '0.2.1-roadshow'
 
 /** Re-exported from the single limits source; the value lives in functions/shared/config/limits.ts. */
 export { DAILY_COMPARE_LIMIT } from './shared/config/limits.ts'

@@ -29,6 +29,12 @@ describe('T02 G4 instruction/data separation', () => {
     expect(system).not.toContain(DATA_OPEN)
   })
 
+  it('requires verbatim evidence from the abstract only, never the title', () => {
+    const { system } = buildComparePrompt(inputWithInjection())
+    expect(system).toContain('evidence 必须逐字摘自对应论文的 abstract')
+    expect(system).not.toContain('title 或 abstract')
+  })
+
   it('wraps all untrusted paper data in one untrusted data block', () => {
     const { user } = buildComparePrompt(inputWithInjection())
     expect(user).toContain(DATA_OPEN)

@@ -45,9 +45,9 @@
 
 ### 1.4 一处诚实性缺口（本轮诊断须能独立看到它）
 
-`validateCell` 的证据门以 `title + abstract` 为准（`functions/core/matrix.ts:94` 传入 `${paper.title}\n${paper.abstract}`），而对外文案一律说「逐字**摘要**原文」（`docs/competition/submission-post.md:35,42`、`rehearsal.md:37,48,67`）。前端已隐含承认这种情况：`src/components/EvidenceDrawer.tsx:82` 写「这条依据不在这篇摘要的连续原文中，所以没有高亮」。⇒ 可能出现**格子显示已填、点开却高亮不出来**。
+2026-11-24 已修复：`validateMatrixPayload` 与导出层只把 `paper.abstract` 传给 `validateCell`，GLM prompt 明确标题不能作为证据，校验器版本升为 v3。标题仍作为不可信输入发送，但不再是证据来源；历史 v2/title+abstract 读数不能冒充当前契约。
 
-> 本轮**不改**判定口径（那会同时改变填格率与诚实性硬门，属 Phase 1 的决定）。本轮只要求诊断产物能**单独统计**「evidence 落在 title 而非 abstract」的格数。
+> Phase 0 以修复后的 v3/abstract-only 为基线，**不得再改判定口径**。原始输出若只在 title 找到 evidence，必须归入摘要证据不连续，不能当作合法填格；该形状可单独统计。
 
 ## 2. 目标与非目标
 
@@ -131,7 +131,7 @@ export type GlmDeps = {
 | 格级 | `evidence_not_substring` | `!norm(source).includes(norm(evidence))`（`matrix.ts:72`） |
 | 格级 | `number_not_in_span` | answer 的数字 token 不在所引 span（`matrix.ts:59`） |
 | 格级 | `quantifier_not_in_span` | answer 含 `所有/全部/均/全面/首次/最/都` 而 span 无（`matrix.ts:60`） |
-| 格级 | `latin_not_in_source` | answer 的拉丁 token 不在 `title+abstract`（`matrix.ts:61`） |
+| 格级 | `latin_not_in_source` | answer 的拉丁 token 不在所诊断的 abstract source（`matrix.ts:61`） |
 
 ### 4.4 五组归类（诊断产出的主表）
 
@@ -163,7 +163,7 @@ export type GlmDeps = {
   │     └─ 记录 finish_reason / usage / prompt_chars（截断体检）
   ├─ diagnoseMatrixPayload()
   │     └─ 每格 { paperId, columnKey, reason, answerLen, evidenceLen }
-  │        + 额外统计：evidence 是否 ⊂ abstract（而非 title）
+  │        + 额外统计：title-only evidence 被 v3 拒绝的格数（诊断信号，不是合法填格）
   └─ artifacts/<stamp>-model-diagnosis/
         ├─ manifest.json        口径、分母、两臂配置、成本读数
         ├─ cells/<arm>-<pass>.jsonl   逐格记录（脱敏）
@@ -200,7 +200,7 @@ export type GlmDeps = {
 | **J2** | flash 臂（产品路径口径）的**每篇平均填格数 ≥ 0.50** | 硬 | < 0.50 ⇒ 判定输入分布不可比（云端同产品路径实测 2.00 格/篇，差 4 倍即不可比）⇒ **不出结论**，先修 harness |
 | **J3** | 单臂 ≤36 条 × 2 遍；plus 臂总 token ≤400K、费用 ≤¥2 | 硬 | 超即中止该臂（flash 臂可独立完成结论） |
 | **J4** | 产出 §4.4 五组占比 + 臂间配对差 + 臂内两遍一致性 | 硬 | 缺任一项 ⇒ 不出结论 |
-| **J5** | 每格填格必须满足 `evidence ⊂ (title+abstract)` 的既有硬门 | 硬（继承） | 任何放松 ⇒ 立即中止 |
+| **J5** | 每格填格必须满足 `evidence ⊂ abstract` 的 v3 硬门 | 硬（继承） | 任何放松 ⇒ 立即中止 |
 | **J6** | 负控：`diagnoseCell` 某分支被改坏 ⇒ J1 的等价断言必须红 | 硬（负控） | 不红 ⇒ J1 是装饰，等价性未证 |
 
 ## 7. 诊断结果 → Phase 1 决策表（跑后按此表执行，不临场发挥）
@@ -255,3 +255,19 @@ export type GlmDeps = {
 3. 离线臂用 3 列（`design/finding/limitation`），云端用 4 列（`方法/数据/指标/局限`）。这是选择「格/篇」而非「宏填格率」作为锚的原因。
 4. `glm-4-flash` / `glm-4-plus` 均不支持 `json_schema` ⇒ 「上 Schema 后 A 组损失能消掉多少」无法离线直接测量，只能由 A 组占比**间接推断**。
 5. 诊断结论**不构成**任何对外材料中的数字；引用前须先决定是否公开其口径。
+
+## 9. 2026-11-24 执行 addendum（真实跑批前写入）
+
+### 9.1 基线改为 v3/abstract-only
+
+- 用户已授权在冻结窗口修复并重发；§1.4 的 title-only 缺口已在 Phase 0 前修复。当前基线是 `MATRIX_VALIDATOR_VERSION=3`，生产矩阵、导出、prompt 与归因都以 abstract 为证据来源。
+- §1.3 的 82/432、56/144、88/144 保留为 **v2 历史金标读数**。旧 `records.jsonl` 只保存 validate 后矩阵，原始 payload、缺失 id/column、bad_shape 等拒绝形状已丢失，不能从旧矩阵反推 12 类 reason。
+- 历史金标只能用新审计重算 v3 口径；真实 reason 必须重跑并捕获最小 raw shape。不得把历史 unknown 数当作当前 v3 的预期验收值。
+- Phase 0 不再改运行时模型、prompt 或判定规则；`GlmDeps` 的诊断注入不传时必须与生产逐字等价。
+
+### 9.2 预算与轮次
+
+- 144 次比较同时受 **每日 ≤60 次比较** 与 **每轮 ≤8 次比较** 约束，因此至少跨 3 个 UTC 日；每轮在 8 次或当日剩余额度耗尽时先停，不能用臂/pass 重置日预算。
+- 每次比较仍受生产路径 **≤2 次模型调用** 约束；若实现首调 transient retry，attempt 必须逐次 claim/release，不得产生隐藏第三调用。
+- 真实跑批须落跨轮预算账本（UTC 日期、已用/剩余、requestId、模型），中断后续跑先读账本；失败调用是否计入预算按实际 claim/调用留痕，不凭尝试次数猜。
+- 当前真实模型评估已有 `UPSTREAM_AUTH_REJECTED` 阻塞记录；在有效凭据恢复前只做零模型 selftest/离线审计，真实轮标 BLOCKED。

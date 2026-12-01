@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 
 import { relevanceScore } from '../../functions/core/rank'
+import { isRetractedOrUpdated } from '../../functions/core/evalcard'
 import type { PaperFilter } from '../../functions/core/export'
 import type { Paper, PaperSource, PaperStatus } from '../../functions/core/paper'
 import type { CitationWork } from '../../functions/core/citations'
@@ -52,6 +53,8 @@ type Props = {
   onExcludeCancel(): void
   onRestore(key: string): void
   onOpenSample(): void
+  onDeepRead(paper: Paper): void
+  onOpenReading(paper: Paper): void
   onBulkPick(keys: string[]): void
   onAddCitation(work: CitationWork): void
   selectedIds: string[]
@@ -61,7 +64,7 @@ type Props = {
 export default function PaperLibrary({
   papers, filter, pending, emptyText, loading, sourceNote, query, showSampleCta,
   onFilterChange, onStatusChange, onReasonChange, onExcludeCommit, onExcludeCancel, onRestore,
-  onOpenSample, onBulkPick, onAddCitation, selectedIds, selectedCount,
+  onOpenSample, onDeepRead, onOpenReading, onBulkPick, onAddCitation, selectedIds, selectedCount,
 }: Props) {
   const [sort, setSort] = useState<SortKey>('relevance')
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -153,6 +156,8 @@ export default function PaperLibrary({
                     onExcludeCommit={onExcludeCommit}
                     onExcludeCancel={onExcludeCancel}
                     onRestore={onRestore}
+                    onDeepRead={onDeepRead}
+                    onOpenReading={onOpenReading}
                     onAddCitation={onAddCitation}
                     selectedIds={selectedIds}
                     selectedCount={selectedCount}
@@ -167,14 +172,14 @@ export default function PaperLibrary({
 
 function PaperItem({
   paper, pending, picked, onPick, onStatusChange, onReasonChange, onExcludeCommit, onExcludeCancel, onRestore,
-  onAddCitation, selectedIds, selectedCount,
+  onDeepRead, onOpenReading, onAddCitation, selectedIds, selectedCount,
 }: {
   paper: Paper
   pending: PendingExclusion
   picked: boolean
   onPick(): void
 } & Pick<Props,
-'onStatusChange' | 'onReasonChange' | 'onExcludeCommit' | 'onExcludeCancel' | 'onRestore' | 'onAddCitation' | 'selectedIds' | 'selectedCount'>) {
+'onStatusChange' | 'onReasonChange' | 'onExcludeCommit' | 'onExcludeCancel' | 'onRestore' | 'onDeepRead' | 'onOpenReading' | 'onAddCitation' | 'selectedIds' | 'selectedCount'>) {
   const [abstractOpen, setAbstractOpen] = useState(false)
   const [citationsOpen, setCitationsOpen] = useState(false)
   const isPending = pending?.key === paper.key
@@ -193,16 +198,26 @@ function PaperItem({
           className="paper__pick"
           checked={picked}
           onChange={onPick}
-          disabled={paper.retracted === true}
+          disabled={isRetractedOrUpdated(paper)}
           aria-label={`选择《${paper.title}》加入比较`}
         />
-        <a href={paper.url} target="_blank" rel="noreferrer noopener">{paper.title}</a>
-        {paper.retracted === true && <span className="badge badge--retracted">已撤稿</span>}
+        <a
+          className="paper__title-link"
+          href={paper.url}
+          target="_blank"
+          rel="noreferrer noopener"
+          onClick={event => { event.preventDefault(); onOpenReading(paper) }}
+        >{paper.title}</a>
+        {isRetractedOrUpdated(paper) && <span className="badge badge--retracted">{paper.retracted === true ? '已撤稿' : '有撤稿/更正通知'}</span>}
       </h3>
       <p className="paper__meta">
         {paper.authors.length > 0 ? paper.authors.join('、') : '作者未知'}
         {' · '}{paper.year ?? '年份未知'}
         {' · '}{SOURCE_LABELS[paper.source]}
+        {' · '}被引 {paper.citedBy ?? '未知'}
+        {' · '}FWCI {paper.fwci ?? '未知'}
+        {' · '}{paper.venue ?? 'venue 未知'}
+        {' · '}OA {paper.oa === true ? '是' : paper.oa === false ? '否' : '未知'}
       </p>
       {paper.doi !== null && paper.doi !== '' && <p className="paper__doi">DOI：{paper.doi}</p>}
       <p className={abstractOpen ? 'paper__abstract' : 'paper__abstract paper__abstract--clamped'}>{paper.abstract === '' ? '暂无摘要。' : paper.abstract}</p>
@@ -214,6 +229,11 @@ function PaperItem({
           onClick={() => setAbstractOpen(open => !open)}
         >
           {abstractOpen ? '收起摘要' : '展开摘要'}
+        </button>
+      )}
+      {paper.abstract !== '' && (
+        <button type="button" aria-label={`逐句精读《${paper.title}》`} onClick={() => onDeepRead(paper)}>
+          逐句精读
         </button>
       )}
 

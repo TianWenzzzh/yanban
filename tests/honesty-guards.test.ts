@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import EvidenceDrawer from '../src/components/EvidenceDrawer'
 import { parseOpenAlex, parseCrossref } from '../functions/providers/parsers'
 import {
   chineseNumeralTokens, percentTokens, negativeTokens, versionTokens, extendedGuardHas,
@@ -34,7 +37,25 @@ describe('T15 B2 extended boundary guards', () => {
     expect(chineseNumeralTokens('提升了百分之十五')).toEqual(['百分之十五'])
     expect(percentTokens('accuracy 91% and 12 percent')).toEqual(['91%', '12 percent'])
     expect(negativeTokens('drop of -5.2 points')).toEqual(['-5.2'])
-    expect(versionTokens('using v1.2 and 2.0')).toEqual(['v1.2', '2.0'])
+    expect(negativeTokens('papers (2023-2026) and drop of -5.2 points')).toEqual(['-5.2'])
+    expect(versionTokens('using v1.2 and version 2.0')).toEqual(['v1.2', '2.0'])
+  })
+
+  it('does not treat ordinary Chinese words as numeric claims', () => {
+    expect(chineseNumeralTokens('一种进一步统一的方法')).toEqual([])
+    expect(chineseNumeralTokens('进一步提升百分之十五')).toEqual(['百分之十五'])
+  })
+
+  it('requires version context instead of classifying percentages or bare decimals as versions', () => {
+    expect(versionTokens('accuracy 61.3% and 91 percent, mean 2.0')).toEqual([])
+    expect(versionTokens('version 61.3% and version 91 percent')).toEqual([])
+    expect(versionTokens('版本 2.0')).toEqual(['2.0'])
+    expect(versionTokens('using V1.2 and version 3.1')).toEqual(['V1.2', '3.1'])
+  })
+
+  it('recognizes Unicode minus as the same signed value', () => {
+    expect(negativeTokens('changes by −5.2 points')).toEqual(['−5.2'])
+    expect(extendedGuardHas('changes by −5.2 points', '-5.2', 'negative')).toBe(true)
   })
 
   it('Chinese numeral must appear verbatim in the span', () => {
@@ -60,9 +81,54 @@ describe('T15 B2 extended boundary guards', () => {
     expect(extendedGuardHas('we use v1.20', 'v1.2', 'version')).toBe(false)
   })
 
+  it('version matching keeps searching after an invalid case-normalized candidate', () => {
+    expect(extendedGuardHas('V1.20 is unsupported; V1.2 is used', 'v1.2', 'version')).toBe(true)
+    expect(extendedGuardHas('V1.20 is unsupported', 'v1.2', 'version')).toBe(false)
+  })
+
   it('negative control: dropping the sign/version discipline would let the wrong span pass', () => {
     expect(extendedGuardHas('a drop of 5 points', '-5', 'negative')).toBe(false)
     expect(extendedGuardHas('we use 1.2', 'v1.2', 'version')).toBe(false)
+  })
+
+  it('surfaces extended boundary tokens in the production evidence drawer', () => {
+    const evidence = '提升了百分之十五，accuracy 91 percent，drop -5.2 points，version v1.2'
+    const html = renderToStaticMarkup(createElement(EvidenceDrawer, {
+      paper: {
+        key: 'sample:1', id: '1', title: 'Boundary study', abstract: evidence, authors: ['A. B.'],
+        year: 2024, doi: null, url: 'https://example.org/1', source: 'sample',
+        status: 'unread', exclusionReason: '',
+      },
+      columnLabel: '方法',
+      cell: { value: '提升了百分之十五，准确率 91%，变化 -5.2，版本 v1.2', evidence },
+      onClose() {},
+    }))
+    expect(html).toContain('扩展边界核对')
+    expect(html).toContain('data-kind="chinese"')
+    expect(html).toContain('data-kind="percent"')
+    expect(html).toContain('data-kind="negative"')
+    expect(html).toContain('data-kind="version"')
+    expect(html).toMatch(/data-kind="chinese"[^>]*>[\s\S]*?百分之十五/)
+    expect(html).toMatch(/data-kind="percent"[^>]*>[\s\S]*?91%/)
+    expect(html).toMatch(/data-kind="negative"[^>]*>[\s\S]*?-5\.2/)
+    expect(html).toMatch(/data-kind="version"[^>]*>[\s\S]*?v1\.2/)
+    expect(html).toContain('仅供核对，不改变矩阵判定')
+  })
+
+  it('labels abstract-only and missing extended tokens distinctly in the production drawer', () => {
+    const html = renderToStaticMarkup(createElement(EvidenceDrawer, {
+      paper: {
+        key: 'sample:1', id: '1', title: 'Boundary states', abstract: 'accuracy 91 percent; version v1.2', authors: ['A. B.'],
+        year: 2024, doi: null, url: 'https://example.org/1', source: 'sample',
+        status: 'unread', exclusionReason: '',
+      },
+      columnLabel: '指标',
+      cell: { value: '91%，-5，v1.2', evidence: 'version v1.2' },
+      onClose() {},
+    }))
+    expect(html).toMatch(/<li(?=[^>]*data-state="abstract-only")(?=[^>]*data-kind="percent")[^>]*><span[^>]*>91%<\/span><span[^>]*>[^<]*仅摘要他句<\/span><\/li>/)
+    expect(html).toMatch(/<li(?=[^>]*data-state="missing")(?=[^>]*data-kind="negative")[^>]*><span[^>]*>-5<\/span><span[^>]*>[^<]*原文未出现<\/span><\/li>/)
+    expect(html).toMatch(/<li(?=[^>]*data-state="span")(?=[^>]*data-kind="version")[^>]*><span[^>]*>v1\.2<\/span><span[^>]*>[^<]*在所引原文内<\/span><\/li>/)
   })
 })
 

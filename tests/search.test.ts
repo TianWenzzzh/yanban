@@ -246,6 +246,7 @@ describe('searchAll', () => {
 
     await expect(pending).resolves.toEqual({
       papers: [],
+      backfillFailed: false,
       failedSources: ['crossref', 'openalex', 'arxiv'],
       failureDetails: [
         { source: 'crossref', reason: 'upstream_timeout' },
@@ -333,6 +334,123 @@ describe('searchAll', () => {
     expect(requests[2].searchParams.get('max_results')).toBe('12')
   })
 
+  it('fans out original and merged synonym queries and deduplicates their combined papers', async () => {
+    const requests: URL[] = []
+    const fetchFake = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      requests.push(url)
+      if (url.hostname === 'api.crossref.org') {
+        const expanded = url.searchParams.get('query.bibliographic') !== 'llm agents'
+        return Promise.resolve(Response.json({ message: { items: [
+          { DOI: '10.1000/shared', title: ['Shared language agents'], abstract: 'A complete shared abstract.',
+            issued: { 'date-parts': [[2026]] }, URL: 'https://doi.org/10.1000/shared' },
+          ...(expanded ? [{ DOI: '10.1000/expanded', title: ['Expanded autonomous agents'],
+            abstract: 'A complete expanded abstract.', issued: { 'date-parts': [[2026]] },
+            URL: 'https://doi.org/10.1000/expanded' }] : []),
+        ] } }))
+      }
+      return Promise.resolve(emptySourceResponse(url))
+    })
+
+    const result = await searchAll('llm agents', { fetch: fetchFake as typeof fetch })
+    expect(requests).toHaveLength(6)
+    expect(requests.map(url => url.hostname)).toEqual([
+      'api.crossref.org', 'api.crossref.org', 'api.openalex.org', 'api.openalex.org',
+      'export.arxiv.org', 'export.arxiv.org',
+    ])
+    expect(requests[0].searchParams.get('query.bibliographic')).toBe('llm agents')
+    expect(requests[1].searchParams.get('query.bibliographic')).toBe('large language model autonomous agents')
+    expect(requests[2].searchParams.get('search')).toBe('llm agents')
+    expect(requests[3].searchParams.get('search')).toBe('large language model autonomous agents')
+    expect(requests[4].searchParams.get('search_query')).toBe('all:llm agents')
+    expect(requests[5].searchParams.get('search_query')).toBe('all:large language model autonomous agents')
+    expect(new Set(result.papers.map(paper => paper.doi))).toEqual(new Set([
+      '10.1000/shared', '10.1000/expanded',
+    ]))
+    expect(new Set(result.papers.map(paper => paper.key)).size).toBe(2)
+    expect(result.failedSources).toEqual([])
+    expect(result.failureDetails).toEqual([])
+  })
+
+  it('marks a source failed only when both query routes fail and shares timeout strikes with backfill', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchFake = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        const expanded = url.hostname === 'api.crossref.org'
+          ? url.searchParams.get('query.bibliographic') !== 'llm agents'
+          : url.hostname === 'api.openalex.org' ? url.searchParams.get('search') !== 'llm agents'
+            : url.searchParams.get('search_query') !== 'all:llm agents'
+        if (url.hostname === 'api.crossref.org') {
+          return Promise.resolve(Response.json({ message: { items: [{
+            DOI: '10.1/empty', title: ['Needs a backfill'], author: [{ given: 'A', family: 'B' }],
+            issued: { 'date-parts': [[2024]] }, URL: 'https://doi.org/10.1/empty',
+          }] } }))
+        }
+        if (url.hostname === 'api.openalex.org') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+          })
+        }
+        if (url.hostname === 'export.arxiv.org' && !expanded) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+          })
+        }
+        return Promise.resolve(new Response(emptyArxiv, { status: 200 }))
+      })
+      const pending = searchAll('llm agents', { fetch: fetchFake as typeof fetch })
+      await vi.advanceTimersByTimeAsync(12_000)
+      const result = await pending
+
+      expect(result.failedSources).toEqual(['openalex'])
+      expect(result.failureDetails).toEqual([{ source: 'openalex', reason: 'upstream_timeout', strikes: 2 }])
+      expect(result.papers.map(paper => paper.title)).toEqual(['Needs a backfill'])
+      expect(fetchFake).toHaveBeenCalledTimes(6)
+      expect(fetchFake.mock.calls.filter(([input]) => new URL(String(input)).hostname === 'api.openalex.org'
+        && new URL(String(input)).searchParams.has('filter'))).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reranks production results with deduplicated dual-query expansion', async () => {
+    const dense = {
+      DOI: '10.1000/dense', title: ['A dense abstract study'],
+      abstract: 'large language model autonomous agents large language model autonomous agents tool use; autonomous agents improve tool use.',
+      issued: { 'date-parts': [[2026]] }, URL: 'https://doi.org/10.1000/dense',
+    }
+    const requests: URL[] = []
+    const fetchFake = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      requests.push(url)
+      if (url.hostname === 'api.crossref.org') {
+        return Promise.resolve(Response.json({ message: { items: [
+          { DOI: '10.1000/title', title: ['llm agents tool use overview'], abstract: 'We discuss emissions trading and carbon taxes.',
+            issued: { 'date-parts': [[2026]] }, URL: 'https://doi.org/10.1000/title' },
+          dense, dense,
+          { DOI: '10.1000/short', title: ['llm agents'], abstract: 'A short note on tools.',
+            issued: { 'date-parts': [[2026]] }, URL: 'https://doi.org/10.1000/short' },
+        ] } }))
+      }
+      return Promise.resolve(emptySourceResponse(url))
+    })
+
+    const result = await searchAll('llm agents', { fetch: fetchFake as typeof fetch })
+    expect(result.papers[0].doi).toBe('10.1000/dense')
+    expect(new Set(result.papers.map(paper => paper.doi))).toEqual(new Set([
+      '10.1000/dense', '10.1000/title', '10.1000/short',
+    ]))
+    expect(new Set(result.papers.map(paper => paper.key)).size).toBe(3)
+    expect(requests).toHaveLength(6)
+    expect(requests[0].searchParams.get('query.bibliographic')).toBe('llm agents')
+    expect(requests[1].searchParams.get('query.bibliographic')).toBe('large language model autonomous agents')
+    expect(requests[2].searchParams.get('search')).toBe('llm agents')
+    expect(requests[3].searchParams.get('search')).toBe('large language model autonomous agents')
+    expect(requests[4].searchParams.get('search_query')).toBe('all:llm agents')
+    expect(requests[5].searchParams.get('search_query')).toBe('all:large language model autonomous agents')
+  })
+
   it('marks malformed arXiv XML as a failed source instead of an empty success', async () => {
     const fetchFake = vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input))
@@ -342,6 +460,7 @@ describe('searchAll', () => {
 
     await expect(searchAll('learning', { fetch: fetchFake as typeof fetch })).resolves.toEqual({
       papers: [],
+      backfillFailed: false,
       failedSources: ['arxiv'],
       failureDetails: [{ source: 'arxiv', reason: 'extraction_failed' }],
     })
@@ -357,6 +476,7 @@ describe('searchAll', () => {
 
       await expect(searchAll('learning', { fetch: fetchFake as typeof fetch })).resolves.toEqual({
         papers: [],
+        backfillFailed: false,
         failedSources: ['arxiv'],
         failureDetails: [{ source: 'arxiv', reason: 'extraction_failed' }],
       })

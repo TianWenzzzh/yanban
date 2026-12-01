@@ -1,5 +1,6 @@
 /**
- * Per-subject per-minute sliding-window rate limit (contract §4.2 `local_quota_exceeded`).
+ * Single-instance per-subject sliding-window rate limit (contract §4.2 `local_quota_exceeded`).
+ * Public handlers use one shared subject because the platform provides no verified client identity.
  *
  * In-memory on purpose: this guards one process's expensive paths (LLM compare, search fan-out)
  * against bursts. The daily compare quota remains the database-backed total budget; the two
@@ -12,27 +13,33 @@ export type RateLimitDecision = {
   observed: number
   limit: number
   windowMs: number
+  scope: 'subject' | 'global'
 }
 
 export type RateLimiter = {
   check(subject: string, limit: number): RateLimitDecision
 }
 
-export function createRateLimiter(windowMs = 60_000, clock: () => number = Date.now): RateLimiter {
-  const hits = new Map<string, number[]>()
+export function createRateLimiter(
+  windowMs = 60_000,
+  clock: () => number = Date.now,
+  globalLimit = Number.POSITIVE_INFINITY,
+): RateLimiter {
+  let events: Array<{ at: number; subject: string }> = []
   return {
     check(subject, limit) {
       const now = clock()
       const cutoff = now - windowMs
-      const kept = (hits.get(subject) ?? []).filter(at => at > cutoff)
-      const observed = kept.length + 1
-      if (kept.length >= limit) {
-        hits.set(subject, kept)
-        return { allowed: false, observed, limit, windowMs }
+      events = events.filter(event => event.at > cutoff)
+      if (events.length >= globalLimit) {
+        return { allowed: false, observed: events.length + 1, limit: globalLimit, windowMs, scope: 'global' }
       }
-      kept.push(now)
-      hits.set(subject, kept)
-      return { allowed: true, observed, limit, windowMs }
+      const subjectCount = events.reduce((count, event) => count + (event.subject === subject ? 1 : 0), 0)
+      if (subjectCount >= limit) {
+        return { allowed: false, observed: subjectCount + 1, limit, windowMs, scope: 'subject' }
+      }
+      events.push({ at: now, subject })
+      return { allowed: true, observed: subjectCount + 1, limit, windowMs, scope: 'subject' }
     },
   }
 }

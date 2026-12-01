@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GLM_MODEL } from '../functions/config'
 import { UNKNOWN } from '../functions/core/matrix'
 import {
-  buildComparePrompt, compareWithGlm, GLM_ENDPOINT, GLM_ERROR_CODES, GLM_TIMEOUT_MS,
+  buildComparePrompt, compareRawWithGlm, compareWithGlm, GLM_ENDPOINT, GLM_ERROR_CODES, GLM_TIMEOUT_MS,
   MAX_MODEL_ABSTRACT_CHARS, type GlmErrorCode,
 } from '../functions/providers/glm'
 import { compareInputWith, validCompareInput } from './compare-fixtures'
@@ -26,8 +26,14 @@ function fakeFetch(makeResponse: () => Response, seen: Seen[] = []) {
   })
 }
 
-function envelope(content: unknown) {
-  return () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }), {
+function envelope(
+  content: unknown,
+  metadata: { finish_reason?: string; usage?: Record<string, unknown> } = {},
+) {
+  return () => new Response(JSON.stringify({
+    choices: [{ message: { role: 'assistant', content }, finish_reason: metadata.finish_reason }],
+    usage: metadata.usage,
+  }), {
     status: 200, headers: { 'content-type': 'application/json' },
   })
 }
@@ -88,8 +94,72 @@ describe('GLM narrow adapter', () => {
     expect(payload).not.toHaveProperty('request_id')
     expect(payload).not.toHaveProperty('api_key')
     expect(messagesOf(seen[0]).map(message => message.role)).toEqual(['system', 'user'])
+    const prompt = buildComparePrompt(validCompareInput)
+    expect(seen[0].init.body).toBe(JSON.stringify({
+      model: GLM_MODEL,
+      messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
+      temperature: 0,
+      max_tokens: 1800,
+      enable_thinking: false,
+    }))
     expect(JSON.stringify(payload)).not.toContain(SECRET)
     expect(JSON.stringify(result)).not.toContain(SECRET)
+  })
+
+  it('applies diagnostic endpoint and model overrides without changing the prompt', async () => {
+    const seen: Seen[] = []
+    const logs: unknown[][] = []
+    const endpoint = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+    const model = 'glm-4-flash'
+    await compareWithGlm(validCompareInput, {
+      ...providerOptions(envelope(honestContent), seen, logs), endpoint, model,
+    })
+    const prompt = buildComparePrompt(validCompareInput)
+    expect(seen[0].url).toBe(endpoint)
+    expect(payloadOf(seen[0]).model).toBe(model)
+    expect(messagesOf(seen[0])).toEqual([
+      { role: 'system', content: prompt.system }, { role: 'user', content: prompt.user },
+    ])
+    for (const entry of logs) {
+      expect((entry[2] as { model: string }).model).toBe(model)
+    }
+  })
+
+  it('exposes pre-validation items, finish reason and sanitized usage for offline diagnosis', async () => {
+    const rawItems = [{ id: 'wrong-id', method: { answer: 42, evidence: null } }]
+    const result = await compareRawWithGlm(validCompareInput, {
+      ...providerOptions(envelope(JSON.stringify(rawItems), {
+        finish_reason: 'length',
+        usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46, secret_detail: SECRET },
+      })),
+      endpoint: 'https://example.test/v1/chat/completions',
+      model: 'glm-4-plus',
+    })
+    expect(result.items).toEqual(rawItems)
+    expect(result.finish_reason).toBe('length')
+    expect(result.usage).toEqual({ promptTokens: 12, completionTokens: 34, totalTokens: 46 })
+    expect(JSON.stringify(result)).not.toContain(SECRET)
+    expect(result.model).toBe('glm-4-plus')
+    expect(result.endpoint).toBe('https://example.test/v1/chat/completions')
+  })
+
+  it('keeps the production compare result free of diagnostic metadata', async () => {
+    const result = await compareWithGlm(validCompareInput, providerOptions(envelope(honestContent, {
+      finish_reason: 'length', usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 },
+    })))
+    expect(result).toEqual({ requestId: validCompareInput.requestId, matrix: expect.any(Object) })
+    expect(result).not.toHaveProperty('items')
+    expect(result).not.toHaveProperty('finish_reason')
+    expect(result).not.toHaveProperty('usage')
+  })
+
+  it('appends an explicit diagnostic system suffix without changing the production prompt', async () => {
+    const seen: Seen[] = []
+    const options = { ...providerOptions(envelope(honestContent), seen), systemSuffix: '先逐字摘录 evidence。' }
+    await compareWithGlm(validCompareInput, options)
+    const expected = buildComparePrompt(validCompareInput).system
+    expect(messagesOf(seen[0])[0].content).toBe(`${expected}\n先逐字摘录 evidence。`)
+    expect(messagesOf(seen[0])[1].content).toBe(buildComparePrompt(validCompareInput).user)
   })
 
   it('ignores model parameters smuggled into the input', async () => {
@@ -407,7 +477,7 @@ describe('GLM narrow adapter', () => {
       expect(['model_call_started', 'model_call_succeeded', 'model_call_failed']).toContain(entry[0])
       if (entry.length === 3) {
         const details = entry[2] as Record<string, unknown>
-        const allowed = new Set(['trace_id', 'upstream_status', 'latency_ms', 'prompt_chars', 'spill_chars', 'error_code'])
+        const allowed = new Set(['trace_id', 'model', 'upstream_status', 'latency_ms', 'prompt_chars', 'spill_chars', 'error_code'])
         expect(Object.keys(details).every(key => allowed.has(key))).toBe(true)
       }
       expect(JSON.stringify(entry)).not.toContain('We present ReAct')

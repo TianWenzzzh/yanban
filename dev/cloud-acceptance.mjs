@@ -9,6 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { openLibraryDetails } from '../e2e/harness.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASE = 'https://yanban-studyhack-4yv4jmtng37.qoder.zone'
@@ -58,7 +59,8 @@ try {
   step('sample-entry-probe', { sampleButtons, sampleLinks })
 
   await page.getByRole('textbox', { name: '课题关键词' }).fill('reasoning agents and tool use')
-  await page.getByRole('button', { name: '检索', exact: true }).click()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await openLibraryDetails(page)
   await page.waitForTimeout(15000)
   const articles = await page.getByRole('article').count()
   const alertTexts = await page.getByRole('alert').allInnerTexts()
@@ -68,6 +70,7 @@ try {
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { level: 1 }).waitFor({ timeout: 30000 })
+  await openLibraryDetails(page)
   await page.waitForTimeout(3000)
   const articlesAfterReload = await page.getByRole('article').count()
   await page.screenshot({ path: join(out, '03-refresh-anon.png') })

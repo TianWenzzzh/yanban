@@ -1,0 +1,13 @@
+产品,定位,核心能力,研伴可借鉴机制,不建议照搬点,证据等级,来源,本机核验状态
+SlashSci Library,AI原生本地论文证据库（专有）,块级解构/沉浸译读/锚定批注/语料库/本地开放格式/内置MCP宣称,稳定块身份；证据与正文同在；索引可重建；批注语料资产化；只读默认工具面,无源码可抄（专有）；全文PDF阅读/云同步越当前产品边界,B+C,https://github.com/SlashSci/slashsci ; https://slashsci.com,已核验：公开仓无内核源码；演示为demo-shim录制；0.1.3离线激活宣称
+研伴 StudyHack,摘要级可核验证据工作台,三源检索/2–4篇矩阵/未知闸门/写作桥接/导出中心/透明页/单Deno Function,自身即基线；补摘要级证据锚点span与批注语料层,无,A,code/yanban-studyhack HEAD 0115cfe ; artifacts/20261129T041616Z-verify/manifest.json,已核验：854 vitest/211 e2e/5断言/capture40；SVG innerHTML已转义
+Zotero,成熟文献管理器,Collections/标签/PDF阅读批注/引文生态,标准题录导入导出；阅读与引用工作流,重资产桌面端与全量格式工程,B,https://www.zotero.org/blog/zotero-7/,旧表引用；本机未现读
+IvySCI,中文科研阅读与文献管理,中外库检索/全文翻译/页码/多篇对比/MCP,多篇并排阅读；页码与题录绑定,大而全功能堆叠,B,https://www.ivysci.com/,旧表引用；本机未现读
+ReadCube Papers,阅读管理发现一体化,增强PDF/内联引用/补充材料/推荐/同步,可点击引用与补充材料入口,企业版权交付复杂度,B,https://www.papersapp.com/pricing/,旧表引用；本机未现读
+SciSpace,AI论文理解与写作,PDF聊天/数学表格解释/AI笔记/引用格式,解释后保存为带来源笔记,工具菜单过多,B,https://scispace.com/zh,旧表引用；本机未现读
+Elicit,系统综述与证据抽取,筛选/自定义抽取列/支持引文/透明流程,证据矩阵与可编辑中间步骤,纯SaaS重云端工作流,B,https://elicit.com/solutions/systematic-reviews,旧表引用；本机未现读
+Consensus,循证问答与论文搜索,基于论文回答并附引用,每个结论回原文,医疗循证领域偏重,B,https://consensus.app/home/blog/welcome-to-consensus/,旧表引用；本机未现读
+NotebookLM,来源受限AI笔记,基于上传来源回答/引用跳原文,来源边界与找不到就承认,来源受限导致探索能力有限,C,https://www.lindy.ai/blog/ai-like-chatgpt-alternatives,旧表引用；二手来源；本机未现读
+Recall,自组织个人知识库,自动关联/知识图谱/间隔重复/导出,长期知识资产与可携带性,离科研交付较远,C,https://www.xda-developers.com/recall-ai-replace-notebooklm/,旧表引用；二手来源；本机未现读
+ResearchRabbit,论文与作者关系发现,种子论文/引文网络/作者网络/时间线,发现阶段的关系视图,图谱不等于证据验证,C,https://researchrabbit.ai/,旧表引用；本机未现读
+Scite,智能引文分析,支持/对比/提及分类与引用上下文,反证与矛盾呈现机制,商业数据库覆盖与成本,B,https://m.hstong.com/news/detail/26042920300381650,旧表引用；二手来源；本机未现读

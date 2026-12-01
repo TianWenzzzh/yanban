@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MAX_SOURCE_STRIKES, createSourceStrikes } from '../functions/core/source-strikes'
 import { searchAll } from '../functions/providers/search'
+import { backfillAbstracts } from '../functions/providers/backfill'
 
 const crossrefPayload = {
   message: {
@@ -134,5 +135,21 @@ describe('T05 G5b searchAll reports strikes and stops re-hitting an exhausted so
     const result = await searchAll('learning', { fetch: fetchFake as typeof fetch })
     expect(result.failureDetails).toEqual([])
     expect(result.papers.some(paper => paper.abstract === 'Filled now')).toBe(true)
+  })
+
+  it('refuses a third OpenAlex attempt at the production backfill boundary', async () => {
+    const strikes = createSourceStrikes()
+    strikes.record('openalex')
+    strikes.record('openalex')
+    const fetchFake = vi.fn(() => Promise.resolve(Response.json({ results: [] })))
+    const target = {
+      key: 'doi:10.1/empty', id: '10.1/empty', title: 'Needs a backfill', abstract: '', authors: ['A. B'],
+      year: 2024, doi: '10.1/empty', url: 'https://doi.org/10.1/empty', source: 'crossref' as const,
+      status: 'unread' as const, exclusionReason: '',
+    }
+    const result = await backfillAbstracts([target], fetchFake as typeof fetch, undefined, strikes)
+    expect(fetchFake).not.toHaveBeenCalled()
+    expect(result.failed).toBe(true)
+    expect(result.papers).toEqual([target])
   })
 })

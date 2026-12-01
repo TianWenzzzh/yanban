@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { cellAttribution } from '../../functions/core/attribution'
+import { cellAttribution, extendedCellAttribution, type GuardKind } from '../../functions/core/attribution'
+import { evidenceSpan } from '../../functions/core/diagnose'
+import EvalCard from './EvalCard'
 import { extractConditions, verbatimSentence } from '../../functions/core/factcard'
 import { evidenceStrength } from '../../functions/core/evidence-strength'
 import type { MatrixCell } from '../../functions/core/matrix'
@@ -21,9 +23,9 @@ type Props = {
  */
 function highlight(abstract: string, evidence: string): { before: string; matched: string; after: string } | null {
   if (evidence === '') return null
-  const at = abstract.indexOf(evidence)
-  if (at < 0) return null
-  return { before: abstract.slice(0, at), matched: evidence, after: abstract.slice(at + evidence.length) }
+  const span = evidenceSpan(abstract, evidence)
+  if (span === null) return null
+  return { before: abstract.slice(0, span.start), matched: abstract.slice(span.start, span.end), after: abstract.slice(span.end) }
 }
 
 const SOURCE_LABEL: Record<string, string> = { crossref: 'Crossref', openalex: 'OpenAlex', arxiv: 'arXiv', sample: '冻结示例' }
@@ -62,8 +64,10 @@ export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Pr
     navigator.clipboard.writeText(verbatimSentence(cell)).then(() => setVerbatimState('ok')).catch(() => setVerbatimState('fail'))
   }
   const attribution = cellAttribution(cell, paper.abstract)
+  const extended = extendedCellAttribution(cell, paper.abstract)
   const conditions = extractConditions(cell.evidence)
   const STATE_LABEL: Record<string, string> = { span: '在所引原文内', 'abstract-only': '仅摘要他句', missing: '原文未出现' }
+  const KIND_LABEL: Record<GuardKind, string> = { chinese: '中文数字', percent: '百分号', negative: '负号', version: '版本号' }
 
   return (
     <dialog ref={dialogRef} className="drawer" aria-modal="true" aria-labelledby="drawer-title">
@@ -101,6 +105,23 @@ export default function EvidenceDrawer({ paper, columnLabel, cell, onClose }: Pr
           ))}
         </ul>
       </section>
+      <section className="drawer__audit drawer__extended" aria-label="扩展边界核对">
+        <h3>扩展边界核对</h3>
+        <p className="drawer__note">仅供核对，不改变矩阵判定。</p>
+        {extended.length === 0
+          ? <p className="drawer__note">未检出中文数字、百分号、负号或版本号。</p>
+          : (
+            <ul className="drawer__tokens">
+              {extended.map((t, index) => (
+                <li key={`${t.kind}:${t.token}:${index}`} data-state={t.state} data-kind={t.kind}>
+                  <span className="drawer__token">{t.token}</span>
+                  <span className="drawer__token-state">{KIND_LABEL[t.kind]} · {STATE_LABEL[t.state]}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+      </section>
+      <EvalCard paper={paper} grade={evidenceStrength(cell.evidence).grade} />
       <div className="drawer__tools">
         <button type="button" onClick={copyVerbatim}>复制逐字句</button>
         <button type="button" onClick={copyCitation}>复制引用</button>

@@ -32,6 +32,9 @@ export const LOG_FIELDS = [
   'prompt_chars',
   'spill_chars',
   'missing_source_count',
+  'mapped_term_count',
+  'unmapped_terms',
+  'english_route',
 ] as const
 
 export type LogFieldName = (typeof LOG_FIELDS)[number]

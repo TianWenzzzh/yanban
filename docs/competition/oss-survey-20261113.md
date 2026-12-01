@@ -59,6 +59,7 @@ UI 域（代理 oss-ui 负责）：lobe-chat、open-webui、LibreChat、big-AGI�
 | datakind/permanent-colandr-back | 20 | MIT | 2026-11-11 | constants.py:9 SCREENING_STATUSES | 抄状态枚举思想 |
 
 原始复核：`.tmp-rec/oss-verify.json`。子代理报告与复核差异：argdown 行号 283→286；asreview 算术行以复核 L69 邻域为准；其余一致。
+- **2026-11-24 补充复核（文件级读数；§3.1 表保留 gh api 读数不改）**：`gh api repos/prisma-flowdiagram/PRISMA2020/license` → spdx `NOASSERTION`、正文仅 `YEAR: 2026`／`COPYRIGHT HOLDER` 两行；同仓另有 `LICENSE.md` 为 **MIT 许可全文**（Permission is hereby granted…／THE SOFTWARE IS PROVIDED "AS IS"）⇒ 帖子台账记 **MIT**。`gh api repos/mcguinlu/robvis/license` → spdx `NOASSERTION`、正文仅 `YEAR: 2019`／`COPYRIGHT HOLDER` 两行，仓内无第二个许可证文件 ⇒ 许可证正文**未取到**，帖子台账记「未取到（LICENSE 仅版权行，无许可证正文）」。argdown 仍按 §3.1「API 未识别（README 称 MIT）」不变。
 
 ### 3.2 采纳清单（机制级移植，零新依赖，守边界/体积门）
 

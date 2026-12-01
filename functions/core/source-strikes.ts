@@ -1,5 +1,7 @@
+import { MAX_SOURCE_STRIKES } from '../shared/contracts/source-errors.ts'
+
 /** G5b: a source that keeps timing out is marked unavailable instead of being retried forever. */
-export const MAX_SOURCE_STRIKES = 2
+export { MAX_SOURCE_STRIKES }
 
 export type SourceStrikes = {
   /** Records one failed attempt (a timeout) for this source within the current request. */

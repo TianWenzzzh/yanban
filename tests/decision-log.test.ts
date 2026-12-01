@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DECISION_RING_CAP, appendDecision, type DecisionEntry } from '../functions/core/decision-log'
+import { DECISION_RING_CAP, appendDecision, isDecisionEntry, type DecisionEntry } from '../functions/core/decision-log'
 import { createProjectStore, type StorageLike } from '../src/lib/store'
 import { createProject } from '../functions/core/project'
 
@@ -24,18 +24,23 @@ describe('T06 G6 decision ring', () => {
     expect(DECISION_RING_CAP).toBe(50)
   })
 
-  it('is idempotent for the same requestId and kind', () => {
+  it('is idempotent for the same requestId', () => {
     const once = appendDecision([], entry())
     const twice = appendDecision(once, entry({ at: '2026-11-14T00:00:09.000Z', detail: '重复追加' }))
     expect(twice).toHaveLength(1)
     expect(twice[0].detail).toBe('4 篇 × 4 列')
   })
 
-  it('keeps distinct kinds and distinct requestIds as separate decisions', () => {
+  it('does not append a second kind under an already recorded requestId', () => {
+    const once = appendDecision([], entry())
+    const twice = appendDecision(once, entry({ kind: 'failure', detail: '同一请求的后续状态' }))
+    expect(twice).toEqual(once)
+  })
+
+  it('keeps distinct requestIds as separate decisions', () => {
     let list = appendDecision([], entry())
-    list = appendDecision(list, entry({ kind: 'quota' }))
-    list = appendDecision(list, entry({ requestId: 'r2' }))
-    expect(list).toHaveLength(3)
+    list = appendDecision(list, entry({ requestId: 'r2', kind: 'quota' }))
+    expect(list.map(decision => decision.requestId)).toEqual(['r1', 'r2'])
   })
 
   it('never grows past the cap and keeps the newest entries', () => {
@@ -80,6 +85,48 @@ describe('T06 G6 decision ring', () => {
     store.saveProjects([legacy])
     const restored = store.loadProjects()
     expect(restored[0].decisions).toBeUndefined()
+  })
+
+  it('round-trips per-step latency and quota readings in the same storage entry', () => {
+    const storage = memoryStorage()
+    const store = createProjectStore(storage)
+    const project = { ...createProject('轨迹读数'), decisions: [entry({ latencyMs: 0, quotaRemaining: 59 })] }
+    expect(store.saveProjects([project])).toEqual({ ok: true })
+    expect(storage.keys()).toEqual(['yanban.projects.v1'])
+    expect(store.loadProjects()[0].decisions?.[0]).toEqual(project.decisions[0])
+  })
+
+  it('accepts explicit unknown readings and legacy decisions without them', () => {
+    expect(isDecisionEntry(entry({ latencyMs: null, quotaRemaining: null }))).toBe(true)
+    expect(isDecisionEntry(entry())).toBe(true)
+  })
+
+  it('round-trips real source strike observations inside the same project entry', () => {
+    const storage = memoryStorage()
+    const store = createProjectStore(storage)
+    const decision = {
+      ...entry({ kind: 'failure' }),
+      sourceFailures: [{ source: 'crossref', reason: 'upstream_timeout', strikes: 2 }],
+    } as DecisionEntry
+    expect(isDecisionEntry(decision)).toBe(true)
+    const project = { ...createProject('失败归因'), decisions: [decision] }
+    expect(store.saveProjects([project])).toEqual({ ok: true })
+    expect(storage.keys()).toEqual(['yanban.projects.v1'])
+    expect(store.loadProjects()[0].decisions?.[0]).toEqual(decision)
+  })
+
+  it('refuses corrupt source strike observations instead of displaying them as facts', () => {
+    for (const strikes of [0, 3, -1, 1.5, '2']) {
+      const decision = { ...entry({ kind: 'failure' }), sourceFailures: [{ source: 'crossref', reason: 'upstream_timeout', strikes }] }
+      expect(isDecisionEntry(decision)).toBe(false)
+    }
+  })
+
+  it('refuses fabricated or corrupt per-step readings', () => {
+    expect(isDecisionEntry(entry({ latencyMs: -1 }))).toBe(false)
+    expect(isDecisionEntry(entry({ latencyMs: Number.NaN }))).toBe(false)
+    expect(isDecisionEntry(entry({ quotaRemaining: 1.5 }))).toBe(false)
+    expect(isDecisionEntry(entry({ quotaRemaining: '59' as never }))).toBe(false)
   })
 
   it('refuses a corrupt decision ring instead of silently trusting it', () => {

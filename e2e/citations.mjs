@@ -1,5 +1,5 @@
 /** T17 W1 citation explorer: referenced_works ranked text list + add-to-compare cap, zero model. */
-import { assert, isDirectRun, withHarness, writeEvidence } from './harness.mjs'
+import { assert, capture, isDirectRun, openLibraryDetails, openToolCards, withHarness, writeEvidence } from './harness.mjs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -41,12 +41,12 @@ export async function run(browser, harness) {
   async function check(name, fn) {
     try {
       await fn()
-      scenarios.push({ name, ...counts, consoleMessages: bag.consoleMessages, requestFailures: [], declaredResourceErrors: [] })
+      scenarios.push({ name, status: 'PASS', ...counts, consoleMessages: bag.consoleMessages, requestFailures: [], declaredResourceErrors: [] })
       console.log(`[citations] PASS ${name}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       failures.push({ name, error: message })
-      scenarios.push({ name, ...counts, consoleMessages: bag.consoleMessages, requestFailures: [], declaredResourceErrors: [], failed: true })
+      scenarios.push({ name, status: 'FAIL', ...counts, consoleMessages: bag.consoleMessages, requestFailures: [], declaredResourceErrors: [], failed: true })
       console.log(`[citations] FAIL ${name}: ${message}`)
     }
   }
@@ -58,8 +58,11 @@ export async function run(browser, harness) {
   await page.route(COMPARE_ROUTE, route => { counts.compareCalls += 1; return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ requestId: 'x', matrix: { columns: [], rows: [], filled: 0, total: 0, unknown: 0 } }) }) })
 
   await page.goto(`${harness.baseUrl}/`)
+  // Add-to-compare feeds the matrix selection, so keep the matrix panel active.
+  await openToolCards(page, 'matrix')
   await page.getByRole('textbox', { name: '课题关键词' }).fill('agents')
-  await page.getByRole('button', { name: '检索', exact: true }).click()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await openLibraryDetails(page)
   const sourceArticle = page.getByRole('article').filter({ has: page.getByRole('link', { name: SOURCE_PAPER.title }) })
   await sourceArticle.waitFor()
   await sourceArticle.getByRole('button', { name: /探索《.*》的相关文献/ }).click()
@@ -73,7 +76,10 @@ export async function run(browser, harness) {
     assert((await rowFor(page, 'High cited').locator('.citations__meta').innerText()).includes('被引 900'), 'top row missing cited count 900')
     assert(counts.citationsCalls === 1, `expected one batch citation call, got ${counts.citationsCalls}`)
     assert(counts.compareCalls === 0, 'citation explorer issued a model compare')
-    await page.screenshot({ path: resolve(harness.evidenceDir, 'citations-explorer.png'), fullPage: true })
+    const rowsInView = await page.evaluate(() => [...document.querySelectorAll('.citations__item')]
+      .filter(node => { const box = node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight }).length)
+    assert(rowsInView >= 3, `the ranked list must be readable in the frame, only ${rowsInView} rows fully inside the viewport`)
+    await capture(page, resolve(harness.evidenceDir, 'citations-explorer.png'), { fullPage: true, reveal: page.locator('.citations__item').first() })
   })
 
   await check('T17b add-to-compare caps at four and marks the rest full', async () => {
@@ -93,7 +99,7 @@ export async function run(browser, harness) {
     const low = await rowButtonState('Low cited')
     assert(low.disabled && low.text.includes('比较已满'), `low row not capped: ${JSON.stringify(low)}`)
     assert(counts.compareCalls === 0, 'adding citations issued a model compare')
-    await page.screenshot({ path: resolve(harness.evidenceDir, 'citations-cap.png'), fullPage: true })
+    await capture(page, resolve(harness.evidenceDir, 'citations-cap.png'), { fullPage: true, reveal: page.locator('.citations__item').first() })
   })
 
   await check('T17c no console/CSP errors across the explorer flow', async () => {

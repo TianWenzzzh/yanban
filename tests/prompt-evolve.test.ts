@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
   assertNoGoldsetLeakage, goldsetProtectedTokens, selectEvolveWinner,
   type EvolveResult, type EvolveVariant,
@@ -24,6 +25,12 @@ function result(id: string, macroPrecision: number, fillRate: number): EvolveRes
 }
 
 describe('T14 G7 offline RSI-lite: winner selection never trades honesty for fill', () => {
+  it('scores variant evidence against the abstract only, never the title', () => {
+    const source = readFileSync(new URL('../dev/prompt-evolve.mjs', import.meta.url), 'utf8')
+    expect(source).toContain('cellAttribution(cell, paper.abstract)')
+    expect(source).not.toContain('${paper.title}\\n${paper.abstract}')
+  })
+
   it('keeps base when every higher-fill variant lowers macroPrecision', () => {
     const results = [result('base', 1.0, 0.5), result('greedy', 0.6, 0.9)]
     expect(selectEvolveWinner(results).id).toBe('base')

@@ -43,10 +43,29 @@ export function tokensOf(value: string): string[] {
  * These are an AUDIT layer surfaced in the evidence drawer; they deliberately do NOT feed
  * validateCell, so adding them cannot silently flip an already-verified cell (0 unexpected flips). */
 
-export const chineseNumeralTokens = (value: string): string[] => value.match(/[一二三四五六七八九十百千万零两分之]+/g) ?? []
+export const chineseNumeralTokens = (value: string): string[] => [...value.matchAll(/[一二三四五六七八九十百千万零两分之]+/g)]
+  .filter(match => {
+    const token = match[0]
+    if (token !== '一') return true
+    const before = value[match.index - 1] ?? ''
+    const after = value[match.index + 1] ?? ''
+    return !/[进统]/.test(before) && !/^[种致般切直方同向带路生体味览派手斑]/.test(after)
+  })
+  .map(match => match[0])
 export const percentTokens = (value: string): string[] => value.match(/\d+(?:\.\d+)?\s*(?:%|percent|百分之)/g) ?? []
-export const negativeTokens = (value: string): string[] => value.match(/-\d+(?:\.\d+)?/g) ?? []
-export const versionTokens = (value: string): string[] => value.match(/\bv?\d+\.\d+(?:\.\d+)?\b/g) ?? []
+export const negativeTokens = (value: string): string[] => [...value.matchAll(/[-−]\d+(?:\.\d+)?/g)]
+  .filter(match => match.index === 0 || !/\d/.test(value[match.index - 1] ?? ''))
+  .map(match => match[0])
+export const versionTokens = (value: string): string[] => [...value.matchAll(/\b[vV]?\d+\.\d+(?:\.\d+)?\b/g)]
+  .filter(match => {
+    const token = match[0]
+    const after = value.slice(match.index + token.length)
+    const before = value.slice(0, match.index)
+    if (/^\s*(?:%|percent\b|百分之)/.test(after) || /百分之\s*$/.test(before)) return false
+    if (/^[vV]/.test(token) || (token.match(/\./g)?.length ?? 0) >= 2) return true
+    return /(?:version|release|版本)\s*[:：]?\s*$/i.test(before)
+  })
+  .map(match => match[0])
 
 export type GuardKind = 'chinese' | 'percent' | 'negative' | 'version'
 
@@ -59,22 +78,26 @@ export function extendedGuardHas(source: string, token: string, kind: GuardKind)
   if (kind === 'percent') return boundaryHas(canonicalPercent(source), canonicalPercent(token))
   if (kind === 'negative') {
     // The minus sign is part of the value: "5" must not satisfy "-5", nor "-55" satisfy "-5".
-    let i = source.indexOf(token)
+    const canonicalSource = source.replaceAll('−', '-')
+    const canonicalToken = token.replace('−', '-')
+    let i = canonicalSource.indexOf(canonicalToken)
     while (i >= 0) {
-      const before = i > 0 ? source[i - 1] : ''
-      const after = source[i + token.length] ?? ''
+      const before = i > 0 ? canonicalSource[i - 1] : ''
+      const after = canonicalSource[i + canonicalToken.length] ?? ''
       if (!/[0-9.-]/.test(before) && !/[0-9.]/.test(after)) return true
-      i = source.indexOf(token, i + 1)
+      i = canonicalSource.indexOf(canonicalToken, i + 1)
     }
     return false
   }
   // version: require the literal token (with its v if present) at a word boundary.
-  let i = source.indexOf(token)
+  const canonicalSource = source.replace(/V/g, 'v')
+  const canonicalToken = token.replace(/V/g, 'v')
+  let i = canonicalSource.indexOf(canonicalToken)
   while (i >= 0) {
-    const before = i > 0 ? source[i - 1] : ''
-    const after = source[i + token.length] ?? ''
+    const before = i > 0 ? canonicalSource[i - 1] : ''
+    const after = canonicalSource[i + canonicalToken.length] ?? ''
     if (!/[0-9.]/.test(before) && !/[0-9.]/.test(after)) return true
-    i = source.indexOf(token, i + 1)
+    i = canonicalSource.indexOf(canonicalToken, i + 1)
   }
   return false
 }
@@ -84,6 +107,28 @@ export type CellAttribution = {
   pSpan: number
   rAbs: number
   perToken: { token: string; state: TokenState }[]
+}
+
+export type ExtendedTokenAttribution = {
+  token: string
+  kind: GuardKind
+  state: TokenState
+}
+
+export function extendedCellAttribution(cell: { value: string; evidence: string }, abstract: string): ExtendedTokenAttribution[] {
+  const span = norm(cell.evidence)
+  const abs = norm(abstract)
+  const entries: { token: string; kind: GuardKind }[] = [
+    ...chineseNumeralTokens(cell.value).map(token => ({ token, kind: 'chinese' as const })),
+    ...percentTokens(cell.value).map(token => ({ token, kind: 'percent' as const })),
+    ...negativeTokens(cell.value).map(token => ({ token, kind: 'negative' as const })),
+    ...versionTokens(cell.value).map(token => ({ token, kind: 'version' as const })),
+  ]
+  return entries.map(({ token, kind }) => {
+    const inSpan = extendedGuardHas(span, token, kind)
+    const inAbs = extendedGuardHas(abs, token, kind)
+    return { token, kind, state: inSpan ? 'span' : inAbs ? 'abstract-only' : 'missing' }
+  })
 }
 
 export function cellAttribution(cell: { value: string; evidence: string }, abstract: string): CellAttribution {

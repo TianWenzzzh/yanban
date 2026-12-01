@@ -30,6 +30,25 @@ function storedMatrix(): ComparisonMatrix {
   }
 }
 
+it('B2 refuses to write beyond the single-entry budget and keeps prior data', () => {
+  const storage = memoryStorage({ 'yanban.projects.v1': JSON.stringify([createProject('keep')]) })
+  const store = createProjectStore(storage)
+  const huge = { ...createProject('huge'), papers: [{ ...storedPaper(), abstract: 'x'.repeat(4_100_000) }] }
+  expect(store.saveProjects([huge])).toEqual({ ok: false, code: 'budget_exceeded' })
+  expect(storage.values.get('yanban.projects.v1')).toContain('keep')
+})
+
+it('B2 measures the single-entry budget in UTF-8 bytes, not UTF-16 code units', () => {
+  const storage = memoryStorage({ 'yanban.projects.v1': JSON.stringify([createProject('keep')]) })
+  const store = createProjectStore(storage)
+  const chinese = { ...createProject('中文'), papers: [{ ...storedPaper(), abstract: '中'.repeat(1_400_000) }] }
+  const serialized = JSON.stringify([chinese])
+  expect(serialized.length).toBeLessThan(4_000_000)
+  expect(new TextEncoder().encode(serialized).length).toBeGreaterThan(4_000_000)
+  expect(store.saveProjects([chinese])).toEqual({ ok: false, code: 'budget_exceeded' })
+  expect(storage.values.get('yanban.projects.v1')).toContain('keep')
+})
+
 it('round-trips projects and never overwrites corrupt storage', () => {
   const storage = memoryStorage()
   const store = createProjectStore(storage)

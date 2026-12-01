@@ -2,11 +2,6 @@
  * Visual sign-off sheet builder: turn a directory of review PNGs into ONE self-contained HTML page
  * where a human can tick pass/fail per frame and export the verdict as JSON.
  *
- * Why this exists: the agent-side image channel returns no visible pixels on this host (proved with
- * a solid-colour positive control), so per-frame visual acceptance is a HUMAN step. The previous
- * delivery was a 43-page PDF; this replaces it with a clickable sheet so the human signs off in
- * minutes instead of page-turning, and the resulting JSON is machine-checkable evidence.
- *
  * The machine side (pixel readings, DOM probes) stays authoritative for facts; the human side is
  * authoritative for "does this look right". This tool never fills in a human verdict by itself.
  *
@@ -51,6 +46,8 @@ const items = files.map(file => {
     sha256: sha256(buf),
   }
 })
+const frameSetSha256 = sha256(items.map(item => `${item.id} ${item.sha256}`).join('\n'))
+const storageKey = `yanban-visual-signoff-v2:${frameSetSha256}`
 // Copy the images next to the sheet so it works from any location (file:// with relative paths).
 for (const item of items) {
   const dest = join(outDir, item.file)
@@ -95,8 +92,17 @@ const html = `<!doctype html>
 <div id="list"></div>
 <script>
 const ITEMS = ${JSON.stringify(items.map(i => ({ id: i.id, file: i.file, bytes: i.bytes, sha256: i.sha256 })))};
-const KEY = 'yanban-visual-signoff-v1';
-const state = JSON.parse(localStorage.getItem(KEY) || '{}');
+const FRAME_SET_SHA256 = ${JSON.stringify(frameSetSha256)};
+const KEY = ${JSON.stringify(storageKey)};
+const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+const state = {};
+function validState(it, value){
+  return value && value.sha256 === it.sha256 && value.bytes === it.bytes ? value : null;
+}
+for (const it of ITEMS) {
+  const value = validState(it, saved[it.id]);
+  if (value) state[it.id] = value;
+}
 const list = document.getElementById('list');
 function esc(s){return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function badge(v){ return v === 'pass' ? '<span class="status done">通过</span>' : v === 'issue' ? '<span class="status bad">有问题</span>' : '<span class="status pend">未判定</span>'; }
@@ -119,10 +125,10 @@ function render(){
     const i = +el.dataset.i, it = ITEMS[i], st = state[it.id] || {};
     el.querySelectorAll('input[type=radio]').forEach(r => {
       if ((st.verdict || '') === r.value) r.checked = true;
-      r.addEventListener('change', () => { state[it.id] = { ...(state[it.id]||{}), verdict: r.value }; save(); render(); });
+      r.addEventListener('change', () => { state[it.id] = { ...(state[it.id]||{}), verdict: r.value, sha256: it.sha256, bytes: it.bytes }; save(); render(); });
     });
     const note = el.querySelector('input[type=note]');
-    note.addEventListener('input', () => { state[it.id] = { ...(state[it.id]||{}), note: note.value }; save(); });
+    note.addEventListener('input', () => { state[it.id] = { ...(state[it.id]||{}), note: note.value, sha256: it.sha256, bytes: it.bytes }; save(); });
   }
   update();
 }
@@ -134,13 +140,16 @@ function update(){
 }
 document.getElementById('allPass').addEventListener('click', () => {
   if (!confirm('确认已逐帧看过全部 '+ITEMS.length+' 帧？')) return;
-  ITEMS.forEach(it => { state[it.id] = { ...(state[it.id]||{}), verdict: 'pass' }; });
+  ITEMS.forEach(it => { state[it.id] = { ...(state[it.id]||{}), verdict: 'pass', sha256: it.sha256, bytes: it.bytes }; });
   save(); render();
 });
 document.getElementById('export').addEventListener('click', async () => {
+  const stale = ITEMS.filter(it => state[it.id] && !validState(it, state[it.id]));
+  if (stale.length) throw new Error('签收状态与当前帧哈希不一致：' + stale.map(it => it.id).join(', '));
   const payload = {
     title: ${JSON.stringify(title)},
     source: ${JSON.stringify(reviewDir)},
+    frameSetSha256: FRAME_SET_SHA256,
     exportedAt: new Date().toISOString(),
     items: ITEMS.map(it => ({ id: it.id, sha256: it.sha256, bytes: it.bytes, verdict: (state[it.id]||{}).verdict || 'pending', note: (state[it.id]||{}).note || '' })),
   };
@@ -161,9 +170,11 @@ const index = {
   source: reviewDir,
   generatedAt: new Date().toISOString(),
   frameCount: items.length,
+  frameSetSha256,
+  storageKey,
   frames: items,
   humanVerdict: 'pending_user_signoff',
-  note: 'The agent-side image channel returns no visible pixels on this host (solid-colour positive control proved it), so this sheet is the human sign-off channel. Verdicts are filled in the browser and exported as JSON.',
+  note: 'This sheet preserves a separate human visual verdict and is never auto-filled. Agent Read-tool reviews, where performed, are recorded in the corresponding acceptance evidence.',
 }
 writeFileSync(join(outDir, 'signoff-index.json'), JSON.stringify(index, null, 2), 'utf8')
 console.log(`SIGNOFF_DIR=${outDir}`)

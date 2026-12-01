@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { APP_VERSION, DAILY_COMPARE_LIMIT } from '../functions/config'
 import { createHandler, type HandlerDeps, type QuotaStatus } from '../functions/handler'
-import { localUnlimitedQuota, type Quota } from '../functions/quota'
+import { createDailyQuota, localUnlimitedQuota, type Quota } from '../functions/quota'
 import {
   chunkedCompareRequest, compareBodyOfByteLength, compareBodyWith, compareChunksOfByteLength,
   compareRequest, failingBodyCompareRequest, validCompareBody,
@@ -103,6 +103,25 @@ describe('compare billing boundary', () => {
     expect(await jsonOf(second)).toEqual({ error: 'service_not_configured' })
     expect(claim).not.toHaveBeenCalled()
     expect(compare).not.toHaveBeenCalled()
+  })
+})
+
+describe('failed-attempt daily budget', () => {
+  it('bounds total model calls across failing requests by the daily claim limit', async () => {
+    const slots = new Set<number>()
+    const quota = createDailyQuota({
+      listClaimed: async () => [...slots],
+      claim: async (_day, slot) => { if (slots.has(slot)) return false; slots.add(slot); return true },
+      release: async (_day, slot) => { slots.delete(slot) },
+    })
+    const compare = vi.fn().mockRejectedValue(new Error('upstream_timeout'))
+    const handler = createHandler({
+      compare, quota, dailyCompareLimit: 2, rateLimitRpm: 1000,
+      now: () => new Date('2026-11-30T00:00:00Z'),
+    })
+    for (let i = 0; i < 5; i += 1) await handler(compareRequest())
+    expect(compare).toHaveBeenCalledTimes(2)
+    expect(slots.size).toBe(2)
   })
 })
 
@@ -326,18 +345,33 @@ describe('compare quota slot and response', () => {
     const response = await createHandler(deps)(compareRequest())
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8')
-    expect(await jsonOf(response)).toEqual(MATRIX_RESULT)
+    expect(await jsonOf(response)).toEqual({ ...MATRIX_RESULT, verify: 'skipped' })
+  })
+
+  it('returns the authoritative remaining quota after a successful compare', async () => {
+    const { deps } = providerDeps()
+    const remaining = vi.fn().mockResolvedValue(59)
+    const response = await createHandler({ ...deps, quota: { ...deps.quota, remaining } })(compareRequest())
+    expect(response.status).toBe(200)
+    expect(await jsonOf(response)).toEqual({ ...MATRIX_RESULT, verify: 'skipped', quotaRemaining: 59 })
+    expect(remaining).toHaveBeenCalledWith('2026-11-06', DAILY_COMPARE_LIMIT)
+  })
+
+  it('keeps a successful compare and reports unknown quota when the remaining read fails', async () => {
+    const { deps } = providerDeps()
+    const remaining = vi.fn().mockRejectedValue(new Error('database unavailable'))
+    const response = await createHandler({ ...deps, quota: { ...deps.quota, remaining } })(compareRequest())
+    expect(response.status).toBe(200)
+    expect(await jsonOf(response)).toEqual({ ...MATRIX_RESULT, verify: 'skipped', quotaRemaining: null })
   })
 
   it.each([
     ['service_not_configured', 503],
     ['quota_exhausted', 429],
     ['quota_unavailable', 503],
-    ['upstream_rate_limited', 503],
-    ['upstream_timeout', 504],
     ['llm_invalid_output', 503],
     ['internal_error', 500],
-  ])('maps a provider %s failure to %i', async (code, status) => {
+  ])('maps a permanent provider %s failure to %i without retrying', async (code, status) => {
     const compare = vi.fn().mockRejectedValue(new Error(code))
     const { claim, release, quota } = quotaMock()
     const response = await createHandler({
@@ -346,8 +380,8 @@ describe('compare quota slot and response', () => {
     expect(response.status).toBe(status)
     expect(await jsonOf(response)).toEqual({ error: code })
     expect(claim).toHaveBeenCalledTimes(1)
-    // Every failed compare returns its slot; the 504 timeout branch is no exception.
-    expect(release).toHaveBeenCalledWith('2026-11-06', 1)
+    // Failed attempts keep their slot so the daily claim limit bounds total paid attempts.
+    expect(release).not.toHaveBeenCalled()
   })
 
   it('hides unknown provider failures behind internal_error without leaking internals', async () => {
@@ -371,14 +405,14 @@ describe('compare quota slot and response', () => {
   })
 
   it('still returns the failure code when slot release itself fails', async () => {
-    const compare = vi.fn().mockRejectedValue(new Error('upstream_rate_limited'))
+    const compare = vi.fn().mockRejectedValue(new Error('llm_invalid_output'))
     const claim = vi.fn().mockResolvedValue({ status: 'claimed', slot: 1 })
     const release = vi.fn().mockRejectedValue(new Error('release failed'))
     const response = await createHandler({
       compare, quota: { claim, release }, now: () => new Date('2026-11-06T00:00:00Z'),
     })(compareRequest())
     expect(response.status).toBe(503)
-    expect(await jsonOf(response)).toEqual({ error: 'upstream_rate_limited' })
+    expect(await jsonOf(response)).toEqual({ error: 'llm_invalid_output' })
   })
 
   it('passes the validated contract to the provider without raw extras', async () => {

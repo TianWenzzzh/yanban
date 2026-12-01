@@ -215,6 +215,16 @@ it('frees comparison slots when a search removes or retracts selected papers', (
   expect(next.compare?.selection).toEqual([PAPER_OLD.key])
 })
 
+it('refuses to select a whitespace-only abstract that the compare pre-filter would drop', () => {
+  const state = compareRunningState()
+  const blank = { ...PAPER_NEW, key: 'doi:10.1/blank', id: 'blank', doi: '10.1/blank', abstract: ' \n\t ' }
+  state.project.papers = [PAPER_OLD, blank]
+  state.compare = { ...state.compare!, selection: [PAPER_OLD.key], request: null }
+  const next = reducer(state, { type: 'selection/toggle', key: blank.key })
+  expect(next).toBe(state)
+  expect(next.compare?.selection).toEqual([PAPER_OLD.key])
+})
+
 it('starts a live cache when a search leaves a frozen sample', () => {
   const state = compareRunningState()
   state.project = { ...state.project, mode: 'sample', matrixCache: { snapshot: EMPTY_MATRIX } }

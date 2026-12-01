@@ -1,6 +1,7 @@
 import type { ComparisonColumn, ComparisonMatrix } from './matrix.ts'
 import type { DecisionEntry } from './decision-log.ts'
 import type { CompareDraft } from './draft-resume.ts'
+import type { ConversationTurn } from './conversation.ts'
 import type { Paper, PaperSource } from './paper.ts'
 import type { ScreeningDecision } from './screening.ts'
 
@@ -10,10 +11,18 @@ export type Project = {
   screeningHistory?: ScreeningDecision[]
   matrixCache: Record<string, ComparisonMatrix>; createdAt: string; updatedAt: string
   lastCheckedAt: string | null; lastCheckFailedSources: PaperSource[]
+  /** An unfinished query survives project switches without becoming a successful search. */
+  pendingQuery?: string
   /** G6 decision ring; absent on projects written before it existed. */
   decisions?: DecisionEntry[]
   /** U2: an interrupted comparison that tomorrow's run can continue. */
   draft?: CompareDraft
+  /** Persistent multi-turn mentor conversation; absent on projects written before it existed. */
+  turns?: ConversationTurn[]
+  /** Per-paper sentence annotations (paperKey -> sentenceIndex -> note); human-authored, local-only. */
+  annotations?: Record<string, Record<number, string>>
+  /** Per-paper sentence annotation category (paperKey -> sentenceIndex -> category id). */
+  annotationCats?: Record<string, Record<number, string>>
 }
 
 export const DEFAULT_COLUMNS: ComparisonColumn[] = [

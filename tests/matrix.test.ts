@@ -44,6 +44,18 @@ describe('evidence validator', () => {
 })
 
 describe('matrix payload alignment', () => {
+  it('rejects title-only evidence while keeping abstract evidence', () => {
+    const matrix = validateMatrixPayload([
+      { id: 'p1', method: { answer: 'First paper', evidence: papers[0].title } },
+      { id: 'p2', method: { answer: 'Second abstract', evidence: 'Second abstract.' } },
+    ], papers, columns)
+
+    expect(matrix.rows[0].cells.method).toEqual({ value: UNKNOWN, evidence: '' })
+    expect(matrix.rows[1].cells.method).toEqual({ value: 'Second abstract', evidence: 'Second abstract.' })
+    expect(matrix.filled).toBe(1)
+    expect(matrix.unknown).toBe(1)
+  })
+
   it('makes an omitted second paper unknown and balances the counts', () => {
     const matrix = validateMatrixPayload([
       { id: 'p1', method: { answer: '用 CLIP 嵌入 URL', evidence: 'We use CLIP to embed URLs' } },
