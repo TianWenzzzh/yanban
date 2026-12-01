@@ -72,7 +72,7 @@ def test_A2_crossref_entry_exposes_resolvable_doi_link():
 def test_B1_two_concurrent_tasks_do_not_bleed_topics(monkeypatch):
     seen: list[str] = []
 
-    async def fake_search(topic: str, limit: int) -> str:
+    async def fake_search(topic: str, limit: int, year_range=None) -> str:
         await asyncio.sleep(0.01)               # 交错：让两通真的在跑同一时刻
         seen.append(topic)
         return f"主题「{topic}」的结果"
@@ -93,7 +93,7 @@ def test_B1_two_concurrent_tasks_do_not_bleed_topics(monkeypatch):
 
 # ── C1：缺 sessionId 的入站（协议里 sessionId 可选）────────────────────────────
 def test_C1_missing_session_id_still_completes_without_collapsing_tasks(monkeypatch):
-    async def fake_search(topic: str, limit: int) -> str:
+    async def fake_search(topic: str, limit: int, year_range=None) -> str:
         return f"主题「{topic}」的结果"
 
     monkeypatch.setattr(lp, "_search", fake_search)

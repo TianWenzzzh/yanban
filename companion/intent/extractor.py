@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import re
 
 from .model import RESEARCH_STAGES
@@ -88,31 +89,26 @@ _PUB_TYPE_HINTS = [
     (r"(参加|打)?(比赛|竞赛)", "competition"),
 ]
 
-_YEAR_HINTS = [
-    (r"近两年|最近两年", 2024, 2026),
-    (r"近三年", 2023, 2026),
-    (r"近五年|最近五年", 2021, 2026),
-    (r"2024[-—~至]+2026", 2024, 2026),
-    (r"最新|这两年", 2024, 2026),
-]
-
+_YEAR_HINTS = [(r"近两年|最近两年", 2), (r"近三年", 3),
+               (r"近五年|最近五年", 5), (r"最新|这两年", 2)]
 _OA_HINTS = [(r"(能|可以|尽量|优先).{0,6}(下载|全文|开放获取|OA)", True),
              (r"(付费也行|不用管|无所谓|不需要|不在乎).{0,8}(开放获取|OA|全文|下载)", False)]
 
 
-_TOPIC_FILLER = re.compile(r"^(?:我|自己)?(?:想|打算|准备|要|正在|需要)?(?:先|再)?(?:找|发|投|做|从事|研究|关于|开展)+")
+_TOPIC_FILLER = re.compile(r"^(?:我|自己)?(?:想|打算|准备|要|正在|需要)?(?:先|再|重点|主要)?(?:找|发|投|做|从事|研究|关于|开展)+")
 # 抽出来的尾巴常带着"方向是/对象是"这层连接词壳（实测 '我的研究方向是联邦学习中的隐私保护'
 # → '方向是联邦学习中的隐私保护'）。关键词检查会放过它，送去英译不会——壳进检索式就是噪音。
-_TOPIC_LINK = re.compile(r"^(?:方向|对象|题目|主题|课题|论题|内容|问题|领域)(?:选?的)?(?:是|为|叫|定为)")
+_TOPIC_LINK = re.compile(r"^(?:(?:主要|核心|具体|大)的?)?(?:方向|对象|题目|主题|课题|论题|内容|问题|领域)(?:选?的)?(?:是|为|叫|定为)")
 # 同一层壳的尾巴版：'推荐系统冷启动这个方向' 要剥成 '推荐系统冷启动'
 _TOPIC_TAIL = re.compile(r"(?:这个|这种|这一|那个)?(?:方向|领域|这块)$")
 # 窗口从"做"后面起抓时，量词会跟着进来（实测「我在做一个电池寿命预测的课题」→ '一个电池寿命预测'）
-_TOPIC_QUANT = re.compile(r"^(?:一|两|几|这|那)(?:个|种|类|项|篇|批)")
+_TOPIC_QUANT = re.compile(r"^(?:(?!一段式)(?:一|两|几|这|那)(?:个|种|类|项|篇|批))")
+_TOPIC_DECLARATION = r"(?:研究题目|题目定为|题目叫|题目|主题|课题|论题)(?:是|为|：|:|叫)?"
 _TOPIC_PATTERNS = (
     # 学生直接说"题目是X / 主题是X"是最明确的信号，实测却一个都抽不出来：
     # "我在准备毕业论文，题目是医学图像分割" → topic='' → 永远进不了检索，只能一轮轮反问
-    re.compile(r"(?:题目|主题|课题|论题|研究题目|题目定为|题目叫)(?:是|为|：|:|叫)?\s*[《“\"']?((?:[\w一-鿿]{2,18}))"),
-    re.compile(r"(?:想|打算|准备|要)?研究((?:.{2,20}?)(?:方法|模型|算法|技术|系统|框架|的$|$))"),
+    re.compile(_TOPIC_DECLARATION + r"\s*[《“\"']?((?:[\w一-鿿]{2,160}))(?![\w一-鿿])"),
+    re.compile(r"(?:想|打算|准备|要)?研究(.+)$"),
     re.compile(r"((?:.{2,18}?)方向)"),
     re.compile(r"做((?:.{2,18}?)(?:检测|推荐|分类|生成|问答|识别|预测|分割|优化))"),
     # 轮 151：句集实测漏的三类最普通说法（「调研 X」「看看 X 综述」「是/做 X 的」「X 这个方向」）。
@@ -184,7 +180,7 @@ def _topic_is_shell(topic: str) -> bool:
     return not latin or not has_real_latin
 
 
-_TOPIC_RESIDUE = re.compile(r"^(?:否|是否|会不会|能不能|有没有|是不是)")
+_TOPIC_RESIDUE = re.compile(r"^(?:是否|会不会|能不能|有没有|是不是|否(?!定))")
 
 
 def _topic_ok(topic: str) -> bool:
@@ -195,9 +191,47 @@ def _topic_ok(topic: str) -> bool:
     （疑问格式的后半截开头），不逐条钉字面；`^不` 一类**故意不收**，因为
     "不确定性量化"是真主题（正例钉在 `tests2/fixtures_topic_corpus.py` 里）。
     """
-    if not 2 <= len(topic) <= 20 or _topic_is_shell(topic) or _TOPIC_RESIDUE.match(topic):
+    if not 2 <= len(topic) <= 160 or _topic_is_shell(topic) or _TOPIC_RESIDUE.match(topic):
         return False
-    return not re.search(r"你|我|他|这|那|什么|怎么|科研", topic)
+    return not re.search(r"你|我|他|这|那|原来|什么|怎么|科研", topic)
+
+
+_RETOPIC_EXPLICIT = re.compile(r"^(?:其实|那|后来|然后|再)?(?:我(?:现在|目前|这次)?(?:还)?)?(?:想|打算|要|准备)(?:重点)?研究(?!的?(?:问题|主题)(?:(?:仍|还|依然|依旧|目前)?(?:没|没有|未)(?:有)?(?:变(?:化)?|发生变化)|不变|保持不变))")
+_UNCHANGED_TOPIC_TAIL = r"(?:(?:仍|还|依然|依旧|目前)?(?:没|没有|未)(?:有)?(?:变(?:化)?|发生变化)|(?:没|没有|未)换|不变|保持不变)"
+_RETOPIC_UNCHANGED = re.compile(
+    r"^(?:(?:其实|那|后来|然后|再)?(?:我(?:现在|目前|这次)?(?:还)?)?(?:想|打算|准备|要)(?:"
+    rf"研究(?:的)?(?:问题|主题){_UNCHANGED_TOPIC_TAIL}|"
+    r"研究原来的方向)|"
+    rf"(?:我的)?(?:题目|主题|课题|方向|问题){_UNCHANGED_TOPIC_TAIL})$"
+)
+_TOPIC_ACTION_SHELL = re.compile(
+    r"^(?:先)?(?:(?:其实|那|后来|然后|再)?(?:我(?:现在|目前|这次)?(?:还)?)?(?:想|打算|准备|要)?(?:先)?)?"
+    r"(?:换(?:个|一下)?(?:方向|主题|课题)"
+    r"|[把将].{0,16}?(?:方向|主题(?!模型)|课题|题目|问题).{0,4}?(?:改成|改为|换成|改到)"
+    r"|(?:题目|主题|课题|方向|问题)(?:改成|改为|换成|改到))"
+)
+_TOPIC_CAPTURE_BLOCKED = re.compile(
+    r"(?:其实|那)?我?(?:并|也|就|还是)?(?:不是|并非|不会|不(?:再)?(?:(?:想|打算|准备|要)(?:再)?)?|不要|没(?:有)?(?:再)?(?:(?:想|要|计划)(?:再)?)?)(?:想|要|打算|准备|去|计划)?研究"
+    r"|研究(?:的)?(?:不是|并非|不想|不要)"
+    r"|(?:题目|主题|课题|方向|问题)(?:是)?(?:不是|并非)"
+    r"|(?:题目|方向|问题|主题|课题)(?:是)?(?:不确定|未定|待定)"
+    r"|(?:题目|方向|问题|主题|课题).{0,4}(?:还|尚)?(?:没(?:有)?|未)(?:最终|正式)?(?:定|确定)"
+)
+
+
+def _topic_capture_blocked(text: str) -> bool:
+    text = text or ""
+    return bool(_TOPIC_ACTION_SHELL.search(text) or _RETOPIC_UNCHANGED.fullmatch(text) or _TOPIC_CAPTURE_BLOCKED.search(text))
+
+
+def _join_research_colon(text: str) -> str:
+    match = re.match(r"^(.+?研究)\s*[:：]\s*(.+)$", text or "")
+    if not match:
+        return text
+    prefix, topic = match.groups()
+    if not _RETOPIC_EXPLICIT.match(prefix) or _topic_capture_blocked(topic):
+        return text
+    return prefix + topic
 
 
 def capture_topic(text: str) -> str:
@@ -208,18 +242,32 @@ def capture_topic(text: str) -> str:
     带着逗号和"想做"的碎片送去英译直接翻不出来（extra.query_fallback=True），
     中文碎片原词进 Crossref 就捞回海洋经济与航空摄影的期刊，一路污染到推荐列表与综述。
     """
-    for clause in re.split(r"[，。,、！!？?；;：:]", text or ""):
-        if not clause:
-            continue
-        for pat in _TOPIC_PATTERNS:
+    text = text or ""
+    text = _join_research_colon(text)
+    clauses = re.split(r"[，。,、！!？?；;：:]", text)
+    if any(_TOPIC_ACTION_SHELL.search(clause) for clause in clauses):
+        return ""
+    first_fallback = ""
+    latest_explicit = ""
+    for clause in clauses:
+        if not clause or _RETOPIC_UNCHANGED.fullmatch(clause) or _topic_capture_blocked(clause): continue
+        patterns = _TOPIC_PATTERNS[1:2] if _RETOPIC_EXPLICIT.search(clause) else _TOPIC_PATTERNS[:1] if re.search(_TOPIC_DECLARATION + r"\s*[《“\"']?[\w一-鿿]{2,160}", clause) else _TOPIC_PATTERNS[1:2] if re.search(r"(?:想|打算|准备|要)?研究", clause) else _TOPIC_PATTERNS
+        for pat in patterns:
             m = pat.search(clause)
             if not m:
                 continue
-            topic = _TOPIC_FILLER.sub("", m.group(1).strip()).strip(" ，,的")
-            topic = _TOPIC_QUANT.sub("", _TOPIC_TAIL.sub("", _TOPIC_LINK.sub("", topic))).strip(" ，,的")
+            topic = re.sub(r"^(?:(?!一段式|一点法)(?:一下|一点|一些|一番|一段))", "", m.group(1).strip())
+            if not topic.startswith("研究"):
+                topic = _TOPIC_FILLER.sub("", topic)
+            topic = _TOPIC_LINK.sub("", topic.strip(" ，,的"))
+            topic = _TOPIC_QUANT.sub("", _TOPIC_TAIL.sub("", topic)).strip(" ，,的")
             if _topic_ok(topic):
-                return topic
-    return ""
+                if _RETOPIC_EXPLICIT.search(clause) or _TOPIC_PATTERNS[0].search(clause):
+                    latest_explicit = topic
+                elif not first_fallback:
+                    first_fallback = topic
+                break
+    return latest_explicit or first_fallback
 
 
 _TOPIC_PROMPT = (
@@ -228,6 +276,15 @@ _TOPIC_PROMPT = (
     "只能用原话里出现过的词，不要补写原话里没有的术语；抽不出来就返回空字符串。"
     '只输出 JSON：{{"topic": "…"}}\n原话：{}'
 )
+
+
+_ABSOLUTE_YEAR_RANGES = [
+    (r"2024[-—~至]+2026", 2024, 2026),
+]
+
+
+def _today_year() -> int:
+    return datetime.date.today().year
 
 
 def llm_topic(message: str) -> str:
@@ -255,6 +312,28 @@ def llm_topic(message: str) -> str:
     return "" if invented else topic
 
 
+def year_range(text: str) -> "tuple[int, int] | None":
+    """用户话里的年份窗（`(起, 止)`），没说年份就返回 `None`。
+
+    🔴 这是产品唯一的年份口径（`_YEAR_HINTS` 的偏移量＋`_ABSOLUTE_YEAR_RANGES`），网页侧 `extract_update`
+    与伙伴入口 `sources.multi_source_search` 都吃这一枚：轮 312 之前伙伴那条只把「近三年」从主题里**剥掉**
+    就当它不存在，用户要近三年却拿回 2019 年的条目，产物里也没写这一轮按哪年筛过
+    （`输出/交付/研伴2.0_轮311_能力对照清单.md` §2「年份范围」那行记的就是这条缺口）。
+    """
+    y = _today_year()
+    for pat, y1, y2 in _ABSOLUTE_YEAR_RANGES:
+        if re.search(pat, text or ""):
+            return (y1, y2)
+    m = re.search(r"(\d{4})\s*年\s*(?:以后|之后|至今|以来|后|起|开始)", text or "")
+    if m:
+        start = int(m.group(1))
+        return (start, max(y, start))
+    for pat, back in _YEAR_HINTS:
+        if re.search(pat, text or ""):
+            return (y - back, y)
+    return None
+
+
 def extract_update(message: str, intent) -> dict:
     """规则通道：从用户消息提取 ResearchIntent 增量 dict（未命中键不出现）。"""
     text = (message or "").strip()
@@ -278,11 +357,9 @@ def extract_update(message: str, intent) -> dict:
                 update[f"user_background.{field}"] = level
                 break
 
-    for pat, y1, y2 in _YEAR_HINTS:
-        if re.search(pat, text):
-            update["paper_preferences.year_from"] = y1
-            update["paper_preferences.year_to"] = y2
-            break
+    win = year_range(text)
+    if win:
+        update["paper_preferences.year_from"], update["paper_preferences.year_to"] = win
 
     for pat, flag in _OA_HINTS:
         if re.search(pat, text):
@@ -299,11 +376,30 @@ def extract_update(message: str, intent) -> dict:
             update["publication_goal.type"] = val
             break
 
-    # 主题捕获：仅当 topic 为空时从"研究X / X方向 / 做X"捕获（避免覆盖明确主题）
-    if not getattr(intent, "topic", ""):
-        topic = capture_topic(text) or llm_topic(text)
-        if topic:
-            update["topic"] = topic
+    # 显式改题只接受同一研究小句中的实质主题，空宾语不得跨小句抓取。
+    clauses = re.split(r"[，。,、！!？?；;：:]", _join_research_colon(text))
+    explicit_clauses = [
+        clause for clause in clauses
+        if not _topic_capture_blocked(clause)
+        and (_RETOPIC_EXPLICIT.search(clause)
+             or re.search(_TOPIC_DECLARATION + r"\s*[《“\"']?[\w一-鿿]{2,160}", clause))
+    ]
+    if explicit_clauses:
+        topic = ""
+        for clause in explicit_clauses:
+            topic = capture_topic(clause)
+            if topic:
+                update["topic"] = topic
+    elif _RETOPIC_UNCHANGED.fullmatch(text.strip(" ，,。.!！?？;；:：")):
+        topic = ""
+    elif not getattr(intent, "topic", ""):
+        topic = capture_topic(text)
+        if not topic and not any(_topic_capture_blocked(clause) for clause in clauses):
+            topic = llm_topic(text)
+    else:
+        topic = ""
+    if topic:
+        update["topic"] = topic
 
     # 研究阶段中文映射校验
     if update.get("research_stage") and update["research_stage"] not in RESEARCH_STAGES:

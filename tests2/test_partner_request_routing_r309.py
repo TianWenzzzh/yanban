@@ -52,7 +52,7 @@ def branches(monkeypatch):
     """两条能力各一枚桩，返回它们的入参——判「进了哪一支」看的是**谁被调用**，不是回答的措辞。"""
     called: dict[str, list] = {"search": [], "review": []}
 
-    async def fake_search(topic, limit):
+    async def fake_search(topic, limit, year_range=None):
         called["search"].append((topic, limit))
         return "SEARCH-OUTPUT"
 

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import xml.etree.ElementTree as ET
 
@@ -30,6 +31,8 @@ from companion.literature.engine import (  # noqa: E402
     filter_relevant,
     topic_tokens,
 )
+
+log = logging.getLogger("yanban.companion.sources")
 
 ATOMIC = "{http://www.w3.org/2005/Atom}"
 UA = {"User-Agent": "YanbanResearchAgent/1.0 (mailto:yanban-team@example.org)"}
@@ -134,16 +137,90 @@ async def arxiv_search_raw(topic: str, limit: int) -> list[dict]:
 _STOP_NOTE = {"the", "and", "for", "with", "that", "this", "from", "based", "a", "of", "on", "in"}
 
 
+def _year_of(p: dict):
+    """条目年份取成整数：Crossref 给 `2023`、arXiv 给 `"2024"`，都没有或畸形就给 `None`（不猜）。"""
+    try:
+        return int(str(p.get("year"))[:4])
+    except (TypeError, ValueError):
+        return None
+
+
+# 🔴 轮 312（队长 §4.1「移除面向开发者的…原始异常…低层诊断」＋ §4.4「记录实际错误分类」）。
+# 以前两处把异常原文直接发出去：`sources` 的「暂不可用（{str(exc)[:80]}）」、
+# `literature_partner` 的 `f"能力调用失败：{exc}"`。本轮自己就撞出一条真证据：
+# 改签名时一个 `TypeError: hang() got an unexpected keyword argument 'year_range'` **整句进了应答**
+# （`输出/_logs/r312_p4_full_after_year_fix.log`）。
+# 但消毒不能一刀切：下面这几句是产品**自己写给调用方**的、带下一步动作的话，必须一字不改照旧外发
+# （`tests2/test_call_budget.py` B1/B5 钉的就是它们）。所以放行按**形状**白名单，不按"是不是我们抛的"。
+# 🔴 白名单里只许「字面量 ＋ 数字位」：本轮第一版把第三句写成 `所有数据源均不可用（[^）]*）`，
+# 括号里那个通配等于在**外发口**上留了个能吞任意文本的洞（今天只有一处 raise 用它，将来任何一处
+# 把上游原文塞进括号就原样发出去了）。形状由 `tests2/test_partner_error_hygiene_r312.py` 的 E9 常驻守着，
+# 会放行原文这件事由 E8 用植入的金丝雀串钉住。
+_OURS_PATTERNS = (
+    r"(?:文献检索|提纲生成)未在 \d+ 秒预算内完成，请直接重试一次（或把主题写窄一点）",
+    r"未在 \d+ 秒预算内返回，已跳过",
+    r"所有数据源均不可用（可能触发限流，请约 1 分钟后重试）",
+    r"请补充研究主题",
+)
+_OURS_RE = re.compile("^(?:" + "|".join(_OURS_PATTERNS) + ")$")
+
+
+def outward_text(exc: BaseException) -> str:
+    """只有产品自己拟的那几句原话可以外发；其余返回空串，由调用处换成分类话。"""
+    msg = str(exc)
+    return msg if _OURS_RE.fullmatch(msg) else ""
+
+
+def failure_kind(exc: BaseException) -> str:
+    """把一次失败归成**一类原因**——网络／限流／身份／超时／上游异常／内部缺陷各说各的话，
+    不把三种结局混成一句（§4.4），也不带任何原始文本。"""
+    if isinstance(exc, asyncio.TimeoutError):
+        return "未在预算内完成"
+    if isinstance(exc, httpx.TimeoutException):
+        return "上游响应超时"
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code == 429:
+            return "上游限流"
+        if code in (401, 403):
+            return "上游拒绝我们的访问身份"
+        if code >= 500:
+            return "上游服务异常"
+        return f"上游返回 HTTP {code}"
+    if isinstance(exc, httpx.TransportError):
+        return "连不上上游检索源"
+    return "伙伴内部处理没有走完"
+
+
+def unavailable_reason(exc: BaseException) -> str:
+    return outward_text(exc) or failure_kind(exc)
+
+
+_ARXIV_BARE = re.compile(r"^\d{4}\.\d{4,5}(v\d+)?$")
+_DOI_SHAPE = re.compile(r"^10\.\d{4,9}/\S+$")
+NO_OPENABLE_LINK = "无可点开的链接（源未给可辨认的 DOI／arXiv 标识）"
+
+
 def _source_link(ident: str) -> str:
-    """把稳定标识换成**能点开**的 URL：arXiv 走 abs 页（§3.3 明写它允许没有 DOI），其余按 DOI 解析。"""
+    """把稳定标识换成**能点开**的 URL；形状认不出来就返回空串，**不拿它去拼 DOI 解析器**。
+
+    §3.3 明写 arXiv 条目允许没有 DOI，所以 `arXiv:` 前缀与裸号都走 abs 页；DOI 一侧只认注册前缀 `10.`。
+    旧写法是"其余一律 `https://doi.org/` + 原串"，实测会把 `not-an-identifier` 渲染成一条**看着能点开、
+    实际点不开**的链接（`输出/_logs/r312_p349_probe_ident_shapes.log` 的 P2 两格）——那比不写链接更坏。
+    认不出来时由调用处（`_fmt`）明写"没有可点开的链接"。
+    """
     ident = (ident or "").strip()
     if not ident:
         return ""
     if ident.lower().startswith("arxiv:"):
         return "https://arxiv.org/abs/" + ident.split(":", 1)[1]
+    if _ARXIV_BARE.match(ident):
+        return "https://arxiv.org/abs/" + ident
     if ident.lower().startswith(("http://", "https://")):
         return ident
-    return "https://doi.org/" + ident
+    if _DOI_SHAPE.match(ident):
+        return "https://doi.org/" + ident
+    return ""
 
 
 def _relevance_note(p: dict, tokens) -> str:
@@ -164,8 +241,7 @@ def _fmt(papers: list[dict], source: str, tokens=None) -> list[str]:
         link = _source_link(ident)
         line = (f"   [{p['year'] or '年份未知'}] {authors} ｜ {p['venue'] or '未知来源'} ｜ "
                 f"{ident or '无 DOI'}{cit}")
-        if link:
-            line += f" ｜ {link}"
+        line += f" ｜ {link}" if link else f" ｜ {NO_OPENABLE_LINK}"
         lines.append(f"{i}. **{p['title']}**")
         lines.append(line + f" ｜ 源:{source}")
         note = _relevance_note(p, tokens)
@@ -175,7 +251,8 @@ def _fmt(papers: list[dict], source: str, tokens=None) -> list[str]:
 
 
 async def multi_source_search(topic: str, limit: int = 10,
-                              budget_s: "float | None" = 15.0) -> str:
+                              budget_s: "float | None" = 15.0,
+                              year_range: "tuple[int, int] | None" = None) -> str:
     """多源并发检索，聚合为 Markdown 清单；单源失败保留另一源结果。
 
     `budget_s` 是整次检索的**墙钟预算**（默认 15 秒）。为什么默认要带预算而不是等两路都跑完：
@@ -191,9 +268,23 @@ async def multi_source_search(topic: str, limit: int = 10,
         「检测」这种单字面就把建工期刊推进了推荐列表（线上读数见模块 docstring）；
       · **两路回来的条目都过 `filter_relevant`**，滤掉的逐源如实报数；全滤光就说"这一轮没有直接相关的"，
         不拿别的条目凑数，也不把它报成"源不可用"。
+
+    🔴 轮 312 加的第三件事：`year_range`（用户点明的年份窗；`extractor.year_range` 按现年推，
+    「近三年」在 2026 年里＝`(2023, 2026)`，2027 年里＝`(2024, 2027)`）。
+    伙伴这条路径以前**只听不说**：`literature_partner._strip_candidate` 把「近三年」从主题里剥掉，
+    剥完就没人再管年份，于是用户要近三年、拿回 2019 年的条目，产物里也没写这一轮按哪年筛过
+    （队长 §1.2 要求「年份、篇数、来源等条件」、§4.1 要求先写清关键筛选条件；本地主链路早有严格过滤
+    `companion/literature/engine.py:436-438`）。窗的口径来自产品那张表（`extractor.year_range`），
+    这里只负责执行与如实报数：**窗外、以及没有年份无法核实的条目都不列入**（宁缺毋造，
+    §3.3），滤掉几颗写在脸上。`year_range=None` 时行为与轮 311 逐字相同（过滤器不是恒开的）。
     """
     per = max(limit, 6)     # 与产品主链路同一个数（`engine`：`per = max(limit, 6)`）——池子太浅时
                             # 离题滤除＋去重之后就不够填满调用方要的条数
+    if year_range:
+        # 带年份窗时把池子挖深一档：源那边不支持按年筛（不改 `crossref_search`/`arxiv_search_raw`
+        # 的形状，桩与用例都吃这两枚参数），只能在这里"多捞—再滤"；池子浅的话
+        # 「要 3 篇」很容易只回来 1 篇，而窗外其实还有一堆相关的。
+        per = min(max(limit * 2, 12), 20)
     # 拉丁主题直接跳过英译那一步（`_english_query` 内部本来也会短路，但在调用点写明＝这一发
     # 不花模型配额、也不占一次往返，外部调用方的 15 秒预算里少一段等待）。
     en = await _english_query(topic) if _needs_en_translation(topic) else topic
@@ -237,17 +328,37 @@ async def multi_source_search(topic: str, limit: int = 10,
     else:
         sections.append(f"送库查询：`{query}`")
     sections.append("")
+    # §4.1：用户看得懂的结果要**先**写清主题和关键筛选条件。年份窗是用户点明的条件，
+    # 不写就等于让调用方以为这一发根本没按年份筛过。
+    if year_range:
+        sections.append(f"筛选条件：年份 {year_range[0]}—{year_range[1]}（你点明了年份窗 ⇒ 落在窗外的、"
+                        "以及源没给年份因而无法核实的条目都不列入）")
+        sections.append("")
 
     dropped_total = 0
     dup_total = 0
+    year_out = 0        # 过了相关性尺、但落在用户点明的年份窗之外
+    year_unknown = 0    # 过了相关性尺、但源没给年份 ⇒ 无法核实它在窗内，按宁缺毋造不列入
 
     def _kept(items) -> list[dict]:
-        """一源一筛：过产品的相关性尺（`filter_relevant`），离题的整颗丢掉并计数。"""
-        nonlocal dropped_total
+        """一源一筛：先过产品的相关性尺（`filter_relevant`），再按年份窗滤；两道的计数都如实报。"""
+        nonlocal dropped_total, year_out, year_unknown
         if not isinstance(items, list):
             return []
         kept = filter_relevant(items, tokens)
         dropped_total += len(items) - len(kept)
+        if year_range:
+            lo, hi = year_range
+            inside = []
+            for p in kept:
+                y = _year_of(p)
+                if y is None:
+                    year_unknown += 1
+                elif lo <= y <= hi:
+                    inside.append(p)
+                else:
+                    year_out += 1
+            kept = inside
         return kept
 
     # 池子取 `per = max(limit, 6)`（与产品主链路同一个数），两源都多拿一些，再**跨源**按题名归一去重、
@@ -281,20 +392,32 @@ async def multi_source_search(topic: str, limit: int = 10,
         sections.extend(_fmt(crossref_kept, "Crossref", tokens))
         sections.append("")
     elif isinstance(crossref, Exception):
-        sections.append(f"### Crossref 暂不可用（{str(crossref)[:80]}）")
+        log.warning("Crossref 这一支失败（原因分类不外发原文）：%r", crossref)
+        sections.append(f"### Crossref 暂不可用（{unavailable_reason(crossref)}；原始报错只记服务端日志，不随应答外发）")
         sections.append("")
 
     if isinstance(arxiv, list) and arxiv_kept:
         sections.append(f"### arXiv（预印本，{len(arxiv_kept)} 篇）")
         sections.extend(_fmt(arxiv_kept, "arXiv", tokens))
     elif isinstance(arxiv, Exception):
-        sections.append(f"### arXiv 暂不可用（{str(arxiv)[:80]}）")
+        log.warning("arXiv 这一支失败（原因分类不外发原文）：%r", arxiv)
+        sections.append(f"### arXiv 暂不可用（{unavailable_reason(arxiv)}；原始报错只记服务端日志，不随应答外发）")
 
     ok_sources = sum(1 for r in results if isinstance(r, list) and r)
     if ok_sources == 0:
         # 这一支只表示「源真的没给东西」：连条目都没回来，谈不上相关性滤除。
         raise RuntimeError("所有数据源均不可用（可能触发限流，请约 1 分钟后重试）")
-    if kept_total == 0:
+    if kept_total == 0 and (year_out + year_unknown):
+        # 相关的条目回来了，只是都不在用户点明的年份里 ⇒ 原因必须写成**年份**。
+        # 套用下面那句"离题/只沾通用词"是把两件事混成一件事（§4.4 同一条纪律：
+        # 网络失败、权限失败、业务空结果不许混为一谈），会让调用方去改主题而不是放宽年份。
+        sections.append("")
+        sections.append(f"### 这一轮在 {year_range[0]}—{year_range[1]} 年内没有该主题的条目："
+                        f"源可用、过了相关性尺的 {year_out + year_unknown} 条都不在这个年份窗里"
+                        f"（窗外 {year_out} 条、源未给年份无法核实的 {year_unknown} 条）"
+                        f"⇒ 宁缺毋造，不拿窗外的条目凑数。要 {limit} 篇，实际 0 篇。"
+                        "把年份放宽一点（或不写年份要求）再发一次通常就有。")
+    elif kept_total == 0:
         # 源可用、条目也回来了，但按产品的尺一条都不相关 ⇒ 如实报"没有"，不凑数（未决 64(a) 的根因形状）。
         sections.append("")
         sections.append(f"### 这一轮没有与该主题直接相关的条目：源可用、共回来 "
@@ -302,11 +425,17 @@ async def multi_source_search(topic: str, limit: int = 10,
                         f"标题里没有同种文字的主题词锚 ⇒ 宁缺毋造，不把它们放进清单。要 {limit} 篇，实际 0 篇。"
                         "把主题写窄一点（或给一组英文关键词）再发一次通常就有。")
     elif kept_total < limit:
-        # 给不满调用方要的数＝相关的就这么几颗：明说缺口，不拿离题或重复的条目补齐。
+        # 给不满调用方要的数＝相关的就这么几颗：明说缺口，不拿离题、窗外或重复的条目补齐。
+        year_bit = (f"、{year_out + year_unknown} 条不在 {year_range[0]}—{year_range[1]} 年份窗内"
+                    if year_range else "")
         sections.append("")
         sections.append(f"（要 {limit} 篇，实际只有 {kept_total} 篇通过相关性尺子："
-                        f"另有 {dropped_total} 条离题、{dup_total} 条重复没计入——宁可少给也不凑数。）")
+                        f"另有 {dropped_total} 条离题、{dup_total} 条重复没计入{year_bit}"
+                        "——宁可少给也不凑数。）")
     parts = [f"相关性尺子：滤除 {dropped_total} 条离题条目"]
+    if year_range:
+        parts.append(f"年份窗 {year_range[0]}—{year_range[1]}：滤除 {year_out} 条窗外条目"
+                     + (f"、{year_unknown} 条源未给年份无法核实的条目" if year_unknown else ""))
     if dup_total:
         parts.append(f"去掉 {dup_total} 条重复条目（题名逐字相同、只有 DOI 不同）")
     parts.append(f"保留 {kept_total} 条")

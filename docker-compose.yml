@@ -42,7 +42,9 @@ services:
     build: *partner_build
     environment:
       <<: *glm_env
+      YANBAN_GROUP_STATE_DB: /app/data/group_sessions.db
     volumes:
+      - literature-data:/app/data
       - shared-logs:/app/logs
     ports:
       - "8031:8031"
@@ -124,3 +126,4 @@ volumes:
   shared-logs:
   leader-data:
   leader-companion-data:
+  literature-data:

@@ -62,7 +62,7 @@ def _hits(text: str) -> list:
 def branches(monkeypatch):
     called: dict[str, list] = {"search": [], "review": []}
 
-    async def fake_search(topic, limit):
+    async def fake_search(topic, limit, year_range=None):
         called["search"].append((topic, limit))
         return "SEARCH-OUTPUT"
 

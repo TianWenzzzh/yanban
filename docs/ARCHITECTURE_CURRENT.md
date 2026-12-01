@@ -53,7 +53,7 @@ Leader(8041) orchestrator.py
 
 | 机制 | 位置 | 2.0 约束 |
 |---|---|---|
-| AIC 身份 | literature_partner.py:41（现=SCLPMS.5HD819.13DW，梧桐 v1.2.0 分配） | **冻结**：2.0 不改 AIC/端点/证书 |
+| AIC 身份 | literature_partner.py:51（现读 `grep -n '^PARTNER_AIC = '`；现役那颗尾号 …1DHO，轮 309 第二次身份迁移后 …SCLPMS 与 …1022 都已随版本作废——本格此前抄的还是旧值，本轮由引用门那条红牵出） | **冻结**：2.0 不改 AIC/端点/证书（改的是指针与抄本，不是身份） |
 | 群组模式 /group/rpc | literature_partner.py | 冻结（比赛资格线依赖） |
 | TLS 链 | 服务器 stunnel(8031 https)→容器 http(127.0.0.1:18031) | 冻结 |
 | 质量闭环 | quality_gate.run_gate（审稿 verdict→修订） | 保留，2.0 只读复用 |

@@ -6,6 +6,14 @@
 于是"零真实调用"的 mock 用例实际去打真实 API，在没 key 的机器上全报 LLMError。
 """
 import os
+import tempfile
+from pathlib import Path
+
+# 群组会话现在落 Partner 本地 SQLite；测试必须离开仓内 data/，否则会造出未跟踪的 group_sessions.db。
+os.environ.setdefault(
+    "YANBAN_GROUP_STATE_DB",
+    str(Path(tempfile.mkdtemp(prefix="yanban_group_test_")) / "group_sessions.db"),
+)
 
 
 def pytest_configure(config):

@@ -8,3 +8,8 @@ __pycache__/
 data/knowledge/
 data/yanban.db-wal
 data/yanban.db-shm
+data/group_sessions.db
+data/group_sessions.db-wal
+data/group_sessions.db-shm
+*.bak_r*
+*.bak_*

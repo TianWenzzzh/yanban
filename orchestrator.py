@@ -9,8 +9,10 @@ AIP 契约：与 Partner 之间走标准 AIP Direct RPC（AipRpcClient）。
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import time
 import uuid
 
 log = logging.getLogger("yanban.orchestrator")
@@ -23,6 +25,7 @@ import tomllib
 from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
 
 from llm import LLMError, chat, chat_json
+from orchestrator_store import OrchestratorStore, utcnow
 from quality_gate import run_gate, GateReport
 
 POLL_INTERVAL = 2.0
@@ -87,15 +90,28 @@ AGGREGATE_SYSTEM = (
 
 
 class Orchestrator:
-    def __init__(self, partners_config: Path) -> None:
+    def __init__(self, partners_config: Path, store: OrchestratorStore | None = None,
+                 db_path: Path | None = None, client_factory=None) -> None:
         self.partners, self.leader_aic = load_partners(partners_config)
         self._endpoints = {p["name"]: p["endpoint"] for p in self.partners}
         # W1 三层发现：DISCOVERY_URL 为空 = 纯静态模式（R18：行为与改造前完全一致）
         self.discovery_url = os.environ.get("DISCOVERY_URL", "").strip()
         self._hints = self._build_hints()
         self.tasks: dict[str, OrchestrationResult] = {}
+        self._store = store
+        self._store_path = db_path
+        self._client_factory = client_factory
+        self._resume_jobs: list[asyncio.Task] = []
+        self._resuming: set[str] = set()
         wf_path = partners_config.parent / "workflows.toml"
         self.workflows = tomllib.loads(wf_path.read_text(encoding="utf-8")).get("workflow", []) if wf_path.exists() else []
+
+    @property
+    def store(self) -> OrchestratorStore:
+        """懒打开：纯函数/DAG 单测不触碰生产库；submit/恢复才需要账本。"""
+        if self._store is None:
+            self._store = OrchestratorStore(self._store_path)
+        return self._store
 
     def _build_hints(self) -> str:
         """Partner 能力提示；mcp_gateway 动态注入当前真实可用工具清单，防分解幻觉。"""
@@ -121,15 +137,112 @@ class Orchestrator:
 
     # ── 对外入口 ─────────────────────────────────────────────────────────
 
-    async def submit(self, query: str) -> str:
+    async def submit(self, query: str, client_request_id: str | None = None) -> str:
         task_id = f"orch-{uuid.uuid4().hex[:10]}"
-        result = OrchestrationResult(task_id=task_id, query=query, started_at=asyncio.get_event_loop().time())
+        task_id, created = self.store.create_or_get_task(task_id, query, client_request_id)
+        if not created:
+            return task_id
+        result = OrchestrationResult(task_id=task_id, query=query, started_at=time.monotonic())
         self.tasks[task_id] = result
+        self.store.append_event(task_id, "created", {"query": query})
         asyncio.create_task(self._run(result))
         return task_id
 
     async def get(self, task_id: str) -> OrchestrationResult | None:
-        return self.tasks.get(task_id)
+        if task_id in self.tasks:
+            return self.tasks[task_id]
+        row = self.store.get_task(task_id)
+        return self._result_from_row(row) if row else None
+
+    async def list_tasks(self, status: str | None = None, limit: int = 50) -> list[dict]:
+        return self.store.list_tasks(status=status, limit=limit)
+
+    async def list_events(self, task_id: str, limit: int = 200) -> list[dict]:
+        return self.store.list_events(task_id, limit=limit)
+
+    async def resume_inflight(self) -> int:
+        """把未完成任务重新挂到事件循环；启动恢复返回得快，任务在后台续跑。"""
+        started = 0
+        for row in self.store.find_inflight():
+            task_id = str(row["id"])
+            if task_id in self.tasks or task_id in self._resuming:
+                continue
+            result = self._result_from_row(row)
+            self.tasks[task_id] = result
+            self._resuming.add(task_id)
+            self.store.append_event(task_id, "resumed")
+            job = asyncio.create_task(self._resume_task(result))
+            self._resume_jobs.append(job)
+            started += 1
+        return started
+
+    async def wait_resume(self) -> None:
+        if self._resume_jobs:
+            await asyncio.gather(*self._resume_jobs, return_exceptions=True)
+            self._resume_jobs = []
+
+    async def _resume_task(self, result: OrchestrationResult) -> None:
+        task_id = result.task_id
+        try:
+            if not result.plan:
+                await self._run(result)
+                return
+            self.store.update_task(task_id, status="running")
+            prior = self.store.stages_by_key(task_id)
+            result.subresults = await self._execute_plan(result.plan, task_id=task_id, prior=prior)
+            await self._finish(result)
+        except Exception as exc:  # noqa: BLE001 — 恢复失败要落账，不能静默
+            result.status = "failed"
+            result.error = f"恢复失败：{str(exc)[:200]}"
+            log.exception("[resume] failed tid=%s", task_id)
+            self._finalize(result)
+        finally:
+            self._resuming.discard(task_id)
+
+    def _result_from_row(self, row: dict) -> OrchestrationResult:
+        gate = row.get("gate") or {}
+        result = OrchestrationResult(
+            task_id=str(row["id"]),
+            query=str(row.get("query") or ""),
+            status=str(row.get("status") or "queued"),
+            plan=row.get("plan") or [],
+            final_report=str(row.get("final_report") or ""),
+            error=str(row.get("error") or ""),
+            started_at=self._epoch(row.get("created_at")),
+            finished_at=self._epoch(row.get("finished_at")),
+        )
+        if gate:
+            result.gate = GateReport(
+                enabled=bool(gate.get("enabled", True)),
+                rounds=gate.get("rounds") or [],
+                final_verdict=str(gate.get("final_verdict") or ""),
+            )
+        result.subresults = [
+            SubTaskResult(
+                partner=str(stage.get("partner") or ""),
+                state=str(stage.get("state") or "pending"),
+                output=str(stage.get("output") or ""),
+                error=str(stage.get("error") or ""),
+                duration_ms=int(stage.get("duration_ms") or 0),
+                rpc_calls=int(stage.get("rpc_calls") or 0),
+                source=str(stage.get("source") or "static"),
+                stage_key=str(stage.get("stage_key") or ""),
+            )
+            for stage in self.store.get_stages(result.task_id)
+            if stage.get("stage_key") not in ("plan", "aggregate", "gate")
+        ]
+        return result
+
+    @staticmethod
+    def _epoch(value: str | None) -> float:
+        if not value:
+            return 0.0
+        try:
+            from datetime import datetime
+
+            return datetime.fromisoformat(value).timestamp()
+        except (TypeError, ValueError):
+            return 0.0
 
     # ── 内部流程 ─────────────────────────────────────────────────────────
 
@@ -155,7 +268,10 @@ class Orchestrator:
         return None
 
     async def _run(self, result: OrchestrationResult) -> None:
-        log.info("[run] start tid=%s pid=mark-new-code", result.task_id)
+        log.info("[run] start tid=%s", result.task_id)
+        self.store.update_task(result.task_id, status="running")
+        plan_started = time.monotonic()
+        self._stage_running(result.task_id, "plan", "leader", result.query)
         try:
             result.plan = self._match_workflow(result.query) or await self._decompose(result.query)
             self._patch_plan_with_payloads(result)
@@ -163,47 +279,166 @@ class Orchestrator:
             # 分解失败降级：整句发给文献 Partner
             result.plan = [{"partner": "literature", "input": result.query}]
             result.error = f"分解降级：{exc}"
+            self.store.append_event(result.task_id, "plan_fallback", {"error": result.error})
         except Exception as exc:  # noqa: BLE001
             result.status = "failed"
             result.error = f"分解异常：{exc}"
-            result.finished_at = asyncio.get_event_loop().time()
+            self._stage_done(result.task_id, "plan", state="failed", error=result.error,
+                             duration_ms=int((time.monotonic() - plan_started) * 1000))
+            result.finished_at = time.monotonic()
+            self.store.update_task(result.task_id, status="failed", error=result.error)
+            self.store.append_event(result.task_id, "task_failed", {"error": result.error})
+            self.tasks[result.task_id] = result
             return
 
-        result.subresults = await self._execute_plan(result.plan)
+        self.store.update_task(result.task_id, plan_json=result.plan)
+        self._stage_done(
+            result.task_id, "plan", state="completed",
+            output=json.dumps(result.plan, ensure_ascii=False), error=result.error,
+            duration_ms=int((time.monotonic() - plan_started) * 1000),
+        )
+        result.subresults = await self._execute_plan(result.plan, task_id=result.task_id)
+        await self._finish(result)
+
+    async def _finish(self, result: OrchestrationResult) -> None:
+        if result.finished_at:
+            return
+        # 所有子任务都失败/跳过时不再假装有报告可聚合。
+        if result.subresults and all(
+            self._state_name(s.state) in ("failed", "timeout", "cancelled", "skipped")
+            for s in result.subresults
+        ):
+            result.status = "failed"
+            result.error = result.error or "所有子任务失败或跳过"
+            self._finalize(result)
+            return
 
         aggregated = False
+        agg_started = time.monotonic()
+        self._stage_running(result.task_id, "aggregate", "leader", "聚合")
         try:
             result.final_report = await self._aggregate(result)
             aggregated = True
+            self._stage_done(result.task_id, "aggregate", state="completed",
+                             output=result.final_report,
+                             duration_ms=int((time.monotonic() - agg_started) * 1000))
         except Exception as exc:  # noqa: BLE001
             result.status = "failed"
             result.error = f"聚合失败：{exc}"
+            self._stage_done(result.task_id, "aggregate", state="failed", error=result.error,
+                             duration_ms=int((time.monotonic() - agg_started) * 1000))
+
         if aggregated:
             # 质量闭环：模拟审稿 → 不合格自动修订（创新点：评审迭代闭环）
+            gate_started = time.monotonic()
+            self._stage_running(result.task_id, "gate", "leader", "质量闸门")
             log.info("[gate] enabled=%s report_len=%s", result.gate.enabled, len(result.final_report))
             try:
                 result.final_report, result.gate = await run_gate(result.query, result.final_report)
                 log.info("[gate] done verdict=%s rounds=%s", result.gate.final_verdict, len(result.gate.rounds))
+                self._stage_done(result.task_id, "gate", state="completed",
+                                 output=result.final_report,
+                                 duration_ms=int((time.monotonic() - gate_started) * 1000))
             except Exception as exc:  # noqa: BLE001
                 log.info("[gate] ERROR: %s", exc)
                 result.gate.final_verdict = f"gate-error: {str(exc)[:80]}"
-        result.status = "completed" if aggregated else result.status
-        result.finished_at = asyncio.get_event_loop().time()
+                self._stage_done(result.task_id, "gate", state="completed",
+                                 error=result.gate.final_verdict,
+                                 duration_ms=int((time.monotonic() - gate_started) * 1000))
 
-    async def _execute_plan(self, plan: list[dict]) -> list[SubTaskResult]:
+        result.status = "completed" if aggregated else "failed"
+        self._finalize(result)
+
+    def _finalize(self, result: OrchestrationResult) -> None:
+        result.finished_at = time.monotonic()
+        self.store.update_task(
+            result.task_id, status=result.status,
+            final_report=result.final_report or "",
+            gate_json=result.gate.to_dict(),
+            error=result.error or "",
+        )
+        self.store.append_event(result.task_id, f"task_{result.status}",
+                                {"error": result.error} if result.error else {})
+        self.tasks[result.task_id] = result
+
+    def _stage_running(self, task_id: str | None, stage_key: str, partner: str,
+                       input_text: str, attempts: int = 1) -> None:
+        if not task_id or self._store is None:
+            return
+        self.store.upsert_stage(
+            task_id, stage_key, partner=partner, input=input_text, state="running",
+            attempts=attempts, started_at=utcnow(),
+        )
+        self.store.update_task(task_id)
+
+    def _stage_done(self, task_id: str | None, stage_key: str, *, state: str,
+                    output: str = "", error: str = "", duration_ms: int = 0,
+                    attempts: int | None = None, rpc_calls: int | None = None,
+                    source: str | None = None, rpc_task_id: str | None = None,
+                    rpc_session_id: str | None = None) -> None:
+        if not task_id or self._store is None:
+            return
+        fields = {"state": state, "output": output, "error": error, "duration_ms": duration_ms}
+        if attempts is not None:
+            fields["attempts"] = attempts
+        if rpc_calls is not None:
+            fields["rpc_calls"] = rpc_calls
+        if source is not None:
+            fields["source"] = source
+        if rpc_task_id is not None:
+            fields["rpc_task_id"] = rpc_task_id
+        if rpc_session_id is not None:
+            fields["rpc_session_id"] = rpc_session_id
+        self.store.upsert_stage(task_id, stage_key, **fields)
+        self.store.update_task(task_id)
+
+    async def _execute_plan(self, plan: list[dict], task_id: str | None = None,
+                            prior: dict[str, dict] | None = None) -> list[SubTaskResult]:
         """W2 DAG 执行器：stage 依赖拓扑序执行，上游产物注入下游输入。
 
         - stage 无 depends（LLM 分解路径）→ 全并行，行为与改造前一致
         - 检测到环 → 整体退化为并行（不阻断）
         - 依赖失败/超时 → 下游 skipped（诚实指标 W3 依赖此语义：烂底子的下游不算成功）
+        - prior：重启恢复时按 stage_key 复用已完成结果，未完成的交给 `_run_subtask` 续接
         """
-        if not any(st.get("depends") for st in plan):
-            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
-
+        prior = prior or {}
         keys: list[str] = []
         for i, st in enumerate(plan):
             k = str(st.get("key") or st["partner"])
             keys.append(f"{k}#{i}" if keys.count(k) else k)
+
+        def blocked(stage: dict | None) -> bool:
+            return bool(stage) and (
+                stage.get("state") == "skipped"
+                or (stage.get("state") in ("failed", "timeout")
+                    and int(stage.get("attempts") or 0) >= 2)
+            )
+
+        def resumed(stage: dict, key: str) -> SubTaskResult:
+            return self._sub_from_prior(stage, key)
+
+        async def run_no_deps() -> list[SubTaskResult]:
+            async def run_one(i: int) -> SubTaskResult:
+                key = keys[i]
+                st = dict(plan[i])
+                st["_stage_key"] = key
+                st["_task_id"] = task_id
+                stage = prior.get(key)
+                if stage and stage.get("state") == "completed":
+                    return resumed(stage, key)
+                if blocked(stage):
+                    return resumed(stage, key)
+                if stage and (stage.get("rpc_task_id") or stage.get("state") != "pending"):
+                    st["_resume_stage"] = stage
+                sub = await self._run_subtask(st)
+                sub.stage_key = key
+                self._persist_result(task_id, key, st, sub, stage)
+                return sub
+
+            return list(await asyncio.gather(*(run_one(i) for i in range(len(plan)))))
+
+        if not any(st.get("depends") for st in plan):
+            return await run_no_deps()
 
         def deps_of(i: int) -> list[str]:
             valid = set(keys)
@@ -226,7 +461,7 @@ class Orchestrator:
                     queue.append(nxt)
         if seen != len(plan):
             log.warning("[dag] 检测到环，退化为并行执行")
-            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+            return await run_no_deps()
 
         pending = {keys[i]: i for i in range(len(plan))}
         done: set[str] = set()
@@ -234,9 +469,30 @@ class Orchestrator:
         stage_outputs: dict[str, str] = {}
         subs: dict[str, SubTaskResult] = {}
 
+        # 先吃掉上一次已经完成的 stage，避免重启后重跑。
+        for k in list(pending):
+            stage = prior.get(k)
+            if not stage:
+                continue
+            if stage.get("state") == "completed":
+                sub = resumed(stage, k)
+                subs[k] = sub
+                done.add(k)
+                stage_outputs[k] = sub.output
+                del pending[k]
+            elif blocked(stage):
+                subs[k] = resumed(stage, k)
+                failed.add(k)
+                del pending[k]
+
         async def run_one(key: str) -> tuple[str, SubTaskResult]:
             i = pending[key]
             st = dict(plan[i])
+            st["_stage_key"] = key
+            st["_task_id"] = task_id
+            stage = prior.get(key)
+            if stage and (stage.get("rpc_task_id") or stage.get("state") != "pending"):
+                st["_resume_stage"] = stage
             upstream = []
             for d in deps_of(i):
                 if d in stage_outputs and stage_outputs[d]:
@@ -246,15 +502,18 @@ class Orchestrator:
                                + "\n\n".join(upstream))
             sub = await self._run_subtask(st)
             sub.stage_key = key
+            self._persist_result(task_id, key, st, sub, stage)
             return key, sub
 
         while pending:
             progressed = False
             # 跳过被失败/被跳过上游阻塞的 stage（传递闭包：skipped 同样阻塞下游）
             for k in [k for k, i in pending.items() if failed & set(deps_of(i))]:
-                subs[k] = SubTaskResult(partner=plan[pending[k]]["partner"], stage_key=k,
-                                        state="skipped",
-                                        error=f"上游 {sorted(set(deps_of(pending[k])) & failed)} 失败，跳过")
+                i = pending[k]
+                sub = SubTaskResult(partner=plan[i]["partner"], stage_key=k, state="skipped",
+                                    error=f"上游 {sorted(set(deps_of(i)) & failed)} 失败，跳过")
+                subs[k] = sub
+                self._persist_result(task_id, k, plan[i], sub, prior.get(k))
                 failed.add(k)
                 del pending[k]
                 progressed = True
@@ -264,13 +523,40 @@ class Orchestrator:
                 done.add(key)
                 del pending[key]
                 progressed = True
-                if sub.state in ("failed", "timeout"):
+                if self._state_name(sub.state) in ("failed", "timeout", "cancelled"):
                     failed.add(key)
                 else:
                     stage_outputs[key] = sub.output
             if not progressed:
                 break  # 理论不可达（环已前置检测），防御性退出
         return [subs[k] for k in keys]
+
+    @staticmethod
+    def _sub_from_prior(stage: dict, key: str) -> SubTaskResult:
+        return SubTaskResult(
+            partner=str(stage.get("partner") or ""),
+            state=str(stage.get("state") or "pending"),
+            output=str(stage.get("output") or ""),
+            error=str(stage.get("error") or ""),
+            duration_ms=int(stage.get("duration_ms") or 0),
+            rpc_calls=int(stage.get("rpc_calls") or 0),
+            source=str(stage.get("source") or "static"),
+            stage_key=key,
+        )
+
+    def _persist_result(self, task_id: str | None, key: str, st: dict,
+                        sub: SubTaskResult, prior: dict | None) -> None:
+        if not task_id or self._store is None:
+            return
+        attempts = (int((prior or {}).get("attempts") or 0) + 1) if prior else 1
+        self.store.upsert_stage(
+            task_id, key, partner=st.get("partner") or sub.partner,
+            input=st.get("input") or "", state=self._state_name(sub.state),
+            output=sub.output, error=sub.error,
+            duration_ms=sub.duration_ms, rpc_calls=sub.rpc_calls,
+            source=sub.source, attempts=attempts,
+        )
+        self.store.update_task(task_id)
 
     @staticmethod
     def _normalize_input(raw: Any) -> str:
@@ -368,38 +654,86 @@ class Orchestrator:
 
     async def _run_subtask(self, st: dict) -> SubTaskResult:
         partner, text = st["partner"], st["input"]
+        stage_key = st.get("_stage_key") or st.get("key") or partner
+        task_id = st.get("_task_id")
+        prior = st.get("_resume_stage")
         sub = SubTaskResult(partner=partner)
         endpoint, sub.source = await self._resolve_endpoint(text, partner)
-        session_id, task_id = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
-        # T5.5：SDK 内部 httpx timeout=30s 硬编码——GLM 长生成（literature 实测 30-60s）全被杀
-        # （bench 四指标抓包：literature 平均 30010ms = 超时实锤）。切慢 transport（300s）。
-        from aip_slow import make_slow_client
-        client = make_slow_client(endpoint, self.leader_aic)
-        import time
-
+        session_id = f"s-{uuid.uuid4().hex[:8]}"
+        rpc_task_id = f"t-{uuid.uuid4().hex[:8]}"
+        rpc_session_id = session_id
+        attempts = (int(prior.get("attempts") or 0) + 1) if prior else 1
+        client = None
         t0 = time.monotonic()
+        self._stage_running(task_id, stage_key, partner, text, attempts=attempts)
         try:
-            task = await asyncio.wait_for(
-                client.start_task(session_id=session_id, task_id=task_id, user_input=text),
-                timeout=SUBTASK_TIMEOUT,
+            # T5.5：SDK 内部 httpx timeout=30s 硬编码——GLM 长生成（literature 实测 30-60s）全被杀
+            # （bench 四指标抓包：literature 平均 30010ms = 超时实锤）。切慢 transport（300s）。
+            if self._client_factory:
+                client = self._client_factory(endpoint, self.leader_aic)
+            else:
+                from aip_slow import make_slow_client
+
+                client = make_slow_client(endpoint, self.leader_aic)
+
+            task = None
+            prior_task_id = str(prior.get("rpc_task_id") or "") if prior else ""
+            if prior_task_id:
+                rpc_task_id = prior_task_id
+                rpc_session_id = str(prior.get("rpc_session_id") or "")
+                try:
+                    task = await asyncio.wait_for(
+                        client.get_task(task_id=rpc_task_id, session_id=rpc_session_id), timeout=60
+                    )
+                    sub.rpc_calls += 1
+                    if task.status.state in (TaskState.Failed, TaskState.Canceled, TaskState.Rejected):
+                        log.info("[resume] partner task ended %s: %s", task.status.state, rpc_task_id)
+                        task = None
+                except Exception as exc:  # noqa: BLE001 — 只有明确“任务不存在”才重发
+                    if not self._task_missing(exc):
+                        raise
+                    log.info("[resume] partner task missing (%s): %.120s", rpc_task_id, exc)
+                    task = None
+
+            if task is None:
+                if prior and (prior.get("rpc_task_id") or prior.get("state") != "pending"):
+                    text = (text + "\n\n[恢复说明] 上一轮进程中断；请基于现有产物继续，"
+                                   "不要重复已完成的外部操作。")
+                if prior_task_id:
+                    # 旧 id 已被 Partner 判丢；换一颗新 task id，避免撞上陈旧任务。
+                    rpc_task_id = f"t-{uuid.uuid4().hex[:8]}"
+                task = await asyncio.wait_for(
+                    client.start_task(session_id=session_id, task_id=rpc_task_id, user_input=text),
+                    timeout=SUBTASK_TIMEOUT,
+                )
+                sub.rpc_calls += 1
+                rpc_session_id = session_id
+
+            self._stage_done(
+                task_id, stage_key, state="running", rpc_task_id=rpc_task_id,
+                rpc_session_id=rpc_session_id, attempts=attempts, source=sub.source,
             )
-            sub.rpc_calls += 1
             deadline = time.monotonic() + SUBTASK_TIMEOUT
             # 轮询过程态；awaiting-input 自动补一次"请按已知信息执行，缺失参数用合理默认值"
             while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
                 await asyncio.sleep(POLL_INTERVAL)
-                task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
+                task = await asyncio.wait_for(
+                    client.get_task(task_id=rpc_task_id, session_id=rpc_session_id), timeout=60
+                )
                 sub.rpc_calls += 1
             for rescue_round in range(2):
                 if task.status.state != TaskState.AwaitingInput:
                     break
                 # 代答携带原任务全文；第二轮追加执行指令强制满足缺参判定
+                self._stage_done(task_id, stage_key, state="awaiting_input", attempts=attempts,
+                                 rpc_task_id=rpc_task_id, rpc_session_id=rpc_session_id)
                 supplement = f"Leader 代答，原任务全文：{text}\n（缺失参数请用研究领域的合理默认值直接执行，并在结果中注明假设。）"
                 if rescue_round == 1:
                     supplement += "\n请以上方补充后的完整文本为输入直接执行。"
                 try:
                     task = await asyncio.wait_for(
-                        client.continue_task(task_id=task_id, session_id=session_id, user_input=supplement),
+                        client.continue_task(task_id=rpc_task_id, session_id=rpc_session_id,
+                                             user_input=supplement),
                         timeout=120,
                     )
                 except Exception as exc:  # noqa: BLE001
@@ -410,15 +744,21 @@ class Orchestrator:
                 deadline = time.monotonic() + SUBTASK_TIMEOUT  # 每轮救援重置超时
                 while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
                     await asyncio.sleep(POLL_INTERVAL)
-                    task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
+                    task = await asyncio.wait_for(
+                        client.get_task(task_id=rpc_task_id, session_id=rpc_session_id), timeout=60
+                    )
                     sub.rpc_calls += 1
 
             sub.state = str(task.status.state)
             if task.status.state == TaskState.AwaitingCompletion:
                 sub.output = self._collect_products(task)
-                task = await asyncio.wait_for(client.complete_task(task_id=task_id, session_id=session_id), timeout=60)
+                task = await asyncio.wait_for(
+                    client.complete_task(task_id=rpc_task_id, session_id=rpc_session_id), timeout=60
+                )
                 sub.rpc_calls += 1
                 sub.state = str(task.status.state)
+            elif task.status.state == TaskState.Completed:
+                sub.output = self._collect_products(task) or sub.output
             elif task.status.state != TaskState.Completed:
                 sub.error = self._collect_data_items(task) or f"终态 {task.status.state}"
         except asyncio.TimeoutError:
@@ -429,8 +769,38 @@ class Orchestrator:
             sub.error = str(exc)
         finally:
             sub.duration_ms = int((time.monotonic() - t0) * 1000)
-            await client.close()
+            self._stage_done(
+                task_id, stage_key, state=self._state_name(sub.state), output=sub.output,
+                error=sub.error, duration_ms=sub.duration_ms, attempts=attempts,
+                rpc_calls=sub.rpc_calls, source=sub.source,
+                rpc_task_id=rpc_task_id, rpc_session_id=rpc_session_id,
+            )
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception:  # noqa: BLE001 — 关闭失败不能覆盖任务结果
+                    log.warning("[subtask] client close failed", exc_info=True)
         return sub
+
+    @staticmethod
+    def _state_name(state: str) -> str:
+        name = str(state).split(".")[-1].lower()
+        return {
+            "accepted": "running",
+            "working": "running",
+            "awaitinginput": "awaiting_input",
+            "awaitingcompletion": "awaiting_completion",
+            "completed": "completed",
+            "failed": "failed",
+            "canceled": "cancelled",
+            "rejected": "failed",
+        }.get(name, name)
+
+    @staticmethod
+    def _task_missing(exc: BaseException) -> bool:
+        """AIP SDK 把 -32001/404 包成普通 Exception；只认这些明确信号，网络抖动不算丢任务。"""
+        text = str(exc).lower()
+        return any(marker in text for marker in ("-32001", "task not found", "not found", "404"))
 
     @staticmethod
     def _collect_products(task: Any) -> str:

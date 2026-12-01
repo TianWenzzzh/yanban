@@ -11,6 +11,11 @@ dependencies = [
     "pymupdf>=1.28.2",
 ]
 
+[project.optional-dependencies]
+agentarts = [
+    "mcp>=2.3,<3",
+]
+
 [tool.uv.sources]
 acps-sdk = { path = "../ACPs-community/acps-sdk", editable = true }
 

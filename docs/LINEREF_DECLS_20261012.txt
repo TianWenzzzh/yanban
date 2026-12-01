@@ -1,0 +1,43 @@
+# 申报头｜文档行号引用族（越界零容忍；空行/找不到走这一张表）
+# 生成方式｜由 输出/_scratch/r312_p197_gen_lineref_decls.py 从一次只读测量生成，条数与分档数由同一次算出
+# 判据形状｜闸门 code/yanban/tests2/test_doc_line_refs.py 加载本表：每条申报都要对上实况的档；反过来此刻实况里新出现一条未申报的空行/找不到就红；越界档**不许出现在本表里**（上限 0）
+# 解析根｜受管前缀复用主门 resolve → 本仓相对路径 → 包根相对路径 → 本仓内 basename 唯一命中；歧义（本仓内同名多处）不按 basename 硬猜，落进 missing 并注明候选
+# 条数＝38｜blank＝20｜missing＝18｜range 上限＝0｜undecodable＝0
+# 申报｜文档＝AUDIT_FINDINGS.md｜文档行＝42｜引用＝engine.py:35｜档＝blank｜理由＝该行是空行（目标实有 473 行；最近非空在上33 行）
+# 申报｜文档＝HIGHER_FORM_ANALYSIS_20260930.md｜文档行＝169｜引用＝report.py:167｜档＝blank｜理由＝该行是空行（目标实有 477 行；最近非空在上166 行）
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝2883｜引用＝dialogue_manager.py:386｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上384 行）
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝2884｜引用＝mentor.py:944｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上942 行）
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝3992｜引用＝mentor.py:889｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上888 行）
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝5523｜引用＝router.py:132｜档＝blank｜理由＝该行是空行（目标实有 833 行；最近非空在上131 行）
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝4｜引用＝mentor.py:797｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上795 行）
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝74｜引用＝companion/conversation/dialogue_manager.py:376｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上375 行）
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝444｜引用＝providers/base.py:43｜档＝blank｜理由＝该行是空行（目标实有 199 行；最近非空在上42 行）
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝492｜引用＝companion/conversation/dialogue_manager.py:124｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上123 行）
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝705｜引用＝dialogue_manager.py:386｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上384 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝118｜引用＝companion/conversation/dialogue_manager.py:395｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上394 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝123｜引用＝companion/conversation/mentor.py:797｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上795 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝123｜引用＝companion/conversation/mentor.py:837｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上836 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝459｜引用＝companion/intent/extractor.py:91｜档＝blank｜理由＝该行是空行（目标实有 343 行；最近非空在上90 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝469｜引用＝companion/conversation/dialogue_manager.py:124｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上123 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝469｜引用＝tests2/test_doc_evidence_paths.py:24｜档＝blank｜理由＝该行是空行（目标实有 276 行；最近非空在上23 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝592｜引用＝mentor.py:797｜档＝blank｜理由＝该行是空行（目标实有 1278 行；最近非空在上795 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝1810｜引用＝dialogue_manager.py:190｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上189 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝2293｜引用＝companion/conversation/dialogue_manager.py:125｜档＝blank｜理由＝该行是空行（目标实有 533 行；最近非空在上123 行）
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝2606｜引用＝probe_scored_rubric.py:187｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/probe_scored_rubric.py、D:/AIC智能体互联/输出/scripts/probe_scored_rubric.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝4152｜引用＝probe_rubric_live.py:27｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/probe_rubric_live.py、D:/AIC智能体互联/输出/scripts/probe_rubric_live.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝ITERATION_LOG.md｜文档行＝4152｜引用＝probe_matrix.py:22｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/probe_matrix.py、D:/AIC智能体互联/输出/scripts/probe_matrix.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝REMAINING_ISSUES.md｜文档行＝9｜引用＝NIGHT-RUN-PROMPT.md:50｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/NIGHT-RUN-PROMPT.md）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝4｜引用＝sync_cloud.py:14｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/sync_cloud.py、D:/AIC智能体互联/输出/scripts/sync_cloud.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝70｜引用＝gateway/registry.py:238｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/mcp-aip-gateway/gateway/registry.py、D:/AIC智能体互联/code/team-repo/mcp-aip-gateway/gateway/registry.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝RUNTIME_STATE.md｜文档行＝293｜引用＝check_cloud_drift.py:187｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/check_cloud_drift.py、D:/AIC智能体互联/输出/scripts/check_cloud_drift.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝107｜引用＝gateway/registry.py:238｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/mcp-aip-gateway/gateway/registry.py、D:/AIC智能体互联/code/team-repo/mcp-aip-gateway/gateway/registry.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝133｜引用＝ui_verify_r210_shape_live.mjs:122｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/ui_verify_r210_shape_live.mjs、D:/AIC智能体互联/输出/scripts/ui_verify_r210_shape_live.mjs）⇒ 那条引用指的不是本仓的码（同一条引用在该文档还出现在第 533 行）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝400｜引用＝acps-sdk/acps_sdk/aip/aip_identity.py:251｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/ACPs-community/acps-sdk/acps_sdk/aip/aip_identity.py、D:/AIC智能体互联/code/team-repo/ACPs-community/acps-sdk/acps_sdk/aip/aip_identity.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝400｜引用＝aip_rpc_client.py:148｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/ACPs-community/acps-sdk/acps_sdk/aip/aip_rpc_client.py、D:/AIC智能体互联/code/team-repo/ACPs-community/acps-sdk/acps_sdk/aip/aip_rpc_client.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝439｜引用＝monitor-server/app/heartbeat/writer.py:53｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/ACPs-community/monitor-server/app/access/writer.py、D:/AIC智能体互联/code/ACPs-community/monitor-server/app/audit/writer.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝439｜引用＝acps_sdk/amp/models.py:115｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/ACPs-community/acps-sdk/acps_sdk/acs/models.py、D:/AIC智能体互联/code/ACPs-community/acps-sdk/acps_sdk/adp/models.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝445｜引用＝acps_sdk/aip/aip_rpc_server.py:90｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/ACPs-community/acps-sdk/acps_sdk/aip/aip_rpc_server.py、D:/AIC智能体互联/code/team-repo/ACPs-community/acps-sdk/acps_sdk/aip/aip_rpc_server.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝471｜引用＝companion/xxx.py:124｜档＝missing｜理由＝整棵工作空间都找不到该文件名 ⇒ 多半是事后清掉的一次性探针/旧文档（当初点过什么，无盘上证据）
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝591｜引用＝sync_cloud.py:14｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/sync_cloud.py、D:/AIC智能体互联/输出/scripts/sync_cloud.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝891｜引用＝probe_r279_firstcol_dist.py:229｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/probe_r279_firstcol_dist.py、D:/AIC智能体互联/输出/scripts/probe_r279_firstcol_dist.py）⇒ 那条引用指的不是本仓的码
+# 申报｜文档＝UNDERMIND_BORROW.md｜文档行＝1327｜引用＝ui_state_pair_server_r259.py:88｜档＝missing｜理由＝本仓没有这个文件；工作空间里同名件在别处（D:/AIC智能体互联/code/team-repo/ops/ui_state_pair_server_r259.py、D:/AIC智能体互联/输出/scripts/ui_state_pair_server_r259.py）⇒ 那条引用指的不是本仓的码

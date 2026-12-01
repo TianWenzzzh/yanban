@@ -58,7 +58,7 @@ class Spy:
     def __init__(self):
         self.args = []
 
-    async def __call__(self, topic, limit):
+    async def __call__(self, topic, limit, year_range=None):
         self.args.append((topic, limit))
         return "SPY-OUTPUT"
 

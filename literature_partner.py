@@ -14,10 +14,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import re
+import sqlite3
+import threading
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -36,7 +41,9 @@ from acps_sdk.aip.aip_rpc_server import (
 from acps_sdk.amp import AccessEmitter, HeartbeatEmitter
 from fastapi import FastAPI
 
-from sources import multi_source_search
+import logging  # noqa: E402
+
+from sources import failure_kind, multi_source_search, outward_text  # noqa: E402
 
 # 平台分配的正式 AIC。轮 309 第二次身份迁移：1.5.1 记录审批通过时平台授予的新 AIC（现读公开
 # discovery：`输出/证据/轮309/discovery_1DHO_原卡.json`）。上一版那颗 …1022（1.5.0）已随版本作废——
@@ -108,9 +115,19 @@ def _input_text(command: TaskCommand) -> str:
     return ""
 
 
+# 「条件变更／续找／复述」这一类说法里的动词不是主题的一部分（轮 312 探针
+# `输出/_logs/r312_p276_probe_followup_topic.log`：改前 `改成近三年的`→候选「改成」、
+# `再多给 4 篇`→「再多给」、`总结一下上一批`→「总结上一批」、`继续找`→「继续」，
+# 而产品的 `_topic_ok` 只量长度与壳词，挡不住这类**动词残片**）。
+# 这一支不收口，用例 09 的追加句就会拿着半个动词去检索、永远轮不到会话继承。
+_CHANGE_VERBS = ("改成|换成|改为|调成|改一下|只要|再多给|再给|再来|再多|再找|继续找|继续|接着找|接着"
+                 "|总结一下|总结|归纳|概括|上一批|刚才那些|哪几篇|那几篇|这些里|更多")
+
+
 def _strip_candidate(text: str) -> str:
     """剥掉指令词后的**候选**主题——它只是候选，能不能当主题要过产品自己的谓词（见 `_extract_topic`）。"""
-    t = re.sub(r"帮我|请|找|检索|查找|搜索|调研|梳理|整理|一下|关于|方向的|文献|论文|综述|框架|开题|报告|近?五?三?年|\d+\s*篇", "", text)
+    t = re.sub(r"帮我|请|找|检索|查找|搜索|调研|梳理|整理|一下|关于|方向的|文献|论文|综述|框架|开题|报告"
+               r"|近?五?三?年|\d+\s*篇|" + _CHANGE_VERBS, "", text)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -128,7 +145,7 @@ def _strip_candidate(text: str) -> str:
 #      外部调用方于是拿到"被造出来的主题 + 一列论文"。宁缺毋造：抽不出规则可认的主题就回「请补充研究主题」。
 #      已知代价（普查 `输出/_logs/r301_a7_llm_census.log`：12 条含真请求词的候选里 LLM 能救回 10）
 #      ⇒ 这 10 条现在会被反问主题而不是给结果；要不要接回来是**产品口径**，等拍板（未决 64 未关闭）。
-from companion.intent.extractor import _topic_ok, capture_topic  # noqa: E402
+from companion.intent.extractor import _topic_ok, capture_topic, year_range  # noqa: E402
 
 
 # 🔴 轮 311 实测（E5，`输出/_scratch/r311_p14_measure_quoted_echo.py`）：网关把请求包进 JSON 信封时，
@@ -234,7 +251,10 @@ def _request_clauses(text: str) -> list[str]:
 #    后者会误删用户自己用引号括起来的真实主题（队长 §2.4 点名的风险；实测两面都在同日志的 S5/S6：
 #    现况并没有删引号内容，真删了反成新缺陷，所以这里只摘自己的话、不摘引号）。
 _OUR_PHRASES = ("请补充研究主题", "我把你说的收成", "主题的尺子", "换个更窄的名词短语",
-                "也可以直接", "不必重发", "例如「")
+                "也可以直接", "不必重发", "例如「",
+                # 轮 312 用例 09：会话继承也会把我们自己的话发出去，调用方同样可能原样并回下一轮
+                # ⇒ 这些锚点必须一起进回声表，否则「沿用上一轮主题『X』」里的 X 会被下一轮当新主题。
+                "本会话接续", "这个会话在我这一侧没有上一轮记录", "相对上一批")
 _ECHO_REGION = re.compile("(?:" + "|".join(re.escape(p) for p in _OUR_PHRASES) + r")[^。；）]*[。；）]?")
 # 🔴 引号是**谁的**，决定这一刀停在哪（队长 §2.4 点名的误删风险；实测 E1/E2：用户把我们的兜底句括在
 #    自己的引号里引述时，`[^。；）]*` 一路吃到句末，把他后半句的真需求一起摘走 ⇒ 该检索的被反问）。
@@ -322,9 +342,305 @@ async def _extract_topic(text: str) -> str:
     return ""
 
 
-async def _search(topic: str, limit: int) -> str:
-    """多源学术检索（sources.py：Crossref 主力 + arXiv 并行补充），返回结构化 Markdown 清单。"""
-    return await multi_source_search(topic, limit=min(limit, 20), budget_s=SEARCH_BUDGET_S)
+# ─────────────────────────────────────────────────────────────
+# 跨轮会话状态 —— 队长 §5 用例 09（改年份 / 续找 / 总结上一批）
+#
+# 🔴 键是 `command.sessionId`，**不是** taskId：SDK 那张任务表是进程内按 taskId 存的
+#    （`acps_sdk/aip/aip_rpc_server.py:170` `_tasks: Dict[str, TaskResult]`），同一会话里调用方
+#    换一发 taskId 就接不上；而一次会话的多发指令带的是同一个 sessionId
+#    （`partner_base.py:255` 拿它配「1 次调用」的对应关系）。
+# P1-A（2026-11-01）：状态落 Partner 本地 SQLite，默认 `data/group_sessions.db`（容器内 `/app/data/…`），
+#    compose 给 literature 挂 `literature-data` 命名卷 ⇒ recreate 不再丢。
+#    🔴 仍然不写网页后端那份 `yanban.db`：两边不是同一个文件，写两边就是两条活副本。
+#    要跨端共享应另开“后端 API”方案，不在本轮。读的权威只有本地库（`_session_peek` 现读），
+#    `_sessions` 只剩“把两层一起抹掉”的手柄；测试里 `clear()` ＝ 重部署且卷一起销毁，不是“重启卷还在”。
+# ─────────────────────────────────────────────────────────────
+_SESSION_TTL_S = 1800     # 30 分钟没动静就当这一会话结束了
+_SESSION_CAP = 64         # 只留最近 64 个会话，每份带一段清单文本
+_MORE_STEP = 5            # 「再多找几篇」没写数字时一次加的量
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _default_group_db_path() -> Path:
+    env = os.environ.get("YANBAN_GROUP_STATE_DB", "").strip()
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parent / "data" / "group_sessions.db"
+
+
+class GroupSessionStore:
+    """Partner 自己的群组会话表；只写本地库，不碰网页后端的 yanban.db。"""
+
+    def __init__(self, db_path: str | Path | None = None,
+                 ttl_s: int = _SESSION_TTL_S, cap: int = _SESSION_CAP) -> None:
+        self.path = Path(db_path) if db_path else _default_group_db_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.ttl_s = ttl_s
+        self.cap = cap
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        with self._lock:
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS group_sessions ("
+                "session_id TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_group_sessions_updated ON group_sessions(updated_at)"
+            )
+            self.conn.commit()
+
+    def put(self, session_id: str, rec: dict, now: str | None = None) -> None:
+        now = now or _utcnow()
+        payload = {k: v for k, v in (rec or {}).items() if k != "t"}
+        with self._lock:
+            try:
+                self.conn.execute(
+                    "INSERT INTO group_sessions(session_id, state_json, updated_at) VALUES (?,?,?) "
+                    "ON CONFLICT(session_id) DO UPDATE SET state_json=excluded.state_json, "
+                    "updated_at=excluded.updated_at",
+                    (session_id, json.dumps(payload, ensure_ascii=False), now),
+                )
+                self.conn.execute(
+                    "DELETE FROM group_sessions WHERE session_id NOT IN ("
+                    "SELECT session_id FROM group_sessions ORDER BY updated_at DESC, rowid DESC LIMIT ?)",
+                    (self.cap,),
+                )
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+
+    def get(self, session_id: str | None, now: str | None = None) -> dict | None:
+        if not session_id:
+            return None
+        now_dt = _parse_dt(now) if now else datetime.now(timezone.utc)
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT state_json, updated_at FROM group_sessions WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return None
+            updated = _parse_dt(row["updated_at"])
+            if updated is None or (now_dt - updated).total_seconds() > self.ttl_s:
+                self.conn.execute("DELETE FROM group_sessions WHERE session_id=?", (session_id,))
+                self.conn.commit()
+                return None
+            rec = json.loads(row["state_json"] or "{}")
+            rec["updated_at"] = row["updated_at"]
+            return rec
+
+    def clear(self) -> None:
+        with self._lock:
+            try:
+                self.conn.execute("DELETE FROM group_sessions")
+                self.conn.commit()
+            except sqlite3.ProgrammingError:
+                # 测试里先 close 再由旧缓存 clear 清表：已关闭不算失败。
+                return
+
+    def count(self) -> int:
+        with self._lock:
+            row = self.conn.execute("SELECT COUNT(*) AS n FROM group_sessions").fetchone()
+            return int(row["n"])
+
+    def close(self) -> None:
+        with self._lock:
+            self.conn.close()
+
+
+_session_db: GroupSessionStore | None = None
+
+
+def _get_session_db() -> GroupSessionStore:
+    global _session_db
+    if _session_db is None:
+        _session_db = GroupSessionStore()
+    return _session_db
+
+
+class _SessionCache(OrderedDict):
+    """`clear()` 把内存与本地卷一起抹掉＝“重部署且卷销毁”；读路径不经过这里（见 `_session_peek`）。"""
+
+    def clear(self) -> None:
+        super().clear()
+        if _session_db is not None:
+            _session_db.clear()
+
+
+_sessions: "OrderedDict[str, dict]" = _SessionCache()
+
+_SUMMARIZE_R = re.compile(r"总结|归纳|概括|上一批|刚才那些|这些里|这几篇|哪几篇|哪些最")
+_MORE_R = re.compile(r"再(?:来|多|给|找|查|检索|要|加)|还有(?:吗|别的|其他)?|"
+                     r"继续(?:找|查|检索|给)|更多|换一批")
+_COUNT_R = re.compile(r"(\d+)\s*篇")
+# 🔴 这两条形是对 `sources._fmt` **实际发出来的行形状**的耦合，所以由常驻测试 S6 拿 `_fmt` 的真实
+#    返回值钉住：那边一改形状，这里摘不到条目，S6 立刻红——不许出现「静默摘不到 ⇒ 复述成 0 条」。
+_ENTRY_LINE = re.compile(r"^([0-9]+)\. \*\*(.+?)\*\*\s*$", re.M)
+_ENTRY_DETAIL = re.compile(r"^ {3}\[([^\]]+)\] ([^｜]*)｜([^｜]*)｜", re.M)
+
+
+def _session_store(sid: str, rec: dict) -> None:
+    """写内存（只为“两层一起抹”那个手柄）＋写本地库。
+    🔴 盘坏＝降级成“这一会话没有记录”，不许把整发检索打死：挂载只读／磁盘满这类故障，
+    代价应该是丢接续，不是丢能力（轮 312 的纯内存实现至少还能答，打死它是 P1-A 自己引入的新风险）。"""
+    if not sid:
+        return
+    _sessions[sid] = rec
+    _sessions.move_to_end(sid)
+    while len(_sessions) > _SESSION_CAP:
+        _sessions.popitem(last=False)
+    try:
+        _get_session_db().put(sid, rec)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("群组会话落盘失败（这一会话的接续从这轮起丢掉）：%r", exc)
+
+
+def _session_peek(sid: str | None) -> dict | None:
+    """上一轮记录只认盘；没有／过期／盘坏一律 None ⇒ 调用方走「问主题」，绝不猜。
+    🔴 盘坏时**不**退回内存那层：宁可多问一句，也不要“内存说记得、盘上没记录”两条口径。"""
+    if not sid:
+        return None
+    try:
+        rec = _get_session_db().get(sid)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("群组会话读盘失败（当成没有上一轮）：%r", exc)
+        return None
+    if rec is not None:
+        _sessions[sid] = rec
+    return rec
+
+
+def _titles_of(md: str) -> list[str]:
+    return [t for _i, t in _ENTRY_LINE.findall(md or "")]
+
+
+def _limit_for(raw: str, prior: dict | None, more: bool) -> int:
+    """这一轮要几条。三条口子分开算，避免「改成近三年」被顺手加量：
+    续找 ⇒ 上一轮的量 + 本轮点明的数（没写数就 + `_MORE_STEP`）；写了数 ⇒ 就用那个数；否则 10（轮 311 旧值）。"""
+    m = _COUNT_R.search(raw or "")
+    n = int(m.group(1)) if m else None
+    if more:
+        return (prior["limit"] if prior else 10) + (n or _MORE_STEP)
+    if n:
+        return n
+    return prior["limit"] if prior else 10
+
+
+def _looks_like_followup(raw: str) -> bool:
+    """这句话是不是「接着上一轮说」的形状（点明年份窗／要更多／让复述），本身没有新主题。
+    🔴 只有这个形状才配说"这一会话没有上一轮记录"：首句没主题与"记录丢了"是两回事，
+       把前者也说成后者会让调用方以为我们记得却又装忘（第一轮就该是普通的反问主题）。"""
+    return bool(_SUMMARIZE_R.search(raw or "") or _MORE_R.search(raw or "") or year_range(raw))
+
+
+async def _resolve_turn(raw: str, sid: str | None) -> dict:
+    """这一轮到底要查什么。只有**这个会话我们真发过一轮**才继承，认不出形状的照旧反问。"""
+    topic = await _extract_topic(raw)
+    yr = year_range(raw)
+    if topic:
+        # 有新主题就是新起一轮：换题必须显式断开，不许把上一轮的年份窗/篇数混进来
+        return {"kind": "search", "topic": topic, "year": yr, "limit": _limit_for(raw, None, False)}
+    prior = _session_peek(sid)
+    if prior is None:
+        return {"kind": "none", "sid": bool(sid), "followup": _looks_like_followup(raw)}
+    if _SUMMARIZE_R.search(raw):
+        return {"kind": "summarize", "prior": prior}
+    more = bool(_MORE_R.search(raw))
+    if yr or more:
+        return {"kind": "search", "topic": prior["topic"], "year": yr or prior["year"],
+                "limit": _limit_for(raw, prior, more), "inherited": True, "prior": prior,
+                "why": "你这轮点明了新的年份窗" if yr else "你这轮要接着上一批再找"}
+    return {"kind": "none", "sid": bool(sid), "followup": False}
+
+
+def _turn_hint(raw: str, turn: dict) -> str:
+    """反问主题：分「这一句是追加句但这侧没有记录」和「压根没主题」两种话说。"""
+    if turn["kind"] == "none" and turn.get("sid") and turn.get("followup"):
+        return ("请补充研究主题：这一句我读成「接着上一轮」，但这个会话在我这一侧没有上一轮记录"
+                "（伙伴进程重启、或这一会话超过 30 分钟没动静就会清），我不替你猜一个主题。"
+                "请把主题再写一次，例如「检索多智能体协作的文献 5 篇」。")
+    return _topic_hint(raw)
+
+
+def _inherited_head(turn: dict) -> str:
+    """继承要说在脸面上——调用方得知道这一轮的主题不是它这句给的。
+    🔴 这一句不带括号也不分号，整句到句号为止：`_OUR_PHRASES` 的「本会话接续」锚点要能一次摘干净，
+       否则回声里剩下的那半截会被下一轮当成主题候选（轮 311 那个「尺子」就是这么来的）。
+    🔴 这里**不重复报**年份窗和篇数——那两个数由 `sources` 的「筛选条件」行给（一个数只留一个出处）。"""
+    return (f"本会话接续上一轮：沿用上一轮主题「{turn['topic']}」，"
+            f"因为这一句里没有新主题，{turn['why']}。")
+
+
+def _fresh_note(md: str, prior: dict | None) -> str:
+    """续找要说清这轮里有几条是新的——重复的照直说重复，不装作换了血。
+    🔴 句子必须以「相对上一批」这颗锚点**开头**：回声表是"锚点→句末界"一刀，锚点骑在句中会留下
+       前半截残片（实测改前留下「本轮 2 条，」，S8 就是钉这件事）。"""
+    now = _titles_of(md)
+    if not prior or not now:
+        return ""
+    before = set(prior.get("titles") or ())
+    fresh = [t for t in now if t not in before]
+    return f"相对上一批：本轮 {len(now)} 条，新增 {len(fresh)} 条，重复 {len(now) - len(fresh)} 条。"
+
+
+def _summarize(prior: dict) -> str:
+    """对**已发出去的那一份清单**做机械复述：不发检索、不调模型、不添新条目。"""
+    md = prior.get("list_md") or ""
+    titles = _titles_of(md)
+    head = "本会话接续上一轮：这是对上一批已给清单的复述，本轮没有再发检索。"
+    if not titles:
+        return (head + "但上一轮那发在我这边没有留下可复述的条目清单"
+                "（那一发是综述提纲，或者清单形状对不上我的摘取尺）。"
+                "要条目清单就点明主题再说一次，例如「检索多智能体协作的文献 5 篇」。")
+    details = _ENTRY_DETAIL.findall(md)
+    years = sorted({int(y) for y, _a, _v in details if y.isdigit()})
+    venues: dict[str, int] = {}
+    for _y, _a, v in details:
+        key = (v or "").strip() or "未知来源"
+        venues[key] = venues.get(key, 0) + 1
+    span = f"{years[0]}—{years[-1]}，{len(years)} 个不同年份" if years else "上一批里没有可核实的年份"
+    venue_line = "、".join(f"{k} {n} 条" for k, n in
+                           sorted(venues.items(), key=lambda kv: (-kv[1], kv[0]))) or "无来源标注"
+    listed = "\n".join(f"{i}. {t}" for i, t in enumerate(titles, 1))
+    return (f"{head}\n上一批（主题「{prior['topic']}」）共 {len(titles)} 条：\n"
+            f"- 年份跨度：{span}\n- 来源分布：{venue_line}\n- 条目：\n{listed}\n"
+            "要换条件再查，直接点明年份或篇数，例如「改成近三年」或「再多给 5 篇」。")
+
+
+def _record_turn(sid: str | None, turn: dict, skill: str, content: str) -> None:
+    """办成了的这一轮才进会话表（失败的轮次不许成为下一轮的「上一批」）。"""
+    if not sid:
+        return
+    _session_store(sid, {"t": time.monotonic(), "topic": turn["topic"], "year": turn["year"],
+                         "limit": turn["limit"], "skill": skill,
+                         "list_md": content if skill.endswith(".search") else "",
+                         "titles": _titles_of(content) if skill.endswith(".search") else []})
+
+
+async def _search(topic: str, limit: int, year_range=None) -> str:
+    """多源学术检索（sources.py：Crossref 主力 + arXiv 并行补充），返回结构化 Markdown 清单。
+
+    `year_range` 是用户点明的年份窗（轮 312 补的：以前只把「近三年」从主题里剥掉就当它不存在）。
+    """
+    return await multi_source_search(topic, limit=min(limit, 20), budget_s=SEARCH_BUDGET_S,
+                                     year_range=year_range)
 
 
 async def _await_within(coro, budget: float, what: str) -> str:
@@ -340,6 +656,23 @@ async def _await_within(coro, budget: float, what: str) -> str:
     except asyncio.TimeoutError as exc:
         raise asyncio.TimeoutError(
             f"{what}未在 {budget:.0f} 秒预算内完成，请直接重试一次（或把主题写窄一点）") from exc
+
+
+log = logging.getLogger("yanban.partner")
+
+
+def _failure_line(exc: BaseException) -> str:
+    """失败时回给调用方的那一句：**只分类，不外发原始异常**（队长 §4.1「移除…原始异常…低层诊断」）。
+
+    🔴 但不是把有用的话一起砍掉：`_await_within` 的预算那句、`sources` 的「所有数据源均不可用」那句，
+    是产品自己拟的、带下一步动作的原话，按形状白名单**一字不改**照发（`outward_text`）。
+    原始异常仍然记进服务端日志——不外发≠不记录，§4.4 要的是「记录实际错误分类」而不是把它藏起来。
+    """
+    ours = outward_text(exc)
+    if ours:
+        return ours
+    return (f"这一轮没能完成（{failure_kind(exc)}）。没有伪造结果，也不会把失败报成完成："
+            "请稍后重试一次，或把主题写窄一点再发。")
 
 
 async def _glm_review(topic: str, purpose: str) -> str:
@@ -385,63 +718,90 @@ def _with_sender(task: TaskResult) -> TaskResult:
     return task
 
 
-async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
-    if task:
-        return _with_sender(task)
-
-    raw = _input_text(command)
-    topic = await _extract_topic(raw)
-    is_review = _review_requested(raw)
-
+def _insufficient(raw: str, turn: dict) -> bool:
+    """这一句能不能办事：纯寒暄，或者既没给出新主题、也不是"复述上一批"那种形状。"""
     lowered = raw.strip().lower()
     is_greeting = (len(raw.strip()) <= 8 and lowered.rstrip("!！.?？") in {g for g in GREETINGS}) or any(
         lowered.startswith(g) for g in GREETINGS
     )
-    if len(topic) < 2 or is_greeting:
-        return _with_sender(TaskManager.create_task(
-            command,
-            initial_state=TaskState.AwaitingInput,
-            data_items=[TextDataItem(text=_topic_hint(raw))],
-        ))
+    return is_greeting or (not turn.get("topic") and turn["kind"] != "summarize")
 
-    task = TaskManager.create_task(command, initial_state=TaskState.Working)
+
+async def _fulfil(command: TaskCommand, task: TaskResult, raw: str, turn: dict) -> TaskResult:
+    """把这一轮办在**已经存在的那颗任务**上——Start 与 Continue 共用的同一条腿。
+
+    🔴 Continue 不许再走 `on_start(command, None)`：`TaskManager.create_task` 是按 taskId **原地覆盖**
+       `_tasks`，等于把原始 `start` 命令从 commandHistory 里抹掉；任务办完之后补一句寒暄，更会把
+       已经交付的清单整份换成 awaiting-input 的空任务（轮 312 实测 J2/J6，
+       `输出/_logs/r312_p290_probe_dispatch_replay_r312.log`；常驻判据
+       `tests2/test_partner_dispatch_replay_r312.py` D2/D3/D4）。
+    """
+    topic = turn.get("topic", "")
+    is_review = _review_requested(raw)
+    if task.status.state != TaskState.Working:
+        TaskManager.update_task_status(task.taskId, TaskState.Working)
+    head = ""
     try:
-        if is_review:
+        if turn["kind"] == "summarize":
+            # 复述已给过的清单：不发检索、不调模型，也不占调用预算
+            content, skill = _summarize(turn["prior"]), "yanban.literature.search"
+        elif is_review:
             content = await _await_within(_glm_review(topic, purpose=raw[:30]),
                                           CAPABILITY_BUDGET_S, "提纲生成")
             skill = "yanban.literature.review-framework"
         else:
-            m = re.search(r"(\d+)\s*篇", raw)
-            content = await _await_within(_search(topic, limit=int(m.group(1)) if m else 10),
+            if turn.get("inherited"):
+                head = _inherited_head(turn) + "\n"
+            content = await _await_within(_search(topic, limit=turn["limit"], year_range=turn["year"]),
                                           CAPABILITY_BUDGET_S, "文献检索")
             skill = "yanban.literature.search"
+            note = _fresh_note(content, turn.get("prior"))
+            head += (note + "\n") if note else ""
     except Exception as exc:  # noqa: BLE001
+        log.warning("能力调用失败（原始异常不外发，只回分类）：%r", exc, exc_info=True)
         return _with_sender(TaskManager.update_task_status(
-            task.taskId, TaskState.Failed, data_items=[TextDataItem(text=f"能力调用失败：{exc}")],
+            task.taskId, TaskState.Failed, data_items=[TextDataItem(text=_failure_line(exc))],
         ))
 
+    if turn["kind"] != "summarize":
+        # 只记办成了的那一轮；复述那一发不改会话状态（它没有新的主题/篇数/清单可记）
+        _record_turn(command.sessionId, turn, skill, content)
+    content = head + content
     TaskManager.set_products(
         task.taskId,
         [Product(id=f"{skill}-{task.taskId[:8]}", name=skill, dataItems=[TextDataItem(text=content)])],
     )
-    updated = TaskManager.update_task_status(task.taskId, TaskState.AwaitingCompletion)
-    return _with_sender(updated)
+    return _with_sender(TaskManager.update_task_status(task.taskId, TaskState.AwaitingCompletion))
+
+
+async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
+    if task:
+        # 重发的 Start（网关重试、重复回调）：返回现有快照，一次检索都不许多烧
+        return _with_sender(task)
+
+    raw = _input_text(command)
+    turn = await _resolve_turn(raw, command.sessionId)
+    if _insufficient(raw, turn):
+        return _with_sender(TaskManager.create_task(
+            command,
+            initial_state=TaskState.AwaitingInput,
+            data_items=[TextDataItem(text=_turn_hint(raw, turn))],
+        ))
+    task = TaskManager.create_task(command, initial_state=TaskState.Working)
+    return await _fulfil(command, task, raw, turn)
 
 
 async def on_continue(command: TaskCommand, task: TaskResult) -> TaskResult:
+    """continue＝"补充后的重试"：办在**同一颗**任务上，历史只追加、不重置。"""
     TaskManager.add_command_to_history(task.taskId, command)
     raw = _input_text(command)
-    topic = await _extract_topic(raw)
-    if len(topic) < 2:
-        return _with_sender(task)
-    # 复用 on_start 的执行逻辑（continue 视为补充后的重试）
-    result = await on_start(command, None)
-    if result.status.state == TaskState.AwaitingCompletion:
-        TaskManager.set_products(task.taskId, (result.products or []))
-        updated = TaskManager.update_task_status(task.taskId, TaskState.AwaitingCompletion)
-        return _with_sender(updated)
-    # 保留原 taskId，同步失败/拒绝态
-    return _with_sender(TaskManager.update_task_status(task.taskId, result.status.state, data_items=result.status.dataItems))
+    turn = await _resolve_turn(raw, command.sessionId)
+    if _insufficient(raw, turn):
+        # 信息不够就不动已经给出去那份：只补一条"还缺什么"的状态读数，状态本身不变
+        return _with_sender(TaskManager.update_task_status(
+            task.taskId, task.status.state, data_items=[TextDataItem(text=_turn_hint(raw, turn))],
+        ))
+    return await _fulfil(command, task, raw, turn)
 
 
 handlers = CommandHandlers(
@@ -481,24 +841,33 @@ from acps_sdk.aip import GroupPartnerMqClient, RabbitMQRequest, RabbitMQResponse
 group_clients: dict[str, GroupPartnerMqClient] = {}
 
 
-async def _run_capability(raw: str) -> tuple[str, str]:
+async def _run_capability(raw: str, sid: str | None = None) -> tuple[str, str]:
     """复用现有能力执行群组任务。返回 (产物内容, 技能id)。
 
     群组那条也要有预算：MQ 里的任务指令没有人在同步等，但一条永远不回来的能力
     会把那颗客户端占住，而且平台侧看我们就是"接了任务不交付"。
+
+    轮 312：`sid` 是这一发的 `command.sessionId`——群组路径同样要能接续上一轮（用例 09 的
+    「换一发 taskId 也算同一会话」在这一支更常见，因为广播里 taskId 每发都换）。
+    🔴 认不出主题时仍抛那枚契约原文「请补充研究主题」：这句在外发白名单里（台账 83 的同源腿），
+       换成整段提示词会让 `_failure_line` 走通用分支，调用方反而拿不到下一步动作。
     """
-    topic = await _extract_topic(raw)
-    is_review = _review_requested(raw)
-    if not topic or len(topic) < 2:
+    turn = await _resolve_turn(raw, sid)
+    topic = turn.get("topic", "")
+    if turn["kind"] == "summarize":
+        return _summarize(turn["prior"]), "yanban.literature.search"
+    if not topic:
         raise ValueError("请补充研究主题")
-    if is_review:
+    if _review_requested(raw) and not turn.get("inherited"):
         return (await _await_within(_glm_review(topic, purpose=raw[:30]),
                                     CAPABILITY_BUDGET_S, "提纲生成"),
                 "yanban.literature.review-framework")
-    m = re.search(r"(\d+)\s*篇", raw)
-    return (await _await_within(_search(topic, limit=int(m.group(1)) if m else 10),
-                                CAPABILITY_BUDGET_S, "文献检索"),
-            "yanban.literature.search")
+    content = await _await_within(_search(topic, limit=turn["limit"], year_range=turn["year"]),
+                                  CAPABILITY_BUDGET_S, "文献检索")
+    _record_turn(sid, turn, "yanban.literature.search", content)
+    head = (_inherited_head(turn) + "\n") if turn.get("inherited") else ""
+    note = _fresh_note(content, turn.get("prior"))
+    return head + ((note + "\n") if note else "") + content, "yanban.literature.search"
 
 
 async def _on_group_task(command: TaskCommand, is_mentioned: bool) -> None:
@@ -530,7 +899,7 @@ async def _on_group_task_inner(command: TaskCommand, is_mentioned: bool) -> None
         await client.accept_task(command.taskId, command.sessionId)
         await client.start_working(command.taskId, command.sessionId)
         try:
-            content, skill = await _run_capability(_input_text(command))
+            content, skill = await _run_capability(_input_text(command), command.sessionId)
             product = Product(
                 id=f"{skill}-{command.taskId[:8]}",
                 name=skill,
@@ -538,7 +907,8 @@ async def _on_group_task_inner(command: TaskCommand, is_mentioned: bool) -> None
             )
             await client.submit_for_completion(command.taskId, command.sessionId, [product])
         except Exception as exc:  # noqa: BLE001
-            await client.fail_task(command.taskId, command.sessionId, f"能力调用失败：{exc}")
+            log.warning("群组能力调用失败（原始异常不外发，只回分类）：%r", exc, exc_info=True)
+            await client.fail_task(command.taskId, command.sessionId, _failure_line(exc))
     elif command.command == TaskCommandType.Complete:
         await client.complete_task(command.taskId, command.sessionId)
     elif command.command == TaskCommandType.Cancel:

@@ -56,6 +56,7 @@ def test_corpus_shape_bans_are_not_dead_rules():
     """形状禁令自己也要有活性探针：禁令里的词真的出现在抽取结果里才算抓到东西，
     全仓一个都不认得的话，`shape_ok` 就是恒真的装饰。"""
     assert extractor.capture_topic("我的研究方向是联邦学习中的隐私保护").startswith(BAD_PREFIX) is False
+    assert extractor.capture_topic("我想研究的主要方向是联邦学习") == "联邦学习"
     for prefix in BAD_PREFIX[:3]:
         assert not shape_ok(prefix + "联邦学习"), f"前缀壳 {prefix} 没被形状判据拦住"
     for suffix in BAD_SUFFIX[:2]:
@@ -70,10 +71,8 @@ def test_residue_rule_rejects_question_tails_but_not_real_topics():
     from companion.intent.extractor import _topic_ok
     for bad in ("否有意义", "会不会过审", "能不能毕业", "是不是真的"):
         assert not _topic_ok(bad), f"疑问残渣没拦住：{bad}"
-    for good in ("不确定性量化", "没有标注的数据集", "不可靠通信下的感知"):
+    for good in ("不确定性量化", "没有标注的数据集", "不可靠通信下的感知", "否定识别"):
         assert _topic_ok(good), f"真主题被误杀：{good}"
-    # 已知窄处（记下来不粉饰）：`^否` 是前缀判，真以"否"开头的术语会被一起拦掉。
-    # 外部池 352 条里没见到这种词，等真出现再按词表放行，不现在猜。
 
 
 def test_llm_only_list_is_not_stale():

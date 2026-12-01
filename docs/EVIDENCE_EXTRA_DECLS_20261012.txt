@@ -1,0 +1,36 @@
+# 扩展名盲区申报清单｜轮 312 建表｜常驻判据＝tests2/test_doc_evidence_extra_exts.py｜台账 未决 84 ③a、86
+#
+# 为什么要有这份文件：常驻门 `tests2/test_doc_evidence_paths.py` 的 `PATH_RE` 只认六个扩展名
+#   （py/mjs/log/png/jsonl/md），于是「带 输出/、docs/、code/ 前缀但扩展名是 txt/json/db/zip/…」这一族
+#   证据路径**从没被任何一层看过**。轮 312 现读（加词尾边界后）：本仓 23 份文档里这一族 148 处点名
+#   （去重 131 条），其中 16 处此刻不在盘上（去重 15 条）。把扩展名直接补进 `PATH_RE` 会让这道门
+#   **出生即红 15 处**，而最便宜的消红动作又会变成"再放宽一次断言"——所以只能走申报制：
+#   每条红必须有"路径＋档＋一句理由＋出处"，且**反向也要判**（申报"不在盘上"的那条哪天真出现了，
+#   就红在「申报与实况不符」，逼人来把这条删掉或改口）。
+#
+# 档只有两种，语义不同，不许混：
+#   clean ＝ 那一轮的一次性测量件，用完就删；今天不在盘上属预期，但**消失于哪一次没有逐条核过**，
+#            所以理由栏只写"不在盘上"这一实测，不编成因（编成因就是这份清单自己犯它要登记的错）。
+#   typo   ＝ 文档里那个名字**写错了**（真缺陷，不是豁免）。这一档的条数被下面的头行钉死为上限，
+#            涨一条就红一次——它必须被看见，而不是被"申报"盖掉。
+#
+# 语法（判据按行解析，畸形行＝当场红，不静默跳过）：
+#   # 申报｜路径＝<带前缀路径>｜档＝clean|typo｜理由＝<一句话>｜出处＝<点名它的文档>
+# 现读来源（可复算）：输出/_logs/r312_p162_measure_extra_for_decls.log（探针 输出/_scratch/r312_p122_measure_extra_fixed.py）
+#
+# 申报头｜条数＝15｜typo＝1｜typo上限＝1
+# 申报｜路径＝输出/_scratch/r218_sample_1.json｜档＝clean｜理由＝轮 218 一次性样本件，2026-10-12 现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r221_bubble_raw.json｜档＝clean｜理由＝轮 221 气泡图原始读数件，现读不在盘上（消失于哪一次未逐条核）｜出处＝RUNTIME_STATE.md、UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r245_marks_bubble.json｜档＝clean｜理由＝轮 245 标记气泡原始件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r248_residue_matrix_v2.json｜档＝clean｜理由＝轮 248 残差矩阵一次性件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r249_residue_visible.json｜档＝clean｜理由＝轮 249 可见残差一次性件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r253_inject_dup.json｜档＝clean｜理由＝轮 253 植入去重实验件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r255_empty_query.json｜档＝clean｜理由＝轮 255 空查询实验件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r256_list_surface.json｜档＝clean｜理由＝轮 256 列表面实验件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r257_transition_pair_selftest.json｜档＝clean｜理由＝轮 257 自测件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r259_handoff.json｜档＝clean｜理由＝轮 259 交接实验件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r261_p0_viewport_run2.json｜档＝clean｜理由＝轮 261 P0 视口第二遍读数，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r262_cause_cause.json｜档＝clean｜理由＝轮 262 归因实验件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r263b_copy.db｜档＝clean｜理由＝轮 263b 数据库副本夹具，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝输出/_scratch/r263b_state.json｜档＝clean｜理由＝轮 263b 状态快照件，现读不在盘上（消失于哪一次未逐条核）｜出处＝UNDERMIND_BORROW.md
+# 申报｜路径＝code/yanban/docs/evidence/g99_plan_ab_n24.txt｜档＝typo｜理由＝编号错一格：同目录同名后缀只有 g100_plan_ab_n24.txt，同文档另一处用的就是它 ⇒ 真缺陷不是清理｜出处＝ITERATION_LOG.md（第 4030 行点名 g99、第 4085 行用 g100），台账 未决 84 ③＋UNDERMIND_BORROW.md（台账 未决 87 ⑤ 点名，2026-10-12）

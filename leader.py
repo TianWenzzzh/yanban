@@ -9,6 +9,7 @@ CLI：uv run python leader.py "研究问题"（同步跑完打印报告）
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +19,8 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from orchestrator import Orchestrator
+
+log = logging.getLogger("yanban.leader")
 
 # 研伴 2.0 认知层（feature/companion-2.0）：/companion/* 全部端点
 try:
@@ -39,6 +42,12 @@ orch: Orchestrator | None = None
 async def lifespan(app: FastAPI):
     global orch
     orch = Orchestrator(CONFIG)
+    try:
+        resumed = await orch.resume_inflight()
+        if resumed:
+            log.info("resume_inflight scheduled %s task(s)", resumed)
+    except Exception:  # noqa: BLE001 — 恢复失败不能拖垮整个服务
+        log.exception("resume_inflight failed; continuing with an empty resume set")
     yield
 
 
@@ -59,14 +68,20 @@ if _HAS_COMPANION:
 
 class SubmitBody(BaseModel):
     query: str
+    client_request_id: str | None = None
 
 
 @app.post("/task")
 async def submit_task(body: SubmitBody) -> dict:
     if not body.query.strip():
         raise HTTPException(400, "query 不能为空")
-    task_id = await orch.submit(body.query.strip())
+    task_id = await orch.submit(body.query.strip(), client_request_id=body.client_request_id)
     return {"task_id": task_id}
+
+
+@app.get("/tasks")
+async def list_tasks(status: str | None = None, limit: int = 50) -> dict:
+    return {"items": await orch.list_tasks(status=status, limit=limit)}
 
 
 @app.get("/task/{task_id}")
@@ -81,7 +96,8 @@ async def get_task(task_id: str) -> dict:
         "plan": r.plan,
         "subresults": [
             {"partner": s.partner, "state": s.state, "duration_ms": s.duration_ms,
-             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source}
+             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source,
+             "stage_key": s.stage_key}
             for s in r.subresults
         ],
         "final_report": r.final_report,
@@ -89,6 +105,14 @@ async def get_task(task_id: str) -> dict:
         "error": r.error,
         "elapsed_ms": int((r.finished_at or 0) and (r.finished_at - r.started_at) * 1000),
     }
+
+
+@app.get("/task/{task_id}/events")
+async def task_events(task_id: str, limit: int = 200) -> dict:
+    task = await orch.get(task_id)
+    if task is None:
+        raise HTTPException(404, "task 不存在")
+    return {"task_id": task_id, "items": await orch.list_events(task_id, limit=limit)}
 
 
 @app.get("/debug")

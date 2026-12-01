@@ -2290,3 +2290,173 @@ def test_the_honesty_clauses_are_not_exempted_by_shape_priority():
     assert line is not None, "SYSTEM 里没有那句形态优先"
     assert "不让位" in line, line
     assert "依据" in line and "角标" in line, line
+
+
+# ── P1-B 那一格：订阅 → 只报新 → 不重复 → 零模型调用（2026-11-01 补） ─────────────
+def test_p1b_subscription_reports_only_new_across_a_reconnect_with_zero_llm(monkeypatch):
+    """验收格逐条判：①只报没见过的 DOI ②同一批第二遍不许重复报 ③全程零模型调用
+    ④已见集在盘上——连接重开（≈ 进程重启／新 worker）后不许把旧论文当新的再报一遍。
+    🔴 第④条是本模块自己的耦合：`subscriptions` 的`seen_json` 存 SQLite，
+    「以后有新文献告诉我」最怕的就是重启后把上周那批重新报一次。
+    零网络靠打桩 `engine.search_for_intent`（默认 searcher 走的就是它），零模型靠给 `llm` 三颗入口装门。"""
+    import uuid
+
+    import llm
+
+    from companion import db
+    from companion.memory import subscriptions as subs
+
+    calls: list[str] = []
+
+    def boom(*a, **kw):
+        calls.append("llm")
+        raise AssertionError("订阅检查不许惊动模型")
+
+    for name in ("chat", "chat_json", "chat_stream"):
+        monkeypatch.setattr(llm, name, boom)
+
+    # 🔴 现场实测（全量跑）：本文件里有邻居把 `db._CONN` 留在它自己的临时库上（`DB_PATH` 被
+    #    monkeypatch 正确还原，`_CONN` 却没有），于是「写进去的那台」和「重开后读的那台」不是同一个文件。
+    #    本条不依赖全局状态：开局认下当下这台库，并在自己前后各强制一次重开。
+    path = db.DB_PATH
+    monkeypatch.setattr(db, "_CONN", None)
+
+    pid = "t-p1b-" + uuid.uuid4().hex[:8]
+    corpus = [[{"title": "Multimodal phishing detection", "doi": "10.9/p1b", "year": 2024,
+                "venue": "Crossref", "citation_count": 2}],
+              [{"title": "Multimodal phishing detection", "doi": "10.9/p1b", "year": 2024,
+                "venue": "Crossref", "citation_count": 2},
+               {"title": "Contrastive phishing network", "doi": "10.9/p1c", "year": 2025,
+                "venue": "Crossref", "citation_count": 0}]]
+    box = {"i": 0}
+
+    def fake_search(intent, limit=8):
+        got = corpus[min(box["i"], len(corpus) - 1)]
+        box["i"] += 1
+        return got
+
+    monkeypatch.setattr(engine, "search_for_intent", fake_search)
+
+    made = subs.add(pid, "phishing detection")
+    a = subs.check(pid, made["id"])
+    assert [n["doi"] for n in a["new"]] == ["10.9/p1b"], a
+    b = subs.check(pid, made["id"])
+    assert [n["doi"] for n in b["new"]] == ["10.9/p1c"], f"第二遍只许报插入的那枚新 DOI：{b}"
+    c = subs.check(pid, made["id"])
+    assert c["new"] == [] and c["scanned"] == 2, f"同一批第三遍不许重复报：{c}"
+    assert not calls, f"零模型调用这条被破：{calls}"
+
+    db.get_conn().close()                       # ≈ 伙伴进程重启：连接没了，盘上的已见集还在
+    monkeypatch.setattr(db, "DB_PATH", path)
+    monkeypatch.setattr(db, "_CONN", None)
+    box["i"] = 1                                # 检索面保持「两篇都在」
+    d = subs.check(pid, made["id"])
+    assert d["new"] == [], f"重开连接后把旧论文当新的再报了一遍：{d}"
+    assert [r["seen"] for r in subs.list_for(pid)] == [2], subs.list_for(pid)
+
+    # 正向对照（自证仪器没坏）：把检索桩换成「会 call 模型」的形状，门必须拦下来——
+    # 所以上面那句 `assert not calls` 不是恒真。🔴 试过用 `evidence.english_gloss` 当控制臂，
+    # 它自己 `except Exception` 会把这道门吞掉（`:99`），换成直接架在被检路径上才说得清。
+    def search_that_touches_the_model(intent, limit=8):
+        llm.chat_json("假装检索链路接了一次模型")
+        return []
+
+    monkeypatch.setattr(engine, "search_for_intent", search_that_touches_the_model)
+    calls.clear()
+    with pytest.raises(AssertionError, match="不许惊动模型"):
+        subs.check(pid, made["id"])
+    assert calls == ["llm"], calls
+
+
+def test_p1b_route_leg_subscribe_and_check_over_http(monkeypatch):
+    """同一个函数的 HTTP 入口（前端与将来的定时任务调的就是它）：订阅→检查，只报新。
+    🔴 这条判的是**接线**——`subscription_check` 路由不传 searcher，走的是默认那一路，
+    所以桩必须打在 `engine.search_for_intent` 上；打偏了就变成「桩返空也算过」。"""
+    import uuid
+
+    from fastapi.testclient import TestClient
+
+    from companion.memory import subscriptions as subs
+    from leader import app
+
+    from companion import db
+
+    monkeypatch.setattr(db, "_CONN", None)      # 同上一条：不接邻居留在临时库上的连接
+    pid = "t-p1bhttp-" + uuid.uuid4().hex[:8]
+    papers = [{"title": "Fresh phishing graph", "doi": "10.9/http1", "year": 2025,
+               "venue": "Crossref", "citation_count": 0}]
+    monkeypatch.setattr(engine, "search_for_intent", lambda intent, limit=8: list(papers))
+    client = TestClient(app)
+
+    made = client.post("/companion/subscribe", json={"project_id": pid, "query": "phishing graph"})
+    assert made.status_code == 200, made.text
+    sub_id = made.json()["id"]
+    first = client.post(f"/companion/subscriptions/{pid}/{sub_id}/check")
+    assert first.status_code == 200, first.text
+    assert [n["doi"] for n in first.json()["new"]] == ["10.9/http1"], first.json()
+    second = client.post(f"/companion/subscriptions/{pid}/{sub_id}/check")
+    assert second.json()["new"] == [], f"同一篇不该再报：{second.json()}"
+    listed = client.get(f"/companion/subscriptions/{pid}").json()["items"]
+    assert len(listed) == 1 and listed[0]["seen"] == 1, listed
+    missing = client.post(f"/companion/subscriptions/{pid}/999999/check")
+    assert missing.status_code == 404, missing.status_code
+    assert subs.list_for("t-p1bhttp-别的") == []
+
+
+def test_p1b_two_implants_which_leg_each_dedupe_arm_protects(monkeypatch, tmp_path):
+    """两枚植入，各自钉一条正向腿（闸门不许装饰）：
+    甲 键退化⇒不同论文共用一把键 ⇒ 那枚**真新**的 DOI 被当成见过 ⇒ 「只报新」那条腿必须红；
+    乙 已见集存不住⇒第二遍把旧论文重新报成新 ⇒ 「不重复」那条腿必须红。
+    🔴 顺带把「恒空键」这个形状挡在门外：`_key` 返空串时模块是**整条跳过**（既不记也不报），
+    所以恒空不是「重报」而是「永远没新的」——写植入前容易猜反，这里用读数说话。"""
+    import uuid
+
+    from companion import db
+    from companion.memory import subscriptions as subs
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "p1b_implant.db")
+    monkeypatch.setattr(db, "_CONN", None)
+
+    old = [{"title": "Old paper", "doi": "10.9/old", "year": 2020, "venue": "Crossref"}]
+    # 🔴 同一年、不同 DOI：键退化到年份时这枚**真新**的会被当成见过；键认 DOI 时才报得出来
+    fresh = old + [{"title": "Brand new paper", "doi": "10.9/new", "year": 2020, "venue": "Crossref"}]
+    real_key = subs._key
+
+    # 甲：按年份当键 ⇒ 那枚真新的 DOI 被吞
+    monkeypatch.setattr(subs, "_key", lambda paper: "y:%s" % paper.get("year"))
+    pid_a = "t-p1b-jia-" + uuid.uuid4().hex[:8]
+    sub_a = subs.add(pid_a, "phishing")
+    assert [n["doi"] for n in subs.check(pid_a, sub_a["id"], searcher=lambda q: old)["new"]] == ["10.9/old"]
+    swallowed = subs.check(pid_a, sub_a["id"], searcher=lambda q: fresh)["new"]
+    assert swallowed == [], f"键已退化还不吞东西＝甲这枚植入没落在被检的那条路上：{swallowed}"
+
+    # 甲的正向对照：同一份语料、键换回真身 ⇒ 必须报得出那枚新 DOI（否则上面那条空断言是恒真）
+    monkeypatch.setattr(subs, "_key", real_key)
+    pid_a2 = "t-p1b-jia2-" + uuid.uuid4().hex[:8]
+    sub_a2 = subs.add(pid_a2, "phishing")
+    subs.check(pid_a2, sub_a2["id"], searcher=lambda q: old)
+    assert [n["doi"] for n in subs.check(pid_a2, sub_a2["id"], searcher=lambda q: fresh)["new"]] == ["10.9/new"]
+
+    # 乙：键正常，但每遍检查后把已见集清空（＝存不住的形状）⇒ 同一篇第二次又被报成新的
+    monkeypatch.setattr(subs, "_key", lambda paper: "doi:" + str(paper.get("doi") or "").lower())
+    pid_b = "t-p1b-yi-" + uuid.uuid4().hex[:8]
+    sub_b = subs.add(pid_b, "phishing")
+    first = subs.check(pid_b, sub_b["id"], searcher=lambda q: old)["new"]
+    assert [n["doi"] for n in first] == ["10.9/old"], first
+    db.get_conn().execute("UPDATE subscriptions SET seen_json='[]' WHERE id=?", (sub_b["id"],))
+    db.get_conn().commit()
+    again = subs.check(pid_b, sub_b["id"], searcher=lambda q: old)["new"]
+    assert [n["doi"] for n in again] == ["10.9/old"], f"已见集已被清空还不重报＝乙这枚植入没落对地方：{again}"
+
+    # 乙的正向对照：键正常且不抹盘时，同一篇第二遍必须报不出来
+    pid_c = "t-p1b-c-" + uuid.uuid4().hex[:8]
+    sub_c = subs.add(pid_c, "phishing")
+    subs.check(pid_c, sub_c["id"], searcher=lambda q: old)
+    assert subs.check(pid_c, sub_c["id"], searcher=lambda q: old)["new"] == []
+
+    # 形状读数（免得下一场把「恒空键」当成会重报的那一类）：`_key` 返空串时既不记也不报
+    monkeypatch.setattr(subs, "_key", lambda paper: "")
+    pid_d = "t-p1b-emptykey-" + uuid.uuid4().hex[:8]
+    sub_d = subs.add(pid_d, "phishing")
+    assert subs.check(pid_d, sub_d["id"], searcher=lambda q: old)["new"] == []
+    assert subs.list_for(pid_d)[0]["seen"] == 0
