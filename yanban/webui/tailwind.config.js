@@ -1,10 +1,15 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  darkMode: "class",
   theme: {
     extend: {
-      // 设计系统：浅色、白底、单主色（blue）、充足留白、系统字体
       colors: {
+        gray: Object.fromEntries(Object.entries({
+          50: "248 250 252", 100: "241 245 249", 200: "226 232 240", 300: "203 213 225",
+          400: "148 163 184", 500: "100 116 139", 600: "71 85 105", 700: "51 65 85",
+          800: "30 41 59", 900: "15 23 42", 950: "2 6 23",
+        }).map(([shade, rgb]) => [shade, `rgb(var(--gray-${shade}) / <alpha-value>)`])),
         primary: {
           50: "#eff6ff",
           100: "#dbeafe",

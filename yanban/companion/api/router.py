@@ -4,16 +4,16 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from companion import db, knowledge, plugins
+from companion import db, defense_manifest as defense_material, interop_trace, knowledge, library, plugins
 from companion.api import tools as tool_table
 from companion.conversation import dialogue_manager
 from companion.conversation.state_machine import State
-from companion.literature import engine
+from companion.literature import discovery, engine
 from companion.memory import episodic_memory, paper_memory, project_memory, user_memory
 from companion.workflow_router import route_plan
 
@@ -89,6 +89,41 @@ def list_tools() -> dict:
     端点少了、改了名或多了没点名的一条，build() 直接抛错而不是返回一份"差不多"的清单。
     """
     return {"tools": tool_table.build(router.routes)}
+
+
+@router.get("/interop/traces")
+def interop_traces(
+    ui_task_id: str | None = None,
+    stage_key: str | None = None,
+    start_at: str | None = None,
+    end_at: str | None = None,
+    limit: int = Query(500, ge=1, le=1000),
+) -> dict:
+    """只读取显式 ID 与证据标签；无记录时保持 NOT_CAPTURED，不补造协议关联。"""
+    conn = db.get_conn()
+    try:
+        rows = interop_trace.list_traces(
+            conn, ui_task_id=ui_task_id, stage_key=stage_key, start_at=start_at, end_at=end_at,
+        )
+        summary = interop_trace.summarize(
+            conn, ui_task_id=ui_task_id, stage_key=stage_key, start_at=start_at, end_at=end_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "schema_version": interop_trace.SCHEMA_VERSION,
+        "capture_status": "CAPTURED" if rows else "NOT_CAPTURED",
+        "record_count": len(rows),
+        "records": rows[:limit],
+        "truncated": len(rows) > limit,
+        "summary": summary,
+    }
+
+
+@router.get("/defense/manifest")
+def defense_manifest(project_id: str | None = None) -> dict:
+    """返回真实前端与开放包指纹；部署 SHA 未注入时保持未知。"""
+    return defense_material.build_manifest(project_id)
 
 
 @router.post("/chat/stream")
@@ -199,20 +234,21 @@ def list_papers(project_id: str, status: str | None = None) -> dict:
 @router.get("/paper/{project_id}/export")
 def paper_export(project_id: str, format: str = "ris", status: str | None = None,
                  year_from: int = 0, open_access: bool = False, min_citations: int = 0,
-                 sort: str = "relevance") -> PlainTextResponse:
-    """导出论文元数据为 CSV / RIS / BibTeX（对标 Elicit 的分层导出）。
-
-    三个筛选参数与前台表格用的是同一颗状态：表和导出都走 `paper_memory.visible_papers`
-    这一个实现，所以"导出内容与表内逐行一致"不靠两边各自写对。
-    字段只取检索 Provider 给过的值，缺什么就不写那一行——不补全、不经 LLM。
-    """
+                 sort: str = "relevance", paper_ids: list[str] | None = Query(default=None)) -> PlainTextResponse:
+    """按当前可见论文 ID 导出，旧链接可继续按项目筛选参数导出。"""
     from companion.literature import cite
-    try:
-        papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
-                                             open_access=open_access, min_citations=min_citations,
-                                             sort=sort)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    if paper_ids is not None:
+        by_id = {paper.get("id"): paper for paper in paper_memory.list_papers(project_id, status=status)}
+        if len(set(paper_ids)) != len(paper_ids) or any(not pid or pid not in by_id for pid in paper_ids):
+            raise HTTPException(400, "导出名单含空值、重复项或不在项目中的论文，请刷新后重试")
+        papers = [by_id[pid] for pid in paper_ids]
+    else:
+        try:
+            papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
+                                                 open_access=open_access, min_citations=min_citations,
+                                                 sort=sort)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     if format == "ris":
         body, mime, ext = cite.to_ris(papers), "application/x-research-info-systems", "ris"
     elif format == "bib":
@@ -225,9 +261,328 @@ def paper_export(project_id: str, format: str = "ris", status: str | None = None
     return PlainTextResponse(body, media_type=mime,
                              headers={"Content-Disposition": f'attachment; filename="yanban-{project_id}.{ext}"'})
 
+# ── B2/B3 开放文献库与发现能力 ───────────────────────────────────────────
+def _library_http_error(exc: ValueError) -> HTTPException:
+    status = 404 if str(exc).startswith("项目不存在") else 400
+    return HTTPException(status, str(exc))
+
+
+def _require_library_project(project_id: str) -> None:
+    """discovery 的纯函数不校验项目，入口先复用 library 的项目边界。"""
+    try:
+        library.list_terms(project_id)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+def _library_raw_paper(project_id: str, paper_id: str) -> dict:
+    """确认论文可见后取原始 JSON；不把批注/翻译/术语展开字段写回 paper_json。"""
+    try:
+        paper = library.library_get(project_id, paper_id)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    if paper is None:
+        raise HTTPException(404, f"paper {paper_id} 不存在")
+    row = db.get_conn().execute(
+        "SELECT paper_json FROM papers WHERE project_id=? AND id=?", (project_id, paper_id)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, f"paper {paper_id} 不存在")
+    try:
+        raw = json.loads(row["paper_json"])
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    if not isinstance(raw, dict):
+        raise _library_http_error(ValueError("paper_json 必须是 object"))
+    return raw
+
+
+def _save_library_raw_paper(project_id: str, paper_id: str, paper: dict) -> None:
+    """按主键只更新目标论文，避开 paper_memory.save_many 的标题合并逻辑。"""
+    payload = json.dumps(paper, ensure_ascii=False, allow_nan=False)
+    conn = db.get_conn()
+    with conn:
+        cursor = conn.execute(
+            "UPDATE papers SET paper_json=? WHERE project_id=? AND id=?",
+            (payload, project_id, paper_id),
+        )
+    if cursor.rowcount != 1:
+        raise HTTPException(404, f"paper {paper_id} 不存在")
+
+
+@router.get("/library/{project_id}/terms")
+def library_terms(project_id: str) -> dict:
+    try:
+        return {"terms": library.list_terms(project_id)}
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+@router.post("/library/{project_id}/terms")
+def library_term_upsert(project_id: str, body: dict | None = None) -> dict:
+    try:
+        return library.upsert_term(
+            project_id, (body or {}).get("term", ""),
+            translation=(body or {}).get("translation", ""),
+            definition=(body or {}).get("definition", ""),
+            paper_id=(body or {}).get("paper_id"),
+        )
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+@router.get("/library/{project_id}/search")
+def library_search(project_id: str, query: str, limit: int = 10) -> dict:
+    try:
+        return {"results": library.library_search(project_id, query, limit=limit)}
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+@router.get("/library/{project_id}/paper/{paper_id}")
+def library_paper_get(project_id: str, paper_id: str) -> dict:
+    try:
+        paper = library.library_get(project_id, paper_id)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    if paper is None:
+        raise HTTPException(404, f"paper {paper_id} 不存在")
+    return paper
+
+
+@router.get("/library/{project_id}/annotations")
+def library_annotations(project_id: str, paper_id: str | None = None) -> dict:
+    try:
+        return {"annotations": library.library_annotations(project_id, paper_id)}
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+@router.get("/library/{project_id}/export")
+def library_export(project_id: str) -> Response:
+    try:
+        data = library.export_library(project_id)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    return Response(
+        content=data, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="yanban-library-{project_id}.zip"'},
+    )
+
+
+@router.post("/library/{project_id}/import")
+async def library_import(project_id: str, request: Request) -> dict:
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > library.MAX_ZIP_BYTES:
+            raise HTTPException(400, f"ZIP 包体超过 {library.MAX_ZIP_BYTES} 字节上限")
+        chunks.append(chunk)
+    try:
+        summary = library.import_library(project_id, b"".join(chunks))
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    return {"summary": summary}
+
+
+@router.post("/library/{project_id}/paper/{paper_id}/metadata")
+async def library_metadata(project_id: str, paper_id: str,
+                           body: dict | None = None) -> dict:
+    try:
+        paper = _library_raw_paper(project_id, paper_id)
+        if "user_metrics" in (body or {}):
+            user_metrics = body["user_metrics"]
+            if not isinstance(user_metrics, dict):
+                raise ValueError("user_metrics 必须是 object")
+            existing_metrics = paper.get("user_metrics")
+            if not isinstance(existing_metrics, dict):
+                existing_metrics = {}
+            paper["user_metrics"] = {**existing_metrics, **user_metrics}
+        enriched = await discovery.enrich_metadata(paper)
+        _save_library_raw_paper(project_id, paper_id, enriched)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    return {"paper": enriched}
+
+
+@router.post("/library/{project_id}/paper/{paper_id}/classify")
+def library_classify(project_id: str, paper_id: str, body: dict | None = None) -> dict:
+    try:
+        paper = _library_raw_paper(project_id, paper_id)
+        use_llm = (body or {}).get("use_llm", False)
+        if not isinstance(use_llm, bool):
+            raise ValueError("use_llm 必须是 bool")
+        classification = discovery.classify_paper(paper, use_llm=use_llm)
+        paper["classification"] = classification
+        _save_library_raw_paper(project_id, paper_id, paper)
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+    return {"classification": classification}
+
+
+@router.get("/library/{project_id}/fulltext")
+def library_fulltext(project_id: str, query: str, limit: int = 20) -> dict:
+    try:
+        _require_library_project(project_id)
+        return {"results": discovery.search_fulltext(project_id, query, limit=limit)}
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+@router.get("/library/{project_id}/duplicates")
+def library_duplicates(project_id: str, threshold: float = 0.82) -> dict:
+    try:
+        _require_library_project(project_id)
+        return {"pairs": discovery.find_near_duplicates(project_id, threshold=threshold)}
+    except ValueError as exc:
+        raise _library_http_error(exc) from exc
+
+
+class RouteBody(BaseModel):
+    title: str
+    steps: list[str | dict]
+    dark: bool = False
+
+
+def _download(data: bytes, media_type: str, filename: str) -> Response:
+    return Response(content=data, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/exports/{project_id}/literature")
+def export_literature(project_id: str, format: str = "markdown") -> Response:
+    from companion import exports
+    from companion.literature.matrix import peek_cached
+
+    _require_library_project(project_id)
+    row = db.get_conn().execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
+    papers = paper_memory.list_papers(project_id)
+    try:
+        matrix = peek_cached(project_id, papers)
+        if format == "markdown":
+            data = exports.export_literature_outline(row["name"], papers, matrix=matrix)
+            return _download(data, "text/markdown; charset=utf-8", f"yanban-literature-{project_id}.md")
+        if format == "xmind":
+            data = exports.export_xmind(row["name"], papers, matrix=matrix)
+            return _download(data, "application/zip", f"yanban-literature-{project_id}.xmind")
+        raise HTTPException(400, "format 只支持 markdown / xmind")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/exports/{project_id}/route")
+def export_route(project_id: str, body: RouteBody) -> Response:
+    from companion import exports
+
+    _require_library_project(project_id)
+    try:
+        data = exports.export_technology_route_svg(body.title, body.steps, dark=body.dark)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _download(data, "image/svg+xml", f"yanban-route-{project_id}.svg")
+
+
+@router.get("/exports/{project_id}/report")
+def export_report(project_id: str, title: str = "") -> Response:
+    from companion import exports, report_suggestions
+
+    _require_library_project(project_id)
+    notes = [note for note in knowledge.list_notes(project_id) if "report" in note["tags"]]
+    selected = next((note for note in notes if note["note"] == title), None) if title else (notes[0] if notes else None)
+    if selected is None:
+        raise HTTPException(404, "报告不存在")
+    try:
+        body = report_suggestions.get(project_id, selected["note"])["body"]
+    except ValueError as exc:
+        raise _suggestion_http_error(exc) from exc
+    try:
+        data = exports.export_report_docx({"title": selected["note"], "body": body})
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _download(data, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                     f"yanban-report-{project_id}.docx")
+
+
+def _writing_context(project_id: str) -> tuple[dict, list[dict], dict | None]:
+    from companion.literature.matrix import peek_cached
+
+    _require_library_project(project_id)
+    row = db.get_conn().execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
+    papers = paper_memory.list_papers(project_id)
+    matrix = peek_cached(project_id, papers)
+    intent = dialogue_manager.load_intent(project_id)
+    query = getattr(intent, "topic", "") if intent is not None else ""
+    return {"id": project_id, "name": row["name"], "query": query}, papers, matrix
+
+
+def _selected_report_body(project_id: str, title: str) -> tuple[str, str]:
+    from companion import report_suggestions
+
+    notes = [note for note in knowledge.list_notes(project_id) if "report" in note["tags"]]
+    selected = next((note for note in notes if note["note"] == title), None) if title else (notes[0] if notes else None)
+    if selected is None:
+        raise HTTPException(404, "报告不存在")
+    try:
+        body = report_suggestions.get(project_id, selected["note"])["body"]
+    except ValueError as exc:
+        raise _suggestion_http_error(exc) from exc
+    return selected["note"], body
+
+
+@router.get("/writing/{project_id}/guide")
+def writing_guide(project_id: str) -> dict:
+    from companion import writing
+
+    project, papers, matrix = _writing_context(project_id)
+    return writing.build_writing_guide(project, papers, matrix)
+
+
+@router.get("/exports/{project_id}/writing")
+def export_writing(project_id: str, format: str = "markdown") -> Response:
+    from companion import writing
+
+    project, papers, matrix = _writing_context(project_id)
+    try:
+        if format == "markdown":
+            data = writing.export_writing_markdown(project, papers, matrix)
+            return _download(data, "text/markdown; charset=utf-8", f"yanban-writing-{project_id}.md")
+        if format == "latex":
+            data = writing.export_latex_evidence(project, papers, matrix)
+            return _download(data, "application/x-tex", f"yanban-evidence-{project_id}.tex")
+        raise HTTPException(400, "format 只支持 markdown / latex")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/exports/{project_id}/latex")
+def export_report_latex(project_id: str, title: str = "", template: str = "article") -> Response:
+    from companion import exports
+
+    _require_library_project(project_id)
+    report_title, body = _selected_report_body(project_id, title)
+    papers = paper_memory.list_papers(project_id)
+    try:
+        data = exports.export_latex_bundle({"title": report_title, "body": body}, papers, template=template)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _download(data, "application/zip", f"yanban-report-{project_id}.latex.zip")
+
+
+@router.get("/report/{project_id}/lint")
+def report_lint(project_id: str, title: str = "") -> dict:
+    from companion import report_lint as lint
+
+    _require_library_project(project_id)
+    report_title, body = _selected_report_body(project_id, title)
+    papers = paper_memory.list_papers(project_id)
+    return lint.lint_report({"title": report_title, "body": body}, papers)
+
+
 class MatrixBody(BaseModel):
     columns: list[dict] = []          # 自定义抽取列 [{"label": "是否用了CLIP"}]，最多 3 列
     status: str | None = None
+    paper_ids: list[str] | None = None
 
 
 @router.get("/report/{project_id}/brief")
@@ -266,6 +621,36 @@ def report_brief_write(project_id: str, body: BriefBody) -> dict:
             **report_brief.brief_for(intent)}
 
 
+@router.get("/report/{project_id}/latest")
+def latest_report(project_id: str) -> dict:
+    if db.get_conn().execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
+        raise HTTPException(404, f"project {project_id} 不存在")
+    from companion import report_suggestions
+    try:
+        report_suggestions.recover_pending(project_id)
+    except ValueError as exc:
+        raise _suggestion_http_error(exc) from exc
+    reports = []
+    for note in knowledge.list_notes(project_id):
+        if "report" not in note["tags"]:
+            continue
+        raw = knowledge.get_note(project_id, note["note"])
+        if raw is None:
+            continue
+        updated = next((line.split(":", 1)[1].strip() for line in raw.splitlines()
+                        if line.startswith("updated:")), "")
+        reports.append((updated, note["note"], raw))
+    if not reports:
+        raise HTTPException(404, "项目还没有持久化综述")
+    _, title, _raw = max(reports, key=lambda item: (item[0], item[1]))
+    try:
+        body = report_suggestions.get(project_id, title)["body"]
+    except ValueError as exc:
+        raise _suggestion_http_error(exc) from exc
+    return {"title": title, "body": body, "words": len(body), "papers": None,
+            "used_matrix": None, "removed_titles": None, "restored": True}
+
+
 @router.post("/report/{project_id}")
 def make_report(project_id: str) -> dict:
     """一键综述报告：只喂本项目已检索到的论文，产出直接落进知识库笔记。"""
@@ -286,19 +671,97 @@ class SectionBody(BaseModel):
     title: str
     section: str
     instruction: str = ""
+    persist: bool = False
+
+
+class SuggestionBody(BaseModel):
+    suggestion_id: str
+    target: str
+    before: str
+    after: str
+    reason: str = ""
+    actor: str = ""
+
+
+class SuggestionReviewBody(BaseModel):
+    decision: str
+    reviewer: str = ""
+    comment: str = ""
+
+
+class SuggestionRollbackBody(BaseModel):
+    actor: str = ""
+
+
+def _suggestion_http_error(exc: ValueError) -> HTTPException:
+    from companion.knowledge import NoteConflictError
+    from companion.report_suggestions import ReportConflictError, ReportStorageError
+
+    if isinstance(exc, (ReportConflictError, NoteConflictError)):
+        return HTTPException(409, str(exc))
+    if isinstance(exc, ReportStorageError):
+        return HTTPException(500, str(exc))
+    missing = str(exc) in ("项目不存在", "报告不存在") or str(exc).startswith("建议不存在：")
+    return HTTPException(404 if missing else 400, str(exc))
+
+
+@router.get("/report/{project_id}/suggestions")
+def report_suggestions_get(project_id: str, title: str) -> dict:
+    from companion import report_suggestions
+
+    try:
+        return report_suggestions.get(project_id, title)
+    except ValueError as exc:
+        raise _suggestion_http_error(exc) from exc
+
+
+@router.post("/report/{project_id}/suggestions")
+def report_suggestions_create(project_id: str, title: str, body: SuggestionBody) -> dict:
+    from companion import report_suggestions
+
+    try:
+        return report_suggestions.create(project_id, title, **body.model_dump())
+    except (TypeError, ValueError) as exc:
+        raise _suggestion_http_error(exc) from exc
+
+
+@router.post("/report/{project_id}/suggestions/{suggestion_id}/review")
+def report_suggestions_review(project_id: str, title: str, suggestion_id: str,
+                              body: SuggestionReviewBody) -> dict:
+    from companion import report_suggestions
+
+    try:
+        return report_suggestions.review(project_id, title, suggestion_id, **body.model_dump())
+    except (TypeError, ValueError) as exc:
+        raise _suggestion_http_error(exc) from exc
+
+
+@router.post("/report/{project_id}/suggestions/{suggestion_id}/rollback")
+def report_suggestions_rollback(project_id: str, title: str, suggestion_id: str,
+                                body: SuggestionRollbackBody) -> dict:
+    from companion import report_suggestions
+
+    try:
+        return report_suggestions.rollback(project_id, title, suggestion_id, **body.model_dump())
+    except (TypeError, ValueError) as exc:
+        raise _suggestion_http_error(exc) from exc
 
 
 @router.post("/report/{project_id}/section")
 def rewrite_report_section(project_id: str, body: SectionBody) -> dict:
     """只重写综述里的一节（可带学生的一句要求），其余节逐字保留。"""
+    from companion import report_suggestions
     from companion.conversation import report
     intent = dialogue_manager.load_intent(project_id)
     if intent is None:
         raise HTTPException(404, f"project {project_id} 不存在")
-    out = report.rewrite_section(project_id, intent, paper_memory.list_papers(project_id),
-                                 body.title, body.section, body.instruction)
+    try:
+        out = report.rewrite_section(project_id, intent, paper_memory.list_papers(project_id),
+                                     body.title, body.section, body.instruction, persist=body.persist)
+    except report_suggestions.ReportStorageError as exc:
+        raise _suggestion_http_error(exc) from exc
     if not out.get("ok"):
-        raise HTTPException(400, out.get("note", "这一节没改成"))
+        raise HTTPException(409 if out.get("conflict") else 400, out.get("note", "这一节没改成"))
     return out
 
 
@@ -340,6 +803,13 @@ def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, de
     """
     from companion.literature import matrix
     papers = paper_memory.list_papers(project_id, status=body.status)
+    if body.paper_ids is not None:
+        ids = body.paper_ids
+        eligible = {p["id"]: p for p in papers
+                    if p.get("id") and p.get("status") != "rejected" and (p.get("abstract") or "").strip()}
+        if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids) or not all(pid in eligible for pid in ids):
+            raise HTTPException(400, "请选择本课题内 2–4 篇未排除且有摘要的论文")
+        papers = [eligible[pid] for pid in ids]
     return matrix.build_matrix(project_id, papers, extra_columns=body.columns,
                                use_cache=not fresh, use_fulltext=deep, strict=strict)
 
@@ -376,7 +846,10 @@ def cite_context(body: dict) -> dict:
     papers = paper_memory.list_papers(pid)
     idx = body.get("paper_index")
     paper = None
-    if isinstance(idx, int) and 1 <= idx <= len(papers):
+    if "paper_id" in body:
+        paper_id = body["paper_id"]
+        paper = next((p for p in papers if paper_id and p.get("id") == paper_id), None)
+    elif isinstance(idx, int) and 1 <= idx <= len(papers):
         paper = papers[idx - 1]
     else:
         title = str(body.get("title", "")).strip().lower()
@@ -585,6 +1058,73 @@ def parse_paper_pdf(project_id: str, filename: str) -> dict:
             "section_previews": {k: v[:200] for k, v in parsed["sections"].items()}}
 
 
+def _reader_blocks(project_id: str, filename: str) -> list[dict]:
+    from companion.paper import reader
+    from companion.paper.downloader import PDF_DIR
+    from companion.paper.parser import parse_pdf
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "非法文件名")
+    path = PDF_DIR / project_id / filename
+    if not path.exists():
+        raise HTTPException(404, "PDF 未缓存")
+    return reader.build_blocks(parse_pdf(str(path)))
+
+
+@router.get("/paper/{project_id}/{filename}/blocks")
+def paper_blocks(project_id: str, filename: str) -> dict:
+    """B1 精读块树：节级块 + 句对齐 + 原文指纹。"""
+    return {"blocks": _reader_blocks(project_id, filename)}
+
+
+@router.get("/paper/{project_id}/{filename}/annotations")
+def paper_annotations(project_id: str, filename: str) -> dict:
+    from companion.paper import reader
+    blocks = reader.blocks_by_id(_reader_blocks(project_id, filename))
+    return {"annotations": reader.list_annotations(project_id, filename, blocks)}
+
+
+@router.post("/paper/{project_id}/{filename}/annotations")
+def paper_annotation_add(project_id: str, filename: str, body: dict | None = None) -> dict:
+    from companion.paper import reader
+    blocks = reader.blocks_by_id(_reader_blocks(project_id, filename))
+    try:
+        return reader.add_annotation(project_id, filename, blocks, body or {})
+    except KeyError:
+        raise HTTPException(404, "块不存在")
+    except LookupError as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.delete("/paper/{project_id}/{filename}/annotations/{annotation_id}")
+def paper_annotation_delete(project_id: str, filename: str, annotation_id: int) -> dict:
+    from companion.paper import reader
+    if not reader.delete_annotation(project_id, filename, annotation_id):
+        raise HTTPException(404, "批注不存在")
+    return {"deleted": annotation_id}
+
+
+@router.post("/paper/{project_id}/{filename}/translate-block")
+async def paper_translate_block(project_id: str, filename: str, body: dict | None = None) -> dict:
+    """B1 逐句译读：句级缓存绑定原文指纹；指纹变化才重译。"""
+    from companion.paper import reader
+    blocks = reader.blocks_by_id(_reader_blocks(project_id, filename))
+    block_id = (body or {}).get("block_id", "")
+    lang = (body or {}).get("lang", "zh")
+    block = blocks.get(block_id)
+    if block is None:
+        raise HTTPException(404, "块不存在")
+    sentences = reader.cached_translations(project_id, filename, block, lang)
+    for item in sentences:
+        if item["translation"] is None:
+            result = await plugins.translate(item["text"], target=lang)
+            item["translation"] = result.get("translation", "")
+            item["cached"] = False
+            reader.put_translation(project_id, filename, block, lang, item["idx"], item["translation"])
+    return {"block_id": block_id, "lang": lang, "sha": block["sha"], "sentences": sentences}
+
+
 class QABody(BaseModel):
     question: str
     filename: str
@@ -664,7 +1204,18 @@ def kb_upsert(project_id: str, body: dict) -> dict:
     title = (body or {}).get("title", "").strip()
     if not title:
         raise HTTPException(400, "title 必填")
-    name = knowledge.upsert_note(project_id, title, (body or {}).get("body", ""), (body or {}).get("tags"))
+    text = (body or {}).get("body", "")
+    tags = (body or {}).get("tags")
+    raw = knowledge.get_note(project_id, title)
+    current_tags = knowledge.strip_front(raw)[1] if raw is not None else []
+    if "report" in current_tags or (tags is not None and "report" in tags):
+        from companion import report_suggestions
+        try:
+            name = report_suggestions.replace(project_id, title, text)
+        except ValueError as exc:
+            raise _suggestion_http_error(exc) from exc
+    else:
+        name = knowledge.upsert_note(project_id, title, text, tags)
     return {"note": name}
 
 

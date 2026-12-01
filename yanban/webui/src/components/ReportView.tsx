@@ -2,8 +2,9 @@ import { useState } from "react";
 import Markdown from "./Markdown";
 
 export type Report = {
-  title: string; body: string; words: number; papers: number; used_matrix: boolean;
-  removed_titles: string[];
+  title: string; body: string; words: number; papers: number | null; used_matrix: boolean | null;
+  removed_titles: string[] | null;
+  restored?: boolean;
 };
 
 /** 「## 标题 + 正文」的粗切分；开头若有非标题内容（比如 [降级] 标记）记在 head="" 下。 */
@@ -22,9 +23,10 @@ function splitSections(body: string): { head: string; text: string }[] {
 
 const LOCKED = "引用论文";   // 这节是自动生成的双链清单，重写只会编出假链接
 
-export default function ReportView({ report, onRewrite }: {
+export default function ReportView({ report, onRewrite, disabled = false }: {
   report: Report;
   onRewrite: (section: string, instruction: string) => Promise<void>;
+  disabled?: boolean;
 }) {
   const [hint, setHint] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
@@ -46,13 +48,14 @@ export default function ReportView({ report, onRewrite }: {
                   <input
                     value={hint[s.head] || ""}
                     onChange={e => setHint(h => ({ ...h, [s.head]: e.target.value }))}
-                    onKeyDown={e => { if (e.key === "Enter" && !busy) void run(s.head); }}
+                    onKeyDown={e => { if (e.key === "Enter" && !busy && !disabled) void run(s.head); }}
                     placeholder="想怎么改这一节？可留空"
-                    className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2 py-0.5 text-[11.5px] outline-none focus:border-primary-400"
+                    disabled={disabled}
+                    className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2 py-0.5 text-[11.5px] outline-none focus:border-primary-400 disabled:opacity-50"
                   />
-                  <button onClick={() => void run(s.head)} disabled={!!busy}
+                  <button onClick={() => void run(s.head)} disabled={!!busy || disabled}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-[11.5px] text-gray-600 hover:bg-gray-100 disabled:opacity-50">
-                    {busy === s.head ? "改写中…" : "重写这节"}
+                    {busy === s.head ? "生成建议中…" : "生成改写建议"}
                   </button>
                 </>
               )}

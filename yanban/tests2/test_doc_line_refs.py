@@ -27,7 +27,7 @@ import re
 
 _HERE = pathlib.Path(__file__).resolve().parent
 ROOT = _HERE.parents[0]                                     # code/yanban
-PKG = ROOT.parents[1]                                        # 迁移包根
+PKG = ROOT.parents[2]                                        # 迁移包根（候选仓多一层）
 DOCS = ROOT / "docs"
 DECLS = DOCS / "LINEREF_DECLS_20261012.txt"
 
@@ -261,7 +261,7 @@ def test_range_bucket_is_zero_tolerance():
 
 def test_resolution_roots_order_and_no_guessing():
     """解析根要能被复算：受管前缀走主门那条；裸名先本仓；本仓内同名多处 ⇒ 不猜（返回 None）。"""
-    assert resolve_ref("docs/RUNTIME_STATE.md").replace("\\", "/").endswith("code/yanban/docs/RUNTIME_STATE.md")
+    assert resolve_ref("docs/RUNTIME_STATE.md").replace("\\", "/").endswith("yanban/docs/RUNTIME_STATE.md")
     assert resolve_ref("companion/intent/extractor.py") is not None
     hits = _repo_index().get("__init__.py", [])
     assert len(hits) > 1, "本仓内 __init__.py 只有 %d 处，这条就没测到『歧义不硬猜』" % len(hits)

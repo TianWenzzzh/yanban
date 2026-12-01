@@ -145,7 +145,7 @@ def problems(text: str) -> list[str]:
         ("这句目前没有文献支撑", "true_gap 的文案没了：空位会被看起来像依据的东西糊上"),
         ("这句的依据不在这一篇", "misnumbered 的文案没了：挂错编号会被读成「这篇有依据」"),
         ("撑住上面那句话的原文", "grounded 的标题句没了"),
-        ("citeEvidence.supporter.idx", "misnumbered 没点名真正撑住它的是第几篇"),
+        ("citeEvidence.supporter.title", "misnumbered 没标注替代出处的论文标题"),
     ]:
         if need not in text:
             out.append(f"{why}（缺 {need}）")

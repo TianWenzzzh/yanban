@@ -23,7 +23,7 @@ import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-_ws = os.path.normpath(os.path.join(PKG, os.pardir, os.pardir))
+_ws = os.path.normpath(os.path.join(PKG, os.pardir, os.pardir, os.pardir))
 DOC = os.path.join(_ws, "输出", "交付", "研伴2.0_轮311_十四条用例状态表.md")
 SIBLING = os.path.join(HERE, "test_doc_prompt_state_r312.py")
 
@@ -55,7 +55,7 @@ def index():
     if not _INDEX:
         for base in (HERE, os.path.join(PKG, "docs"), os.path.join(_ws, "输出", "_logs"),
                      os.path.join(_ws, "输出", "_scratch"), os.path.join(_ws, "输出", "交付"),
-                     os.path.join(_ws, "docs"), os.path.join(PKG, os.pardir, "ACPs-community")):
+                     os.path.join(_ws, "docs"), os.path.join(_ws, "code", "ACPs-community")):
             for dirpath, dirnames, filenames in os.walk(base):
                 dirnames[:] = [d for d in dirnames if d not in (".venv", "__pycache__", "node_modules")]
                 for fn in filenames:

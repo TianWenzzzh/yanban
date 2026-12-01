@@ -23,7 +23,7 @@ import re
 
 HERE = pathlib.Path(__file__).resolve().parent            # code/yanban/tests2
 Y = HERE.parent                                           # code/yanban
-PKG = Y.parent.parent                                     # 工作空间根
+PKG = Y.parents[2]                                        # 工作空间根（候选仓多一层）
 SC = PKG / "输出" / "_scratch"
 
 RC_PRINT_RE = re.compile(r'print\(\s*"([A-Za-z0-9_]*_RC=(?:%d|%s))"\s*%\s*\((.*)\)\s*\)\s*$')

@@ -45,7 +45,7 @@ services:
     volumes:
       - shared-logs:/app/logs
     ports:
-      - "8031:8031"
+      - "127.0.0.1:18031:8031"
     command: ["literature_partner:app", "--host", "0.0.0.0", "--port", "8031"]
     restart: unless-stopped
 
@@ -104,6 +104,7 @@ services:
       <<: *glm_env
       YANBAN_NET: compose
       YANBAN_REVIEW_ENDPOINT: http://review:8035/rpc
+      AIC_DEPLOYMENT_SHA: ${AIC_DEPLOYMENT_SHA:-}
     volumes:
       - leader-data:/app/data
       - leader-companion-data:/app/companion/data

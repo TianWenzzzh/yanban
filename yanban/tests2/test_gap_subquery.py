@@ -197,13 +197,8 @@ async def test_subquery_ledger_records_which_papers_arrived(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_frozen_n6_cross_round_duplicate_enters_the_pool_twice(monkeypatch):
-    """现状冻结（缺陷 N6，本轮按人的决定**只登记不修**）：跨轮去重拿每轮新铸的 id 比，恒不命中。
-
-    这条钉的是"症状长什么样"，不是"应该这样"：同一篇被主轮和补检索都取到时，它会重复进池、
-    `added` 把重复的那份也算成新增。谁去修那段，这条会红——必须连同本条与
-    `docs/METHOD_BACKLOG.md` 的 N6 一起改口，而不是悄悄把期望从「重复」换成「不重复」。
-    """
+async def test_n6_supplement_does_not_count_a_main_search_duplicate_as_new(monkeypatch):
+    """补检索重复返回同一篇时，返回列表与新增记录都保持唯一。"""
     facet = engine.GAP_FACETS["research_stage"]
     shared = _paper(f"phishing site detection {facet} study shared", doi="10.4/dup")
     # 主轮给满 4 篇：少于 4 会触发 `_backfill_query` 那一轮，那条路会先按篇名去重，
@@ -215,7 +210,6 @@ async def test_frozen_n6_cross_round_duplicate_enters_the_pool_twice(monkeypatch
     out = await engine.search_for_intent_async(it, limit=20)
     dup = [p for p in out if p["title"] == shared["title"]]
     led = it.extra["subquery"]
-    assert len(dup) == 2 and led["added"] == 1, (
-        f"症状变了：重复入库这条现状不再成立（dup={len(dup)} added={led['added']}）"
-        "⇒ N6 已修，请连同本条与方法论队列里的 N6 一起改口")
-    assert len(set(led["added_ids"])) == len(led["added_ids"]) == 1
+    assert len(dup) == 1 and len(out) == 4
+    assert led["before"] == led["after"] == 4
+    assert led["added"] == 0 and led["added_ids"] == [] and led["added_titles"] == []

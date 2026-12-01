@@ -19,7 +19,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]          # code/yanban
-PKG = ROOT.parents[1]                                        # 迁移包根（输出/、code/<其它仓>/ 在那一层）
+PKG = ROOT.parents[2]                                        # 迁移包根（候选仓多一层 yanban-aic-finals）
 DOCS = ROOT / "docs"
 
 PATH_RE = re.compile(r"(?:输出|docs|code)/[\w./\-一-鿿]+\.(?:py|mjs|log|png|jsonl|md)")

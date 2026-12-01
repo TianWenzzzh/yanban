@@ -25,7 +25,7 @@ import partner_base
 
 WELL_KNOWN = ("/.well-known/agent-card.json", "/.well-known/agent.json")
 ACS_DIR = Path(__file__).resolve().parents[1] / "acs"
-SCHEMA = (Path(__file__).resolve().parents[2] / "ACPs-community"
+SCHEMA = (Path(__file__).resolve().parents[3] / "ACPs-community"
           / "registry-server" / "app" / "agent" / "acsSchema.json")
 # 轮 308c：身份常量**现读**（regex 读源码），不抄字面量——HTTP 身份（…1022）与 MQ 身份（…05BB）
 # 从这一轮起是两颗，抄错了这条门会拿旧值去验新卡。不 import literature_partner（模块级副作用大）。

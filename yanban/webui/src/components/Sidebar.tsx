@@ -1,7 +1,8 @@
 import Owl from "./Owl";
+import type { ThemeMode } from "../App";
 import { FOOTER_TEXT } from "../constants";
 
-export type PageKey = "companion" | "workbench" | "history" | "data" | "protocol" | "settings";
+export type PageKey = "companion" | "workbench" | "history" | "data" | "protocol" | "settings" | "sample" | "reader" | "library" | "defense";
 
 const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
   {
@@ -20,6 +21,25 @@ const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
     icon: (
       <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M11 3 L5 11.5 H9.5 L8.5 17 L15 8.5 H10.5 Z" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    key: "reader",
+    label: "精读批注",
+    icon: (
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7">
+        <path d="M4 3.5 h9 a2 2 0 0 1 2 2 v11 H6 a2 2 0 0 1 -2 -2 Z" strokeLinejoin="round" />
+        <path d="M7 7.5 h6 M7 10.5 h6 M7 13.5 h4" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    key: "library",
+    label: "文献库",
+    icon: (
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7">
+        <path d="M3.5 4.5 h4 v11 h-4 Z M9 3.5 h4 v12 h-4 Z M14.5 5.5 l3.5 -.8 v10.6 l-3.5 .8 Z" strokeLinejoin="round" />
       </svg>
     ),
   },
@@ -54,6 +74,16 @@ const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
     ),
   },
   {
+    key: "defense",
+    label: "答辩模式",
+    icon: (
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7">
+        <rect x="2.5" y="3.5" width="15" height="10" rx="1.2" />
+        <path d="M10 13.5 v3 M7 16.5 h6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     key: "settings",
     label: "设置",
     icon: (
@@ -65,12 +95,16 @@ const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
   },
 ];
 
-export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
+export default function Sidebar({ page, onNavigate, theme, dark, onCycleTheme }: {
   page: PageKey;
   onNavigate: (p: PageKey) => void;
+  theme: ThemeMode;
   dark: boolean;
-  onToggleDark: () => void;
+  onCycleTheme: () => void;
 }) {
+  const themeLabel = theme === "dark" ? "外观主题：深色；点击切换为浅色"
+    : theme === "light" ? "外观主题：浅色；点击跟随系统"
+      : `外观主题：跟随系统；当前${dark ? "深" : "浅"}色；点击固定${dark ? "浅" : "深"}色`;
   return (
     <aside className="flex h-screen w-16 shrink-0 flex-col border-r border-gray-100 bg-white md:w-56">
       <div className="flex items-center gap-2.5 px-3 pb-5 pt-6 md:px-5">
@@ -83,11 +117,14 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
       <div className="mx-3 mb-2 h-px bg-gray-100 md:mx-5" />
       <nav className="flex-1 space-y-0.5 px-2 pt-1 md:px-3">
         {NAV.map((n) => {
-          const active = page === n.key;
+          const active = page === n.key || (page === "sample" && n.key === "companion");
           return (
             <button
               key={n.key}
+              type="button"
               title={n.label}
+              aria-label={n.label}
+              aria-current={active ? "page" : undefined}
               onClick={() => onNavigate(n.key)}
               className={`relative flex w-full items-center justify-center gap-2.5 rounded-lg px-2 py-[7px] text-[13.5px] transition-colors md:justify-start md:px-3 ${
                 active ? "bg-primary-50 font-semibold text-primary-700" : "font-normal text-gray-600 hover:bg-gray-50"
@@ -101,14 +138,16 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
         })}
       </nav>
       <footer className="border-t border-gray-100 px-2 py-4 text-[11px] leading-[1.7] text-gray-500 md:px-5">
-        <button onClick={onToggleDark} title="切换暗色（偏好会记住，也可用 ?dark=1 深链）"
+        <button type="button" onClick={onCycleTheme} aria-label={themeLabel} title={themeLabel}
           className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-2 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50 md:justify-start md:px-3">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
-            {dark
-              ? <><circle cx="10" cy="10" r="4" /><path d="M10 2.5 v2 M10 15.5 v2 M2.5 10 h2 M15.5 10 h2 M4.7 4.7 l1.4 1.4 M13.9 13.9 l1.4 1.4 M15.3 4.7 l-1.4 1.4 M6.1 13.9 l-1.4 1.4" strokeLinecap="round" /></>
-              : <path d="M16 12.5 A7 7 0 1 1 7.5 4 A5.5 5.5 0 0 0 16 12.5 Z" strokeLinejoin="round" />}
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            {theme === "system"
+              ? <><rect x="2.5" y="3.5" width="15" height="10" rx="1.5" /><path d="M10 13.5 v3 M7 16.5 h6" strokeLinecap="round" /></>
+              : dark
+                ? <><circle cx="10" cy="10" r="4" /><path d="M10 2.5 v2 M10 15.5 v2 M2.5 10 h2 M15.5 10 h2 M4.7 4.7 l1.4 1.4 M13.9 13.9 l1.4 1.4 M15.3 4.7 l-1.4 1.4 M6.1 13.9 l-1.4 1.4" strokeLinecap="round" /></>
+                : <path d="M16 12.5 A7 7 0 1 1 7.5 4 A5.5 5.5 0 0 0 16 12.5 Z" strokeLinejoin="round" />}
           </svg>
-          <span className="hidden md:inline">{dark ? "浅色模式" : "暗色模式"}</span>
+          <span className="hidden md:inline">{theme === "system" ? `跟随系统 · ${dark ? "深色" : "浅色"}` : dark ? "浅色模式" : "暗色模式"}</span>
         </button>
         <div className="hidden md:block">{FOOTER_TEXT}</div>
       </footer>

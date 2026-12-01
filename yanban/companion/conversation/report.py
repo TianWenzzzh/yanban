@@ -361,22 +361,28 @@ def _counter_evidence(intent: Any, papers: list[dict],
 
 
 def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str,
-                    section: str, instruction: str = "") -> dict:
+                    section: str, instruction: str = "", *, persist: bool = True) -> dict:
     """只重写综述里的某一节，其余节逐字保留——改完仍过同一套落地闸门。"""
     from llm import LLM_MOCK, chat, run_async
+    from companion import report_suggestions
 
     section = (section or "").strip()
     if section in LOCKED_SECTIONS:
         return {"ok": False, "note": f"「{section}」是按论文清单自动生成的，改它得回论文卡那边操作"}
 
-    raw_note = knowledge.get_note(project_id, title)
-    if raw_note is None:
+    try:
+        current = report_suggestions.get(project_id, title, require_project=False)
+    except report_suggestions.ReportConflictError as exc:
+        return {"ok": False, "note": str(exc)}
+    except ValueError as exc:
+        if str(exc) != "报告不存在":
+            raise
         return {"ok": False, "note": f"没有找到笔记《{title}》，请先生成综述"}
     papers = citable_papers(papers)
     if not papers:
         return {"ok": False, "note": "本项目还没有论文，无法重写"}
 
-    body, _tags = knowledge.strip_front(raw_note)
+    body = current["body"]
     sections = split_sections(body)
     idx = next((i for i, (h, _t) in enumerate(sections) if h == section), None)
     if idx is None:
@@ -397,7 +403,14 @@ def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str
     removed = mentor.unverified_titles(raw, papers) if raw else []
     sections[idx][1] = new_text
     merged = join_sections(sections)
-    knowledge.upsert_note(project_id, title, merged, tags=["report"])
+    if persist:
+        try:
+            report_suggestions.replace(project_id, title, merged,
+                                       expected_body=current["body"],
+                                       expected_ledger=current["ledger"], require_project=False)
+        except (knowledge.NoteConflictError, report_suggestions.ReportConflictError) as exc:
+            return {"ok": False, "note": f"报告正文或建议历史在改写期间变化，未覆盖：{exc}",
+                    "conflict": True}
     return {"ok": True, "title": title, "section": section, "text": new_text.strip(),
             "body": merged, "words": len(merged), "removed_titles": removed,
             "degraded": degraded, "untouched": [h for i, (h, _t) in enumerate(sections)
@@ -405,7 +418,7 @@ def rewrite_section(project_id: str, intent: Any, papers: list[dict], title: str
 
 
 def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw: str,
-              degraded: bool, used_matrix: bool) -> dict:
+              degraded: bool, used_matrix: bool, baseline: dict | None = None) -> dict:
     """过闸门 → 补小节 → 拼双链 → 落知识库。生成路径只有一条，流式与非流式共用。"""
     missing: list[str] = []
     cited_fixed: list[str] = []
@@ -423,7 +436,14 @@ def _finalize(project_id: str, intent: Any, title: str, papers: list[dict], raw:
     removed = mentor.unverified_titles(raw, papers) if (raw and not degraded) else []
     links = "\n".join(f"- [[论文：{p['title']}]]" for p in papers)
     body = f"{body}\n\n## 引用论文\n{links}\n"
-    note_name = knowledge.upsert_note(project_id, title, body, tags=["report"])
+    from companion import report_suggestions
+    expected = baseline if baseline is not None else {}
+    note_name = report_suggestions.replace(
+        project_id, title, body,
+        expected_body=expected.get("body", report_suggestions._UNSET),
+        expected_ledger=expected.get("ledger", report_suggestions._UNSET),
+        require_project=False,
+    )
     return {"ok": True, "title": title, "body": body, "note_name": note_name,
             "words": len(body), "sections": re.findall(r"^## (.+)$", body, re.M),
             "papers": len(papers), "removed_titles": removed, "sections_missing": missing,
@@ -448,6 +468,16 @@ async def stream_report(project_id: str, intent: Any, papers: list[dict],
         yield ("error", {"ok": False, "note": "还没有论文，先聊到出结果再写综述"})
         return
     title = f"综述：{(getattr(intent, 'topic', '') or papers[0]['title'])[:40]}"
+    from companion import report_suggestions
+    try:
+        baseline = report_suggestions.get(project_id, title, require_project=False)
+    except report_suggestions.ReportConflictError as exc:
+        yield ("error", {"ok": False, "note": str(exc)})
+        return
+    except ValueError as exc:
+        if str(exc) != "报告不存在":
+            raise
+        baseline = {"body": None, "ledger": None}
     raw = ""
     try:
         async for piece in chat_stream(build_prompt(intent, papers, matrix), system=SYSTEM,
@@ -457,8 +487,13 @@ async def stream_report(project_id: str, intent: Any, papers: list[dict],
     except Exception as exc:  # noqa: BLE001 — 生成失败要如实报，不落半篇进知识库
         yield ("error", {"ok": False, "note": f"综述生成暂时不可用（{str(exc)[:120]}）"})
         return
-    yield ("done", _finalize(project_id, intent, title, papers, raw, bool(LLM_MOCK),
-                             bool(matrix and matrix.get("rows"))))
+    try:
+        result = _finalize(project_id, intent, title, papers, raw, bool(LLM_MOCK),
+                           bool(matrix and matrix.get("rows")), baseline)
+    except (knowledge.NoteConflictError, report_suggestions.ReportConflictError) as exc:
+        yield ("error", {"ok": False, "note": f"报告正文或建议历史在生成期间变化，未覆盖：{exc}"})
+        return
+    yield ("done", result)
 
 
 def build_report(project_id: str, intent: Any, papers: list[dict],

@@ -312,6 +312,16 @@ def test_rewrite_section_touches_only_that_section(tmp_path, monkeypatch):
     assert out["text"] in knowledge.get_note("projR", built["title"])   # 真的落回笔记
 
 
+def test_rewrite_section_preview_does_not_mutate_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    built = report.build_report("projPreview", _intent(), PAPERS)
+    before = knowledge.get_note("projPreview", built["title"])
+    _use_real_llm(monkeypatch, "这是一条预览改写 [1]。")
+    out = report.rewrite_section("projPreview", _intent(), PAPERS, built["title"], "方法对比", persist=False)
+    assert out["ok"] and "预览改写" in out["body"]
+    assert knowledge.get_note("projPreview", built["title"]) == before
+
+
 def test_rewrite_section_still_runs_the_gates(tmp_path, monkeypatch):
     monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
     built = report.build_report("projR2", _intent(), PAPERS)
@@ -374,3 +384,80 @@ def test_section_endpoint(client, tmp_path, monkeypatch):
     assert bad.status_code == 400 and "自动生成" in bad.json()["detail"]
     assert client.post("/companion/report/ghost/section",
                        json={"title": title, "section": "方法对比"}).status_code == 404
+
+
+def test_section_endpoint_preview_leaves_persisted_report_unchanged(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    pid = client.post("/companion/project", json={"name": "逐节预览"}).json()["project_id"]
+    client.post("/companion/chat", json={"user_text": "我想做多模态钓鱼网站检测", "project_id": pid})
+    paper_memory.save_many(pid, PAPERS)
+    built = client.post(f"/companion/report/{pid}").json()
+    before = knowledge.get_note(pid, built["title"])
+
+    preview = client.post(f"/companion/report/{pid}/section", json={
+        "title": built["title"], "section": "方法对比", "instruction": "先给我预览", "persist": False,
+    })
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["body"] != before
+    assert knowledge.get_note(pid, built["title"]) == before
+
+
+def test_full_report_regeneration_starts_a_new_suggestion_version(tmp_path, monkeypatch):
+    from companion import report_suggestions
+    from companion.conversation import dialogue_manager
+
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    pid = dialogue_manager.create_project(name="整篇重生成")
+    intent = _intent()
+    intent.project_id = pid
+    built = report.build_report(pid, intent, PAPERS)
+    report_suggestions.create(pid, built["title"], suggestion_id="old",
+                              target="方法对比", before=built["body"], after="旧建议稿")
+
+    regenerated = report.build_report(pid, intent, PAPERS)
+
+    assert regenerated["title"] == built["title"]
+    listed = report_suggestions.get(pid, built["title"])
+    assert listed["ledger"] is None
+    assert listed["body"] == regenerated["body"]
+
+
+def test_section_endpoint_defaults_to_preview(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    pid = client.post("/companion/project", json={"name": "默认逐节预览"}).json()["project_id"]
+    client.post("/companion/chat", json={"user_text": "我想做多模态钓鱼网站检测", "project_id": pid})
+    paper_memory.save_many(pid, PAPERS)
+    built = client.post(f"/companion/report/{pid}").json()
+    before = knowledge.get_note(pid, built["title"])
+
+    preview = client.post(f"/companion/report/{pid}/section", json={
+        "title": built["title"], "section": "方法对比", "instruction": "先给我预览",
+    })
+
+    assert preview.status_code == 200, preview.text
+    assert knowledge.get_note(pid, built["title"]) == before
+
+
+def test_latest_report_endpoint_restores_persisted_body_without_inventing_metadata(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
+    pid = client.post("/companion/project", json={"name": "恢复综述"}).json()["project_id"]
+    client.post("/companion/chat", json={"user_text": "我想做多模态钓鱼网站检测", "project_id": pid})
+    paper_memory.save_many(pid, PAPERS)
+    built = client.post(f"/companion/report/{pid}").json()
+    before = knowledge.get_note(pid, built["title"])
+
+    restored = client.get(f"/companion/report/{pid}/latest")
+
+    assert restored.status_code == 200, restored.text
+    data = restored.json()
+    assert data["title"] == built["title"] and data["body"] == built["body"]
+    assert data["words"] == len(built["body"]) and data["restored"] is True
+    assert data["papers"] is None and data["used_matrix"] is None and data["removed_titles"] is None
+    assert knowledge.get_note(pid, built["title"]) == before
+    assert client.get("/companion/report/ghost/latest").status_code == 404
+
+
+def test_latest_report_endpoint_returns_404_when_project_has_no_report(client):
+    pid = client.post("/companion/project", json={"name": "没有综述"}).json()["project_id"]
+    assert client.get(f"/companion/report/{pid}/latest").status_code == 404

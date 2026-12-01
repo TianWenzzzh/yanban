@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "../components/Markdown";
 import ProgressCard, { type GapLabel } from "../components/ProgressCard";
 import CommitmentCard, { type Ledger } from "../components/CommitmentCard";
-import ReportView from "../components/ReportView";
+import ReportView, { type Report } from "../components/ReportView";
+import ReportSuggestions, { type ReportSuggestionLedger } from "../components/ReportSuggestions";
+import { comparisonMarkdown, evidenceCell, paperSource, type ComparisonMatrix } from "../lib/comparisonEvidence";
+import { downloadMarkdown } from "../lib/downloadMarkdown";
+import { downloadResponse } from "../lib/download";
+import { forgetResearch, recentResearch, rememberResearch } from "../lib/storage";
 import MemoryPanel from "./MemoryPanel";
 import ToolsPanel from "./ToolsPanel";
 
@@ -25,6 +30,7 @@ interface Paper {
   citation_count?: number;
   open_access?: boolean;
   abstract?: string;
+  authors?: string[];
   tldr?: string;
   recommendation_reason?: string[];
   status?: string;
@@ -41,6 +47,8 @@ interface Msg {
   searchNote?: { text: string; declined: boolean };
   error?: boolean;
   streaming?: boolean;
+  historical?: boolean;
+  retryText?: string;
 }
 interface NoteMeta {
   note: string;
@@ -69,6 +77,12 @@ const toDraft = (p: SearchPlan): PlanDraft => ({
 const yearValid = (y: string) => !y.trim() || /^\d{4}$/.test(y.trim());
 
 const API = "/companion";
+
+async function responseError(response: Response): Promise<Error> {
+  const data = await response.json().catch(() => null) as { detail?: unknown } | null;
+  return new Error(typeof data?.detail === "string" ? data.detail : `HTTP ${response.status}`);
+}
+
 const EXAMPLES = [
   { title: "我想研究钓鱼网站检测", sub: "第一次做科研，不知道从哪儿开始" },
   { title: "帮我把多智能体的文献梳理成综述提纲", sub: "已经有二十来篇在读" },
@@ -119,8 +133,15 @@ const FLOW: [string, string][] = [
 const stageLabel = (s: string, labels: Record<string, string>) =>
   labels[s] || (s === "unknown" ? "还没定" : s);
 
-export default function Companion() {
+export default function Companion({ onOpenSample, onOpenProtocol, onCollaborate }: {
+  onOpenSample: () => void;
+  onOpenProtocol: () => void;
+  onCollaborate: (topic: string) => void;
+}) {
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [resumeId, setResumeId] = useState(recentResearch);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreNote, setRestoreNote] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [intent, setIntent] = useState<Intent | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -135,6 +156,7 @@ export default function Companion() {
   // （?status=rejected）：papers 里那批换一轮 done 事件就可能不再回来，前端自己从 papers 数会数出 0。
   const [excluded, setExcluded] = useState<Paper[]>([]);
   const [showExcluded, setShowExcluded] = useState(false);
+  const [feedbackError, setFeedbackError] = useState("");
   const loadExcluded = useCallback(async () => {
     if (!projectId) { setExcluded([]); return; }
     try {
@@ -148,17 +170,18 @@ export default function Companion() {
   // status 由后端 /cite/context 判（grounded｜misnumbered｜true_gap），前端不自己推——
   // 一份事实两份口径迟早各说一份。
   const [citeEvidence, setCiteEvidence] = useState<
-    { i: number; claim: string; status: string;
+    { paperId: string; claim: string; status: string;
       spans: { text: string; source: string; found?: boolean; page?: number | null;
                section?: string | null }[]; note: string;
-      supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
+      supporter?: { paper_id?: string | null; title: string; text: string; source: string; stance: string } | null;
       survey?: { checked: number; support: number; against: number } } | null>(null);
+  const citeRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => citeRequest.current?.abort(), []);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [drawerPage, setDrawerPage] = useState<number | null>(null);
   const [drawerQa, setDrawerQa] = useState("");
   const [sections, setSections] = useState<{ name: string; chars: number }[]>([]);
   const [activeSection, setActiveSection] = useState("");
-  const lastUserText = useRef("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // 🔴 以前每条新字都无条件 scrollIntoView：学生在流式输出中途往上翻旧内容，会被一路拽回底部，
@@ -232,56 +255,168 @@ export default function Companion() {
   const [newCol, setNewCol] = useState("");
   const [matrixBusy, setMatrixBusy] = useState(false);
   const [matrixErr, setMatrixErr] = useState("");
-  const [matrix, setMatrix] = useState<{
-    columns: string[][]; rows: {
-      id: string; title: string; year?: number; basis?: string;
-      cells: Record<string, string>; evidence?: Record<string, string>;
-    }[];
-    cached?: boolean; note?: string; fulltext_rows?: number;
-  } | null>(null);
+  const [matrix, setMatrix] = useState<ComparisonMatrix | null>(null);
+  const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
+  const matrixRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => matrixRequest.current?.abort(), []);
 
-  const loadMatrix = async (extra: { label: string }[]) => {
-    if (!projectId) return;
-    setMatrixBusy(true); setMatrixErr("");
+  const clearMatrix = useCallback(() => {
+    matrixRequest.current?.abort();
+    matrixRequest.current = null;
+    setMatrixBusy(false);
+    setMatrixErr("");
+    setMatrix(null);
+    setSelectedPaperIds([]);
+  }, []);
+
+  const loadMatrix = async () => {
+    if (!projectId || matrixRequest.current || selectedPaperIds.length < 2 || selectedPaperIds.length > 4) return;
+    const controller = new AbortController();
+    const timeout = AbortSignal.timeout(125_000);
+    matrixRequest.current = controller;
+    setMatrixBusy(true);
+    setMatrixErr("");
     try {
-      const r = await fetch(`${API}/literature/${projectId}/matrix`, {
+      const response = await fetch(`${API}/literature/${projectId}/matrix`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ columns: extra }),
+        body: JSON.stringify({ columns: matrixCols, paper_ids: selectedPaperIds }),
+        signal: AbortSignal.any([controller.signal, timeout]),
       });
-      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
-      setMatrix(await r.json());
-    } catch (e) { setMatrixErr(`对比表没抽出来：${(e as Error).message}`); }
-    finally { setMatrixBusy(false); }
+      if (!response.ok) throw new Error("对比请求失败");
+      const next: ComparisonMatrix = await response.json();
+      if (controller.signal.aborted) return;
+      if (next.rows.length > 0) setMatrix(next);
+      else setMatrixErr(next.note || "没有收到可比较的论文结果，请稍后重试。");
+    } catch {
+      if (!controller.signal.aborted) {
+        setMatrixErr(timeout.aborted ? "等待比较结果超时，请稍后重试。" : "暂时无法比较。已保留你的选择。");
+      }
+    } finally {
+      if (matrixRequest.current === controller) {
+        matrixRequest.current = null;
+        setMatrixBusy(false);
+      }
+    }
+  };
+
+  const toggleMatrixPaper = (id: string) => {
+    if (matrixRequest.current) return;
+    setSelectedPaperIds(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id].slice(0, 4));
+    setMatrix(null);
+    setMatrixErr("");
   };
 
   const addMatrixCol = () => {
     const label = newCol.trim();
-    if (!label || matrixCols.length >= 3) return;
-    const next = [...matrixCols, { label }];
-    setMatrixCols(next); setNewCol(""); loadMatrix(next);
+    if (!label || matrixCols.length >= 3 || matrixRequest.current) return;
+    setMatrixCols([...matrixCols, { label }]);
+    setNewCol("");
+    setMatrix(null);
   };
 
-  const [report, setReport] = useState<{
-    title: string; body: string; words: number; papers: number; used_matrix: boolean;
-    removed_titles: string[];
-  } | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportErr, setReportErr] = useState("");
   const [secMsg, setSecMsg] = useState("");
   const [reportDraft, setReportDraft] = useState("");
   const [reportStep, setReportStep] = useState("");
+  const [reportLedger, setReportLedger] = useState<ReportSuggestionLedger | null>(null);
+  const [reportReviewBusy, setReportReviewBusy] = useState("");
+  const [reportViewEpoch, setReportViewEpoch] = useState(0);
+  const reportRef = useRef<Report | null>(null);
+  const projectIdRef = useRef<string | null>("");
+  const suggestionsAbortRef = useRef<AbortController | null>(null);
+  const suggestionsRequestRef = useRef(0);
+  const reportMutationRef = useRef(0);
+  const reportExportRef = useRef(0);
+  projectIdRef.current = projectId;
+  reportRef.current = report;
+
+  const invalidateReportSuggestions = () => {
+    suggestionsRequestRef.current += 1;
+    suggestionsAbortRef.current?.abort();
+    suggestionsAbortRef.current = null;
+  };
+
+  const invalidateReportWrites = () => {
+    reportMutationRef.current += 1;
+    reportExportRef.current += 1;
+    invalidateReportSuggestions();
+    setReportViewEpoch(epoch => epoch + 1);
+    setReportBusy(false);
+    setReportReviewBusy("");
+  };
+
+  const reportRequestCurrent = (requestId: number, targetProjectId: string,
+                                title: string | undefined, body: string | undefined) =>
+    requestId === reportMutationRef.current
+      && targetProjectId === projectIdRef.current
+      && reportRef.current?.title === title
+      && reportRef.current?.body === body;
+
+  const loadReportSuggestions = async (title: string, targetProjectId = projectId): Promise<boolean> => {
+    if (!targetProjectId) return false;
+    invalidateReportSuggestions();
+    const requestId = suggestionsRequestRef.current;
+    const mutationId = reportMutationRef.current;
+    const controller = new AbortController();
+    suggestionsAbortRef.current = controller;
+    const baseBody = reportRef.current?.title === title ? reportRef.current.body : undefined;
+    try {
+      const response = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/suggestions?title=${encodeURIComponent(title)}`, { signal: controller.signal });
+      if (!response.ok) throw await responseError(response);
+      const data = await response.json() as { ledger: ReportSuggestionLedger | null; body: string };
+      if (data.ledger && data.ledger.content !== data.body) throw new Error("建议历史与报告正文不一致，请刷新后重试");
+      if (controller.signal.aborted || requestId !== suggestionsRequestRef.current
+          || mutationId !== reportMutationRef.current || targetProjectId !== projectIdRef.current) return false;
+      const current = reportRef.current;
+      if (current?.title !== title || current.body !== baseBody) return false;
+      setReportLedger(data.ledger);
+      if (current.body !== data.body) {
+        const next = { ...current, body: data.body, words: data.body.length };
+        reportRef.current = next;
+        setReport(next);
+      }
+      return true;
+    } catch (error) {
+      const current = reportRef.current;
+      if (controller.signal.aborted || requestId !== suggestionsRequestRef.current
+          || mutationId !== reportMutationRef.current || targetProjectId !== projectIdRef.current
+          || current?.title !== title || current.body !== baseBody) return false;
+      throw error;
+    } finally {
+      if (suggestionsAbortRef.current === controller) suggestionsAbortRef.current = null;
+    }
+  };
+
+  const applyReportBody = (title: string, body: string) => {
+    const current = reportRef.current;
+    if (current?.title !== title) return;
+    const next = { ...current, body, words: body.length };
+    reportRef.current = next;
+    setReport(next);
+  };
 
   const makeReport = async () => {
-    if (!projectId) return;
+    if (!projectId || reportBusy || reportReviewBusy) return;
+    invalidateReportSuggestions();
+    const requestId = ++reportMutationRef.current;
+    const targetProjectId = projectId;
+    const original = reportRef.current;
+    const isCurrent = () => reportRequestCurrent(requestId, targetProjectId, original?.title, original?.body);
     setReportBusy(true); setReportErr(""); setReportDraft(""); setReportStep("");
     try {
-      const r = await fetch(`${API}/report/${projectId}/stream`, { method: "POST" });
+      const r = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/stream`, { method: "POST" });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const rd = r.body.getReader(), dec = new TextDecoder();
       let buf = "", evt = "", acc = "";
       for (;;) {
         const { done, value } = await rd.read();
         if (done) break;
+        if (!isCurrent()) {
+          await rd.cancel().catch(() => {});
+          return;
+        }
         buf += dec.decode(value, { stream: true });
         const lines = buf.split("\n"); buf = lines.pop() || "";
         for (const line of lines) {
@@ -292,12 +427,28 @@ export default function Companion() {
           const d = JSON.parse(line.slice(5).trim());
           if (evt === "delta") { acc += d.text || ""; setReportDraft(acc); }
           else if (evt === "step") setReportStep(d.status === "doing" ? d.label : "");
-          else if (evt === "done") { setReport(d); if (d.state) setFlow(d.state); }
+          else if (evt === "done") {
+            if (!isCurrent()) return;
+            reportRef.current = d;
+            setReport(d);
+            setReportLedger(null);
+            if (d.state) setFlow(d.state);
+            void loadReportSuggestions(d.title, targetProjectId).catch(e => {
+              if (requestId === reportMutationRef.current && targetProjectId === projectIdRef.current && reportRef.current?.title === d.title) {
+                setSecMsg(`建议历史读取失败：${(e as Error).message}`);
+              }
+            });
+          }
           else if (evt === "error") throw new Error(d.note || "生成失败");
         }
       }
-    } catch (e) { setReportErr(`综述没写成：${(e as Error).message}`); }
-    finally { setReportBusy(false); setReportDraft(""); setReportStep(""); }
+    } catch (e) {
+      if (isCurrent()) setReportErr(`综述没写成：${(e as Error).message}`);
+    } finally {
+      if (requestId === reportMutationRef.current) {
+        setReportBusy(false); setReportDraft(""); setReportStep("");
+      }
+    }
   };
 
   // 写之前先讨论（对标 U10）：问题、选项、每颗选项会改哪一节，全部由后端给——前端一份都不抄，
@@ -311,7 +462,7 @@ export default function Companion() {
   const [briefErr, setBriefErr] = useState("");
 
   const openBrief = async () => {
-    if (!projectId) return;
+    if (!projectId || reportBusy || reportReviewBusy) return;
     setBriefErr("");
     try {
       const r = await fetch(`${API}/report/${projectId}/brief`);
@@ -323,37 +474,179 @@ export default function Companion() {
 
   // skip=true 也要发到后端记账：没问与"问了但跳过"是两种状态，不能都演成"学生说过不用问"。
   const sendBrief = async (skip: boolean) => {
-    if (!projectId) return;
+    if (!projectId || reportBusy || reportReviewBusy) return;
+    invalidateReportSuggestions();
+    const requestId = ++reportMutationRef.current;
+    const targetProjectId = projectId;
     setBriefErr("");
+    setReportBusy(true);
     try {
-      const r = await fetch(`${API}/report/${projectId}/brief`, {
+      const r = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/brief`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(skip ? { skip: true } : { answers: briefChoice }),
       });
       if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
-      setBrief(await r.json()); setBriefOpen(false);
+      const recorded = await r.json();
+      if (requestId !== reportMutationRef.current || targetProjectId !== projectIdRef.current) return;
+      setBrief(recorded); setBriefOpen(false);
       await makeReport();
-    } catch (e) { setBriefErr(`这两条没记上：${(e as Error).message}`); }
+    } catch (e) {
+      if (requestId === reportMutationRef.current && targetProjectId === projectIdRef.current) {
+        setBriefErr(`这两条没记上：${(e as Error).message}`);
+      }
+    } finally {
+      if (requestId === reportMutationRef.current) setReportBusy(false);
+    }
+  };
+
+  const exportReport = async (format: "docx" | "markdown" | "latex") => {
+    if (!projectId || !report) return;
+    const targetProjectId = projectId;
+    const original = report;
+    const mutationId = reportMutationRef.current;
+    const requestId = ++reportExportRef.current;
+    const isCurrent = () => reportRequestCurrent(mutationId, targetProjectId, original.title, original.body)
+      && requestId === reportExportRef.current;
+    setSecMsg("");
+    try {
+      if (format === "markdown") {
+        downloadMarkdown(`${original.title}.md`, original.body);
+      } else if (format === "docx") {
+        const response = await fetch(`${API}/exports/${encodeURIComponent(targetProjectId)}/report?title=${encodeURIComponent(original.title)}`);
+        if (!isCurrent()) return;
+        await downloadResponse(response, `${original.title}.docx`);
+      } else {
+        const response = await fetch(`${API}/exports/${encodeURIComponent(targetProjectId)}/latex?title=${encodeURIComponent(original.title)}&template=ieee`);
+        if (!isCurrent()) return;
+        await downloadResponse(response, `${original.title}.latex.zip`);
+      }
+      if (isCurrent()) setSecMsg(format === "docx" ? "DOCX 副本已导出，原稿未改动。"
+        : format === "latex" ? "未编译 LaTeX+BibTeX 源码包已导出，原稿未改动。" : "Markdown 副本已导出。");
+    } catch (e) {
+      if (isCurrent()) setSecMsg(`导出失败：${(e as Error).message}`);
+    }
+  };
+
+  const lintReport = async () => {
+    if (!projectId || !report) return;
+    const targetProjectId = projectId;
+    const original = report;
+    const mutationId = reportMutationRef.current;
+    const requestId = ++reportExportRef.current;
+    const isCurrent = () => reportRequestCurrent(mutationId, targetProjectId, original.title, original.body)
+      && requestId === reportExportRef.current;
+    setSecMsg("");
+    try {
+      const response = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/lint?title=${encodeURIComponent(original.title)}`);
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json() as { summary: { error_count: number; warning_count: number; info_count: number } };
+      if (isCurrent()) setSecMsg(`结构体检：错误 ${data.summary.error_count} · 警告 ${data.summary.warning_count} · 提示 ${data.summary.info_count}（规则检查，不替代人工审稿）`);
+    } catch (e) {
+      if (isCurrent()) setSecMsg(`结构体检失败：${(e as Error).message}`);
+    }
   };
 
   const rewriteSection = async (section: string, instruction: string) => {
-    if (!projectId || !report) return;
+    if (!projectId || !report || reportBusy || reportReviewBusy) return;
+    invalidateReportSuggestions();
+    const requestId = ++reportMutationRef.current;
+    const targetProjectId = projectId;
+    const original = report;
+    const project = encodeURIComponent(targetProjectId);
+    const title = encodeURIComponent(original.title);
+    const isCurrent = () => reportRequestCurrent(requestId, targetProjectId, original.title, original.body);
     setSecMsg("");
+    setReportReviewBusy(`generate:${section}`);
     try {
-      const r = await fetch(`${API}/report/${projectId}/section`, {
+      const previewResponse = await fetch(`${API}/report/${project}/section`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: report.title, section, instruction }),
+        body: JSON.stringify({ title: original.title, section, instruction, persist: false }),
       });
-      if (!r.ok) throw new Error((await r.json()).detail || `HTTP ${r.status}`);
-      const d = await r.json();
-      setReport({ ...report, body: d.body, words: d.words, removed_titles: d.removed_titles });
-      setSecMsg(`「${section}」已重写` +
-        (d.removed_titles.length ? `，剔除 ${d.removed_titles.length} 处论文列表之外的标题` : ""));
-    } catch (e) { setSecMsg(`这一节没改成：${(e as Error).message}`); }
+      if (!previewResponse.ok) throw await responseError(previewResponse);
+      const preview = await previewResponse.json() as { body: string; removed_titles: string[] };
+      if (!isCurrent()) return;
+      if (preview.body === original.body) throw new Error("这次改写没有产生内容变化");
+      const suggestionId = `rewrite-${Date.now()}-${globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)}`;
+      const createResponse = await fetch(`${API}/report/${project}/suggestions?title=${title}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ suggestion_id: suggestionId, target: section, before: original.body,
+          after: preview.body, reason: instruction, actor: "学生" }),
+      });
+      if (!createResponse.ok) throw await responseError(createResponse);
+      const created = await createResponse.json() as { ledger: ReportSuggestionLedger; body: string };
+      if (!isCurrent()) return;
+      if (created.ledger.content !== created.body) throw new Error("建议历史与报告正文不一致，请刷新后重试");
+      setReportLedger(created.ledger);
+      setSecMsg(`「${section}」已生成改写建议，原稿未改动；请核对前后差异后采纳或拒绝。`);
+    } catch (e) {
+      if (isCurrent()) setSecMsg(`建议没生成：${(e as Error).message}`);
+    } finally {
+      if (requestId === reportMutationRef.current) setReportReviewBusy("");
+    }
+  };
+
+  const reviewReportSuggestion = async (suggestionId: string, decision: "accept" | "reject") => {
+    if (!projectId || !report || reportBusy || reportReviewBusy) return;
+    invalidateReportSuggestions();
+    const requestId = ++reportMutationRef.current;
+    const targetProjectId = projectId;
+    const original = report;
+    const isCurrent = () => reportRequestCurrent(requestId, targetProjectId, original.title, original.body);
+    setSecMsg("");
+    setReportReviewBusy(suggestionId);
+    try {
+      const response = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/suggestions/${encodeURIComponent(suggestionId)}/review?title=${encodeURIComponent(original.title)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, reviewer: "学生" }),
+      });
+      if (!response.ok) throw await responseError(response);
+      const reviewed = await response.json() as { ledger: ReportSuggestionLedger; body: string };
+      if (!isCurrent()) return;
+      if (reviewed.ledger.content !== reviewed.body) throw new Error("建议历史与报告正文不一致，请刷新后重试");
+      setReportLedger(reviewed.ledger);
+      applyReportBody(original.title, reviewed.body);
+      setSecMsg(decision === "accept" ? "建议已采纳，可随时回退；审核历史已保留。" : "建议已拒绝，原稿未改动。");
+    } catch (e) {
+      if (isCurrent()) setSecMsg(`审核没保存：${(e as Error).message}`);
+    } finally {
+      if (requestId === reportMutationRef.current) setReportReviewBusy("");
+    }
+  };
+
+  const rollbackReportSuggestion = async (suggestionId: string) => {
+    if (!projectId || !report || reportBusy || reportReviewBusy) return;
+    invalidateReportSuggestions();
+    const requestId = ++reportMutationRef.current;
+    const targetProjectId = projectId;
+    const original = report;
+    const isCurrent = () => reportRequestCurrent(requestId, targetProjectId, original.title, original.body);
+    setSecMsg("");
+    setReportReviewBusy(suggestionId);
+    try {
+      const response = await fetch(`${API}/report/${encodeURIComponent(targetProjectId)}/suggestions/${encodeURIComponent(suggestionId)}/rollback?title=${encodeURIComponent(original.title)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actor: "学生" }),
+      });
+      if (!response.ok) throw await responseError(response);
+      const rolledBack = await response.json() as { ledger: ReportSuggestionLedger; body: string };
+      if (!isCurrent()) return;
+      if (rolledBack.ledger.content !== rolledBack.body) throw new Error("建议历史与报告正文不一致，请刷新后重试");
+      setReportLedger(rolledBack.ledger);
+      applyReportBody(original.title, rolledBack.body);
+      setSecMsg("已回退到采纳前原稿，回退事件已追加到历史。");
+    } catch (e) {
+      if (isCurrent()) setSecMsg(`回退没保存：${(e as Error).message}`);
+    } finally {
+      if (requestId === reportMutationRef.current) setReportReviewBusy("");
+    }
   };
   // 有 outage 时优先报「源挂了」，别让下面那条英译兜底提示抢着解释原因
   const outage = String((intent?.extra as Record<string, unknown> | null)?.provider_outage || "");
   const abortRef = useRef<AbortController | null>(null);
+  const composerRef = useRef<HTMLInputElement>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => suggestionsAbortRef.current?.abort(), []);
   // 检索不可用挂在「这一条回复」上，不是全局横幅：下一轮可能就好了
   const searchErrRef = useRef<string>("");
   const searchDeclinedRef = useRef(false);
@@ -370,13 +663,22 @@ export default function Companion() {
   const absorb = useCallback((d: {
     project_id?: string; intent?: Intent; papers?: Paper[]; query_fallback?: boolean;
     low_relevance?: boolean; off_topic_dropped?: number; state?: string; search_error?: string;
-    search_note?: string;
+    search_note?: string; search_ran?: boolean;
     gap_labels?: GapLabel[]; ready_threshold?: number | null; stage_labels?: Record<string, string>;
     commitments?: Ledger | null; evidence_basis?: Record<string, number | null> | null;
   }) => {
-    if (d.project_id) setProjectId(d.project_id);
+    if (d.project_id) {
+      if (d.project_id !== projectIdRef.current) invalidateReportWrites();
+      projectIdRef.current = d.project_id;
+      setProjectId(d.project_id);
+      rememberResearch(d.project_id);
+    }
     if (d.intent) setIntent(d.intent);
-    if (d.papers?.length) setPapers(d.papers);
+    if (d.papers?.length || (d.search_ran && !d.search_error && !d.intent?.extra?.search_error)) {
+      setPapers(d.papers ?? []);
+      setCiteEvidence(null);
+      clearMatrix();
+    }
     if (d.evidence_basis) setBasis(d.evidence_basis);
     if (d.query_fallback !== undefined) setFallback(Boolean(d.query_fallback));
     if (d.low_relevance !== undefined) setLowRel({ on: Boolean(d.low_relevance), dropped: d.off_topic_dropped || 0 });
@@ -394,7 +696,58 @@ export default function Companion() {
     if (d.ready_threshold !== undefined) setReadyThreshold(d.ready_threshold);
     if (d.commitments !== undefined) setLedger(d.commitments);
     if (d.stage_labels) setStageLabels(d.stage_labels);
-  }, []);
+  }, [clearMatrix]);
+
+  const restoreResearch = async () => {
+    if (!resumeId || projectId || restoring || abortRef.current) return;
+    setRestoring(true);
+    setRestoreNote("");
+    try {
+      const response = await fetch(`${API}/project/${resumeId}`, { signal: AbortSignal.timeout(12_000) });
+      if (response.status === 404) {
+        forgetResearch(resumeId);
+        setResumeId(null);
+        setRestoreNote("上次研究已无法访问。你可以开始新研究或打开离线示例。");
+        return;
+      }
+      if (!response.ok) throw new Error("项目暂时不可用");
+      const snapshot: { project_id: string; intent: Intent | null; state: string; papers: Paper[]; messages: { role: string; content: string }[] } = await response.json();
+      if (snapshot.project_id !== resumeId) throw new Error("项目核对失败");
+      absorb({ ...snapshot, intent: snapshot.intent ?? undefined });
+      setMessages(snapshot.messages.map(({ role, content }) => ({ role, text: content, historical: true })));
+      let reportRestored = false;
+      try {
+        const reportResponse = await fetch(`${API}/report/${encodeURIComponent(resumeId)}/latest`, { signal: AbortSignal.timeout(12_000) });
+        if (reportResponse.status === 404) {
+          invalidateReportSuggestions();
+          invalidateReportWrites();
+          reportRef.current = null;
+          setReport(null);
+          setReportLedger(null);
+        } else {
+          if (!reportResponse.ok) throw await responseError(reportResponse);
+          const savedReport = await reportResponse.json() as Report;
+          if (typeof savedReport.title !== "string" || !savedReport.title || typeof savedReport.body !== "string") {
+            throw new Error("报告内容核对失败");
+          }
+          invalidateReportSuggestions();
+          invalidateReportWrites();
+          reportRef.current = savedReport;
+          setReport(savedReport);
+          reportRestored = true;
+          await loadReportSuggestions(savedReport.title, resumeId);
+        }
+      } catch (e) {
+        setSecMsg(`项目已恢复，但持久化综述读取失败：${(e as Error).message}`);
+      }
+      setRestoreNote("已恢复上次保存的研究。历史回复按原文显示，新的引用可用当前论文核对。" +
+        (reportRestored ? "已一并恢复最近保存的综述。" : ""));
+    } catch {
+      setRestoreNote("暂时无法读取上次研究，请稍后重试。");
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   // 闸门改写的原因，由 amend 事件里的真实计数派生（前端不自己数一遍）
   const amendNote = (d: { removed_titles?: string[]; question_count?: number }) => {
@@ -421,7 +774,19 @@ export default function Companion() {
   }, []);
 
   const runTurn = useCallback(async (text: string) => {
-    setMessages(m => [...m, { role: "user", text }, { role: "assistant", text: "", streaming: true }]);
+    if (abortRef.current || restoring) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const timeLimit = AbortSignal.timeout(120_000);
+    searchErrRef.current = "";
+    searchDeclinedRef.current = false;
+    setRestoreNote("");
+    citeRequest.current?.abort();
+    setCiteEvidence(null);
+    setMessages(m => [
+      ...m.map(message => message.role === "assistant" && !message.historical ? { ...message, historical: true } : message),
+      { role: "user", text }, { role: "assistant", text: "", streaming: true },
+    ]);
     setBusy(true);
     // 发送前那份清单直接变成进度条：勾掉的那一步一上来就是 skipped，不装成在跑
     setSteps(toolSteps.map((s, i) => ({
@@ -432,14 +797,12 @@ export default function Companion() {
     let got = "";
     let superseded = "";
     let supersedeNote = "";
-    let stopped = false;
-    const ac = new AbortController();
-    abortRef.current = ac;
+    let completed = false;
     try {
       const r = await fetch(`${API}/chat/stream`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
-        signal: ac.signal,
+        signal: AbortSignal.any([ac.signal, timeLimit]),
       });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const reader = r.body.getReader();
@@ -468,7 +831,12 @@ export default function Companion() {
                 return at < 0 ? [...prev, row] : prev.map((s, i) => (i === at ? { ...s, ...row } : s));
               });
             }
+            else if (evt === "error" && !completed) {
+              void reader.cancel().catch(() => {});
+              throw new Error("回复未完成");
+            }
             else if (evt === "meta" || evt === "done") {
+              if (evt === "done") completed = true;
               absorb(data);
               if (data.reply && data.reply !== got) {
                 superseded = superseded || got;
@@ -483,54 +851,38 @@ export default function Companion() {
           }
         }
       }
-      pushAssistant(got || "（这次没答上来，你再说一遍？）",
+      if (!completed) throw new Error("回复未完成");
+      pushAssistant(got || "本轮处理已结束，没有收到回复正文。",
         { degraded: got.startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false,
           superseded, supersedeNote });
-    } catch (err) {
-      if (ac.signal.aborted) {
-        stopped = true;
-        pushAssistant(got ? got + " …（已停止）" : "（已停止）", { streaming: false });
-      } else {
-        try {
-          const r = await fetch(`${API}/chat`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_text: text, project_id: projectId, no_search: noSearch }),
-          });
-          const d = await r.json();
-          absorb(d);
-          if (d.chips) setChips(d.chips);
-          if (d.suggestions) setSuggests(d.suggestions.filter((s: { say: string }) => s.say));
-          pushAssistant(d.reply || "", {
-            degraded: String(d.reply || "").startsWith("[降级]"), searchNote: takeSearchNote(), streaming: false });
-        } catch {
-          pushAssistant("网络异常，研伴没能连上服务。", { error: true, streaming: false });
-        }
-      }
+    } catch {
+      const notice = ac.signal.aborted ? "已停止接收本轮回复。"
+        : timeLimit.aborted ? "回复超时。已保留收到的草稿。"
+        : "回复中断。已保留收到的草稿。";
+      pushAssistant([got, notice].filter(Boolean).join("\n\n"), {
+        error: !ac.signal.aborted, streaming: false, searchNote: takeSearchNote(), retryText: text,
+      });
+      ac.abort();
     } finally {
-      if (!stopped) setSteps(prev => prev.map(s => (s.status === "skipped" ? s : { ...s, status: "done" })));
       setBusy(false);
       abortRef.current = null;
     }
-  }, [projectId, absorb, pushAssistant, noSearch, toolSteps]);
+  }, [projectId, absorb, pushAssistant, noSearch, restoring, toolSteps]);
 
   const answerWith = useCallback((say: string) => {
-    if (!say || busy) return;
+    if (!say || busy || restoring || abortRef.current) return;
     setInput("");
-    lastUserText.current = say;
     void runTurn(say);
-  }, [busy, runTurn]);
+  }, [busy, restoring, runTurn]);
 
   const send = useCallback(() => {
-    const text = input.trim();
-    if (!text || busy) return;
-    setInput("");
-    lastUserText.current = text;
-    void runTurn(text);
-  }, [input, busy, runTurn]);
+    answerWith(input.trim());
+  }, [input, answerWith]);
 
-  const retry = useCallback(() => {
-    if (lastUserText.current && !busy) void runTurn(lastUserText.current);
-  }, [busy, runTurn]);
+  const restoreInput = (text: string) => {
+    setInput(text);
+    composerRef.current?.focus();
+  };
 
   const loadPlan = useCallback(async (pid: string) => {
     try {
@@ -568,21 +920,26 @@ export default function Companion() {
     if (await savePlan()) send();
   }, [savePlan, send]);
 
+  const fetchPaperPdf = useCallback(async (p: Paper) => {
+    const r = await fetch(`${API}/paper/fetch-pdf`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId, paper: p }),
+    });
+    if (!r.ok) return null;
+    return await r.json() as { pdf_url?: string; state?: string };
+  }, [projectId]);
+
   const openPdf = useCallback(async (p: Paper, page: number | null = null) => {
     setDrawerPaper(p);
     setPdfUrl(null);
     setDrawerPage(page);
     setSections([]); setActiveSection("");
     try {
-      const r = await fetch(`${API}/paper/fetch-pdf`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: projectId, paper: p }),
-      });
-      if (!r.ok) { setPdfUrl("__none__"); return; }
-      const d = await r.json();
+      const d = await fetchPaperPdf(p);
+      if (!d?.pdf_url) { setPdfUrl("__none__"); return; }
       setPdfUrl(d.pdf_url);
       if (d.state) setFlow(d.state);
-      const fn = String(d.pdf_url || "").split("/").pop();
+      const fn = String(d.pdf_url).split("/").pop();
       if (fn) {
         try {
           const s = await fetch(`${API}/paper/${projectId}/${encodeURIComponent(fn)}/sections`);
@@ -590,18 +947,44 @@ export default function Companion() {
         } catch { setSections([]); }
       }
     } catch { setPdfUrl("__none__"); }
-  }, [projectId]);
+  }, [projectId, fetchPaperPdf]);
+
+  const openReader = useCallback(async (p: Paper) => {
+    if (!projectId) return;
+    try {
+      const d = await fetchPaperPdf(p);
+      const filename = String(d?.pdf_url || "").split("/").pop();
+      if (!filename) { setFeedbackError("未找到合法 OA 全文，暂时无法进入精读。"); return; }
+      if (d?.state) setFlow(d.state);
+      const target = new URL(window.location.href);
+      target.searchParams.set("page", "reader");
+      target.searchParams.set("project", projectId);
+      target.searchParams.set("file", filename);
+      window.location.assign(target);
+    } catch { setFeedbackError("全文准备失败，请稍后重试。"); }
+  }, [projectId, fetchPaperPdf]);
 
   const feedback = useCallback(async (p: Paper, status: string) => {
-    if (!projectId) return;
-    const reason = status === "rejected" ? window.prompt("为什么不感兴趣？（可留空）") || "" : "";
-    const r = await fetch(`${API}/paper/feedback`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, paper: p, status, reason }),
-    });
-    if (r.ok) { const d = await r.json(); if (d.state) setFlow(d.state); void loadExcluded(); }
-    setPapers(ps => ps.map(x => (x.id === p.id ? { ...x, status, user_feedback: reason } : x)));
-  }, [projectId, loadExcluded]);
+    if (!projectId || !p.id) return;
+    const reason = status === "rejected" ? window.prompt("为什么不感兴趣？（可留空）") : "";
+    if (reason === null) return;
+    setFeedbackError("");
+    try {
+      const r = await fetch(`${API}/paper/feedback`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, paper: p, status, reason }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!r.ok) throw new Error("保存失败");
+      const d = await r.json();
+      if (d.state) setFlow(d.state);
+      setPapers(ps => ps.map(x => x.id === p.id ? { ...x, status, user_feedback: reason } : x));
+      if (status === "rejected") clearMatrix();
+      void loadExcluded();
+    } catch {
+      setFeedbackError("本次论文标记未确认保存，请刷新核对后再试。");
+    }
+  }, [projectId, loadExcluded, clearMatrix]);
 
   const drawerQaAsk = useCallback(async () => {
     if (!drawerPaper || !drawerQa.trim() || !pdfUrl || pdfUrl === "__none__") return;
@@ -639,14 +1022,16 @@ export default function Companion() {
                   : sortBy === "year" ? (b.p.year ?? 0) - (a.p.year ?? 0) || tie(a).localeCompare(tie(b))
                   : a.i - b.i));
 
-  // 三个导出键必须一起长：前台筛什么就导出什么，否则"表里 3 篇、下载下来 8 篇"。
-  // 新增一颗筛选器时，判据会逼着这里同步加参数（tests2/test_results_table.py）。
-  const exportUrl = (fmt: string) =>
-    `${API}/paper/${projectId}/export?format=${fmt}`
-    + `&year_from=${yearFrom}&open_access=${oaOnly ? 1 : 0}&min_citations=${citMin}&sort=${sortBy}`;
+  const canExport = Boolean(projectId) && visiblePapers.length > 0 && visiblePapers.every(({ p }) => p.id);
+  const exportUrl = (format: string) => {
+    const params = new URLSearchParams({ format });
+    for (const { p } of visiblePapers) params.append("paper_ids", p.id!);
+    return `${API}/paper/${projectId}/export?${params}`;
+  };
 
-  // 对比表里的标题跳回论文卡：只有当前列表里能找到的才给锚点，找不到的不硬编一个会跳错的链接
   const paperNo = new Map(visiblePapers.map(({ p, i }) => [p.id || p.title, i + 1]));
+  const supportingPaperId = citeEvidence?.supporter?.paper_id;
+  const supportingPaperNo = supportingPaperId ? paperNo.get(supportingPaperId) : undefined;
 
   const locatePaper = useCallback((n: number) => {
     setTab("papers");
@@ -663,20 +1048,28 @@ export default function Companion() {
     if (!a || !m) return;
     e.preventDefault();
     const n = Number(m[1]);
+    const paperId = papers[n - 1]?.id;
+    if (!projectId || !paperId || busy) return;
+    if (!paperNo.has(paperId)) { setYearFrom(0); setOaOnly(false); setCitMin(0); }
     const claim = sentenceOfAnchor(a, text);
     locatePaper(n);
-    if (!projectId) { setCiteEvidence({ i: n, claim, status: "true_gap", spans: [], note: "还没有项目，无法查依据" }); return; }
+    citeRequest.current?.abort();
+    const controller = new AbortController();
+    citeRequest.current = controller;
+    setCiteEvidence({ paperId, claim, status: "loading", spans: [], note: "正在核对原文…" });
     fetch(`${API}/cite/context`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, paper_index: n, claim }),
+      body: JSON.stringify({ project_id: projectId, paper_id: paperId, claim }),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
     }).then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: { status?: string; spans?: { text: string; source: string }[]; note?: string;
-                  supporter?: { idx: number; title: string; text: string; source: string; stance: string } | null;
-                  survey?: { checked: number; support: number; against: number } }) =>
-        setCiteEvidence({ i: n, claim, status: d.status || "true_gap", spans: d.spans || [],
-                          note: d.note || "", supporter: d.supporter || null, survey: d.survey }))
-      .catch(() => setCiteEvidence({ i: n, claim, status: "true_gap", spans: [],
-                                     note: "依据查询失败，不影响跳转" }));
+                  supporter?: { paper_id?: string | null; title: string; text: string; source: string; stance: string } | null;
+                  survey?: { checked: number; support: number; against: number } }) => {
+        if (!controller.signal.aborted) setCiteEvidence({ paperId, claim, status: d.status || "unavailable",
+          spans: d.spans || [], note: d.note || "", supporter: d.supporter || null, survey: d.survey });
+      }).catch(() => {
+        if (!controller.signal.aborted) setCiteEvidence({ paperId, claim, status: "unavailable", spans: [], note: "原文暂时无法核对。" });
+      });
   };
 
   // 四个面板共用的进度卡：谁空就给谁垫一张，说的都是这一轮真算出来的数
@@ -738,10 +1131,18 @@ export default function Companion() {
           {/* 交付面的发现性：单文件报告此前只躺在第四个 tab 里（功能在，入口不显眼）。
               一旦有项目，表头就该给一个不依赖切 tab、不依赖右栏展开的出口。 */}
           {projectId && (
-            <a href={`${API}/artifact/${projectId}`} target="_blank" rel="noreferrer"
-              className="mt-0.5 shrink-0 rounded-lg border border-primary-200 px-2.5 py-1 text-[12px] text-primary-700 hover:bg-primary-50">
-              报告产物 ↗
-            </a>
+            <div className="flex shrink-0 flex-col gap-1 text-xs">
+              <a href={`${API}/artifact/${projectId}`} target="_blank" rel="noreferrer"
+                className="rounded-lg border border-primary-200 px-2 py-1 text-primary-700 hover:bg-primary-50">
+                报告产物 ↗
+              </a>
+              {intent?.topic && (
+                <button type="button" disabled={busy} onClick={() => onCollaborate(intent.topic)}
+                  className="rounded-lg border border-primary-200 px-2 py-1 text-primary-700 hover:bg-primary-50 disabled:opacity-50">
+                  用此课题发起协作
+                </button>
+              )}
+            </div>
           )}
           <button onClick={() => setPanelOpen(v => !v)}
             className="mt-0.5 shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-[12px] text-gray-500 hover:bg-gray-50 lg:hidden">
@@ -778,16 +1179,24 @@ export default function Companion() {
         <div ref={logRef} onScroll={onLogScroll}
           className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
           role="log" aria-live="polite" aria-atomic="false">
+          {restoreNote && <p role="status" className="mx-auto max-w-xl rounded-xl bg-primary-50 px-3 py-2 text-sm text-primary-700">{restoreNote}</p>}
           {messages.length === 0 && !busy && (
-            <div className="mx-auto mt-10 max-w-xl">
-              <div className="text-[15px] font-medium text-gray-700">把你想研究的东西告诉研伴</div>
-              <div className="mt-1 text-[12.5px] leading-5 text-gray-500">
-                它会像一个带过很多学生的导师那样接话：先听懂你的处境，再一次只问最关键的一个问题，
-                信息够了当场就给你论文。点下面任意一个开始，或者直接自己说。
+            <div className="mx-auto mt-4 max-w-xl sm:mt-10">
+              <p className="text-xs font-semibold text-primary-700">全球校园 · 智能体互联</p>
+              <h1 className="mt-1 text-xl font-bold leading-tight text-gray-900 sm:text-2xl">把你想研究的问题告诉研伴</h1>
+              <p className="mt-2 text-sm leading-6 text-gray-600">从一句话确定检索范围，筛选论文，核对原文依据并导出结果。</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={onOpenSample} className="btn-secondary !min-h-11">打开离线示例</button>
+                <button type="button" onClick={onOpenProtocol} className="btn-secondary !min-h-11">查看互联演示</button>
+                {resumeId && !projectId && (
+                  <button type="button" disabled={restoring} onClick={() => void restoreResearch()} className="btn-secondary !min-h-11">
+                    {restoring ? "正在恢复…" : "继续上次研究"}
+                  </button>
+                )}
               </div>
               <div className="mt-4 space-y-2">
                 {EXAMPLES.map(ex => (
-                  <button key={ex.title} onClick={() => { setInput(ex.title); }}
+                  <button key={ex.title} onClick={() => { setInput(ex.title); composerRef.current?.focus(); }}
                     className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-primary-400 hover:bg-primary-50/40">
                     <div className="text-[13.5px] font-medium text-gray-800">{ex.title}</div>
                     <div className="mt-0.5 text-[11.5px] text-gray-500">{ex.sub}</div>
@@ -804,7 +1213,7 @@ export default function Companion() {
                   {m.text}
                 </div>
               ) : (
-                <div className="min-w-0 max-w-[88%]" onClickCapture={e => onCiteClick(e, m.text)}>
+                <div className="min-w-0 max-w-[88%]" onClickCapture={m.historical ? undefined : e => onCiteClick(e, m.text)}>
                   {m.superseded && (
                     <details className="mb-1 rounded-lg bg-gray-100/70 px-2.5 py-1.5">
                       <summary className="cursor-pointer text-[11px] text-gray-500">
@@ -818,7 +1227,7 @@ export default function Companion() {
                   <div className={`rounded-2xl px-4 py-2.5 text-[14px] leading-6 shadow-sm ${
                     m.error ? "bg-red-50 text-red-700" : "bg-white text-gray-800"}`}>
                     {m.text ? (
-                      <Markdown text={linkifyCitations(m.text)} />
+                      <Markdown text={m.historical || m.error || m.retryText ? m.text : linkifyCitations(m.text)} />
                     ) : (
                       <div className="flex items-center gap-2 text-gray-500">
                         <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary-400" />
@@ -834,7 +1243,8 @@ export default function Companion() {
                       title={m.searchNote.text}>
                       {m.searchNote.declined ? "这轮你勾掉了检索，下面的话没有文献依据" : "这轮文献检索没成功，下面的话暂时没有文献依据"}
                     </span>}
-                    {m.error && <button onClick={retry} className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">重试</button>}
+                    {m.retryText && <button type="button" disabled={busy} onClick={() => restoreInput(m.retryText!)}
+                      className="rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 hover:bg-primary-100">恢复问题到输入框</button>}
                   </div>
                 </div>
               )}
@@ -1019,20 +1429,22 @@ export default function Companion() {
           )}
           <div className="flex gap-2">
             <input
+              ref={composerRef}
+              aria-label="研究问题"
               value={input}
               onChange={e => setInput(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && !e.shiftKey && send()}
+              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(); }}
               placeholder="说说你想研究什么…"
-              className="h-11 flex-1 rounded-xl border border-gray-200 px-4 text-[14px] outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
+              className="h-11 min-w-0 flex-1 rounded-xl border border-gray-200 px-3 text-[14px] outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100 sm:px-4"
             />
             {busy ? (
               <button onClick={() => abortRef.current?.abort()}
-                className="h-11 rounded-xl border border-gray-200 bg-white px-4 text-[13.5px] text-gray-600 hover:bg-gray-50">
+                className="h-11 shrink-0 rounded-xl border border-gray-200 bg-white px-4 text-[13.5px] text-gray-600 hover:bg-gray-50">
                 停止
               </button>
             ) : (
-              <button onClick={send} disabled={!input.trim()}
-                className="h-11 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
+              <button onClick={send} disabled={!input.trim() || restoring}
+                className="h-11 shrink-0 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white hover:bg-primary-700 disabled:opacity-40">
                 发送
               </button>
             )}
@@ -1042,7 +1454,8 @@ export default function Companion() {
 
       {/* 右栏：Tab 化（论文 / 知识库 / 导图与工具） */}
       <div className={`${panelOpen ? "flex" : "hidden"} fixed inset-y-0 right-0 z-30 w-[min(460px,100vw)] shrink-0 flex-col overflow-hidden border-l border-gray-100 bg-gray-50 shadow-2xl lg:static lg:flex lg:bg-gray-50/60 lg:shadow-none`}>
-        <div className="flex gap-1 border-b border-gray-100 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-gray-100 px-3 py-2">
+          <button type="button" onClick={() => setPanelOpen(false)} className="ml-auto rounded-lg px-2 py-1 text-xs text-gray-700 lg:hidden">关闭论文面板</button>
           {([
             ["papers", "论文", intent ? papers.length : null],
             ["knowledge", "知识库", projectId ? noteCount : null],
@@ -1061,6 +1474,7 @@ export default function Companion() {
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
           {tab === "papers" && (
             <div className="space-y-2.5">
+              {feedbackError && <p role="status" className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">{feedbackError}</p>}
               {papers.length > 0 && (
                 <div data-testid="filter-bar"
                   className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-[11.5px] shadow-sm">
@@ -1091,17 +1505,19 @@ export default function Companion() {
                     <option value="year">按年份</option>
                   </select>
                   <span className="text-gray-500">{visiblePapers.length}/{papers.length} 篇</span>
-                  <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={exportUrl("csv")} title="按当前筛选导出表格" download>导出 CSV</a>
-                  <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={exportUrl("ris")} title="按当前筛选导出引文" download>导出 RIS</a>
-                  <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
-                    href={exportUrl("bib")} title="按当前筛选导出引文" download>BibTeX</a>
-                  <button onClick={() => { const next = !showMatrix; setShowMatrix(next); if (next && !matrix && !matrixBusy) loadMatrix(matrixCols); }}
+                  {canExport && <>
+                    <a className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                      href={exportUrl("csv")} title="导出当前列表" download>导出 CSV</a>
+                    <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                      href={exportUrl("ris")} title="导出当前列表" download>导出 RIS</a>
+                    <a className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 hover:bg-primary-100"
+                      href={exportUrl("bib")} title="导出当前列表" download>BibTeX</a>
+                  </>}
+                  <button type="button" aria-expanded={showMatrix} onClick={() => setShowMatrix(open => !open)}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100">
                     {showMatrix ? "收起对比表" : "跨论文对比表"}
                   </button>
-                  <button onClick={openBrief} disabled={reportBusy}
+                  <button onClick={openBrief} disabled={reportBusy || !!reportReviewBusy}
                     className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600 hover:bg-gray-100 disabled:opacity-50">
                     {reportBusy ? "写作中…" : "生成综述报告"}
                   </button>
@@ -1184,20 +1600,38 @@ export default function Companion() {
                   </div>
                 )}
               {showMatrix && papers.length > 0 && (
-                <div className="rounded-xl bg-white p-3 shadow-sm">
+                <div className="min-w-0 rounded-xl bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                     <span className="font-medium text-gray-700">跨论文对比表</span>
-                    <span className="text-gray-500">只从原文抽取，每格悬停可看逐字出处；找不到依据写「未知」</span>
-                    {matrix?.cached ? <span className="text-gray-500">· 用的上次结果</span> : null}
+                    <span className="text-gray-600">展开单元格查看逐字出处，缺少出处的结论标为「未知」。</span>
+                    {matrix?.cached && <span className="text-gray-500">· 缓存结果</span>}
+                    {matrix && matrix.rows.length > 0 && (
+                      <button type="button" onClick={() => downloadMarkdown("yanban-comparison.md", comparisonMarkdown(matrix, intent?.topic || "", papers, excluded))}
+                        className="rounded-lg bg-primary-50 px-2 py-1 text-primary-700">导出对比证据 Markdown</button>
+                    )}
                     {(matrix?.fulltext_rows ?? 0) > 0 ? (
                       <span className="text-gray-500">· {matrix!.fulltext_rows} 行是按 PDF 全文抽的</span>
                     ) : null}
-                    <button onClick={() => loadMatrix(matrixCols)} disabled={matrixBusy}
-                      className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
-                      {matrixBusy ? "抽取中…" : "重新抽取"}
-                    </button>
                   </div>
-                  {matrixErr && <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">{matrixErr}</div>}
+                  <fieldset disabled={matrixBusy || busy} className="mt-3 space-y-1.5 rounded-lg border border-gray-200 p-2 text-xs">
+                    <legend className="px-1 font-medium text-gray-700">选择 2–4 篇有摘要的论文</legend>
+                    {papers.filter(p => p.id && p.status !== "rejected" && p.abstract?.trim()).map(p => (
+                      <label key={p.id} className="flex items-start gap-2 rounded px-1 py-1.5 text-gray-700">
+                        <input type="checkbox" checked={selectedPaperIds.includes(p.id!)}
+                          disabled={selectedPaperIds.length >= 4 && !selectedPaperIds.includes(p.id!)}
+                          onChange={() => toggleMatrixPaper(p.id!)} />
+                        <span className="min-w-0 break-words">{p.title}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => void loadMatrix()} disabled={matrixBusy || busy || selectedPaperIds.length < 2}
+                      className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">
+                      {matrixBusy ? "抽取中…" : matrix ? "重新抽取" : "开始比较"}
+                    </button>
+                    <span className="text-xs text-gray-600">已选 {selectedPaperIds.length} / 4 篇</span>
+                  </div>
+                  {matrixErr && <div role="status" className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">{matrixErr}</div>}
                   {matrix?.note && <div className="mt-2 text-[11.5px] text-gray-500">{matrix.note}</div>}
                   {matrix && matrix.rows.length > 0 && (
                     <div className="mt-2 overflow-x-auto">
@@ -1219,14 +1653,21 @@ export default function Companion() {
                                   : row.title}
                                 {row.year ? <span className="ml-1 text-gray-500">{row.year}</span> : null}
                               </td>
-                              {matrix.columns.map(([key]) => (
-                                <td key={key} title={row.evidence?.[key] || "无逐字出处"}
-                                  className="max-w-[220px] cursor-help border-b border-gray-50 px-2 py-1.5">
-                                  {row.cells[key] === "未知"
-                                    ? <span className="text-gray-500">未知</span>
-                                    : <span className="text-gray-700">{row.cells[key]}</span>}
-                                </td>
-                              ))}
+                              {matrix.columns.map(([key]) => {
+                                const paper = row.id ? papers.find(item => item.id === row.id) : undefined;
+                                const cell = evidenceCell(row, key, paper);
+                                const source = paperSource(paper ?? row);
+                                return <td key={key} className="min-w-28 max-w-56 break-words border-b border-gray-50 px-2 py-1.5">
+                                  {cell ? (
+                                    <details>
+                                      <summary className="cursor-pointer py-1 text-primary-700">查看{cell.origin}证据</summary>
+                                      <blockquote className="mt-1 border-l-2 border-primary-200 pl-2 text-gray-700">{cell.quote}</blockquote>
+                                      {source && <a href={source} target="_blank" rel="noreferrer" className="text-primary-700 underline">论文来源</a>}
+                                    </details>
+                                  ) : <span className="text-gray-500">未知</span>}
+                                  {cell && <p className="mt-1 text-gray-800">{cell.value}</p>}
+                                </td>;
+                              })}
                             </tr>
                           ))}
                         </tbody>
@@ -1255,19 +1696,25 @@ export default function Companion() {
                     <span className="font-medium text-gray-700">{report?.title || (reportBusy ? "综述报告（生成中）" : "综述报告")}</span>
                     {report ? (
                       <span className="text-gray-500">
-                        {report.words} 字 · 依据 {report.papers} 篇 · {report.used_matrix ? "用上了对比表" : "没用对比表"}
+                        {report.words} 字 · {report.papers === null ? "依据论文数未知" : `依据 ${report.papers} 篇`} · {report.used_matrix === null ? "对比表使用情况未知" : report.used_matrix ? "用上了对比表" : "没用对比表"}
                       </span>
                     ) : null}
-                    <button onClick={makeReport} disabled={reportBusy}
-                      className="ml-auto rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
-                      {reportBusy ? "写作中…" : "重写"}
-                    </button>
+                    <div className="ml-auto flex flex-wrap gap-1.5">
+                      {report && <button onClick={() => void exportReport("docx")} className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600">导出 DOCX 副本</button>}
+                      {report && <button onClick={() => void exportReport("markdown")} className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600">导出 MD</button>}
+                      {report && <button onClick={() => void exportReport("latex")} className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600">导出 LaTeX 源码</button>}
+                      {report && <button onClick={() => void lintReport()} className="rounded-lg bg-gray-50 px-2 py-0.5 text-gray-600">结构体检</button>}
+                      <button onClick={makeReport} disabled={reportBusy}
+                        className="rounded-lg bg-primary-50 px-2 py-0.5 text-primary-700 disabled:opacity-50">
+                        {reportBusy ? "写作中…" : "重写"}
+                      </button>
+                    </div>
                   </div>
                   {reportErr && <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">{reportErr}</div>}
-                  {(report?.removed_titles.length ?? 0) > 0 && (
+                  {(report?.removed_titles?.length ?? 0) > 0 && (
                     <div className="mt-2 rounded-lg bg-amber-50 px-2 py-1 text-[11.5px] text-amber-700">
-                      已剔除 {report!.removed_titles.length} 处检索结果之外的论文标题：
-                      {report!.removed_titles.join("、")}
+                      已剔除 {report!.removed_titles!.length} 处检索结果之外的论文标题：
+                      {report!.removed_titles!.join("、")}
                     </div>
                   )}
                   {reportBusy && !report && (
@@ -1277,9 +1724,26 @@ export default function Companion() {
                       <div className="report-prose mt-1"><Markdown text={reportDraft || "…"} /></div>
                     </div>
                   )}
-                  {report && <ReportView report={report} onRewrite={rewriteSection} />}
-                  {secMsg && <div className="mt-1 text-[11.5px] text-gray-500">{secMsg}</div>}
+                  {report && <ReportView key={reportViewEpoch} report={report} onRewrite={rewriteSection} disabled={reportBusy || !!reportReviewBusy} />}
+                  {report && (
+                    <ReportSuggestions
+                      ledger={reportLedger}
+                      busyId={reportBusy ? "report" : reportReviewBusy}
+                      onReview={(id, decision) => void reviewReportSuggestion(id, decision)}
+                      onRollback={id => void rollbackReportSuggestion(id)}
+                      onRefresh={() => {
+                        setSecMsg("");
+                        void loadReportSuggestions(report.title)
+                          .then(applied => { if (applied) setSecMsg("建议历史已刷新。"); })
+                          .catch(e => setSecMsg(`建议历史刷新失败：${(e as Error).message}`));
+                      }}
+                    />
+                  )}
+                  {secMsg && <div role="status" className="mt-1 text-[11.5px] text-gray-500">{secMsg}</div>}
                 </div>
+              )}
+              {intent?.extra?.year_window_empty === true && !intent.extra.search_error && (
+                <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">本轮可用来源中没有符合所选年份范围的论文。可在检索范围中调整起始年份。</p>
               )}
               {lowRel.on && (
                 <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
@@ -1288,12 +1752,10 @@ export default function Companion() {
                 </div>
               )}
               {outage ? (
-                /* 源不可用时绝不能报「英译没生效」：那是把基础设施故障算到学生的说法上。
-                   截图取证实测到过这个错诊断（轮 99）。 */
-                <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
-                  这一轮文献检索源不可用（{outage}），所以下面的话没有文献依据。
-                  这不是你的说法有问题，是外部库暂时连不上，稍后我再查一次。
-                </div>
+                <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
+                  {intent?.extra?.search_error ? "本轮检索未完整完成。已保留此前可用的论文。" : "部分来源的请求未完成，仍可查看已取得的论文。"}
+                  <span className="block">受影响的来源：{outage}</span>
+                </p>
               ) : fallback && (
                 <div className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] leading-5 text-amber-700">
                   这次英译检索没有生效，是用中文原词直接查英文库的，相关性可能偏低——换个说法或让我再查一次会更好。
@@ -1303,7 +1765,7 @@ export default function Companion() {
                 <div key={p.id || p.title} id={`paper-${i + 1}`}
                   className="scroll-mt-4 rounded-xl bg-white p-3.5 shadow-sm">
                   <div className="text-[13.5px] font-medium leading-5 text-gray-800">{p.title}</div>
-                  {citeEvidence && citeEvidence.i === i + 1 && (
+                  {citeEvidence && p.id === citeEvidence.paperId && (
                     <div data-testid={`cite-${citeEvidence.status}`}
                       className="mt-1.5 rounded-lg bg-primary-50/70 px-2.5 py-2 text-[12px] leading-5 text-gray-700">
                       {/* 三态各自的标题句：接地=给原文；挂错编号=点名真正撑住它的那篇；
@@ -1314,7 +1776,7 @@ export default function Companion() {
                         {citeEvidence.status === "true_gap" ? "这句目前没有文献支撑"
                           : citeEvidence.status === "misnumbered" ? "这句的依据不在这一篇"
                           : citeEvidence.status === "grounded" ? "撑住上面那句话的原文"
-                          : "程序没认出一个可比的判定状态——这一格不算依据"}
+                          : citeEvidence.note || "原文暂时无法核对。"}
                       </div>
                       {citeEvidence.status === "grounded" && citeEvidence.spans.map((s, k) => (
                         <div key={k} className="mt-1">
@@ -1336,8 +1798,13 @@ export default function Companion() {
                         <div className="mt-1">
                           <mark className="bg-yellow-100 px-0.5 text-gray-800">「{citeEvidence.supporter.text}」</mark>
                           <span className="text-gray-600">
-                            {" "}- 出自第 {citeEvidence.supporter.idx} 篇《{citeEvidence.supporter.title}》
-                            · {citeEvidence.supporter.source}
+                            {" — 出自"}{supportingPaperNo !== undefined ? (
+                              <a href={`#paper-${supportingPaperNo}`} className="text-primary-700 underline"
+                                onClick={event => { event.preventDefault(); locatePaper(supportingPaperNo); }}>
+                                第 {supportingPaperNo} 篇《{citeEvidence.supporter.title}》
+                              </a>
+                            ) : `《${citeEvidence.supporter.title}》（不在当前列表）`}
+                            {` · ${citeEvidence.supporter.source}`}
                           </span>
                         </div>)}
                       {citeEvidence.status === "true_gap" && (
@@ -1359,7 +1826,15 @@ export default function Companion() {
                     {p.open_access ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">OA 可下载</span> : null}
                     {p.status && p.status !== "recommended" ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">{p.status}</span> : null}
                   </div>
+                  {p.authors?.length ? <p className="mt-1 break-words text-xs text-gray-600">{p.authors.filter(Boolean).join("、")}</p> : null}
                   {p.tldr && <div className="mt-1.5 text-[12px] leading-5 text-gray-600">{p.tldr}</div>}
+                  {p.abstract?.trim() && (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs text-primary-700">查看论文摘要</summary>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-gray-700">{p.abstract}</p>
+                    </details>
+                  )}
+                  {paperSource(p) && <a className="mt-1 inline-block text-xs text-primary-700 underline" href={paperSource(p)!} target="_blank" rel="noreferrer">论文原始来源</a>}
                   {(p.recommendation_reason?.length ?? 0) > 0 && (
                     <details className="mt-1.5">
                       <summary className="cursor-pointer text-[11.5px] text-primary-700">为什么推荐给你</summary>
@@ -1371,6 +1846,8 @@ export default function Companion() {
                   <div className="mt-2 flex gap-1.5">
                     <button onClick={() => openPdf(p)}
                       className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100">阅读 PDF</button>
+                    <button onClick={() => void openReader(p)} disabled={busy}
+                      className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11.5px] text-primary-700 hover:bg-primary-100 disabled:opacity-50">精读批注</button>
                     <button onClick={() => feedback(p, "favorite")}
                       className="rounded-lg bg-gray-50 px-2.5 py-1 text-[11.5px] text-gray-600 hover:bg-gray-100">收藏</button>
                     {p.status === "rejected" ? (

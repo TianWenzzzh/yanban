@@ -81,6 +81,60 @@ def test_dag_failure_skips_downstream():
     assert [k for k, _ in events] == ["literature"]
 
 
+@pytest.mark.parametrize("terminal", ["TaskState.Failed", "TaskState.Rejected", "awaiting-input"])
+def test_incomplete_protocol_stage_does_not_run_dependent_stages(terminal):
+    orch = make_orch()
+    called = []
+
+    async def upstream(stage):
+        called.append(stage["key"])
+        return SubTaskResult(partner=stage["partner"], state=terminal)
+
+    orch._run_subtask = upstream
+    result = asyncio_run(orch._execute_plan(paper_plan()))
+    assert called == ["literature"]
+    assert [sub.state for sub in result] == [terminal, "skipped", "skipped", "skipped"]
+
+
+@pytest.mark.parametrize("needs_ack,ack_succeeds", [(False, True), (True, True), (True, False)])
+def test_subtask_only_publishes_products_after_completion(monkeypatch, needs_ack, ack_succeeds):
+    from types import SimpleNamespace
+    from acps_sdk.aip import Product, TaskState, TextDataItem
+    import aip_slow
+
+    orch = make_orch()
+    ack_calls = []
+    product = Product(id="result", name="文献结果", dataItems=[TextDataItem(text="文献摘要")])
+
+    class Partner:
+        async def start_task(self, **kwargs):
+            state = TaskState.AwaitingCompletion if needs_ack else TaskState.Completed
+            return SimpleNamespace(
+                status=SimpleNamespace(state=state), products=[product],
+                sessionId=kwargs["session_id"], taskId=kwargs["task_id"],
+            )
+
+        async def complete_task(self, **kwargs):
+            ack_calls.append(kwargs["task_id"])
+            state = TaskState.Completed if ack_succeeds else TaskState.Failed
+            items = [] if ack_succeeds else [TextDataItem(text="对端未确认")]
+            return SimpleNamespace(
+                status=SimpleNamespace(state=state, dataItems=items), products=[],
+                sessionId=kwargs["session_id"], taskId=kwargs["task_id"],
+            )
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(aip_slow, "make_slow_client", lambda *args: Partner())
+    result = asyncio_run(orch._run_subtask(paper_plan()[0]))
+    assert len(ack_calls) == int(needs_ack)
+    expected_state = TaskState.Completed if ack_succeeds else TaskState.Failed
+    assert result.state == expected_state.value
+    assert result.output == ("文献摘要" if ack_succeeds else "")
+    assert result.error == ("" if ack_succeeds else "对端未确认")
+
+
 def test_llm_plan_without_deps_stays_parallel():
     orch = make_orch()
     events: list = []
@@ -115,3 +169,25 @@ def test_workflow_toml_declares_dag(orch_fixture):
 @pytest.fixture()
 def orch_fixture():
     return make_orch()
+
+
+def test_task_api_keeps_distinct_stage_keys_for_one_partner(monkeypatch):
+    from fastapi.testclient import TestClient
+    import leader
+    from orchestrator import OrchestrationResult
+
+    task = OrchestrationResult(task_id="orch-stage-keys", query="研究协作", status="completed")
+    task.subresults = [
+        SubTaskResult(partner="literature", stage_key="collect", state="completed"),
+        SubTaskResult(partner="literature", stage_key="verify", state="failed"),
+    ]
+
+    async def get(task_id):
+        return task if task_id == task.task_id else None
+
+    monkeypatch.setattr(leader, "orch", type("Tasks", (), {"get": staticmethod(get)})())
+    response = TestClient(leader.app).get(f"/task/{task.task_id}")
+    assert response.status_code == 200
+    assert [(row["stage_key"], row["state"]) for row in response.json()["subresults"]] == [
+        ("collect", "completed"), ("verify", "failed"),
+    ]

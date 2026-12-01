@@ -430,6 +430,7 @@ dependencies = [
     { name = "acps-sdk" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "mcp", extra = ["cli"] },
     { name = "tomli" },
 ]
@@ -450,6 +451,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "httpx", marker = "extra == 'bridge'", specifier = ">=0.28" },
+    { name = "jsonschema", specifier = ">=4.20" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.1.1" },
     { name = "tomli", specifier = ">=2.4.1" },
 ]

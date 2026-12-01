@@ -5,8 +5,8 @@
 ns = "yanban"
 transport = "stdio"
 command = "python"
-args = ["demo_mcp_server.py"]
-description = "研伴科研工具（演示）"
+args = ["yanban_mcp_server.py"]
+description = "研伴 B2 开放文献库（真实只读 search/get/annotations）"
 
 [[server]]
 ns = "fetch"

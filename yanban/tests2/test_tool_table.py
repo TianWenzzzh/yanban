@@ -85,14 +85,15 @@ def test_named_endpoints_belong_to_the_companion_router(routes):
         assert r.endpoint.__module__ == "companion.api.router", r.path
 
 
-def test_internal_tools_are_exactly_the_half_auth_profile_routes(table):
-    """/users/{uid}/profile 的鉴权是半截的（整套 API 还没有身份层）——先点名但不对外 advertised。
-    这条判据的作用：谁把别的端点也塞进 INTERNAL，或把这两个偷偷放出去，都会红。"""
+def test_internal_tools_are_exactly_profile_and_defense_reads(table):
+    """profile 的鉴权是半截的，答辩指纹只供现场核验；两者点名但不对外 advertised。"""
     internal = {t["name"] for t in table if t["internal"]}
-    assert internal == {"inspect_user_profile", "forget_user_profile"}
+    assert internal == {"inspect_user_profile", "forget_user_profile", "read_defense_manifest"}
     for t in table:
-        if t["internal"]:
+        if t["internal"] and t["name"] != "read_defense_manifest":
             assert "/users/" in t["path"], t
+        if t["name"] == "read_defense_manifest":
+            assert t["internal"] and t["method"] == "GET", t
     assert not any(t["internal"] and t["name"] in OBJECTIVE_VOCAB for t in table)
 
 

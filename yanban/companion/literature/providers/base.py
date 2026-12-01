@@ -6,6 +6,8 @@ import asyncio
 import logging
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
@@ -33,13 +35,32 @@ _STATS = {"calls": 0, "cache_hits": 0}
 # 本轮有哪些源是「失败」而不是「查无结果」。不记这个，provider 的 429/406 就被 safe_search
 # 咽成空列表，产品与探针都分不清「没有相关论文」和「源全挂了」。
 _OUTAGE: list[str] = []
+_request_outages: ContextVar[list[str] | None] = ContextVar("request_outages", default=None)
+
+
+@contextmanager
+def track_outages():
+    token = _request_outages.set([])
+    try:
+        yield
+    finally:
+        _request_outages.reset(token)
+
+
+def _outages() -> list[str]:
+    scoped = _request_outages.get()
+    return _OUTAGE if scoped is None else scoped
+
+
+def record_outage(name: str) -> None:
+    _outages().append(name)
 
 
 def take_outage() -> list[str]:
-    """取走并清空本轮失败源名单（引擎在每次检索前后各调一次）。"""
-    out = list(_OUTAGE)
-    _OUTAGE.clear()
-    return out
+    pending = _outages()
+    result = pending[:]
+    pending.clear()
+    return result
 
 
 class ProviderUnavailable(RuntimeError):
@@ -129,6 +150,7 @@ class PaperProvider(abc.ABC):
         缓存的是**外呼**：一个查询多分支/多轮重复出现时只真打一次，撞限流的次数直接下降。
         """
         if breaker_open(self.name):
+            record_outage(self.name)
             log.info("provider %s 熔断中，本轮跳过", self.name)
             return []
         key = _norm_key(self.name, query, limit)
@@ -140,11 +162,11 @@ class PaperProvider(abc.ABC):
             found = await self.search(query, limit)
         except ProviderUnavailable as exc:
             seconds = trip_for(self.name, exc)
-            _OUTAGE.append(self.name)
+            record_outage(self.name)
             log.warning("provider %s 不可用，熔断 %.0fs：%s", self.name, seconds, exc)
             return []
         except Exception as exc:  # noqa: BLE001
-            _OUTAGE.append(self.name)
+            record_outage(self.name)
             log.warning("provider %s failed: %s", self.name, exc)
             return []
         _STRIKES[self.name] = 0

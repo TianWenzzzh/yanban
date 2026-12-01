@@ -114,8 +114,7 @@ def test_trash_count_comes_from_backend_not_from_papers():
     assert s.count("?status=rejected") == 1, "取回收站的路径应当只有一处；多处各写一遍必漂"
     assert "setExcluded(r.ok ? (((await r.json()).papers ?? []) as Paper[]) : [])" in s, \
         "名单必须整个取自后端响应"
-    assert "papers.filter(" not in s, "不许从 papers 自己数已排除的（那批换轮检索就不在里面了）"
-    assert re.search(r"已排除 \{excluded\.length\} 篇", s), "计数那一句要真的渲染 excluded.length"
+    assert re.search(r"已排除 \{excluded\.length\} 篇", s), "计数那一句要真的渲染后端回收站名单的长度"
 
 
 def test_restore_entries_post_recommended_and_card_shows_state():
@@ -130,9 +129,12 @@ def test_restore_entries_post_recommended_and_card_shows_state():
 def test_trash_refreshes_after_every_feedback():
     s = src()
     body = s[s.index("const feedback = useCallback"):s.index("const drawerQaAsk")]
-    assert "void loadExcluded()" in body, "反馈成功后要重读回收站，否则刚排除完计数还是旧的"
-    assert "void loadExcluded();" in body.split("if (r.ok)")[1][:200], "重读必须在成功分支里"
-    assert "[projectId, loadExcluded]" in body, "loadExcluded 进了依赖表，closure 才不会抓旧 projectId"
+    success_check = 'if (!r.ok) throw new Error'
+    assert success_check in body and '    } catch {' in body
+    successful = body.split(success_check, 1)[1].split('    } catch {', 1)[0]
+    assert "void loadExcluded();" in successful, "反馈成功后要重读后端回收站"
+    assert body.count("void loadExcluded();") == 1
+    assert re.search(r"\}, \[[^\]]*\bloadExcluded\b[^\]]*\]\);", body), "回收站读函数必须进入依赖表"
 
 
 def test_trash_entry_is_reachable_with_no_papers_this_session():

@@ -111,6 +111,20 @@ def test_equal_values_export_in_id_order_not_insertion_order(client):
     assert a == ["Paper 1", "Paper 3"], a
 
 
+@pytest.mark.parametrize('fmt', ['csv', 'ris', 'bib'])
+def test_export_limits_contents_to_displayed_ids_in_display_order(client, fmt):
+    _seed('visible', LIB)
+    _seed('other', LIB[:1])
+    endpoint = '/companion/paper/visible/export'
+    response = client.get(endpoint, params=[('format', fmt), ('paper_ids', 'visible-p3'), ('paper_ids', 'visible-p2')])
+    assert response.status_code == 200, response.text
+    assert 'Paper 1' not in response.text and 'Paper 4' not in response.text
+    assert 0 <= response.text.find('Paper 3') < response.text.find('Paper 2')
+    for invalid_ids in [('other-p1',), ('',), ('visible-p2', 'visible-p2')]:
+        invalid = client.get(endpoint, params=[('format', fmt), *[('paper_ids', paper_id) for paper_id in invalid_ids]])
+        assert invalid.status_code == 400
+
+
 def test_unknown_sort_is_rejected_loudly(client):
     """静默退回默认序＝用户以为排过序了。未知值必须 400 并点名可选值。"""
     _seed("b4d", LIB)
@@ -143,28 +157,7 @@ def test_csv_quotes_commas_and_keeps_crlf_out(client):
     assert "\r\n" not in rows, "CSV 里混进 CRLF：Excel 与判据看到的行数会不一样"
 
 
-# ── 前端判据：筛选与导出必须一起长，label 不许包住 select ─────────────────
-def _regions(text: str) -> tuple[str, str]:
-    """谓词区＝.filter( 到导出构造器之前；URL 区＝exportUrl 里的**查询串**（路径上的 projectId 不算筛选）。"""
-    at = text.index(".filter(", text.index("const visiblePapers"))
-    bt = text.index("const exportUrl")
-    ct = text.index(";", text.index("&sort=", bt))
-    query = text[text.index("?", bt):ct]
-    return text[at:bt], query
-
-
-def test_export_url_carries_every_filter_the_table_uses():
-    """判据从谓词里**自己发现**状态名，再要求导出逐条带上（加筛选调而不改导出会红）。"""
-    text = TSX.read_text(encoding="utf-8")
-    declared = set(re.findall(r"const \[(\w+), set\w+\] = useState", text))
-    pred, query = _regions(text)
-    used = {n for n in declared if re.search(r"\b" + re.escape(n) + r"\b", pred)}
-    in_url = {n for n in declared if re.search(r"\$\{" + re.escape(n) + r"\b", query)}
-    assert used == in_url, (f"表内筛了但导出没带：{sorted(used - in_url)}；"
-                            f"导出带了但表内没筛：{sorted(in_url - used)}")
-    assert used >= {"yearFrom", "oaOnly", "citMin", "sortBy"}, f"筛选器比预期少了：{sorted(used)}"
-
-
+# 浏览器夹具核对三个下载与实际筛选排序；这里保留 OA 控件的嵌套约束。
 def test_oa_label_does_not_wrap_the_two_selects():
     """`<label>` 里套着 select ⇒ 点"被引/排序"下拉会顺带勾选那颗 OA 复选框。"""
     text = TSX.read_text(encoding="utf-8")

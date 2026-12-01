@@ -288,7 +288,7 @@ def survey(claim: str, papers: list[dict], *, limit: int = 12, gloss: str = "") 
                     neg = True
         if best:
             support += 1
-            hits.append({"idx": n, "title": str(p.get("title") or "")[:120],
+            hits.append({"idx": n, "paper_id": p.get("id"), "title": str(p.get("title") or "")[:120],
                          "stance": "against" if neg else "support", **best})
         if neg:
             against += 1

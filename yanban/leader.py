@@ -9,14 +9,17 @@ CLI：uv run python leader.py "研究问题"（同步跑完打印报告）
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from companion import db, interop_trace
 from orchestrator import Orchestrator
 
 # 研伴 2.0 认知层（feature/companion-2.0）：/companion/* 全部端点
@@ -81,7 +84,8 @@ async def get_task(task_id: str) -> dict:
         "plan": r.plan,
         "subresults": [
             {"partner": s.partner, "state": s.state, "duration_ms": s.duration_ms,
-             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source}
+             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source, "stage_key": s.stage_key,
+             "aip_session_id": s.aip_session_id, "aip_task_id": s.aip_task_id}
             for s in r.subresults
         ],
         "final_report": r.final_report,
@@ -283,8 +287,36 @@ def _gateway_base() -> str:
     return ep[:-4] if ep.endswith("/rpc") else ep
 
 
+def _append_protocol_trace(*, ui_task_id: str | None, endpoint: str, stage_key: str,
+                           trace_id: str, event_type: str, status: str,
+                           parent_trace_id: str | None = None,
+                           aip_session_id: str | None = None, aip_task_id: str | None = None,
+                           a2a_session_id: str | None = None, a2a_task_id: str | None = None,
+                           rpc_id: str | None = None) -> None:
+    if not ui_task_id:
+        return
+    try:
+        interop_trace.append_trace(
+            db.get_conn(), trace_id=trace_id, occurred_at=datetime.now(timezone.utc),
+            ui_task_id=ui_task_id, stage_key=stage_key, system_key="mcp_gateway",
+            event_type=event_type, status=status,
+            evidence_kind=interop_trace.endpoint_evidence_kind(endpoint),
+            parent_trace_id=parent_trace_id,
+            aip_session_id=aip_session_id, aip_task_id=aip_task_id,
+            a2a_session_id=a2a_session_id, a2a_task_id=a2a_task_id, rpc_id=rpc_id,
+        )
+    except Exception as exc:  # noqa: BLE001 — 取证故障不能改变协议演示结果
+        logging.getLogger("yanban.leader").warning("[interop] 协议 trace 写入失败: %s", exc)
+
+
+def _is_protocol_timeout(exc: BaseException) -> bool:
+    from httpx import TimeoutException
+
+    return isinstance(exc, (TimeoutError, TimeoutException))
+
+
 @app.get("/protocol/aip")
-async def protocol_aip(query: str = "大模型多智能体协作") -> dict:
+async def protocol_aip(query: str = "大模型多智能体协作", ui_task_id: str | None = None) -> dict:
     """演示：网关 AIP 面（POST /rpc）调 literature_search（确定性工具，零 LLM，可重复演示）。"""
     import json
     import time
@@ -296,6 +328,27 @@ async def protocol_aip(query: str = "大模型多智能体协作") -> dict:
     t0 = time.monotonic()
     rts = 0
     sid, tid = f"s-proto-{uuid.uuid4().hex[:8]}", f"t-proto-{uuid.uuid4().hex[:8]}"
+    start_trace_id = f"tr-{uuid.uuid4().hex}"
+    _append_protocol_trace(
+        ui_task_id=ui_task_id, endpoint=endpoint, stage_key="protocol_aip",
+        trace_id=start_trace_id, event_type="start", status="started",
+        aip_session_id=sid, aip_task_id=tid,
+    )
+    finish_status = "failed"
+    finish_session_id, finish_task_id = sid, tid
+
+    def _validate_task(task) -> None:
+        nonlocal finish_session_id, finish_task_id, finish_status
+        finish_session_id = getattr(task, "sessionId", None)
+        finish_task_id = getattr(task, "taskId", None)
+        if finish_session_id != sid or finish_task_id != tid:
+            finish_status = "unknown"
+            raise RuntimeError(
+                "AIP 响应 task/session ID 与请求不匹配："
+                f"请求 session_id={sid} task_id={tid}；"
+                f"响应 sessionId={finish_session_id} taskId={finish_task_id}"
+            )
+
     try:
         client = AipRpcClient(partner_url=endpoint, leader_id=orch.leader_aic if orch else "yanban-leader",
                               identity_binding_enabled=False)
@@ -304,26 +357,54 @@ async def protocol_aip(query: str = "大模型多智能体协作") -> dict:
                 session_id=sid, task_id=tid,
                 user_input=json.dumps({"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False))
             rts += 1
+            _validate_task(task)
             texts: list[str] = []
             if task.status.state == TaskState.AwaitingCompletion:
                 for p in task.products or []:
                     texts += [i.text for i in (p.dataItems or []) if isinstance(i, TextDataItem)]
                 task = await client.complete_task(task_id=tid, session_id=sid)
                 rts += 1
-            state = str(task.status.state)
+                _validate_task(task)
+            state = str(getattr(task.status.state, "value", task.status.state))
+            if state == TaskState.Completed.value:
+                finish_status = "succeeded"
+                error = ""
+            elif state in {TaskState.Failed.value, TaskState.Rejected.value, TaskState.Canceled.value}:
+                finish_status = "failed"
+                error = f"终态 {state}"
+            else:
+                finish_status = "pending"
+                error = f"远端终态未确认（当前状态 {state or '未知'}）"
             return {"face": "AIP", "round_trips": rts, "elapsed_ms": int((time.monotonic() - t0) * 1000),
                     "result_text": "\n".join(texts), "endpoint": endpoint,
-                    "error": "" if state.endswith("Completed") else f"终态 {state}"}
+                    "session_id": sid, "task_id": tid, "error": error}
         finally:
-            await client.close()
+            try:
+                await client.close()
+            except Exception as exc:  # noqa: BLE001 — 清理失败不覆盖协议终态
+                logging.getLogger("yanban.leader").warning("[protocol/aip] close failed: %s", exc)
     except Exception as exc:  # noqa: BLE001 — 演示端点：失败也结构化返回
+        if _is_protocol_timeout(exc):
+            finish_status = "pending"
+            error = f"请求超时，远端终态未确认：{exc}"
+        else:
+            error = str(exc)[:200]
         return {"face": "AIP", "round_trips": rts, "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                "result_text": "", "endpoint": endpoint, "error": str(exc)[:200]}
+                "result_text": "", "endpoint": endpoint, "session_id": sid, "task_id": tid,
+                "error": error}
+    finally:
+        _append_protocol_trace(
+            ui_task_id=ui_task_id, endpoint=endpoint, stage_key="protocol_aip",
+            trace_id=f"tr-{uuid.uuid4().hex}", event_type="finish",
+            status=finish_status, parent_trace_id=start_trace_id,
+            aip_session_id=finish_session_id, aip_task_id=finish_task_id,
+        )
 
 
 @app.get("/protocol/a2a")
-async def protocol_a2a(query: str = "大模型多智能体协作") -> dict:
+async def protocol_a2a(query: str = "大模型多智能体协作", ui_task_id: str | None = None) -> dict:
     """演示：网关 A2A 面（AgentCard 发现 + tasks/send，语义同 bridge_a2a.A2aClient.call_skill）。"""
+    import asyncio
     import json
     import time
     import uuid
@@ -332,51 +413,110 @@ async def protocol_a2a(query: str = "大模型多智能体协作") -> dict:
 
     base = _gateway_base()
     t0 = time.monotonic()
+    rts = 0
+    rts_holder = [0]
+    response_ids = {"rpc_id": None, "session_id": None, "task_id": None}
+    post_url = base
     try:
         async with httpx.AsyncClient(timeout=30) as http:
             card_url = None
             for p in _WELL_KNOWN:
                 r = await http.get(base + p)
+                rts += 1
                 if r.status_code == 200:
                     card_url = r.json().get("url") or (base + "/")
                     break
             if card_url is None:
                 raise RuntimeError("AgentCard 双路径 404")
-            # Card.url 是网关对外自报地址（compose 场景可能指向宿主机 localhost，
-            # 容器内 Leader 不可达）：连接失败时回落到本注册端点，保持演示可用
-            post_url = card_url
 
-            async def _send(url: str) -> httpx.Response:
+            async def _send(url: str) -> dict:
+                rpc_id = str(uuid.uuid4())
+                session_id = f"s-proto-{uuid.uuid4().hex[:8]}"
+                task_id = f"t-proto-{uuid.uuid4().hex[:8]}"
                 payload = {
-                    "jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "tasks/send",
+                    "jsonrpc": "2.0", "id": rpc_id, "method": "tasks/send",
                     "params": {
-                        "id": f"t-proto-{uuid.uuid4().hex[:8]}", "sessionId": f"s-proto-{uuid.uuid4().hex[:8]}",
+                        "id": task_id, "sessionId": session_id,
                         "message": {"role": "user", "parts": [{"type": "text", "text": json.dumps(
                             {"tool": GATEWAY_TOOL, "arguments": {"topic": query, "limit": 3}}, ensure_ascii=False)}]},
                     },
                 }
-                return await http.post(url, json=payload)
+                start_trace_id = f"tr-{uuid.uuid4().hex}"
+                trace_session_id, trace_task_id = session_id, task_id
+                finish_status = "failed"
+                _append_protocol_trace(
+                    ui_task_id=ui_task_id, endpoint=url, stage_key="protocol_a2a",
+                    trace_id=start_trace_id, event_type="start", status="started",
+                    a2a_session_id=session_id, a2a_task_id=task_id, rpc_id=rpc_id,
+                )
+                try:
+                    rts_holder[0] += 1
+                    response = await http.post(url, json=payload)
+                    if response.status_code >= 400:
+                        raise RuntimeError(f"tasks/send HTTP {response.status_code}")
+                    envelope = response.json() or {}
+                    if envelope.get("jsonrpc") != "2.0" or envelope.get("id") != rpc_id:
+                        raise RuntimeError("JSON-RPC 响应 ID 或版本与请求不匹配")
+                    if envelope.get("error") is not None:
+                        raise RuntimeError(f"JSON-RPC 错误：{envelope['error']}")
+                    result = envelope.get("result") or {}
+                    trace_session_id = result.get("sessionId")
+                    trace_task_id = result.get("id")
+                    if trace_session_id != session_id or trace_task_id != task_id:
+                        finish_status = "unknown"
+                        raise RuntimeError(
+                            "A2A 响应 task/session ID 与请求不匹配："
+                            f"请求 sessionId={session_id} id={task_id}；"
+                            f"响应 sessionId={trace_session_id} id={trace_task_id}"
+                        )
+                    state = (result.get("status") or {}).get("state", "")
+                    texts = []
+                    for artifact in result.get("artifacts") or []:
+                        for part in artifact.get("parts") or []:
+                            if part.get("type") == "text":
+                                texts.append(part.get("text") or "")
+                    if state == "completed":
+                        _append_protocol_trace(
+                            ui_task_id=ui_task_id, endpoint=url, stage_key="protocol_a2a",
+                            trace_id=f"tr-{uuid.uuid4().hex}", event_type="finish", status="succeeded",
+                            parent_trace_id=start_trace_id,
+                            a2a_session_id=trace_session_id, a2a_task_id=trace_task_id, rpc_id=rpc_id,
+                        )
+                        return {"rpc_id": rpc_id, "session_id": session_id, "task_id": task_id,
+                                "text": "\n".join(texts)}
+                    if state in {"failed", "rejected", "canceled"}:
+                        raise RuntimeError(f"终态 {state}")
+                    finish_status = "pending"
+                    raise RuntimeError(f"远端终态未确认（当前状态 {state or '未知'}）")
+                except (Exception, asyncio.CancelledError) as exc:
+                    timeout = _is_protocol_timeout(exc)
+                    if timeout:
+                        finish_status = "pending"
+                    _append_protocol_trace(
+                        ui_task_id=ui_task_id, endpoint=url, stage_key="protocol_a2a",
+                        trace_id=f"tr-{uuid.uuid4().hex}", event_type="finish",
+                        status=finish_status,
+                        parent_trace_id=start_trace_id,
+                        a2a_session_id=trace_session_id, a2a_task_id=trace_task_id, rpc_id=rpc_id,
+                    )
+                    if timeout and "远端终态未确认" not in str(exc):
+                        raise RuntimeError(f"请求超时，远端终态未确认：{exc}") from exc
+                    raise
 
             try:
-                r = await _send(card_url)
+                result = await _send(card_url)
+                post_url = card_url
             except httpx.ConnectError:
                 post_url = base + "/"
-                r = await _send(post_url)
-            if r.status_code >= 400:
-                raise RuntimeError(f"tasks/send HTTP {r.status_code}")
-            result = (r.json() or {}).get("result") or {}
-            state = (result.get("status") or {}).get("state", "")
-            texts = []
-            for a in result.get("artifacts") or []:
-                for part in a.get("parts") or []:
-                    if part.get("type") == "text":
-                        texts.append(part.get("text") or "")
-            return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                    "result_text": "\n".join(texts), "endpoint": post_url,
-                    "error": "" if state == "completed" else f"终态 {state}"}
+                result = await _send(post_url)
+            rts += rts_holder[0]
+            response_ids = {key: result[key] for key in response_ids}
+            return {"face": "A2A", "round_trips": rts, "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                    "result_text": result["text"], "endpoint": post_url, **response_ids, "error": ""}
     except Exception as exc:  # noqa: BLE001
-        return {"face": "A2A", "round_trips": 2, "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                "result_text": "", "endpoint": base, "error": str(exc)[:200]}
+        return {"face": "A2A", "round_trips": rts + rts_holder[0],
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "result_text": "", "endpoint": post_url, **response_ids, "error": str(exc)[:200]}
 
 
 # webui/dist 静态托管（P6）：挂载在全部 API 路由之后，/ 仍优先命中上方已注册路由；

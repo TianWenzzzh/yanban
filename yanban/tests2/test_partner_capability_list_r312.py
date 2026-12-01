@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]          # code/yanban
-PKG = ROOT.parents[1]                                        # 工作空间根
+PKG = ROOT.parents[2]                                        # 工作空间根（候选仓多一层）
 DOC = PKG / "输出" / "交付" / "研伴2.0_轮311_能力对照清单.md"
 PARTNER = (ROOT / "literature_partner.py").read_text(encoding="utf-8")
 SOURCES = (ROOT / "sources.py").read_text(encoding="utf-8")

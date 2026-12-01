@@ -43,13 +43,14 @@ export interface TaskDetail {
   elapsed_ms: number;
 }
 
-export async function submitTask(query: string): Promise<string> {
+export async function submitTask(query: string, signal: AbortSignal): Promise<string> {
   const r = await fetch("/task", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
   });
-  if (!r.ok) throw new Error(`提交失败（HTTP ${r.status}）`);
+  if (!r.ok) throw new LeaderApiError(`提交失败（HTTP ${r.status}）`, r.status);
   const d = (await r.json()) as { task_id: string };
   return d.task_id;
 }
@@ -62,8 +63,8 @@ export class LeaderApiError extends Error {
   }
 }
 
-export async function fetchTask(taskId: string): Promise<TaskDetail> {
-  const r = await fetch(`/task/${taskId}`);
+export async function fetchTask(taskId: string, signal: AbortSignal): Promise<TaskDetail> {
+  const r = await fetch(`/task/${encodeURIComponent(taskId)}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
   if (!r.ok) throw new LeaderApiError(`查询失败（HTTP ${r.status}）`, r.status);
   return (await r.json()) as TaskDetail;
 }

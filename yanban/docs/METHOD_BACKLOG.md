@@ -475,7 +475,10 @@ TLDR 覆盖率其实很高（每池 2—8 篇都有），但它复述的是"这�
   只有 `literature_partner.py → multi_source_search` 这条 1.0 路还在吃它。
 - 为什么不顺手一起改：它不在现役认知层路径上，改它要另立验证（1.0 的调用面与夹具都不同），
   而任务书 §7 不许把没测过的改动捎带进来 ⇒ 登记、不动。要治就单开一轮，先量 1.0 那条路还有多少真流量。
-### N6 补检索的跨轮去重恒不命中，`added` 因此虚高（轮 159 发现，按批准范围只登记不修）
+### N6 主轮与补检索曾重复纳入同一篇论文
+
+- 2026-11-25 决赛候选版已按 DOI、arXiv 标识和无冲突的题名别名合并两批结果，`added` 仅记合并后真正新增的论文。`tests2/test_gap_subquery.py::test_n6_supplement_does_not_count_a_main_search_duplicate_as_new` 覆盖此场景。
+- 以下为轮 159–160 的历史记录。真实上游的重合比例与响应耗时仍需在候选环境测量。
 - 位置：`companion/literature/engine.py` 补检索那段——`have = {p["id"] for p in kept}` 与
   `if p.get("id") not in have`。`id` 是 `_normalize` 里每轮新铸的 uuid，
   主轮与补检索两轮拿回**同一篇**论文时 id 必然不同 ⇒ 这个条件恒真，去重形同不存在。

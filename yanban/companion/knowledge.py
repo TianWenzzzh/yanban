@@ -7,11 +7,21 @@
 """
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 
+from companion.file_lock import exclusive
+
 KB_ROOT = Path(__file__).resolve().parent.parent / "data" / "knowledge"
+_UNSET = object()
+
+
+class NoteConflictError(ValueError):
+    pass
 
 
 def _vault(project_id: str) -> Path:
@@ -26,25 +36,57 @@ def _slug(title: str) -> str:
     return name[:80] or "untitled"
 
 
-def upsert_note(project_id: str, title: str, body: str, tags: list[str] | None = None) -> str:
-    """创建/更新笔记（标题即文件名）。返回笔记名。"""
+def note_path(project_id: str, title: str) -> Path:
+    return _vault(project_id) / f"{_slug(title)}.md"
+
+
+@contextmanager
+def note_lock(project_id: str, title: str):
+    with exclusive(note_path(project_id, title).with_name(f".{_slug(title)}.md.lock")):
+        yield
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    payload = text.encode("utf-8")
+    temp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
+            temp_name = temp.name
+            temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if temp_name:
+            Path(temp_name).unlink(missing_ok=True)
+
+
+def upsert_note(project_id: str, title: str, body: str, tags: list[str] | None = None,
+                *, expected_body: str | None | object = _UNSET) -> str:
+    """创建/更新笔记；expected_body 在实际替换时校验，None 表示必须尚不存在。"""
     name = _slug(title)
     front = "---\n"
     front += f"title: {title}\n"
     if tags:
         front += f"tags: [{', '.join(tags)}]\n"
     front += f"updated: {__import__('datetime').datetime.now().isoformat(timespec='seconds')}\n---\n\n"
-    _vault(project_id).joinpath(f"{name}.md").write_text(front + body, encoding="utf-8")
+    path = note_path(project_id, name)
+    with note_lock(project_id, name):
+        current = note_body(project_id, name) if path.exists() else None
+        if expected_body is not _UNSET and current != expected_body:
+            raise NoteConflictError("报告正文已在编辑期间变化，请刷新后重试")
+        _atomic_write(path, front + body)
     return name
 
 
 def append_note(project_id: str, title: str, extra: str) -> None:
     name = _slug(title)
-    f = _vault(project_id) / f"{name}.md"
-    if f.exists():
-        f.write_text(f.read_text(encoding="utf-8") + "\n" + extra, encoding="utf-8")
-    else:
-        upsert_note(project_id, title, extra)
+    with note_lock(project_id, name):
+        path = note_path(project_id, name)
+        if path.exists():
+            _atomic_write(path, path.read_text(encoding="utf-8") + "\n" + extra)
+        else:
+            upsert_note(project_id, title, extra)
 
 
 def get_note(project_id: str, title: str) -> str | None:

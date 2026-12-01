@@ -81,6 +81,43 @@ CREATE TABLE IF NOT EXISTS shares (
   created_at TEXT NOT NULL,
   revoked_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS reader_annotations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  sentence_idx INTEGER NOT NULL DEFAULT -1,
+  kind TEXT NOT NULL,
+  note TEXT NOT NULL,
+  anchor_sha TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reader_ann ON reader_annotations(project_id, filename);
+CREATE TABLE IF NOT EXISTS reader_translations (
+  project_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  sentence_idx INTEGER NOT NULL,
+  lang TEXT NOT NULL,
+  source_sha TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, filename, block_id, sentence_idx, lang)
+);
+CREATE TABLE IF NOT EXISTS library_terms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  term TEXT NOT NULL,
+  translation TEXT NOT NULL DEFAULT '',
+  definition TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'user',
+  paper_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (project_id, term, paper_id)
+);
+CREATE INDEX IF NOT EXISTS idx_library_terms_project ON library_terms(project_id);
 """
 
 

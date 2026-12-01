@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import uuid
+from datetime import datetime, timezone
 
 log = logging.getLogger("yanban.orchestrator")
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ import tomllib
 
 from acps_sdk.aip import AipRpcClient, TaskState, TextDataItem
 
+from companion import db, interop_trace
 from llm import LLMError, chat, chat_json
 from quality_gate import run_gate, GateReport
 
@@ -39,6 +41,8 @@ class SubTaskResult:
     rpc_calls: int = 0
     source: str = "static"  # W1：端点发现来源 static | discovery
     stage_key: str = ""     # W2：DAG stage 键（paper-pipeline 等工作流用）
+    aip_session_id: str | None = None
+    aip_task_id: str | None = None
 
 
 @dataclass
@@ -53,6 +57,18 @@ class OrchestrationResult:
     error: str = ""
     started_at: float = 0.0
     finished_at: float = 0.0
+
+
+class _AipIdentityMismatch(ValueError):
+    def __init__(self, request_session_id: str, request_task_id: str,
+                 response_session_id: object, response_task_id: object) -> None:
+        self.response_session_id = response_session_id
+        self.response_task_id = response_task_id
+        super().__init__(
+            "AIP 响应 task/session ID 与请求不匹配："
+            f"请求 session_id={request_session_id} task_id={request_task_id}；"
+            f"响应 sessionId={response_session_id} taskId={response_task_id}"
+        )
 
 
 def load_partners(config_path: Path) -> tuple[list[dict], str]:
@@ -169,7 +185,13 @@ class Orchestrator:
             result.finished_at = asyncio.get_event_loop().time()
             return
 
-        result.subresults = await self._execute_plan(result.plan)
+        try:
+            result.subresults = await self._execute_plan(result.plan, ui_task_id=result.task_id)
+        except Exception as exc:  # noqa: BLE001
+            result.status = "failed"
+            result.error = f"执行异常：{exc}"
+            result.finished_at = asyncio.get_event_loop().time()
+            return
 
         aggregated = False
         try:
@@ -190,20 +212,32 @@ class Orchestrator:
         result.status = "completed" if aggregated else result.status
         result.finished_at = asyncio.get_event_loop().time()
 
-    async def _execute_plan(self, plan: list[dict]) -> list[SubTaskResult]:
+    @staticmethod
+    def _stage_keys(plan: list[dict]) -> list[str]:
+        keys: list[str] = []
+        for i, st in enumerate(plan):
+            key = str(st.get("key") or st["partner"])
+            keys.append(f"{key}#{i}" if keys.count(key) else key)
+        return keys
+
+    def _traced_plan(self, plan: list[dict], ui_task_id: str) -> list[dict]:
+        return [
+            {**stage, "_ui_task_id": ui_task_id, "_stage_key": key}
+            for stage, key in zip(plan, self._stage_keys(plan))
+        ]
+
+    async def _execute_plan(self, plan: list[dict], *, ui_task_id: str = "") -> list[SubTaskResult]:
         """W2 DAG 执行器：stage 依赖拓扑序执行，上游产物注入下游输入。
 
         - stage 无 depends（LLM 分解路径）→ 全并行，行为与改造前一致
         - 检测到环 → 整体退化为并行（不阻断）
-        - 依赖失败/超时 → 下游 skipped（诚实指标 W3 依赖此语义：烂底子的下游不算成功）
+        - 任一依赖未成功完成 → 下游 skipped。
         """
+        traced = self._traced_plan(plan, ui_task_id)
         if not any(st.get("depends") for st in plan):
-            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in traced)))
 
-        keys: list[str] = []
-        for i, st in enumerate(plan):
-            k = str(st.get("key") or st["partner"])
-            keys.append(f"{k}#{i}" if keys.count(k) else k)
+        keys = self._stage_keys(plan)
 
         def deps_of(i: int) -> list[str]:
             valid = set(keys)
@@ -226,7 +260,7 @@ class Orchestrator:
                     queue.append(nxt)
         if seen != len(plan):
             log.warning("[dag] 检测到环，退化为并行执行")
-            return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
+            return list(await asyncio.gather(*(self._run_subtask(st) for st in traced)))
 
         pending = {keys[i]: i for i in range(len(plan))}
         done: set[str] = set()
@@ -236,7 +270,7 @@ class Orchestrator:
 
         async def run_one(key: str) -> tuple[str, SubTaskResult]:
             i = pending[key]
-            st = dict(plan[i])
+            st = dict(traced[i])
             upstream = []
             for d in deps_of(i):
                 if d in stage_outputs and stage_outputs[d]:
@@ -261,13 +295,13 @@ class Orchestrator:
             runnable = [k for k, i in pending.items() if set(deps_of(i)) <= done]
             for key, sub in (await asyncio.gather(*(run_one(k) for k in runnable))) if runnable else []:
                 subs[key] = sub
-                done.add(key)
                 del pending[key]
                 progressed = True
-                if sub.state in ("failed", "timeout"):
-                    failed.add(key)
-                else:
+                if sub.state in (TaskState.Completed.value, str(TaskState.Completed)):
+                    done.add(key)
                     stage_outputs[key] = sub.output
+                else:
+                    failed.add(key)
             if not progressed:
                 break  # 理论不可达（环已前置检测），防御性退出
         return [subs[k] for k in keys]
@@ -366,29 +400,70 @@ class Orchestrator:
             return best.endpoint, "discovery"
         return self._endpoints[static_partner], "static"
 
+    @staticmethod
+    def _append_interop_trace(*, trace_id: str, ui_task_id: str, stage_key: str,
+                              system_key: str, event_type: str, status: str,
+                              evidence_kind: str, session_id: str | None, task_id: str | None,
+                              parent_trace_id: str | None = None) -> None:
+        try:
+            interop_trace.append_trace(
+                db.get_conn(), trace_id=trace_id,
+                occurred_at=datetime.now(timezone.utc),
+                ui_task_id=ui_task_id, stage_key=stage_key, system_key=system_key,
+                event_type=event_type, status=status, evidence_kind=evidence_kind,
+                aip_session_id=session_id, aip_task_id=task_id,
+                parent_trace_id=parent_trace_id,
+            )
+        except Exception as exc:  # noqa: BLE001 — 取证故障不能中断科研任务
+            log.warning("[interop] trace 写入失败 stage=%s event=%s: %s", stage_key, event_type, exc)
+
+    @staticmethod
+    def _validate_aip_response(task: Any, session_id: str, task_id: str) -> None:
+        response_session_id = getattr(task, "sessionId", None)
+        response_task_id = getattr(task, "taskId", None)
+        if response_session_id != session_id or response_task_id != task_id:
+            raise _AipIdentityMismatch(
+                session_id, task_id, response_session_id, response_task_id,
+            )
+
     async def _run_subtask(self, st: dict) -> SubTaskResult:
         partner, text = st["partner"], st["input"]
-        sub = SubTaskResult(partner=partner)
+        ui_task_id = str(st.get("_ui_task_id") or "")
+        stage_key = str(st.get("_stage_key") or partner)
+        sub = SubTaskResult(partner=partner, stage_key=stage_key)
         endpoint, sub.source = await self._resolve_endpoint(text, partner)
         session_id, task_id = f"s-{uuid.uuid4().hex[:8]}", f"t-{uuid.uuid4().hex[:8]}"
+        sub.aip_session_id, sub.aip_task_id = session_id, task_id
+        evidence_kind = interop_trace.endpoint_evidence_kind(endpoint)
+        start_trace_id = f"tr-{uuid.uuid4().hex}"
+        if ui_task_id:
+            self._append_interop_trace(
+                trace_id=start_trace_id, ui_task_id=ui_task_id, stage_key=stage_key,
+                system_key=partner, event_type="start", status="started",
+                evidence_kind=evidence_kind, session_id=session_id, task_id=task_id,
+            )
         # T5.5：SDK 内部 httpx timeout=30s 硬编码——GLM 长生成（literature 实测 30-60s）全被杀
         # （bench 四指标抓包：literature 平均 30010ms = 超时实锤）。切慢 transport（300s）。
         from aip_slow import make_slow_client
-        client = make_slow_client(endpoint, self.leader_aic)
+        client = None
         import time
 
         t0 = time.monotonic()
+        finish_session_id, finish_task_id = session_id, task_id
         try:
+            client = make_slow_client(endpoint, self.leader_aic)
             task = await asyncio.wait_for(
                 client.start_task(session_id=session_id, task_id=task_id, user_input=text),
                 timeout=SUBTASK_TIMEOUT,
             )
+            self._validate_aip_response(task, session_id, task_id)
             sub.rpc_calls += 1
             deadline = time.monotonic() + SUBTASK_TIMEOUT
             # 轮询过程态；awaiting-input 自动补一次"请按已知信息执行，缺失参数用合理默认值"
             while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
                 await asyncio.sleep(POLL_INTERVAL)
                 task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
+                self._validate_aip_response(task, session_id, task_id)
                 sub.rpc_calls += 1
             for rescue_round in range(2):
                 if task.status.state != TaskState.AwaitingInput:
@@ -402,34 +477,74 @@ class Orchestrator:
                         client.continue_task(task_id=task_id, session_id=session_id, user_input=supplement),
                         timeout=120,
                     )
+                    self._validate_aip_response(task, session_id, task_id)
+                except _AipIdentityMismatch:
+                    raise
+                except asyncio.TimeoutError:
+                    sub.state = "pending"
+                    sub.error = "代答超时，远端终态待 cancel/reconcile 确认"
+                    return sub
                 except Exception as exc:  # noqa: BLE001
                     sub.state = "failed"
                     sub.error = f"代答失败：{str(exc)[:100]}"
-                    break
+                    return sub
                 sub.rpc_calls += 1
                 deadline = time.monotonic() + SUBTASK_TIMEOUT  # 每轮救援重置超时
                 while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
                     await asyncio.sleep(POLL_INTERVAL)
                     task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
+                    self._validate_aip_response(task, session_id, task_id)
                     sub.rpc_calls += 1
 
-            sub.state = str(task.status.state)
+            pending_output = ""
             if task.status.state == TaskState.AwaitingCompletion:
-                sub.output = self._collect_products(task)
+                pending_output = self._collect_products(task)
                 task = await asyncio.wait_for(client.complete_task(task_id=task_id, session_id=session_id), timeout=60)
+                self._validate_aip_response(task, session_id, task_id)
                 sub.rpc_calls += 1
-                sub.state = str(task.status.state)
-            elif task.status.state != TaskState.Completed:
-                sub.error = self._collect_data_items(task) or f"终态 {task.status.state}"
+            if task.status.state in (
+                TaskState.Accepted, TaskState.Working,
+                TaskState.AwaitingInput, TaskState.AwaitingCompletion,
+            ):
+                sub.state = "pending"
+                sub.error = "轮询截止或远端终态未确认，待 cancel/reconcile"
+                return sub
+            state = task.status.state
+            sub.state = str(getattr(state, "value", state))
+            if state == TaskState.Completed or sub.state == TaskState.Completed.value:
+                sub.output = self._collect_products(task) or pending_output
+            else:
+                sub.error = self._collect_data_items(task) or f"终态 {sub.state}"
+        except _AipIdentityMismatch as exc:
+            sub.state = "unknown"
+            sub.error = str(exc)
+            finish_session_id = exc.response_session_id
+            finish_task_id = exc.response_task_id
         except asyncio.TimeoutError:
-            sub.state = "timeout"
-            sub.error = "子任务超时"
+            sub.state = "pending"
+            sub.error = "子任务请求或轮询超时，远端终态待 cancel/reconcile 确认"
         except Exception as exc:  # noqa: BLE001
             sub.state = "failed"
             sub.error = str(exc)
         finally:
             sub.duration_ms = int((time.monotonic() - t0) * 1000)
-            await client.close()
+            if ui_task_id:
+                self._append_interop_trace(
+                    trace_id=f"tr-{uuid.uuid4().hex}", ui_task_id=ui_task_id,
+                    stage_key=stage_key, system_key=partner, event_type="finish",
+                    status=(
+                        "succeeded" if sub.state == TaskState.Completed.value
+                        else sub.state if sub.state in {"pending", "unknown"}
+                        else "failed"
+                    ),
+                    evidence_kind=evidence_kind, session_id=finish_session_id, task_id=finish_task_id,
+                    parent_trace_id=start_trace_id,
+                )
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception as exc:  # noqa: BLE001 — 清理失败不改变已观测任务终态
+                    log.warning("[run] AIP client close failed stage=%s: %s", stage_key, exc)
         return sub
 
     @staticmethod

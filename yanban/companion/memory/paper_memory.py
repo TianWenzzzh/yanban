@@ -4,29 +4,68 @@ from __future__ import annotations
 import json
 
 from companion import db
+from companion.literature.engine import paper_key
+
+
+def _identity_key(paper: dict) -> tuple[str, str] | None:
+    key = paper_key(paper)
+    if key:
+        return key
+    doi = str(paper.get("doi") or "").strip().casefold()
+    legacy = doi.removeprefix("https://doi.org/").removeprefix("http://doi.org/").removeprefix("doi:").strip()
+    return ("legacy-doi", legacy) if legacy else None
+
+
+def _identity_keys(paper: dict) -> set[tuple[str, str]]:
+    key = _identity_key(paper)
+    return ({key} if key else set()) | {('arxiv', alias) for alias in paper.get('arxiv_aliases') or []}
+
+
+def _compatible_title_match(paper: dict, existing: dict) -> bool:
+    before, after = _identity_keys(existing), _identity_keys(paper)
+    if not before and not after:
+        return True
+    if not before or not after:
+        return False
+    combined = before | after
+    # 同 kind 出现两个不同值（不同 DOI 或不同 arXiv ID）＝冲突，题名不足以合并；
+    # 预印本(arxiv)↔发表版(doi)是不同 kind，可作别名桥接。与 engine._paper_groups 同口径。
+    return len(combined) == len({kind for kind, _ in combined})
+
+
+def _title_key(paper: dict) -> str:
+    return " ".join(str(paper.get("title") or "").casefold().split())
 
 
 def save_many(project_id: str, papers: list[dict], status: str = "recommended") -> int:
-    """批量写入推荐结果（去重：同项目同标题更新而非重复插入）。
-
-    返回**真正插进去的条数**。原先 return len(papers)，去重吃掉多少完全看不出来，
-    调用方眼里「入库 0 篇」和「入库 8 篇」是同一个数（轮 106 查「产品吞结果」时踩实）。
-    """
+    """入库并让检索结果复用同一项目下已存在的论文 ID 和反馈。"""
     conn = db.get_conn()
     now = db.utcnow()
     inserted = 0
-    for p in papers:
-        title = p.get("title", "")
-        row = conn.execute(
-            "SELECT id FROM papers WHERE project_id=? AND paper_json LIKE ?",
-            (project_id, f'%{title[:60]}%'),
-        ).fetchone()
-        if row:
+    existing = list_papers(project_id)
+    for paper in papers:
+        identities = _identity_keys(paper)
+        title = _title_key(paper)
+        match = next((item for item in existing if identities & _identity_keys(item)), None)
+        if match is None and title:
+            matches = [item for item in existing if _title_key(item) == title
+                       and _compatible_title_match(paper, item)]
+            if len(matches) == 1:
+                match = matches[0]
+        if match is not None:
+            stored = {k: v for k, v in match.items() if k not in {"status", "user_feedback"}}
+            updated = {**stored, **{k: v for k, v in paper.items() if v and k not in {"status", "user_feedback"}},
+                       "id": match["id"]}
+            if updated != stored:
+                conn.execute("UPDATE papers SET paper_json=? WHERE id=? AND project_id=?",
+                             (json.dumps(updated, ensure_ascii=False), match["id"], project_id))
+            paper.update(updated, status=match["status"], user_feedback=match["user_feedback"])
             continue
         conn.execute(
             "INSERT INTO papers (id, project_id, paper_json, status, created_at) VALUES (?,?,?,?,?)",
-            (p.get("id"), project_id, json.dumps(p, ensure_ascii=False), status, now),
+            (paper.get("id"), project_id, json.dumps(paper, ensure_ascii=False), status, now),
         )
+        existing.append(dict(paper, status=status, user_feedback=""))
         inserted += 1
     conn.commit()
     return inserted
@@ -40,10 +79,14 @@ def record_feedback(project_id: str, paper: dict, status: str, reason: str = "")
         "SELECT id FROM papers WHERE project_id=? AND paper_json LIKE ?",
         (project_id, f'%{title[:60]}%'),
     ).fetchone()
-    pid = paper.get("id") or (row["id"] if row else __import__("uuid").uuid4().hex[:12])
-    existing = conn.execute("SELECT paper_json FROM papers WHERE id=?", (pid,)).fetchone()
+    pid = paper.get("id")
+    if pid and not conn.execute("SELECT 1 FROM papers WHERE id=? AND project_id=?", (pid, project_id)).fetchone():
+        pid = None  # 显式 id 不属于本项目：不用它，避免 ON CONFLICT 改写他项目那条
+    pid = pid or (row["id"] if row else __import__("uuid").uuid4().hex[:12])
+    existing = conn.execute("SELECT paper_json FROM papers WHERE id=? AND project_id=?", (pid, project_id)).fetchone()
     merged = json.loads(existing["paper_json"]) if existing else paper
     merged.update({k: v for k, v in paper.items() if v})
+    merged["id"] = pid  # blob 内 id 必须等于本项目行键，避免把他项目 id 带进本项目
     conn.execute(
         "INSERT INTO papers (id, project_id, paper_json, status, user_feedback, created_at) "
         "VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, "

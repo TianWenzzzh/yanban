@@ -68,7 +68,7 @@ import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent            # code/yanban/tests2
 Y = HERE.parent                                           # code/yanban
-PKG = Y.parent.parent                                     # 工作空间根
+PKG = Y.parents[2]                                        # 工作空间根（候选仓多一层）
 LOGS = PKG / "输出" / "_logs"
 PROMPT = PKG / "docs" / "新对话提示词-AIC智能体互联.md"
 RT = Y / "docs" / "RUNTIME_STATE.md"

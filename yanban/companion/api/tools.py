@@ -26,11 +26,34 @@ SPEC: list[tuple[str, str, str]] = [
     ("star_papers", "paper_feedback", "给一篇论文记收藏或排除"),
     ("list_papers", "list_papers", "列项目内已存的论文"),
     ("export_papers", "paper_export", "把当前筛选结果导成 CSV"),
+    ("library_terms", "library_terms", "列出项目文献库术语"),
+    ("library_term_upsert", "library_term_upsert", "新增或更新项目文献库术语"),
+    ("library_search", "library_search", "检索项目论文、批注和术语并返回证据"),
+    ("library_paper_get", "library_paper_get", "读取单篇论文及关联批注、翻译和术语"),
+    ("library_annotations", "library_annotations", "读取项目全部或单篇论文的结构化批注"),
+    ("library_export", "library_export", "把项目文献库导出为开放格式 ZIP"),
+    ("library_import", "library_import", "导入文献库 ZIP 并显式替换项目文献数据"),
+    ("library_metadata", "library_metadata", "补全目标论文元数据并保留来源证据"),
+    ("library_classify", "library_classify", "对目标论文执行受控学科分类"),
+    ("library_fulltext", "library_fulltext", "检索论文元数据、批注和缓存全文"),
+    ("library_duplicates", "library_duplicates", "按稳定身份、题名或全文找出近似重复论文"),
     ("read_report_brief", "report_brief_read", "读写报告前那两条问题的当前状态"),
     ("answer_report_brief", "report_brief_write", "回答或跳过写报告前那两条问题"),
     ("write_report", "make_report", "生成一份分节综述报告"),
+    ("read_latest_report", "latest_report", "读取项目最近持久化综述"),
     ("write_report_stream", "report_stream", "逐字流式生成综述报告"),
+    ("export_literature", "export_literature", "导出项目文献大纲或 XMind"),
+    ("export_technology_route", "export_route", "按技术路线步骤导出 SVG"),
+    ("export_report_docx", "export_report", "把指定报告导出为 DOCX 副本"),
+    ("export_report_latex", "export_report_latex", "把指定报告导出为未编译 LaTeX+BibTeX 源码包"),
+    ("read_writing_guide", "writing_guide", "读取六步写作导航与重新核验的证据计数"),
+    ("export_writing_workdraft", "export_writing", "导出 Markdown 写作工作稿或未编译 LaTeX 证据表"),
+    ("lint_report_structure", "report_lint", "按 IMRaD、引用、局限与数据可用性体检报告结构"),
     ("rewrite_report_section", "rewrite_report_section", "重写报告的指定一节"),
+    ("list_report_suggestions", "report_suggestions_get", "读取报告建议与采纳历史"),
+    ("create_report_suggestion", "report_suggestions_create", "创建报告修改建议"),
+    ("review_report_suggestion", "report_suggestions_review", "采纳或拒绝报告修改建议"),
+    ("rollback_report_suggestion", "report_suggestions_rollback", "回退已采纳的报告修改建议"),
     ("compare_papers", "literature_matrix", "跨论文做对比表、按列抽取"),
     ("read_paper_sections", "paper_sections", "读一篇论文的章节结构"),
     ("read_pdf_span", "cite_context", "给一句话，取回撑住它的 PDF 原文片段（含出处与页/节）"),
@@ -47,6 +70,11 @@ SPEC: list[tuple[str, str, str]] = [
     ("fetch_paper_pdf", "fetch_pdf", "按开放链接把 PDF 取回本地"),
     ("read_paper_pdf", "serve_pdf", "取回一篇论文的 PDF 文件"),
     ("parse_paper_pdf", "parse_paper_pdf", "把一篇 PDF 解析成页与章节"),
+    ("read_reader_blocks", "paper_blocks", "读精读块树：节级块、句对齐与原文指纹"),
+    ("list_reader_annotations", "paper_annotations", "列锚定批注（含原文失效标记）"),
+    ("add_reader_annotation", "paper_annotation_add", "给原文句锚定一条四色批注"),
+    ("delete_reader_annotation", "paper_annotation_delete", "删除一条锚定批注"),
+    ("translate_reader_block", "paper_translate_block", "逐句译读一个块（句级缓存绑定原文指纹）"),
     ("render_flowchart", "flowchart", "画一张方法流程图"),
     ("render_mindmap", "mindmap", "画一张研究脉络导图"),
     ("read_research_map", "research_map", "读项目的研究地图"),
@@ -69,11 +97,13 @@ SPEC: list[tuple[str, str, str]] = [
     ("read_share_link", "share_read", "读一个分享出去的项目"),
     ("revoke_share_link", "share_revoke", "撤销一个分享链接"),
     ("list_tools", "list_tools", "取这张工具表本身"),
+    ("list_interop_traces", "interop_traces", "按界面任务或 UTC 时间窗读取跨协议显式 ID 与证据标签"),
+    ("read_defense_manifest", "defense_manifest", "读取答辩入口、静态资源、开放包与部署 SHA 指纹"),
 ]
 
 # 只给自家界面用、不对外 advertised 的工具：这两个端点的鉴权是半截的（整套 API 还没有身份层，
 # 多用户上线前需要一处身份设计）——先把它们点名，但不让外部调用方从这份表里看见。
-INTERNAL: set[str] = {"inspect_user_profile", "forget_user_profile"}
+INTERNAL: set[str] = {"inspect_user_profile", "forget_user_profile", "read_defense_manifest"}
 
 
 def _by_endpoint(routes: Iterable[Any]) -> dict[str, list[Any]]:

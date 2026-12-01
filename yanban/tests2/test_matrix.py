@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import pathlib
 import sys
@@ -31,6 +33,23 @@ def tmp_matrix(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
+def mock_extraction(monkeypatch):
+    def install(response):
+        calls = []
+
+        async def fake(prompt, **kw):
+            calls.append(prompt)
+            return response
+
+        monkeypatch.setattr(llm, "chat_json", fake)
+        monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+        monkeypatch.setattr(llm, "LLM_MOCK", False)
+        return calls
+
+    return install
+
+
+@pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(knowledge, "KB_ROOT", tmp_path / "kb")
@@ -49,13 +68,14 @@ def test_fabricated_blocks_invented_numbers_and_terms():
     assert matrix.fabricated("未知", src) is False
 
 
-def test_cells_without_evidence_fall_back_to_unknown(tmp_matrix, monkeypatch):
+def test_grounded_cells_still_block_invented_numbers_and_terms(tmp_matrix, monkeypatch):
     async def fake_chat_json(prompt, **kw):
         return [
-            {"id": "p1", "method": "用 CLIP 嵌入 URL 训练分类器", "dataset": "50000 个钓鱼页面",
-             "metric": "准确率 98.7%", "limitation": "未做真实流量实验"},
-            {"id": "p2", "method": "综述 120 篇多智能体论文", "dataset": "未知",
-             "metric": "未知", "limitation": "未知"},
+            {"id": "p1", "method": {"a": "用 CLIP 嵌入 URL 训练分类器", "e": "We use CLIP to embed URLs"},
+             "dataset": {"a": "50000 个钓鱼页面", "e": "50000 phishing pages"},
+             "metric": {"a": "准确率 98.7%", "e": "reaching 96.2% accuracy"},
+             "limitation": {"a": "未使用 BERT", "e": "We use CLIP to embed URLs"}},
+            {"id": "p2", "method": {"a": "综述 120 篇多智能体论文", "e": "reviews 120 papers"}},
         ]
 
     monkeypatch.setattr(llm, "LLM_MOCK", False)
@@ -64,18 +84,19 @@ def test_cells_without_evidence_fall_back_to_unknown(tmp_matrix, monkeypatch):
 
     out = matrix.build_matrix("projA", [P1, P2])
     rows = {r["id"]: r["cells"] for r in out["rows"]}
-    assert rows["p1"]["method"].startswith("用 CLIP")            # 有依据 → 保留原样（含大小写）
+    assert rows["p1"]["method"].startswith("用 CLIP")
     assert rows["p1"]["dataset"] == "50000 个钓鱼页面"
-    assert rows["p1"]["metric"] == matrix.UNKNOWN                # 编造数字 → 剔除
-    assert rows["p1"]["limitation"] == "未做真实流量实验"
+    assert rows["p1"]["metric"] == matrix.UNKNOWN
+    assert rows["p1"]["limitation"] == matrix.UNKNOWN
+    assert rows["p2"]["method"] == "综述 120 篇多智能体论文"
     assert rows["p2"]["dataset"] == matrix.UNKNOWN
     assert out["cached"] is False
-    assert out["rows"][0]["unknown_count"] == 1
+    assert out["rows"][0]["unknown_count"] == 2
 
 
 def test_llm_missing_paper_keeps_row_with_all_unknown(tmp_matrix, monkeypatch):
     async def only_one(prompt, **kw):
-        return [{"id": "p1", "method": "用 CLIP 嵌入 URL"}]
+        return [{"id": "p1", "method": {"a": "用 CLIP 嵌入 URL", "e": "We use CLIP to embed URLs"}}]
 
     monkeypatch.setattr(llm, "LLM_MOCK", False)
     monkeypatch.setattr(llm, "chat_json", only_one)
@@ -91,8 +112,9 @@ def test_basis_and_fulltext_grounding(tmp_matrix, monkeypatch):
 
     async def fake(prompt, **kw):
         calls.append(prompt)
-        return [{"id": "p1", "method": "CLIP 加残差网络", "dataset": "36800 张图像",
-                 "metric": "F1 0.94", "limitation": "未知"}]
+        return [{"id": "p1", "method": {"a": "用 CLIP 嵌入 URL", "e": "We use CLIP to embed URLs"},
+                 "dataset": {"a": "36800 张图像", "e": "We train on 36800 images"},
+                 "metric": {"a": "F1 0.94", "e": "report F1 0.94"}}]
 
     monkeypatch.setattr(llm, "LLM_MOCK", False)
     monkeypatch.setattr(llm, "chat_json", fake)
@@ -108,8 +130,30 @@ def test_basis_and_fulltext_grounding(tmp_matrix, monkeypatch):
     assert second["cached"] is False and len(calls) == 2           # 全文出现 → 旧缓存键失效
     assert second["fulltext_rows"] == 1
     assert second["rows"][0]["cells"]["metric"] == "F1 0.94"       # 同一个数值现在站得住
-    assert second["rows"][0]["basis"] == "全文"
+    row = second["rows"][0]
+    assert row["basis"] == "全文"
+    assert row["evidence_sources"] == {"method": "摘要", "dataset": "全文", "metric": "全文"}
+    assert row["evidence"]["metric"] == "report F1 0.94"
     assert matrix.collect_sources("projF", [P1])["p1"][1] == "全文"
+
+
+def test_evidence_cannot_cross_pdf_sections(tmp_matrix, mock_extraction, monkeypatch, tmp_path):
+    from companion.paper import downloader, parser
+
+    pdf = tmp_path / "local-fixture.pdf"
+    pdf.write_bytes(b"local parser fixture")
+    monkeypatch.setattr(downloader, "pdf_path_for", lambda *args: pdf)
+    monkeypatch.setattr(parser, "parse_pdf", lambda data: {"pages": [
+        {"text": "We train a classifier."}, {"text": "We report accuracy."},
+    ]})
+    mock_extraction([{"id": "p1",
+                      "method": {"a": "训练分类器", "e": "We train a classifier."},
+                      "metric": {"a": "报告准确率", "e": "classifier. We report accuracy."}}])
+    row = matrix.build_matrix("projSections", [P1])["rows"][0]
+    assert row["cells"]["metric"] == matrix.UNKNOWN
+    assert row["evidence"]["metric"] == ""
+    assert row["cells"]["method"] == "训练分类器"
+    assert row["evidence_sources"] == {"method": "全文"}
 
 
 def test_extraction_runs_at_zero_temperature(tmp_matrix, monkeypatch):
@@ -146,20 +190,53 @@ def test_verbatim_evidence_is_required_and_checked(tmp_matrix, monkeypatch):
     assert cells["limitation"] == matrix.UNKNOWN and ev["limitation"] == ""
 
 
-def test_plain_string_answer_falls_back_to_the_number_and_term_heuristic(tmp_matrix, monkeypatch):
-    async def fake(prompt, **kw):
-        return [{"id": "p1", "method": "用 CLIP 嵌入 URL 训练分类器"}]
-
-    monkeypatch.setattr(llm, "LLM_MOCK", False)
-    monkeypatch.setattr(llm, "chat_json", fake)
-    monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
+@pytest.mark.parametrize("value", [
+    "用 CLIP 嵌入 URL",
+    {"a": "用 CLIP 嵌入 URL"},
+    {"a": "用 CLIP 嵌入 URL", "e": "  \n"},
+    {"a": "50000 个页面", "e": 50000},
+], ids=["plain", "missing", "blank", "non-string"])
+def test_strict_cells_require_a_nonempty_quote(tmp_matrix, mock_extraction, value):
+    mock_extraction([{"id": "p1", "method": value}])
     row = matrix.build_matrix("projE2", [P1])["rows"][0]
-    assert row["cells"]["method"] == "用 CLIP 嵌入 URL 训练分类器"
+    assert row["cells"]["method"] == matrix.UNKNOWN
     assert row["evidence"]["method"] == ""
+    assert row.get("evidence_sources", {}) == {}
+
+
+@pytest.mark.parametrize("quote,tldr", [
+    ("Visual Phishing Detection with CLIP", ""),
+    ("A short classifier summary.", "A short classifier summary."),
+    ("reviews 120 papers", ""),
+    ("We use clip to embed URLs", ""),
+    ("accuracy on the held-out set. ; We train a classifier.", ""),
+], ids=["title", "tldr", "other-paper", "case", "combined"])
+def test_strict_quote_must_be_verbatim_in_one_same_paper_excerpt(tmp_matrix, mock_extraction, monkeypatch, quote, tldr):
+    paper = dict(P1, tldr=tldr)
+    monkeypatch.setattr(matrix, "full_text", lambda pid, p: "We train a classifier." if p["id"] == "p1" else "")
+    mock_extraction([{"id": "p1", "method": {"a": "训练分类器", "e": quote}}])
+    row = matrix.build_matrix("projScope", [paper, P2])["rows"][0]
+    assert row["cells"]["method"] == matrix.UNKNOWN
+    assert row["evidence"]["method"] == ""
+    assert row.get("evidence_sources", {}) == {}
+
+
+def test_loose_ab_keeps_heuristic_and_its_own_cache(tmp_matrix, mock_extraction):
+    calls = mock_extraction([{"id": "p1", "method": "用 CLIP 嵌入 URL",
+                              "dataset": {"a": "50000 个页面", "e": "Number of pages"},
+                              "metric": "准确率 98.7%", "limitation": "未使用 BERT"}])
+    loose = matrix.build_matrix("projAB", [P1], strict=False)
+    assert loose["rows"][0]["cells"] == {"method": "用 CLIP 嵌入 URL", "dataset": "50000 个页面",
+                                          "metric": matrix.UNKNOWN, "limitation": matrix.UNKNOWN}
+    assert loose["rows"][0]["evidence"]["method"] == ""
+    strict = matrix.build_matrix("projAB", [P1])
+    assert len(calls) == 2 and strict["cached"] is False
+    assert strict["filled"] == 0
 
 
 def test_prompt_asks_for_verbatim_span(tmp_matrix):
-    prompt = matrix._prompt([P1], matrix.BASE_COLUMNS, {"p1": (matrix.source_text(P1), "摘要")})
+    sources = matrix.collect_sources("projPrompt", [P1], use_fulltext=False)
+    prompt = matrix._prompt([P1], matrix.BASE_COLUMNS, sources)
     assert "一字不差" in prompt and '"e"' in prompt
     assert P1["abstract"][:30] in prompt
 
@@ -179,7 +256,9 @@ def test_sourced_ratio_is_reported_as_a_first_class_metric(tmp_matrix, monkeypat
     monkeypatch.setattr(llm, "chat_json", fake)
     monkeypatch.setattr(llm, "run_async", lambda coro: asyncio.run(coro))
     out = matrix.build_matrix("projR", [P1])
-    assert (out["filled"], out["sourced"], out["sourced_ratio"]) == (2, 1, 0.5)
+    assert (out["filled"], out["sourced"], out["sourced_ratio"]) == (1, 1, 1.0)
+    loose = matrix.build_matrix("projR", [P1], strict=False)
+    assert (loose["filled"], loose["sourced"], loose["sourced_ratio"]) == (2, 1, 0.5)
 
 
 def test_second_build_hits_cache(tmp_matrix, monkeypatch):
@@ -187,7 +266,7 @@ def test_second_build_hits_cache(tmp_matrix, monkeypatch):
 
     async def fake(prompt, **kw):
         calls.append(prompt)
-        return [{"id": "p1", "method": "用 CLIP 嵌入 URL"}]
+        return [{"id": "p1", "method": {"a": "用 CLIP 嵌入 URL", "e": "We use CLIP to embed URLs"}}]
 
     monkeypatch.setattr(llm, "LLM_MOCK", False)
     monkeypatch.setattr(llm, "chat_json", fake)
@@ -196,6 +275,44 @@ def test_second_build_hits_cache(tmp_matrix, monkeypatch):
     second = matrix.build_matrix("projC", [P1])
     assert len(calls) == 1 and second["cached"] is True
     assert first["rows"] == second["rows"]
+    assert second["rows"][0]["cells"]["method"] == "用 CLIP 嵌入 URL"
+
+
+@pytest.mark.parametrize("fulltext", [False, True], ids=["abstract", "fulltext"])
+def test_same_length_source_edit_invalidates_cache(tmp_matrix, mock_extraction, monkeypatch, fulltext):
+    before, after = "We evaluate image classifiers.", "We evaluate audio classifiers."
+    assert len(before) == len(after)
+    calls = mock_extraction([{"id": "p1", "method": {"a": "评估图像分类器", "e": before}}])
+    paper = dict(P1, abstract="" if fulltext else before)
+    if fulltext:
+        monkeypatch.setattr(matrix, "full_text", lambda *args: before)
+    first = matrix.build_matrix("projEdit", [paper])
+    assert first["rows"][0]["cells"]["method"] == "评估图像分类器"
+    if fulltext:
+        monkeypatch.setattr(matrix, "full_text", lambda *args: after)
+    else:
+        paper["abstract"] = after
+    assert matrix.peek_cached("projEdit", [paper]) is None
+    second = matrix.build_matrix("projEdit", [paper])
+    assert len(calls) == 2 and second["cached"] is False
+    assert second["rows"][0]["cells"]["method"] == matrix.UNKNOWN
+
+
+def test_old_length_key_is_not_reused(tmp_matrix, mock_extraction):
+    project = "projLegacy"
+    old_source = P1["title"] + " ; " + P1["abstract"]
+    payload = json.dumps([project, ["p1"], matrix.BASE_COLUMNS, {"p1": len(old_source)}],
+                         ensure_ascii=False, sort_keys=True)
+    old_key = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+    matrix.MATRIX_DIR.mkdir()
+    (matrix.MATRIX_DIR / f"{project}.json").write_text(json.dumps({old_key: [
+        {"id": "p1", "cells": {"method": "用 CLIP 嵌入 URL"}, "evidence": {"method": ""}, "basis": "摘要"},
+    ]}), encoding="utf-8")
+    mock_extraction([])
+    assert matrix.peek_cached(project, [P1]) is None
+    out = matrix.build_matrix(project, [P1])
+    assert out["cached"] is False and out["filled"] == 0
+    assert matrix.peek_cached(project, [P1])["rows"] == out["rows"]
 
 
 def test_mock_mode_makes_no_network_call_and_yields_unknown_table(tmp_matrix):

@@ -23,7 +23,7 @@ import leader
 import leader_card
 
 WELL_KNOWN = ("/.well-known/agent-card.json", "/.well-known/agent.json")
-SCHEMA = (Path(__file__).resolve().parents[2] / "ACPs-community"
+SCHEMA = (Path(__file__).resolve().parents[3] / "ACPs-community"
           / "registry-server" / "app" / "agent" / "acsSchema.json")
 
 

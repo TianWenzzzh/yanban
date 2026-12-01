@@ -12,7 +12,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]          # code/yanban
-PKG = ROOT.parents[1]                                       # 迁移包根（与 test_doc_evidence_paths.py 同一条取法）
+PKG = ROOT.parents[2]                                       # 迁移包根（候选仓比原仓多一层目录）
 SYNC = PKG / "输出" / "scripts" / "sync_cloud.py"
 SRC = SYNC.read_text(encoding="utf-8")
 

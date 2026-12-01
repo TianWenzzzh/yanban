@@ -1,7 +1,7 @@
 """跨论文结构化对比表（Elicit 式 evidence table）。
 
-诚信约束：本模块不新增任何事实。LLM 只做「从给定的标题+摘要里抽取」，
-且每个单元格过一道落地校验——出现摘要里没有的数字或英文术语就判为编造，一律改回「未知」。
+诚信约束：每个非未知格都须引用同一篇论文摘要或已解析全文中的连续逐字片段，
+并通过数值与专名启发式检查。strict=False 仅用于 A/B，可跳过引文闸门。
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import hashlib
 import json
 import pathlib
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal, NamedTuple
 
 MATRIX_DIR = pathlib.Path(__file__).resolve().parent.parent / "data" / "matrix"
 UNKNOWN = "未知"
@@ -40,50 +40,94 @@ ABSTRACT_CHARS = 1200      # 只用摘要时的上下文上限
 FULLTEXT_CHARS = 2600      # 已解析 PDF 正文时放宽到这里
 
 
-def source_text(paper: dict, full: str = "") -> str:
-    """只喂 Provider 的标题/摘要/TLDR，外加这篇若已解析过的 PDF 正文；其余一律不进上下文。"""
-    parts = [paper.get("title", ""), paper.get("abstract", "") or "", paper.get("tldr", "") or "", full]
-    return re.sub(r"\s+", " ", " ; ".join(p for p in parts if p)).strip()
+_EvidenceSource = Literal["摘要", "全文"]
+_Excerpts = tuple[tuple[_EvidenceSource, str], ...]
 
 
-def _txt_cache(project_id: str, paper_id: str) -> pathlib.Path:
-    return MATRIX_DIR / project_id / f"{paper_id}.txt"
+class _PaperSource(NamedTuple):
+    excerpts: _Excerpts
+    basis: _EvidenceSource
 
 
-def full_text(project_id: str, paper: dict) -> str:
-    """取已下载并解析过的 PDF 正文；解析结果落盘，避免每次重建表都重解一遍 PDF。"""
+def source_text(paper: dict) -> str:
+    """只取 Provider 摘要原文，保留原始大小写和内部空白。"""
+    return (paper.get("abstract") or "").strip()
+
+
+def full_text(project_id: str, paper: dict) -> tuple[str, ...]:
     pid = str(paper.get("id") or "")
     if not pid:
-        return ""
-    cache = _txt_cache(project_id, pid)
-    if cache.exists():
-        return cache.read_text(encoding="utf-8")[:FULLTEXT_CHARS]
+        return ()
+    cache = MATRIX_DIR / project_id / f"{pid}.passages.json"
     try:
-        from companion.paper.downloader import pdf_path_for
+        from companion.paper.downloader import MAX_PDF_BYTES, pdf_path_for
         from companion.paper.parser import parse_pdf
         path = pdf_path_for(project_id, pid)
         if not path:
-            return ""
-        sections = (parse_pdf(str(path)) or {}).get("sections") or {}
-        body = re.sub(r"\s+", " ", " ".join(str(v) for v in sections.values())).strip()
-    except Exception:  # noqa: BLE001 — 解析不了就退回只用摘要，不能让整张表挂掉
-        return ""
-    if body:
+            return ()
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_PDF_BYTES + 1)
+        if len(raw) > MAX_PDF_BYTES:
+            return ()
+        digest = hashlib.sha256(raw).hexdigest()
+        if cache.exists():
+            try:
+                saved = json.loads(cache.read_text(encoding="utf-8"))
+                if isinstance(saved, dict) and saved.get("digest") == digest:
+                    passages = saved.get("passages")
+                    if isinstance(passages, list) and all(isinstance(text, str) for text in passages):
+                        return tuple(passages)
+            except (OSError, ValueError):
+                pass
+        # 章节视图会合并同类标题，证据需要按原始页面保留连续性。
+        pages = parse_pdf(raw)["pages"]
+        passages = []
+        remaining = FULLTEXT_CHARS
+        for page in pages:
+            text = page["text"].strip()[:remaining]
+            if text:
+                passages.append(text)
+                remaining -= len(text)
+            if remaining == 0:
+                break
+    except (OSError, ValueError, RuntimeError):
+        return ()
+    try:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(body, encoding="utf-8")
-    return body[:FULLTEXT_CHARS]
+        cache.write_text(json.dumps({"digest": digest, "passages": passages}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass  # 缓存不可写时仍可使用刚解析出的引文。
+    return tuple(passages)
 
 
 def _key_of(paper: dict) -> str:
     return str(paper.get("id") or paper.get("title") or "")
 
 
-def collect_sources(project_id: str, papers: list[dict], *, use_fulltext: bool = True) -> dict[str, tuple[str, str]]:
-    """paper → (可用于落地校验的原文, 依据=全文/摘要)。use_fulltext=False 用来做 A/B 对照。"""
-    out: dict[str, tuple[str, str]] = {}
+def _paper_source(paper: dict, body: str | tuple[str, ...] = ()) -> _PaperSource:
+    abstract = source_text(paper)[:ABSTRACT_CHARS]
+    excerpts: list[tuple[_EvidenceSource, str]] = [("摘要", abstract)] if abstract else []
+    remaining = FULLTEXT_CHARS - len(abstract)
+    for section in (body,) if isinstance(body, str) else body:
+        if remaining <= 0:
+            break
+        excerpt = section.strip()[:remaining]
+        if excerpt:
+            excerpts.append(("全文", excerpt))
+            remaining -= len(excerpt)
+    return _PaperSource(tuple(excerpts), "全文" if excerpts and excerpts[-1][0] == "全文" else "摘要")
+
+
+def collect_sources(project_id: str, papers: list[dict], *, use_fulltext: bool = True) -> dict[str, _PaperSource]:
+    """收集每篇论文的独立原文片段；use_fulltext=False 用来做 A/B 对照。"""
+    out: dict[str, _PaperSource] = {}
     for p in papers:
-        body = full_text(project_id, p) if use_fulltext else ""
-        out[_key_of(p)] = (source_text(p, body), "全文" if body else "摘要")
+        key = _key_of(p)
+        if key in out:
+            out[key] = _PaperSource((), "摘要")  # 论文键有歧义时无法确认同篇来源
+            continue
+        body = full_text(project_id, p) if use_fulltext else ()
+        out[key] = _paper_source(p, body)
     return out
 
 
@@ -105,19 +149,19 @@ def fabricated(cell: str, source: str) -> bool:
 
 
 def _prompt(papers: list[dict], columns: list[tuple[str, str]],
-            sources: dict[str, tuple[str, str]] | None = None) -> str:
+            sources: dict[str, _PaperSource] | None = None) -> str:
     sources = sources or {}
     fields = "；\n".join(f"{k}＝{label}" + (f"（该去抄：{COLUMN_HINTS[k]}）" if k in COLUMN_HINTS
                                         else "（按这个提问去原文里找对应句子）") for k, label in columns)
     blocks = []
     for i, p in enumerate(papers, 1):
-        text = sources.get(_key_of(p), ("", ""))[0] or source_text(p)
-        blocks.append(f"[{i}] id={p.get('id')}\n标题：{p.get('title', '')}\n"
-                      f"原文：{text[:FULLTEXT_CHARS if len(text) > ABSTRACT_CHARS else ABSTRACT_CHARS]}")
-    return (f"下面给出 {len(papers)} 篇论文的真实原文（标题+摘要，部分含已解析的开放获取全文正文；未经改写）。\n"
+        source = sources.get(_key_of(p)) or _paper_source(p)
+        text = "\n\n".join(f"{kind}：{excerpt}" for kind, excerpt in source.excerpts)
+        blocks.append(f"[{i}] id={p.get('id')}\n标题：{p.get('title', '')}\n{text}")
+    return (f"下面是 {len(papers)} 篇论文的摘要和已解析全文片段。标题只用来识别论文。\n"
             f"请**只依据每篇给出的文本**填写这些字段：{fields}。\n"
             f"每个字段都写成对象：{{\"a\": \"中文短语（≤{MAX_CELL} 字）\", \"e\": \"支撑它的原文逐字片段\"}}；\n"
-            f"「e」必须是从上面原文里**一字不差抄下来**的一段（英文照抄即可，别翻译、别改写、别拼凑），"
+            f"「e」必须从同一篇论文的单个摘要或全文片段里**一字不差抄下来**，保留大小写和空白，不跨段拼接。"
             f"抄不出来就整个字段写字符串「{UNKNOWN}」；只给字符串而没有 e 的字段会被判无效，等于白填。\n"
             f"禁止用先验知识补全，禁止编造数值、模型名、数据集名；也别把别的论文的内容混进来。\n"
             f'只输出 JSON 数组，每项形如 {{\"id\": \"…\", \"{columns[0][0]}\": {{\"a\": \"…\", \"e\": \"…\"}}}}，不要解释。\n\n'
@@ -127,25 +171,31 @@ def _prompt(papers: list[dict], columns: list[tuple[str, str]],
 NO_CONTENT = ("未提供", "没有提供", "未提及", "未说明", "未给出", "原文未", "not provided", "未报告")
 
 
-def _cell(val: Any, src: str, strict: bool = True) -> tuple[str, str]:
-    """(显示值, 逐字证据)。证据片段不是原文子串，或答案里冒出原文没有的数值/专名 → 整格判「未知」。
+def _quote_source(quote: str, excerpts: _Excerpts) -> _EvidenceSource | None:
+    # 摘要先于全文。同一句两处都有时，优先标记更容易核验的摘要。
+    return next((kind for kind, text in excerpts if quote and quote in text), None)
 
-    strict=False 只用于 A/B 量闸门成本：跳过逐字比对，仍保留数值/专名启发式。
-    「未提供具体数值」这类回答不算信息——它就是把「未知」说了三遍，留着的唯一作用是让表看起来更满。
-    """
+
+def _cell(val: Any, src: str | _Excerpts, strict: bool = True) -> tuple[str, str]:
+    """返回显示值与完整引文。strict=False 仅用于 A/B，跳过引文闸门并保留数值/专名检查。"""
     if isinstance(val, dict):
-        ans, ev = str(val.get("a") or "").strip()[:MAX_CELL], str(val.get("e") or "").strip()
+        ans = str(val.get("a") or "").strip()[:MAX_CELL]
+        quote = val.get("e")
     else:
-        ans, ev = str(val or "").strip()[:MAX_CELL], ""
+        ans, quote = str(val or "").strip()[:MAX_CELL], None
     if not ans or ans == UNKNOWN or any(t in ans for t in NO_CONTENT):
         return UNKNOWN, ""
-    if fabricated(ans, src) or (strict and ev and _norm(ev) not in _norm(src)):
+    excerpts = (("摘要", src),) if isinstance(src, str) else src
+    ev = str(quote or "").strip()
+    if strict and (not isinstance(quote, str) or not _quote_source(ev, excerpts)):
         return UNKNOWN, ""
-    return ans, ev[:220]
+    if fabricated(ans, " ; ".join(text for _, text in excerpts)):
+        return UNKNOWN, ""
+    return ans, ev
 
 
 def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]],
-                sources: dict[str, tuple[str, str]] | None = None, *, strict: bool = True) -> list[dict]:
+                sources: dict[str, _PaperSource] | None = None, *, strict: bool = True) -> list[dict]:
     """按 id 对齐（LLM 漏项/多项都不影响），并对每个单元格做落地校验。"""
     sources = sources or {}
     items = raw if isinstance(raw, list) else (raw.get("items") if isinstance(raw, dict) else None) or []
@@ -155,24 +205,31 @@ def _parse_rows(raw: Any, papers: list[dict], columns: list[tuple[str, str]],
     for p in papers:
         pid = str(p.get("id") or "")
         it = by_id.get(pid) or by_title.get(_norm(p.get("title", ""))) or {}
-        src, basis = sources.get(_key_of(p)) or (source_text(p), "摘要")
+        source = sources.get(_key_of(p)) or _paper_source(p)
         cells: dict[str, str] = {}
         evidence: dict[str, str] = {}
+        evidence_sources: dict[str, _EvidenceSource] = {}
         for key, _label in columns:
-            cells[key], evidence[key] = _cell(it.get(key), src, strict)
+            value = it.get(key)
+            cells[key], quote = _cell(value, source.excerpts, strict)
+            evidence[key] = quote
+            if quote and isinstance(value, dict) and isinstance(value.get("e"), str):
+                kind = _quote_source(quote, source.excerpts)
+                if kind:
+                    evidence_sources[key] = kind
         rows.append({"id": pid, "title": p.get("title", ""), "year": p.get("year"),
-                     "doi": p.get("doi"), "cells": cells, "evidence": evidence, "basis": basis,
+                     "doi": p.get("doi"), "cells": cells, "evidence": evidence, "basis": source.basis,
+                     "evidence_sources": evidence_sources,
                      "unknown_count": sum(1 for v in cells.values() if v == UNKNOWN)})
     return rows
 
 
 def _cache_key(project_id: str, picked: list[dict], columns: list[tuple[str, str]],
-               sources: dict[str, tuple[str, str]] | None = None) -> str:
-    """键与论文顺序无关；原文长度也进键——新解析出 PDF 全文后必须让旧缓存失效。"""
-    payload = json.dumps([project_id, sorted(_key_of(p) for p in picked), columns,
-                          {k: len(v[0]) for k, v in sorted((sources or {}).items())}],
-                         ensure_ascii=False, sort_keys=True)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+               sources: dict[str, _PaperSource]) -> str:
+    """按原文内容和片段边界生成键，v2 与旧的长度键隔离。"""
+    papers = sorted((_key_of(p), p.get("title", "")) for p in picked)
+    payload = json.dumps([project_id, papers, columns, sources], ensure_ascii=False, sort_keys=True)
+    return "v2-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _load(pid: str) -> dict:
