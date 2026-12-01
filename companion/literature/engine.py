@@ -187,6 +187,16 @@ def _dedup(papers: list[dict]) -> list[dict]:
     return out
 
 
+def normalize_hit(raw: dict, source: str) -> dict:
+    """公共入口：Provider 原始条目 → 统一 Paper dict（与 _normalize 同一实现）。"""
+    return _normalize(raw, source)
+
+
+def dedup_papers(papers: list[dict]) -> list[dict]:
+    """公共入口：按 DOI/标题去重（与 _dedup 同一实现）。"""
+    return _dedup(papers)
+
+
 def _attach_reasons(papers: list[dict], intent, feedback: dict | None = None) -> None:
     """打分 + 推荐理由。评分原则（§13）：引用不是唯一——近年论文不被高引老论文碾压。
 

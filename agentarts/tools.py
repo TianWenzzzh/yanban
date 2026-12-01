@@ -50,9 +50,9 @@ async def _search_providers(query: str, limit: int, year_from: int | None) -> li
         if isinstance(batch, BaseException):
             continue
         for raw in batch or []:
-            found.append(engine._normalize(raw, provider.name))
+            found.append(engine.normalize_hit(raw, provider.name))
 
-    papers = engine._dedup(found)
+    papers = engine.dedup_papers(found)
     tokens = engine.topic_tokens([query], query)
     papers = engine.filter_relevant(papers, tokens)
     if year_from:
