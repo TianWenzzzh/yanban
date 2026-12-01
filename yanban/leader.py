@@ -81,7 +81,7 @@ async def get_task(task_id: str) -> dict:
         "plan": r.plan,
         "subresults": [
             {"partner": s.partner, "state": s.state, "duration_ms": s.duration_ms,
-             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source}
+             "rpc_calls": s.rpc_calls, "error": s.error, "source": s.source, "stage_key": s.stage_key}
             for s in r.subresults
         ],
         "final_report": r.final_report,

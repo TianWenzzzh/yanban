@@ -11,18 +11,28 @@ import {
   VERDICT_LABELS,
   WIZARD_STEPS,
 } from "../constants";
+import { downloadText } from "../lib/downloadMarkdown";
 import { upsertRecord } from "../lib/storage";
 
-// plan 阶段 ↔ subresult 配对：DAG 路径按 stage_key，LLM 分解路径按 partner/序号兜底
 function matchSub(plan: PlanStage[], i: number, subs: SubResult[]): SubResult | undefined {
   const stage = plan[i];
-  if (!stage) return subs[i];
-  if (stage.key) {
-    const byKey = subs.find((s) => s.stage_key === stage.key);
-    if (byKey) return byKey;
-  }
-  const byPartner = subs.filter((s) => s.partner === stage.partner);
-  return byPartner[i] ?? byPartner[0] ?? subs[i];
+  if (stage.key && subs.some(s => s.stage_key)) return subs.find(s => s.stage_key === stage.key);
+  const previous = plan.slice(0, i).filter(p => p.partner === stage.partner).length;
+  return subs.filter(s => s.partner === stage.partner)[previous];
+}
+
+function exportTaskEvidence(detail: TaskDetail) {
+  const evidence = {
+    scope: "Leader 任务执行记录",
+    platform_verification: "待核对",
+    captured_at: new Date().toISOString(),
+    task_id: detail.task_id,
+    status: detail.status,
+    elapsed_ms: detail.elapsed_ms,
+    stages: detail.subresults.map(({ stage_key, partner, source, state, duration_ms, rpc_calls }) =>
+      ({ stage_key, partner, source, state, duration_ms, rpc_calls })),
+  };
+  downloadText("yanban-task-evidence.json", JSON.stringify(evidence, null, 2) + "\n", "application/json");
 }
 
 function fmtMs(ms: number): string {
@@ -34,82 +44,80 @@ function fmtMs(ms: number): string {
   return `${m} 分 ${s} 秒`;
 }
 
-export default function Workbench({ reopenTaskId }: { reopenTaskId: string | null }) {
+export default function Workbench({ taskId, onTaskChange, initialTopic }: {
+  taskId: string | null;
+  onTaskChange: (id: string | null) => void;
+  initialTopic: string;
+}) {
   const [step, setStep] = useState(0);
-  const [topic, setTopic] = useState("");
+  const [topic, setTopic] = useState(initialTopic);
   const [constraints, setConstraints] = useState("");
-  const [taskId, setTaskId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const reopenedRef = useRef(false);
+  const submission = useRef<AbortController | null>(null);
+  useEffect(() => () => submission.current?.abort(), []);
 
-  // 回看历史任务；支持 ?task=<id> 深链（可分享任务链接）
-  useEffect(() => {
-    if (reopenedRef.current) return;
-    const fromUrl = new URLSearchParams(window.location.search).get("task");
-    const id = reopenTaskId ?? fromUrl;
-    if (id) {
-      reopenedRef.current = true;
-      setTaskId(id);
-    }
-  }, [reopenTaskId]);
-
-  // 轮询：2.5s，与旧 ui.html 一致；终态自停
   useEffect(() => {
     if (!taskId) return;
-    let stopped = false;
+    const controller = new AbortController();
     let timer: number | undefined;
     const tick = async () => {
       try {
-        const d = await fetchTask(taskId);
-        if (stopped) return;
-        setDetail(d);
+        const next = await fetchTask(taskId, controller.signal);
+        if (controller.signal.aborted) return;
+        setDetail(next);
         setLoadError("");
-        if (d.status !== "running") {
-          upsertRecord(d);
-          if (timer) window.clearInterval(timer);
+        if (next.status !== "running") {
+          upsertRecord(next);
+          return;
         }
-      } catch (e) {
-        if (e instanceof LeaderApiError && e.status === 404) {
-          if (timer) window.clearInterval(timer);
-          setLoadError("任务不存在——Leader 重启后内存中的任务会清空，历史记录仅保留本机摘要。");
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof LeaderApiError && err.status === 404) {
+          setLoadError("当前服务中找不到该任务。可通过任务记录查看本机已保存的摘要。");
+          return;
         }
-        /* 其他错误（网络抖动）：下个周期重试 */
+        setLoadError("暂时无法获取任务状态，正在重新连接。");
       }
+      timer = window.setTimeout(tick, 2500);
     };
     void tick();
-    timer = window.setInterval(tick, 2500);
     return () => {
-      stopped = true;
-      if (timer) window.clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [taskId]);
 
   const composedQuery = constraints.trim() ? `${topic.trim()}\n补充要求：${constraints.trim()}` : topic.trim();
 
   const doSubmit = useCallback(async () => {
+    if (submission.current || !composedQuery) return;
+    const controller = new AbortController();
+    submission.current = controller;
     setSubmitting(true);
     setError("");
+    setLoadError("");
     try {
-      const id = await submitTask(composedQuery);
-      setTaskId(id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "提交失败");
+      const id = await submitTask(composedQuery, controller.signal);
+      if (!controller.signal.aborted) onTaskChange(id);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err instanceof LeaderApiError ? err.message : "未收到提交回执，请核对任务状态后再试。");
     } finally {
-      setSubmitting(false);
+      submission.current = null;
+      if (!controller.signal.aborted) setSubmitting(false);
     }
-  }, [composedQuery]);
+  }, [composedQuery, onTaskChange]);
 
   const reset = () => {
     setStep(0);
     setTopic("");
     setConstraints("");
-    setTaskId(null);
+    onTaskChange(null);
     setDetail(null);
     setError("");
-    reopenedRef.current = false;
+    setLoadError("");
   };
 
   const running = detail?.status === "running";
@@ -134,6 +142,7 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                 <div>
                   <p className="text-[13px] text-gray-500">{WIZARD_STEPS[0].hint}</p>
                   <textarea
+                    aria-label="协作研究主题"
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
                     placeholder={WIZARD_STEPS[0].placeholder}
@@ -210,11 +219,11 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
         </div>
       ) : (
         // ── 任务视图：主区报告 + 右栏流水线 ──
-        <div className="grid flex-1 grid-cols-1 gap-0 overflow-hidden lg:grid-cols-[1fr_340px]">
-          <div className="overflow-y-auto px-8 py-6">
+        <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-0 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 px-4 py-6 sm:px-8">
             <div className="mx-auto max-w-3xl">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[16px] font-semibold text-gray-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="break-all text-[16px] font-semibold text-gray-800">
                   任务 <span className="font-mono text-[14px] tracking-tight text-gray-600">{detail?.task_id ?? taskId}</span>
                 </h2>
                 <button onClick={reset} className="btn-secondary">
@@ -227,12 +236,14 @@ export default function Workbench({ reopenTaskId }: { reopenTaskId: string | nul
                 </div>
               )}
               {detail && (
-                <div className="mt-3 flex items-center gap-2 text-[13px] text-gray-500">
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-gray-500">
                   <StatusBadge status={detail.status} />
-                  {running && <span>Leader 编排中（并发执行子任务）…</span>}
-                  {detail.status === "failed" && detail.error && (
-                    <span className="text-red-600">编排失败：{detail.error}</span>
+                  {running && <span>Leader 正在调度子任务…</span>}
+                  {detail.status === "failed" && <span className="text-red-600">编排未完成。</span>}
+                  {detail.status !== "running" && detail.subresults.length > 0 && (
+                    <button type="button" className="btn-secondary" onClick={() => exportTaskEvidence(detail)}>导出协作记录</button>
                   )}
+                  <span className="w-full text-xs text-slate-600">Leader 任务记录 · 梧桐平台记录待核对</span>
                 </div>
               )}
               {detail?.final_report && (
@@ -328,7 +339,7 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
         {detail.plan.map((p, i) => {
           const s = matchSub(detail.plan, i, subs);
           return (
-            <div key={i} className="rounded-xl bg-white p-3.5 shadow-sm transition-shadow hover:shadow-md" title={p.input}>
+            <article key={p.key || i} data-stage={p.key} className="rounded-xl bg-white p-3.5 shadow-sm transition-shadow hover:shadow-md">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-[13.5px] font-medium text-gray-800">
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-50 text-[11px] text-primary-700">
@@ -347,11 +358,10 @@ function PipelinePanel({ detail }: { detail: TaskDetail }) {
               ) : null}
               {s && (
                 <div className="tnum mt-1.5 text-[11px] text-gray-500">
-                  耗时 {fmtMs(s.duration_ms)} · RPC {s.rpc_calls} 次 · 端点来源 {s.source}
-                  {s.error ? <span className="text-red-500"> · {s.error.slice(0, 80)}</span> : null}
+                  耗时 {fmtMs(s.duration_ms)} · RPC {s.rpc_calls} 次 · {s.source === "discovery" ? "动态发现" : s.source === "static" ? "静态端点" : "来源未记录"}
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
       </div>

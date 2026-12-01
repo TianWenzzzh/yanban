@@ -2,6 +2,27 @@
 import type { TaskDetail } from "../api";
 
 const KEY = "yanban_task_history_v1";
+const RESEARCH_KEY = "yanban_recent_research_v1";
+
+export function recentResearch(): string | null {
+  try {
+    const id = localStorage.getItem(RESEARCH_KEY);
+    return id && /^[a-f0-9]{12}$/u.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberResearch(id: string) {
+  if (!/^[a-f0-9]{12}$/u.test(id)) return;
+  try { localStorage.setItem(RESEARCH_KEY, id); } catch { /* 受限浏览器允许照常研究。 */ }
+}
+
+export function forgetResearch(id: string) {
+  try {
+    if (recentResearch() === id) localStorage.removeItem(RESEARCH_KEY);
+  } catch { /* 受限浏览器允许照常研究。 */ }
+}
 
 export interface TaskRecord {
   task_id: string;

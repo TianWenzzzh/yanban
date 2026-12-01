@@ -637,36 +637,20 @@ def test_crossref_select_asks_for_abstract():
 def _fake_crossref(monkeypatch, by_filter):
     """把 Crossref 的 HTTP 换成按 filter 分派的假响应，记录实际发出的每一档 filter。"""
     import httpx
-
     import sources
+
     calls: list[str] = []
 
-    class Resp:
-        def __init__(self, items):
-            self._items = items
-
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return {"message": {"items": self._items}}
-
     class Client:
-        def __init__(self, *a, **k):
-            pass
+        async def get(self, url, *, params, timeout):
+            assert url == "https://api.crossref.org/works"
+            assert timeout > 0
+            filters = params.get("filter", "")
+            calls.append(filters)
+            return httpx.Response(200, json={"message": {"items": by_filter.get(filters, [])}},
+                                  request=httpx.Request("GET", url, params=params))
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def get(self, url, params=None):
-            f = (params or {}).get("filter", "")
-            calls.append(f)
-            return Resp(by_filter.get(f, []))
-
-    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    monkeypatch.setattr(sources, "_http", Client)
     return calls
 
 

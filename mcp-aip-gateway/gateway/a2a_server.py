@@ -180,9 +180,12 @@ async def handle_tasks_send(
         out = task("failed", f"上游调用失败（{ns}/{tool_name}）：{exc}")
         store[task_id] = out
         return out
-    texts = [c.text for c in (result.content or []) if hasattr(c, "text")]
-    payload = "\n".join(texts) or json.dumps({"isError": call_result_is_error(result)}, ensure_ascii=False)
-    out = task("completed", artifact_text=payload)
+    if call_result_is_error(result):
+        out = task("failed", "上游工具执行失败。")
+    else:
+        texts = [c.text for c in (result.content or []) if hasattr(c, "text")]
+        payload = "\n".join(texts) or json.dumps({"isError": False}, ensure_ascii=False)
+        out = task("completed", artifact_text=payload)
     store[task_id] = out
     return out
 

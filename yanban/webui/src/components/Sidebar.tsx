@@ -1,7 +1,7 @@
 import Owl from "./Owl";
 import { FOOTER_TEXT } from "../constants";
 
-export type PageKey = "companion" | "workbench" | "history" | "data" | "protocol" | "settings";
+export type PageKey = "companion" | "workbench" | "history" | "data" | "protocol" | "settings" | "sample";
 
 const NAV: { key: PageKey; label: string; icon: JSX.Element }[] = [
   {
@@ -83,7 +83,7 @@ export default function Sidebar({ page, onNavigate, dark, onToggleDark }: {
       <div className="mx-3 mb-2 h-px bg-gray-100 md:mx-5" />
       <nav className="flex-1 space-y-0.5 px-2 pt-1 md:px-3">
         {NAV.map((n) => {
-          const active = page === n.key;
+          const active = page === n.key || (page === "sample" && n.key === "companion");
           return (
             <button
               key={n.key}

@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import Sidebar, { type PageKey } from "./components/Sidebar";
 import Companion from "./pages/Companion";
+import FinalsSample from "./pages/FinalsSample";
 import Workbench from "./pages/Workbench";
 import TaskHistory from "./pages/TaskHistory";
 import DataOverview from "./pages/DataOverview";
 import ProtocolDemo from "./pages/ProtocolDemo";
 import Settings from "./pages/Settings";
 
-const PAGES: PageKey[] = ["companion", "workbench", "history", "data", "protocol", "settings"];
+const PAGES: PageKey[] = ["companion", "workbench", "history", "data", "protocol", "settings", "sample"];
 
 /** 主题与落地页提到 App 层：暗色要覆盖全部页面，深链要能直达任意一页。 */
 function readQuery(key: string): string {
@@ -27,7 +28,8 @@ export default function App() {
     if (fromUrl === "1" || fromUrl === "0") return fromUrl === "1";
     return localStorage.getItem("yanban-dark") === "1";
   });
-  const [reopenTaskId, setReopenTaskId] = useState<string | null>(null);
+  const [reopenTaskId, setReopenTaskId] = useState<string | null>(() => page === "workbench" ? readQuery("task") || null : null);
+  const [researchTopic, setResearchTopic] = useState("");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -39,25 +41,38 @@ export default function App() {
   useEffect(() => {
     const u = new URL(window.location.href);
     u.searchParams.set("page", page);
+    if (page === "workbench" && reopenTaskId) u.searchParams.set("task", reopenTaskId);
+    else u.searchParams.delete("task");
     window.history.replaceState({}, "", u);
-  }, [page]);
+  }, [page, reopenTaskId]);
 
   const openTask = (taskId: string) => {
+    setResearchTopic("");
     setReopenTaskId(taskId);
     setPage("workbench");
   };
 
   const navigate = (p: PageKey) => {
-    if (p !== "workbench") setReopenTaskId(null);
+    if (p !== page) {
+      setReopenTaskId(null);
+      setResearchTopic("");
+    }
     setPage(p);
+  };
+
+  const startCollaboration = (topic: string) => {
+    setResearchTopic(topic);
+    setReopenTaskId(null);
+    setPage("workbench");
   };
 
   return (
     <div className="flex min-h-screen bg-gray-50 text-gray-900">
       <Sidebar page={page} onNavigate={navigate} dark={dark} onToggleDark={() => setDark(v => !v)} />
       <main className="flex min-w-0 flex-1 flex-col">
-        {page === "companion" && <Companion />}
-        {page === "workbench" && <Workbench reopenTaskId={reopenTaskId} />}
+        {page === "companion" && <Companion onOpenSample={() => navigate("sample")} onOpenProtocol={() => navigate("protocol")} onCollaborate={startCollaboration} />}
+        {page === "sample" && <FinalsSample onBack={() => navigate("companion")} />}
+        {page === "workbench" && <Workbench taskId={reopenTaskId} onTaskChange={setReopenTaskId} initialTopic={researchTopic} />}
         {page === "history" && <TaskHistory onOpen={openTask} />}
         {page === "data" && <DataOverview />}
         {page === "protocol" && <ProtocolDemo />}

@@ -7,19 +7,15 @@
   T3 行为用产品自己的 marked 跑三格夹具：双重编号折叠成一个号、单个号不误伤、小数 `3.14` 不被吃掉。
 """
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
+from pathlib import Path
 
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))          # …/code/yanban/tests2
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))  # tests2 → yanban → code → 迁移包
-MARKDOWN_TSX = os.path.join(ROOT, "code", "yanban", "webui", "src", "components", "Markdown.tsx")
-RUNNER = os.path.join(ROOT, "输出", "scripts", "md_marker_runner.cjs")
-WEBUI_PKG = os.path.join(ROOT, "code", "yanban", "webui", "package.json")
+WEBUI = Path(__file__).resolve().parents[1] / "webui"
+MARKDOWN_TSX = WEBUI / "src" / "components" / "Markdown.tsx"
 
 CASES = [
     # 名字 → 输入 markdown / 期望每个 <li> 的文本
@@ -55,7 +51,7 @@ def test_the_renderer_wires_dedupe_into_the_parse_call():
     """T2：接线同时钉「函数定义」与「parse 调用点」——只钉一处，摘掉另一处照样绿。"""
     src = _src()
     assert "export function dedupeListMarkers(text: string): string" in src
-    assert re.search(r"marked\.parse\(\s*dedupeListMarkers\(\s*text\s*\)\s*\)", src), \
+    assert re.search(r"marked\.parse\(\s*dedupeListMarkers\(\s*text\s*\)\s*[,)]", src), \
         "Markdown 的 parse 调用点没走 dedupeListMarkers ⇒ 双重编号会原样上屏"
 
 
@@ -63,16 +59,20 @@ def test_the_renderer_wires_dedupe_into_the_parse_call():
 def test_real_marked_pipeline_leaves_exactly_one_marker(case):
     """T3：拿产品自己的 marked 跑，屏上（=DOM 文本）每个列表项只剩一个号。"""
     pattern, flags = _pattern()
-    spec = {"pattern": pattern, "flags": flags, "webui": WEBUI_PKG, "cases": [case]}
-    with tempfile.TemporaryDirectory() as td:
-        f = os.path.join(td, "cases.json")
-        json.dump(spec, open(f, "w", encoding="utf-8"))
-        r = subprocess.run(["node", RUNNER, f], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
+    runner = r"""
+const { readFileSync } = require('node:fs');
+const { marked } = require('marked');
+const { pattern, flags, text } = JSON.parse(readFileSync(0, 'utf8'));
+const deduped = text.replace(new RegExp(pattern, flags), '$1');
+const html = marked.parse(deduped, { async: false, gfm: true, breaks: false });
+const lis = [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
+console.log(JSON.stringify({ deduped, html, lis }));
+"""
+    r = subprocess.run(["node", "--input-type=commonjs", "-e", runner], cwd=WEBUI,
+                       input=json.dumps({"pattern": pattern, "flags": flags, "text": case["text"]}),
+                       capture_output=True, encoding="utf-8", timeout=15)
     assert r.returncode == 0, f"跑手没跑起来：{r.stdout[-300:]}{r.stderr[-300:]}"
-    payload = json.loads(r.stdout)
-    assert payload.get("ok"), payload.get("error")
-    got = payload["out"][0]
+    got = json.loads(r.stdout)
     # 真正的缺陷形状：marked 把 "1. 1. X" 解析成 <li><ol><li>X</li></ol></li>——外层号 + 内层号
     # ＝屏上两个号（轮 219 看图所见）。所以判据钉「列表项里不许再套列表」，光看 li 文本会漏掉它。
     nested = re.search(r"<li>(?:(?!</li>).)*?<(?:ol|ul)[ >]", got["html"], re.S)

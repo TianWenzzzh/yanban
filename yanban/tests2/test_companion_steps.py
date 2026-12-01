@@ -190,8 +190,9 @@ def test_frontend_has_no_copy_of_the_step_labels():
     for label in ("读你这句话", "检索文献（Crossref", "组织回复"):
         assert label not in tsx, f"前端抄了一份步骤文案「{label}」：后端加一步它不会跟着变"
     assert "/chat/steps" in tsx, "前端没读那份清单，发送前可见就是空话"
-    assert "no_search" in tsx and tsx.count("no_search") >= 2, \
-        "勾掉的标记没随请求发出去（流式与非流式两条路都要带）"
+    request = tsx.split('fetch(`${API}/chat/stream`, {', 1)
+    assert len(request) == 2 and 'no_search: noSearch' in request[1].split('signal:', 1)[0], \
+        "页面的流式请求必须携带检索选择"
     # 后端那句话必须**送进提示条**，光在源码里出现一次键名不算接上（植入 P15 就是这么被抓的）
     got = tsx.split("if (d.search_note !== undefined) {", 1)
     assert len(got) == 2, "前端根本没读后端那句「本轮无文献依据」"

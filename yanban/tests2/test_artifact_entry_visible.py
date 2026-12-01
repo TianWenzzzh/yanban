@@ -34,7 +34,9 @@ def problems(text: str) -> list[str]:
     elif "/artifact/" in head:
         out.append("表头有 artifact 字样但链接不是 `${API}/artifact/${projectId}` 这个形状"
                    "⇒ 判据与实现脱节，要人判一次")
-    if "/artifact/" in head and not re.search(r"projectId && \(\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?<a href=\{`\$\{API\}/artifact/", head):
+    guarded_link = (r"\{projectId && \(\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?"
+                    r"(?:<div[^>]*>\s*)?<a href=\{`\$\{API\}/artifact/")
+    if "/artifact/" in head and not re.search(guarded_link, head):
         out.append("表头的产物出口没有按 projectId 收放（或被注释挤出了判定形状）："
                    "还没有项目时给一个会 404 的链接是假入口")
     return out
@@ -60,6 +62,14 @@ def test_artifact_entry_is_in_the_header():
 def test_the_tab_only_shape_would_have_been_caught():
     found = problems(OLD_SHAPE)
     assert any("表头没有产物出口" in p for p in found), f"改前形状没被抓到，problems 可能恒真：{found}"
+
+
+def test_header_link_without_project_guard_is_detected():
+    text = SRC.read_text(encoding="utf-8")
+    head = HEADER.search(text).group()
+    unguarded = re.sub(r"\{projectId && \(", "{true && (", head, count=1)
+    assert unguarded != head and "/artifact/" in unguarded
+    assert any("没有按 projectId 收放" in problem for problem in problems(unguarded))
 
 
 def test_artifact_link_still_exists_inside_the_tab_too():

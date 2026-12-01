@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -199,20 +199,21 @@ def list_papers(project_id: str, status: str | None = None) -> dict:
 @router.get("/paper/{project_id}/export")
 def paper_export(project_id: str, format: str = "ris", status: str | None = None,
                  year_from: int = 0, open_access: bool = False, min_citations: int = 0,
-                 sort: str = "relevance") -> PlainTextResponse:
-    """导出论文元数据为 CSV / RIS / BibTeX（对标 Elicit 的分层导出）。
-
-    三个筛选参数与前台表格用的是同一颗状态：表和导出都走 `paper_memory.visible_papers`
-    这一个实现，所以"导出内容与表内逐行一致"不靠两边各自写对。
-    字段只取检索 Provider 给过的值，缺什么就不写那一行——不补全、不经 LLM。
-    """
+                 sort: str = "relevance", paper_ids: list[str] | None = Query(default=None)) -> PlainTextResponse:
+    """按当前可见论文 ID 导出，旧链接可继续按项目筛选参数导出。"""
     from companion.literature import cite
-    try:
-        papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
-                                             open_access=open_access, min_citations=min_citations,
-                                             sort=sort)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    if paper_ids is not None:
+        by_id = {paper.get("id"): paper for paper in paper_memory.list_papers(project_id, status=status)}
+        if len(set(paper_ids)) != len(paper_ids) or any(not pid or pid not in by_id for pid in paper_ids):
+            raise HTTPException(400, "导出名单含空值、重复项或不在项目中的论文，请刷新后重试")
+        papers = [by_id[pid] for pid in paper_ids]
+    else:
+        try:
+            papers = paper_memory.visible_papers(project_id, status=status, year_from=year_from,
+                                                 open_access=open_access, min_citations=min_citations,
+                                                 sort=sort)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     if format == "ris":
         body, mime, ext = cite.to_ris(papers), "application/x-research-info-systems", "ris"
     elif format == "bib":
@@ -228,6 +229,7 @@ def paper_export(project_id: str, format: str = "ris", status: str | None = None
 class MatrixBody(BaseModel):
     columns: list[dict] = []          # 自定义抽取列 [{"label": "是否用了CLIP"}]，最多 3 列
     status: str | None = None
+    paper_ids: list[str] | None = None
 
 
 @router.get("/report/{project_id}/brief")
@@ -340,6 +342,13 @@ def literature_matrix(project_id: str, body: MatrixBody, fresh: bool = False, de
     """
     from companion.literature import matrix
     papers = paper_memory.list_papers(project_id, status=body.status)
+    if body.paper_ids is not None:
+        ids = body.paper_ids
+        eligible = {p["id"]: p for p in papers
+                    if p.get("id") and p.get("status") != "rejected" and (p.get("abstract") or "").strip()}
+        if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids) or not all(pid in eligible for pid in ids):
+            raise HTTPException(400, "请选择本课题内 2–4 篇未排除且有摘要的论文")
+        papers = [eligible[pid] for pid in ids]
     return matrix.build_matrix(project_id, papers, extra_columns=body.columns,
                                use_cache=not fresh, use_fulltext=deep, strict=strict)
 
@@ -376,7 +385,10 @@ def cite_context(body: dict) -> dict:
     papers = paper_memory.list_papers(pid)
     idx = body.get("paper_index")
     paper = None
-    if isinstance(idx, int) and 1 <= idx <= len(papers):
+    if "paper_id" in body:
+        paper_id = body["paper_id"]
+        paper = next((p for p in papers if paper_id and p.get("id") == paper_id), None)
+    elif isinstance(idx, int) and 1 <= idx <= len(papers):
         paper = papers[idx - 1]
     else:
         title = str(body.get("title", "")).strip().lower()

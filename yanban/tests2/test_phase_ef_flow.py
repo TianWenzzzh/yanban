@@ -28,8 +28,9 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
 
     外部检索 Provider 通过 monkeypatch 注入固定语料（离线确定性）。
     """
-    from companion.literature import engine
+    from companion.intent import extractor
 
+    monkeypatch.setattr(extractor, "_today_year", lambda: 2026)
     corpus = {
         "crossref": [
             {"title": "Survey of Phishing Detection Approaches", "year": 2025, "doi": "10.1000/survey",
@@ -40,7 +41,7 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
         "openalex": [
             {"title": "Visual Phishing Detection with CLIP", "year": 2025, "doi": "10.1000/clip",
              "citations": 8, "authors": ["C"], "venue": "arXiv"},
-            {"title": "Graph-based Phishing Analysis", "year": 2023, "doi": "10.1000/graph",
+            {"title": "Graph-based Phishing Analysis", "year": 2025, "doi": "10.1000/graph",
              "citations": 15, "authors": ["D"], "venue": "ACM"},
         ],
         "arxiv": [],
@@ -88,10 +89,11 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
     # ③ 检索结果入库
     papers = client.post("/companion/search", json={"project_id": pid}).json()["papers"]
     assert len(papers) >= 2
-    before = [p["title"] for p in papers]
+    assert not any(p["title"] == "Deep Learning for URL Filtering" for p in papers)
 
     # ④ 用户反馈：排除 Graph-based 论文（方向不相关）
-    graph_paper = next((p for p in papers if "Graph" in p["title"]), papers[-1])
+    graph_paper = next(p for p in papers if "Graph" in p["title"])
+    before_score = graph_paper["scores"]["final"]
     fb = client.post("/companion/paper/feedback", json={
         "project_id": pid, "paper": graph_paper, "status": "rejected", "reason": "方向不相关"}).json()
     assert fb["ok"]
@@ -104,6 +106,9 @@ def test_e2e_beginner_research_flow(client, monkeypatch):
     mp = client.get(f"/companion/map/{pid}").json()
     assert mp["titles"]
 
-    # ⑦ 检索快照与排序可复现（验收 11 的可观测部分：下一轮检索基于同一 intent 的记忆体系）
+    # ⑦ 下一轮结果复用身份并反映反馈，不能只在已排除列表中记账。
     papers2 = client.post("/companion/search", json={"project_id": pid}).json()["papers"]
-    assert [p["title"] for p in papers2] == before  # 同一 intent 确定性重排
+    after = next(p for p in papers2 if "Graph" in p["title"])
+    assert after["id"] == graph_paper["id"]
+    assert after["status"] == "rejected"
+    assert after["scores"]["final"] < before_score

@@ -129,11 +129,12 @@ def project_snapshot(project_id: str) -> dict[str, Any]:
     intent = load_intent(project_id)
     msgs = conn.execute(
         "SELECT role, content, created_at FROM messages WHERE conversation_id IN "
-        "(SELECT id FROM conversations WHERE project_id=?) ORDER BY created_at LIMIT 200",
+        "(SELECT id FROM conversations WHERE project_id=?) ORDER BY id DESC LIMIT 200",
         (project_id,),
     ).fetchall()
     papers = conn.execute(
-        "SELECT paper_json, status FROM papers WHERE project_id=? ORDER BY created_at DESC LIMIT 100",
+        "SELECT paper_json, status, user_feedback FROM papers WHERE project_id=? "
+        "ORDER BY created_at DESC, id LIMIT 100",
         (project_id,),
     ).fetchall()
     return {
@@ -143,8 +144,9 @@ def project_snapshot(project_id: str) -> dict[str, Any]:
         "user_id": proj["user_id"] if proj else None,
         "state": proj["state"] if proj else State.DISCOVER.value,
         "intent": intent.model_dump() if intent else None,
-        "messages": [dict(m) for m in msgs],
-        "papers": [dict(json.loads(p["paper_json"]), status=p["status"]) for p in papers],
+        "messages": [dict(m) for m in reversed(msgs)],
+        "papers": [dict(json.loads(p["paper_json"]), status=p["status"], user_feedback=p["user_feedback"])
+                   for p in papers],
     }
 
 
@@ -432,6 +434,7 @@ def finalize_turn(turn: dict[str, Any], reply: str, *, degraded: bool, user_text
     out: dict[str, Any] = {"project_id": turn["project_id"], "state": turn["state"],
                            "reply": reply, "intent": turn["intent"].model_dump(),
                            "degraded": degraded,
+                           "search_ran": bool(turn.get("search_ran")),
                            "evidence_basis": evidence_basis(turn),
                            "used_memory": _used_memory(turn),
                            "chips": next_chips(turn["intent"]),

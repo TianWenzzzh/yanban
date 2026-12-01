@@ -114,6 +114,24 @@ def test_both_surfaces_coexist(dual_client):
     assert "state" in result or ("result" in r and "artifacts" not in r)
 
 
+def test_aip_tool_error_has_no_success_product(dual_client, monkeypatch):
+    client, fake, _ = dual_client
+
+    async def tool_error(ns, tool_name, arguments):
+        return type("R", (), {"is_error": True, "content": []})()
+
+    monkeypatch.setattr(fake, "call", tool_error)
+    response = client.post("/rpc", json={"jsonrpc": "2.0", "id": "r-fail", "method": "rpc",
+        "params": {"command": {"id": "c-fail", "type": "task-command", "command": "start",
+            "senderRole": "leader", "senderId": "test", "taskId": "task-dual-tool-failure",
+            "sentAt": "2026-09-12T02:00:00Z",
+            "dataItems": [{"id": "d-fail", "type": "text", "text": '{"tool":"x__echo"}'}]}}})
+    assert response.status_code == 200
+    task = response.json()["result"]
+    assert task["status"]["state"] == "failed"
+    assert not task.get("products")
+
+
 def test_a2a_audit_ndjson_written(dual_client):
     client, fake, tmp_path = dual_client
     client.post("/", json={"jsonrpc": "2.0", "id": "a2", "method": "tasks/send",

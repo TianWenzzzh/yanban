@@ -17,9 +17,8 @@ SECTION_PATTERNS = [
 ]
 
 
-def parse_pdf(path: str) -> dict:
-    """返回 {"pages": [{"page": n, "text": ...}], "sections": {name: text}, "meta": {...}}。"""
-    doc = pymupdf.open(path)
+def parse_pdf(path: str | bytes) -> dict:
+    doc = pymupdf.open(stream=path, filetype="pdf") if isinstance(path, bytes) else pymupdf.open(path)
     pages = []
     full_lines: list[tuple[int, str]] = []
     for i, page in enumerate(doc, start=1):

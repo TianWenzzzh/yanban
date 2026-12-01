@@ -195,7 +195,7 @@ class Orchestrator:
 
         - stage 无 depends（LLM 分解路径）→ 全并行，行为与改造前一致
         - 检测到环 → 整体退化为并行（不阻断）
-        - 依赖失败/超时 → 下游 skipped（诚实指标 W3 依赖此语义：烂底子的下游不算成功）
+        - 任一依赖未成功完成 → 下游 skipped。
         """
         if not any(st.get("depends") for st in plan):
             return list(await asyncio.gather(*(self._run_subtask(st) for st in plan)))
@@ -261,13 +261,13 @@ class Orchestrator:
             runnable = [k for k, i in pending.items() if set(deps_of(i)) <= done]
             for key, sub in (await asyncio.gather(*(run_one(k) for k in runnable))) if runnable else []:
                 subs[key] = sub
-                done.add(key)
                 del pending[key]
                 progressed = True
-                if sub.state in ("failed", "timeout"):
-                    failed.add(key)
-                else:
+                if sub.state in (TaskState.Completed.value, str(TaskState.Completed)):
+                    done.add(key)
                     stage_outputs[key] = sub.output
+                else:
+                    failed.add(key)
             if not progressed:
                 break  # 理论不可达（环已前置检测），防御性退出
         return [subs[k] for k in keys]
@@ -405,7 +405,7 @@ class Orchestrator:
                 except Exception as exc:  # noqa: BLE001
                     sub.state = "failed"
                     sub.error = f"代答失败：{str(exc)[:100]}"
-                    break
+                    return sub
                 sub.rpc_calls += 1
                 deadline = time.monotonic() + SUBTASK_TIMEOUT  # 每轮救援重置超时
                 while task.status.state in (TaskState.Accepted, TaskState.Working) and time.monotonic() < deadline:
@@ -413,13 +413,15 @@ class Orchestrator:
                     task = await asyncio.wait_for(client.get_task(task_id=task_id, session_id=session_id), timeout=60)
                     sub.rpc_calls += 1
 
-            sub.state = str(task.status.state)
+            pending_output = ""
             if task.status.state == TaskState.AwaitingCompletion:
-                sub.output = self._collect_products(task)
+                pending_output = self._collect_products(task)
                 task = await asyncio.wait_for(client.complete_task(task_id=task_id, session_id=session_id), timeout=60)
                 sub.rpc_calls += 1
-                sub.state = str(task.status.state)
-            elif task.status.state != TaskState.Completed:
+            sub.state = str(task.status.state)
+            if task.status.state == TaskState.Completed:
+                sub.output = self._collect_products(task) or pending_output
+            else:
                 sub.error = self._collect_data_items(task) or f"终态 {task.status.state}"
         except asyncio.TimeoutError:
             sub.state = "timeout"

@@ -134,8 +134,13 @@ async def on_start(command: TaskCommand, task: TaskResult | None) -> TaskResult:
             data_items=[TextDataItem(text=f"MCP 调用失败（上游 {ns}/{tool_name}）：{exc}")],
         ))
 
+    if call_result_is_error(result):
+        return _with_sender(TaskManager.update_task_status(
+            task.taskId, TaskState.Failed,
+            data_items=[TextDataItem(text="上游工具执行失败。")],
+        ))
     texts = [c.text for c in (result.content or []) if hasattr(c, "text")]
-    payload = "\n".join(texts) or json.dumps({"isError": call_result_is_error(result)}, ensure_ascii=False)
+    payload = "\n".join(texts) or json.dumps({"isError": False}, ensure_ascii=False)
     TaskManager.set_products(
         task.taskId,
         [Product(id=f"mcp-{ns}-{tool_name}", name=tool_name, dataItems=[TextDataItem(text=payload)])],

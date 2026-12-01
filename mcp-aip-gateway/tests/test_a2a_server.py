@@ -276,19 +276,18 @@ class TestCallResultIsError:
         assert call_result_is_error(NS(isError=False)) is False
         assert call_result_is_error(NS()) is False  # 双缺省不炸
 
-    def test_empty_content_yields_is_error_payload_not_crash(self):
-        """空 content 工具结果：A2A 面应产出 isError JSON 兜底，而非 AttributeError（旧代码 500 路径）。"""
+    @pytest.mark.parametrize("content", [[], [NS(text="provider error")]])
+    def test_mcp_tool_error_returns_failed_without_an_artifact(self, content):
         import asyncio
 
         reg = fake_registry()
 
-        async def empty(ns, name, arguments):
-            return NS(content=[], is_error=True)  # SDK 2.x 风格且无文本
+        async def failed(ns, name, arguments):
+            return NS(content=content, is_error=True)
 
-        reg.call = empty
         task = asyncio.run(handle_tasks_send(
             {"message": {"parts": [{"type": "data", "data": {"tool": "demo__search"}}]}},
-            resolve=reg.resolve, call=reg.call, available_ids=reg.all_tools,
+            resolve=reg.resolve, call=failed, available_ids=reg.all_tools,
         ))
-        assert task["status"]["state"] == "completed"
-        assert '"isError": true' in task["artifacts"][0]["parts"][0]["text"]
+        assert task["status"]["state"] == "failed"
+        assert "artifacts" not in task

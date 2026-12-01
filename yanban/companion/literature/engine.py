@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 log = logging.getLogger("yanban.companion.literature")
@@ -174,17 +176,123 @@ def _normalize(raw: dict, source: str) -> dict:
     }
 
 
-def _dedup(papers: list[dict]) -> list[dict]:
-    seen: set[str] = set()
-    out: list[dict] = []
-    for p in papers:
-        norm_title = re.sub(r"\W+", "", p["title"].lower())
-        key = ("doi:" + p["doi"].lower()) if p["doi"] else ("t:" + norm_title[:60])
-        if key in seen or not p["title"]:
+_DOI = re.compile(r"10\.[0-9]{4,9}/\S+")
+_ARXIV_ID = re.compile(r"([0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]*/[0-9]{7})(?:v[0-9]+)?")
+
+
+def _identifier(value: str) -> tuple[str, str] | None:
+    """归一匹配键，保留原条目的 DOI 和落地页。"""
+    value = re.sub(r"^doi:\s*", "", value.strip(), flags=re.I)
+    if value.lower().startswith(("http://", "https://")):
+        try:
+            url = urlsplit(value)
+            path = unquote(url.path, errors="strict")
+        except ValueError:
+            return None
+        if url.hostname in {"doi.org", "dx.doi.org"}:
+            value = path.removeprefix("/")
+        elif url.hostname in {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}:
+            if path.startswith("/abs/"):
+                value = "arxiv:" + path[len("/abs/"):]
+            elif path.startswith("/pdf/"):
+                value = "arxiv:" + path[len("/pdf/"):].removesuffix(".pdf")
+            else:
+                return None
+        else:
+            return None
+    value = value.lower()
+    arxiv = value.removeprefix("arxiv:").removeprefix("10.48550/arxiv.").strip()
+    if match := _ARXIV_ID.fullmatch(arxiv):
+        return "arxiv", match[1]
+    if _DOI.fullmatch(value):
+        return "doi", value
+    return None
+
+
+def paper_key(paper: dict) -> tuple[str, str] | None:
+    return _identifier(str(paper.get("doi") or "")) or _identifier(str(paper.get("url") or ""))
+
+
+def _arxiv_key(paper: dict) -> str | None:
+    for field in ("doi", "url", "arxiv_aliases"):
+        values = paper.get(field) if isinstance(paper.get(field), list) else [paper.get(field)]
+        for value in values:
+            key = _identifier(str(value or ""))
+            if key and key[0] == "arxiv":
+                return f"arxiv:{key[1]}"
+    return None
+
+
+def _feedback_keys(paper: dict) -> set[str]:
+    arxiv = _arxiv_key(paper)
+    if arxiv:
+        stable = arxiv
+    else:
+        key = paper_key(paper)
+        stable = key[1] if key else str(paper.get("doi") or "").strip().casefold()
+    return {value for value in (stable,) if value}
+
+
+def _paper_groups(papers: list[dict]) -> list[tuple[list[dict], set[tuple[str, str]]]]:
+    """先认稳定标识，再用完整题名补充无冲突的别名。"""
+    papers = [p for p in papers if p["title"]]
+    parents = list(range(len(papers)))
+    keys: list[set[tuple[str, str]]] = []
+    by_key: dict[tuple[str, str], int] = {}
+    by_title: dict[str, list[int]] = defaultdict(list)
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    for i, paper in enumerate(papers):
+        key = paper_key(paper)
+        keys.append({key} if key else set())
+        if key:
+            parents[i] = by_key.setdefault(key, i)
+        if title := re.sub(r"[\W_]+", " ", paper["title"].casefold()).strip():
+            by_title[title].append(i)
+
+    for matches in by_title.values():
+        roots = list(dict.fromkeys(root(i) for i in matches))
+        if len(roots) < 2:
             continue
-        seen.add(key)
-        out.append(p)
-    return out
+        aliases = set().union(*(keys[i] for i in roots))
+        if len(aliases) > len({kind for kind, _ in aliases}):
+            continue  # 题名相同不足以覆盖冲突的真实 DOI 或不同的 arXiv ID
+        for i in roots[1:]:
+            parents[i] = roots[0]
+        keys[roots[0]] = aliases
+
+    groups: dict[int, list[dict]] = defaultdict(list)
+    for i, paper in enumerate(papers):
+        groups[root(i)].append(paper)
+    return [(members, keys[i]) for i, members in groups.items()]
+
+
+def _merge_group(group: list[dict], keys: set[tuple[str, str]]) -> dict:
+    if len(group) == 1:
+        return group[0]
+
+    def quality(p):
+        key = paper_key(p)
+        return (bool(key and key[0] == "doi"), bool(key), p.get("year") is not None,
+                bool(p.get("url")), len((p.get("abstract") or "").strip()))
+
+    best = max(group, key=quality)
+    abstract = max((p.get("abstract") or "" for p in group), key=lambda text: len(text.strip()))
+    sources = list(dict.fromkeys(s for p in [best, *group] for s in (p.get("source") or [])))
+    merged = {**best, "abstract": abstract, "source": sources}
+    arxiv = next((value for kind, value in keys if kind == "arxiv"), None)
+    if arxiv:
+        merged["arxiv_aliases"] = sorted({*best.get("arxiv_aliases", []), arxiv})
+    return merged
+
+
+def _dedup(papers: list[dict]) -> list[dict]:
+    return [_merge_group(group, keys) for group, keys in _paper_groups(papers)]
 
 
 def _attach_reasons(papers: list[dict], intent, feedback: dict | None = None) -> None:
@@ -192,12 +300,6 @@ def _attach_reasons(papers: list[dict], intent, feedback: dict | None = None) ->
 
     feedback={"rejected": {keys}, "favorite": {keys}}：用户反馈必须改变排序（任务书验收项）。
     """
-    import math
-
-    def keys(p: dict) -> set[str]:
-        return {k for k in ((p.get("doi") or "").lower().strip(),
-                            re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k}
-
     rejected = (feedback or {}).get("rejected") or set()
     favorites = (feedback or {}).get("favorite") or set()
     year_from = intent.paper_preferences.year_from
@@ -223,7 +325,7 @@ def _attach_reasons(papers: list[dict], intent, feedback: dict | None = None) ->
         if p.get("open_access"):
             score += 0.1
             reasons.append("开放获取，可直接阅读全文")
-        overlap = keys(p)
+        overlap = _feedback_keys(p)
         if overlap & rejected:
             score -= 0.6
             reasons.append("你之前标过不相关，已降权")
@@ -241,12 +343,9 @@ def _intent_feedback(project_id: str) -> dict | None:
     try:
         from companion.memory import paper_memory
         return {
-            "rejected": {k for p in paper_memory.list_papers(project_id, status="rejected")
-                         for k in ((p.get("doi") or "").lower().strip(),
-                                   re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k},
-            "favorite": {k for p in paper_memory.list_papers(project_id, status="favorite")
-                         for k in ((p.get("doi") or "").lower().strip(),
-                                   re.sub(r"\W+", "", (p.get("title") or "").lower())[:60]) if k},
+            status: {key for paper in paper_memory.list_papers(project_id, status=status)
+                     for key in _feedback_keys(paper)}
+            for status in ("rejected", "favorite")
         }
     except Exception:  # noqa: BLE001 — 反馈读不到就按无反馈排序
         return None
@@ -359,16 +458,22 @@ def filter_relevant(papers: list[dict], tokens: set[str]) -> list[dict]:
 
 
 async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
-    """入口（异步）：ResearchIntent → 多 Provider 并行检索 → 去重 → 排序 → 理由。
+    from .providers.base import track_outages
 
-    Provider 失败自动降级（safe_search 返回空），单源故障用户无感知。
-    中文主题自动英译后再查英文库（arXiv/OpenAlex 对中文查询效果差）。
-    """
-    from companion.literature.providers.base import _client  # noqa: F401
+    with track_outages():
+        return await _search_for_intent(intent, limit)
+
+
+async def _search_for_intent(intent, limit: int) -> list[dict]:
+    from companion.literature.providers.base import record_outage
     from companion.literature.providers.crossref_arxiv import ArxivProvider, CrossrefProvider
     from companion.literature.providers.openalex import OpenAlexProvider
     from companion.literature.providers.semantic_scholar import SemanticScholarProvider
 
+    for key in ("search_error", "provider_outage", "query_fallback", "off_topic_dropped", "low_relevance", "query_backfilled", "subquery"):
+        intent.extra.pop(key, None)
+    intent.extra["year_window_empty"] = False
+    year_from = intent.paper_preferences.year_from
     base_query = _query_from_intent(intent)
     if not base_query:
         return []
@@ -384,66 +489,80 @@ async def search_for_intent_async(intent, limit: int = 8) -> list[dict]:
     queries += [q for q in variant_queries(intent, queries[0]) if q not in queries]
     providers = [CrossrefProvider(), ArxivProvider(), OpenAlexProvider(), SemanticScholarProvider()]
     per = max(limit, 6)
+    deadline = asyncio.get_running_loop().time() + 22.0
+    source_slots = {p.name: asyncio.Lock() for p in providers}
 
-    async def _gather(qs: list[str]):
-        tasks = []
-        for q in qs:
-            tasks += [p.safe_search(q, per) for p in providers]
-        return await asyncio.gather(*tasks)
+    async def _search_source(provider, query):
+        async def lookup():
+            async with source_slots[provider.name]:
+                return await provider.safe_search(query, per)
+
+        try:
+            return await asyncio.wait_for(lookup(), max(0.0, deadline - asyncio.get_running_loop().time()))
+        except asyncio.TimeoutError:
+            record_outage(provider.name)
+            return []
 
     async def _collect(qs: list[str]):
-        results = await _gather(qs)
+        results = await asyncio.gather(*(_search_source(p, q) for q in qs for p in providers))
         source_names = [p.name for p in providers] * len(qs)
-        found: list[dict] = []
-        for name, items in zip(source_names, results):
-            found += [_normalize(r, name) for r in (items or [])]
-        return found
+        return [_normalize(row, name) for name, items in zip(source_names, results) for row in items]
 
-    papers = _dedup(await _collect(queries))
+    def _screen(groups):
+        related, kept = [], []
+        for group, keys in groups:
+            window = group if year_from is None else [
+                p for p in group if p["year"] is not None and p["year"] >= year_from
+            ]
+            if window:
+                paper = _merge_group(window, keys)
+                if filter_relevant([paper], tokens):
+                    related.append(group)
+                    kept.append((group, paper))
+                    continue
+            if len(window) < len(group) and filter_relevant([_merge_group(group, keys)], tokens):
+                related.append(group)
+        return related, kept
+
+    found = await _collect(queries)
     # 离题滤除：线上盲评实测到 2/18 轮把生态学期刊推给做钓鱼检测的学生，宁可少推也不硬凑
     tokens = topic_tokens(queries, getattr(intent, "topic", "") or "")
-    kept = filter_relevant(papers, tokens)
-    if dropped := len(papers) - len(kept):
-        intent.extra["off_topic_dropped"] = dropped
+    groups = _paper_groups(found)
+    related, kept = _screen(groups)
     # 分支后仍然不足 4 篇：退回更宽的主题式再试一次（只多花一轮，不降低相关性门槛）
     wider = _backfill_query(intent, queries) if len(kept) < 4 else ""
     if wider:
         queries.append(wider)
-        papers = _dedup(papers + await _collect([wider]))
+        found += await _collect([wider])
         tokens = topic_tokens(queries, getattr(intent, "topic", "") or "")
-        kept = filter_relevant(papers, tokens)
-        intent.extra["off_topic_dropped"] = max(0, len(papers) - len(kept))
+        groups = _paper_groups(found)
+        related, kept = _screen(groups)
         intent.extra["query_backfilled"] = True
+    if wider or len(groups) != len(related):
+        intent.extra["off_topic_dropped"] = len(groups) - len(related)
     intent.extra["query_variants"] = len(queries)
-    intent.extra["low_relevance"] = bool(papers) and not kept
-    # 补检索：只为**词表里的显式缺口**发一次；回来的论文过的是**主轮那把尺子**（tokens 不重算），
-    # 超出 MAX_SUBQUERY_PAPERS 的一律不要。买到了什么必须落进 extra（会持久化），
-    # 否则"这一轮多花的四次源调用换来了几篇"就只有当时在场的人知道。
+    intent.extra["low_relevance"] = bool(groups) and not related
+    papers = [p for _, p in kept]
+    # 补检索沿用主轮的相关性与年份门槛。合并原条目，避免主轮的代表记录丢掉 arXiv 等别名。
     from companion.intent.clarification import clarification_gaps
     for field, sub_q in gap_subqueries(list(clarification_gaps(intent)), queries):
-        before = len(kept)
-        fetched = _dedup(await _collect([sub_q]))
-        have = {p["id"] for p in kept}
-        fresh = [p for p in filter_relevant(fetched, tokens) if p["id"] not in have]
+        fetched = await _collect([sub_q])
+        related, combined = _screen(_paper_groups(found + fetched))
+        main_ids = {p["id"] for _, p in kept}
+        existing, fresh = [], []
+        for group, p in combined:
+            # ID 只用于追踪已分组的条目是否来自主轮，论文身份由 _paper_groups 判定。
+            (existing if any(row["id"] in main_ids for row in group) else fresh).append(p)
         added = fresh[:MAX_SUBQUERY_PAPERS]
-        kept += added
-        # 身份必须进账：只记数量的话，「带回来的那几篇到底撑住了哪一句」事后无从核对
-        # （轮 158 的 N1 前置体检就卡在这里：台账里只有六个数字，没有任何一篇的名字）。
-        # 🔴 去重条件沿用 `p["id"]`（每轮新铸 ⇒ 跨轮同一篇会重复入库）——那是**已登记的 N6**，
-        #    本轮按人的决定只登记不修；`added_ids` 记的是"这一轮带回来的那个对象"，不代表跨轮唯一。
-        intent.extra["subquery"] = {"gap": field, "q": sub_q, "fetched": len(fetched),
-                                    "before": before, "after": len(kept), "added": len(added),
-                                    "added_ids": [p.get("id", "") for p in added],
-                                    "added_titles": [p.get("title", "") for p in added]}
+        papers = existing + added
+        intent.extra["subquery"] = {"gap": field, "q": sub_q, "fetched": len(_paper_groups(fetched)),
+                                    "before": len(existing), "after": len(papers), "added": len(added),
+                                    "added_ids": [p["id"] for p in added],
+                                    "added_titles": [p["title"] for p in added]}
         break
-    # 「源挂了」与「查无相关」必须分开：provider 的 429/406 在 safe_search 里被咽成空列表，
-    # 不这样捞回来的话，产品会在毫无证据时照常推荐，用户看到的是一句自信的断言。
-    # 并发检索会共享这份名单（只影响诊断字段，最多把别人的失败算进来），不值得为它加锁。
-    note_outage(intent, kept)
-    papers = kept
-    if year_from := intent.paper_preferences.year_from:
-        strict = [p for p in papers if p.get("year") and p["year"] >= year_from - 1]
-        papers = strict or papers
+    # 源可能返回了相关论文，只是年份不符：可用性诊断仍看年份筛选前的相关结果。
+    note_outage(intent, related)
+    intent.extra["year_window_empty"] = year_from is not None and not papers and not intent.extra.get("search_error")
     _attach_reasons(papers, intent, _intent_feedback(intent.project_id))
     papers.sort(key=lambda p: -p["scores"].get("final", 0))
     top = papers[:limit]
