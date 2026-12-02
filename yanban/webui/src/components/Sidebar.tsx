@@ -126,7 +126,7 @@ export default function Sidebar({ page, onNavigate, theme, dark, onCycleTheme }:
               aria-label={n.label}
               aria-current={active ? "page" : undefined}
               onClick={() => onNavigate(n.key)}
-              className={`relative flex w-full items-center justify-center gap-2.5 rounded-lg px-2 py-[7px] text-[13.5px] transition-colors md:justify-start md:px-3 ${
+              className={`relative flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg px-2 py-[7px] text-[13.5px] transition-colors md:justify-start md:px-3 ${
                 active ? "bg-primary-50 font-semibold text-primary-700" : "font-normal text-gray-600 hover:bg-gray-50"
               }`}
             >
@@ -139,7 +139,7 @@ export default function Sidebar({ page, onNavigate, theme, dark, onCycleTheme }:
       </nav>
       <footer className="border-t border-gray-100 px-2 py-4 text-[11px] leading-[1.7] text-gray-500 md:px-5">
         <button type="button" onClick={onCycleTheme} aria-label={themeLabel} title={themeLabel}
-          className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-2 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50 md:justify-start md:px-3">
+          className="mb-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-2 py-[7px] text-[12.5px] text-gray-600 transition-colors hover:bg-gray-50 md:justify-start md:px-3">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
             {theme === "system"
               ? <><rect x="2.5" y="3.5" width="15" height="10" rx="1.5" /><path d="M10 13.5 v3 M7 16.5 h6" strokeLinecap="round" /></>

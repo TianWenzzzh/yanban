@@ -27,8 +27,8 @@ export default function FinalsSample({ onBack }: { onBack: () => void }) {
                 <blockquote lang="en" className="mt-2 border-l-2 border-primary-200 pl-3 text-sm leading-6 text-slate-800">{paper.quote}</blockquote>
               </details>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-primary-700">
-                <a href={paper.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">查看论文原文 · arXiv:{paper.id}</a>
-                <a href={sampleLicense} target="_blank" rel="noreferrer" className="underline underline-offset-4">CC BY 4.0</a>
+                <a href={paper.url} target="_blank" rel="noreferrer" className="inline-flex min-h-[24px] items-center underline underline-offset-4">查看论文原文 · arXiv:{paper.id}</a>
+                <a href={sampleLicense} target="_blank" rel="noreferrer" className="inline-flex min-h-[24px] items-center underline underline-offset-4">CC BY 4.0</a>
               </div>
             </article>
           ))}

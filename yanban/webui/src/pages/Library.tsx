@@ -363,7 +363,7 @@ export default function Library() {
               className={`${INPUT} min-w-0 flex-1`} />
             <button type="submit" disabled={disabled || !loadedProject || !query.trim()} className={BUTTON}>搜索</button>
           </form>
-          <label className="mt-2 flex min-w-0 items-center gap-2 text-[12px] text-gray-600">
+          <label className="mt-2 flex min-h-[24px] min-w-0 items-center gap-2 text-[12px] text-gray-600">
             <input type="checkbox" checked={fulltext} onChange={event => setFulltext(event.target.checked)} disabled={disabled} />
             全文检索
           </label>

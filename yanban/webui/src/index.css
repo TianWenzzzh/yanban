@@ -91,15 +91,17 @@ button:not(:disabled):active {
 @layer components {
   .btn-primary {
     @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary-600 px-5 text-[14px] font-medium text-white shadow-sm transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-40;
-    height: 40px;
+    /* 44px 是本项目自定的可点下限（iOS/Android 人机指南）；WCAG 2.5.8 AA 只要求 ≥24px，
+       答辩模式的切换按钮在投屏与触屏上必须一按就中，所以按 44 而不是 24。 */
+    height: 44px;
   }
   .btn-secondary {
     @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 text-[13.5px] font-medium text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40;
-    height: 36px;
+    height: 44px;
   }
   .btn-ghost {
     @apply inline-flex items-center justify-center rounded-xl px-4 text-[14px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700;
-    height: 36px;
+    height: 44px;
   }
   .card {
     @apply rounded-2xl border border-gray-100 bg-white shadow-sm;
@@ -239,6 +241,49 @@ html.dark .text-red-800 {
 html.dark .text-emerald-600,
 html.dark .text-emerald-800 {
   color: #6ee7b7;
+}
+
+/* 以下三块由 tests2/test_dark_palette_coverage.py 钉住：源码里新用到一个语义色档，
+   却没在这里登记，那条门就会红——因为这类缺口的表现是「深色字压在深色卡上」，
+   肉眼在演示机上经常看不出来（实测 text-slate-900 压在深色卡上对比度只有 1.22）。 */
+html.dark .bg-amber-100,
+html.dark .bg-emerald-100,
+html.dark .bg-green-50,
+html.dark .bg-green-100,
+html.dark .bg-orange-50,
+html.dark .bg-purple-50,
+html.dark .bg-purple-100,
+html.dark .bg-rose-50,
+html.dark .bg-yellow-100 {
+  background-color: rgb(30 41 59);
+}
+
+html.dark .text-amber-800,
+html.dark .text-amber-900,
+html.dark .text-orange-700 {
+  color: #fde68a;
+}
+
+html.dark .text-green-600,
+html.dark .text-green-700 {
+  color: #6ee7b7;
+}
+
+html.dark .text-rose-600,
+html.dark .text-rose-700,
+html.dark .text-rose-800 {
+  color: #fca5a5;
+}
+
+html.dark .text-purple-700 {
+  color: #c4b5fd;
+}
+
+html.dark .border-amber-100,
+html.dark .border-amber-200,
+html.dark .border-emerald-100,
+html.dark .border-rose-200 {
+  border-color: rgb(51 65 85);
 }
 
 html.dark .report-prose h1,

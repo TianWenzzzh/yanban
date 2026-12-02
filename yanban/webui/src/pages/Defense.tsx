@@ -28,13 +28,13 @@ function clock(milliseconds: number): string {
 
 function Fingerprint({ label, record, testId }: { label: string; record: HashRecord; testId: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</p>
-      <code data-testid={testId} className="mt-1 block break-all text-xs text-slate-800 dark:text-slate-200">
+    <div className="min-w-0 rounded-xl border border-slate-200 p-3">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <code data-testid={testId} className="mt-1 block break-all text-xs text-slate-800">
         {record.sha256 || "未知"}
       </code>
       {record.status === "unknown" && record.reason && (
-        <p className="mt-1 text-xs leading-5 text-amber-700 dark:text-amber-300">{record.reason}</p>
+        <p className="mt-1 text-xs leading-5 text-amber-700">{record.reason}</p>
       )}
     </div>
   );
@@ -218,20 +218,20 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
       <div className="mx-auto max-w-6xl">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="label-caps text-primary-700 dark:text-primary-300">AIC FINALS · PRESENTATION</p>
-            <h1 className="mt-2 text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl">答辩模式</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
+            <p className="label-caps text-primary-700">AIC FINALS · PRESENTATION</p>
+            <h1 className="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">答辩模式</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
               在线展示真实工作台；热点不稳定时显式切换离线示例，绝不把示例说成实时结果。
             </p>
           </div>
           <div role="status" className={`rounded-full px-3 py-1.5 text-sm font-medium ${
-            health === "degraded" ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-              : mode === "offline" ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
-                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+            health === "degraded" ? "bg-amber-100 text-amber-800"
+              : mode === "offline" ? "bg-slate-200 text-slate-700"
+                : "bg-emerald-100 text-emerald-800"
           }`}>{statusText}</div>
         </header>
 
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800 sm:p-5" aria-label="演示控制">
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5" aria-label="演示控制">
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="btn-primary" onClick={startSwitch} disabled={switching}>开始 15 秒切换演练</button>
             {switching && <button type="button" className="btn-secondary" onClick={cancelSwitch}>取消切换演练</button>}
@@ -240,19 +240,19 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
             {(health === "degraded" || autoDegraded) && <button type="button" className="btn-secondary" onClick={() => void checkHealth(true)}>重新检测在线状态</button>}
           </div>
           {switching && (
-            <p className="mt-3 text-sm font-medium text-amber-700 dark:text-amber-300">
+            <p className="mt-3 text-sm font-medium text-amber-700">
               <span data-testid="switch-countdown">{Math.ceil((switchLeft ?? 0) / 1000)} 秒</span>后自动切换离线示例；可随时取消。
             </p>
           )}
         </section>
 
         <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
-          <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800 sm:p-6" aria-label="答辩展示">
+          <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-label="答辩展示">
             {mode === "online" ? (
               <>
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">在线 · 真实工作流</p>
-                <h2 className="mt-2 text-xl font-bold text-slate-900 dark:text-white">从问题到可核验证据</h2>
-                <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                <p className="text-xs font-semibold text-emerald-700">在线 · 真实工作流</p>
+                <h2 className="mt-2 text-xl font-bold text-slate-900">从问题到可核验证据</h2>
+                <p className="mt-3 text-sm leading-6 text-slate-600">
                   按“提出研究问题 → 文献检索与精读 → 多智能体协作 → 协议取证 → 报告导出”的顺序演示。
                   现场以实际返回内容为准；未知指标和未捕获关联保持未知。
                 </p>
@@ -262,10 +262,10 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
                     ["library", "文献库", "精读、批注与开放包"],
                     ["protocol", "协议演示", "查看显式 ID 与证据标签"],
                   ] as const).map(([page, title, detail]) => (
-                    <button key={page} type="button" className="min-w-0 rounded-xl border border-slate-200 p-4 text-left hover:border-primary-300 dark:border-slate-700"
+                    <button key={page} type="button" className="min-w-0 rounded-xl border border-slate-200 p-4 text-left hover:border-primary-300"
                       onClick={() => onNavigate(page)}>
-                      <span className="font-semibold text-slate-900 dark:text-white">{title}</span>
-                      <span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">{detail}</span>
+                      <span className="font-semibold text-slate-900">{title}</span>
+                      <span className="mt-1 block text-xs leading-5 text-slate-500">{detail}</span>
                     </button>
                   ))}
                 </div>
@@ -273,37 +273,37 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
               </>
             ) : (
               <>
-                <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">离线示例 · 不是实时结果</p>
-                <h2 className="mt-2 text-xl font-bold text-slate-900 dark:text-white sm:text-2xl">{sampleTitle}</h2>
-                <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{sampleQuestion}</p>
+                <p className="text-xs font-semibold text-amber-700">离线示例 · 不是实时结果</p>
+                <h2 className="mt-2 text-xl font-bold text-slate-900 sm:text-2xl">{sampleTitle}</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{sampleQuestion}</p>
                 <div className="mt-4 grid gap-3 lg:grid-cols-2">
                   {samplePapers.map(paper => (
-                    <article key={paper.id} className="min-w-0 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-                      <h3 className="font-semibold text-slate-900 dark:text-white">{paper.name}</h3>
-                      <p className="mt-1 break-words text-xs leading-5 text-slate-600 dark:text-slate-300">{paper.title}</p>
-                      <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">{paper.finding}</p>
-                      <details className="mt-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
-                        <summary className="cursor-pointer text-sm font-medium text-primary-700 dark:text-primary-300">展开摘要证据</summary>
-                        <blockquote lang="en" className="mt-2 border-l-2 border-primary-200 pl-3 text-xs leading-5 text-slate-700 dark:text-slate-300">{paper.quote}</blockquote>
+                    <article key={paper.id} className="min-w-0 rounded-xl border border-slate-200 p-4">
+                      <h3 className="font-semibold text-slate-900">{paper.name}</h3>
+                      <p className="mt-1 break-words text-xs leading-5 text-slate-600">{paper.title}</p>
+                      <p className="mt-3 text-sm text-slate-700">{paper.finding}</p>
+                      <details className="mt-3 rounded-lg bg-slate-50 p-3">
+                        <summary className="cursor-pointer text-sm font-medium text-primary-700">展开摘要证据</summary>
+                        <blockquote lang="en" className="mt-2 border-l-2 border-primary-200 pl-3 text-xs leading-5 text-slate-700">{paper.quote}</blockquote>
                       </details>
-                      <a href={paper.url} target="_blank" rel="noreferrer" className="mt-3 inline-block break-all text-xs text-primary-700 underline dark:text-primary-300">arXiv:{paper.id}</a>
+                      <a href={paper.url} target="_blank" rel="noreferrer" className="mt-3 inline-block break-all text-xs text-primary-700 underline">arXiv:{paper.id}</a>
                     </article>
                   ))}
                 </div>
-                <div className="mt-4 rounded-xl bg-amber-50 p-4 dark:bg-amber-900/20">
-                  <h3 className="font-semibold text-slate-900 dark:text-white">同条件效果对比</h3>
-                  <p className="mt-1 text-sm text-slate-700 dark:text-slate-200"><strong>未知</strong>。摘要未提供同一测试条件下的可比指标。</p>
-                  <a href={sampleLicense} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-primary-700 underline dark:text-primary-300">摘要节选许可：CC BY 4.0</a>
+                <div className="mt-4 rounded-xl bg-amber-50 p-4">
+                  <h3 className="font-semibold text-slate-900">同条件效果对比</h3>
+                  <p className="mt-1 text-sm text-slate-700"><strong>未知</strong>。摘要未提供同一测试条件下的可比指标。</p>
+                  <a href={sampleLicense} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-primary-700 underline">摘要节选许可：CC BY 4.0</a>
                 </div>
               </>
             )}
           </section>
 
           <aside className="min-w-0 space-y-5">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" aria-label="演示计时器">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">演示计时器</h2>
-              <p data-testid="presentation-timer" aria-label="演示剩余时间" className="mt-2 font-mono text-4xl font-bold tabular-nums text-slate-900 dark:text-white">{clock(remaining)}</p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">5 分钟倒计时 · 使用单调时钟，系统时间变化不会造成漂移</p>
+            <section className="rounded-2xl border border-slate-200 bg-white p-4" aria-label="演示计时器">
+              <h2 className="text-sm font-semibold text-slate-900">演示计时器</h2>
+              <p data-testid="presentation-timer" aria-label="演示剩余时间" className="mt-2 font-mono text-4xl font-bold tabular-nums text-slate-900">{clock(remaining)}</p>
+              <p className="mt-1 text-xs text-slate-500">5 分钟倒计时 · 使用单调时钟，系统时间变化不会造成漂移</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {timerRunning
                   ? <button type="button" className="btn-secondary" onClick={pauseTimer}>暂停计时</button>
@@ -312,9 +312,9 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
               </div>
             </section>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" aria-label="现场提示">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">现场提示</h2>
-              <ul className="mt-2 list-disc space-y-2 pl-5 text-xs leading-5 text-slate-600 dark:text-slate-300">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4" aria-label="现场提示">
+              <h2 className="text-sm font-semibold text-slate-900">现场提示</h2>
+              <ul className="mt-2 list-disc space-y-2 pl-5 text-xs leading-5 text-slate-600">
                 <li>热点失败时先切离线，不反复刷新在线请求。</li>
                 <li>恢复网络后点“重新检测在线状态”，再切回在线。</li>
                 <li>real 只表示非回环端点，不自动证明跨平台配对。</li>
@@ -323,25 +323,25 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
           </aside>
         </div>
 
-        <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800 sm:p-5" aria-label="材料指纹">
+        <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5" aria-label="材料指纹">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">材料指纹</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">入口 HTML、静态资源、开放文献包与部署 SHA；缺失时显示未知。</p>
+              <h2 className="text-lg font-semibold text-slate-900">材料指纹</h2>
+              <p className="mt-1 text-xs leading-5 text-slate-500">入口 HTML、静态资源、开放文献包与部署 SHA；缺失时显示未知。</p>
             </div>
             <div className="flex w-full flex-wrap gap-2 sm:w-auto">
               <label className="sr-only" htmlFor="fingerprint-project">指纹项目 ID</label>
               <input id="fingerprint-project" value={projectInput} onChange={event => setProjectInput(event.target.value)}
-                placeholder="可选：项目 ID" className="min-w-0 flex-1 border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 sm:w-48" />
+                placeholder="可选：项目 ID" className="min-w-0 flex-1 border border-slate-300 bg-white px-3 py-2 text-sm sm:w-48" />
               <button type="button" className="btn-secondary" onClick={() => void loadManifest(projectInput.trim())}>加载指纹</button>
               <button type="button" className="btn-secondary" onClick={() => void loadManifest(activeProject)}>刷新指纹</button>
             </div>
           </div>
           {manifestState === "loading" && <p role="status" className="mt-4 text-sm text-slate-500">正在读取真实材料指纹…</p>}
-          {manifestState === "error" && <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">材料指纹读取失败：{manifestError}</p>}
+          {manifestState === "error" && <p role="alert" className="mt-4 text-sm text-red-700">材料指纹读取失败：{manifestError}</p>}
           {manifest && (
             <>
-              <p className="mt-4 break-words text-xs text-slate-500 dark:text-slate-400">采样时间（UTC）：{manifest.captured_at}</p>
+              <p className="mt-4 break-words text-xs text-slate-500">采样时间（UTC）：{manifest.captured_at}</p>
               <div className="mt-3 grid gap-3 md:grid-cols-2">
                 <Fingerprint label="入口 HTML · /" record={manifest.entry} testId="defense-entry-sha" />
                 <Fingerprint label={`静态资源集合 · ${manifest.bundle.asset_count} 项`} record={manifest.bundle} testId="defense-bundle-sha" />
@@ -349,19 +349,19 @@ export default function Defense({ onNavigate }: { onNavigate: (page: PageKey) =>
                 <Fingerprint label={`开放文献包 · ${manifest.library_package.project_id || "未选择项目"}`} record={manifest.library_package} testId="defense-package-sha" />
               </div>
               {manifest.assets.length > 0 && (
-                <details className="mt-4 rounded-xl bg-slate-50 p-3 dark:bg-slate-900/50">
-                  <summary className="cursor-pointer text-sm font-medium text-primary-700 dark:text-primary-300">查看 {manifest.assets.length} 个静态资源 SHA</summary>
+                <details className="mt-4 rounded-xl bg-slate-50 p-3">
+                  <summary className="cursor-pointer text-sm font-medium text-primary-700">查看 {manifest.assets.length} 个静态资源 SHA</summary>
                   <ul className="mt-3 space-y-2">
                     {manifest.assets.map(asset => (
-                      <li key={asset.path} className="min-w-0 text-xs text-slate-600 dark:text-slate-300">
-                        <span className="break-all font-medium text-slate-800 dark:text-slate-200">{asset.path}</span>
+                      <li key={asset.path} className="min-w-0 text-xs text-slate-600">
+                        <span className="break-all font-medium text-slate-800">{asset.path}</span>
                         <code className="mt-0.5 block break-all">{asset.sha256}</code>
                       </li>
                     ))}
                   </ul>
                 </details>
               )}
-              <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">指纹只证明采样时的文件字节，不证明服务可用、指标权威或跨平台真实配对。</p>
+              <p className="mt-4 text-xs leading-5 text-slate-500">指纹只证明采样时的文件字节，不证明服务可用、指标权威或跨平台真实配对。</p>
             </>
           )}
         </section>
