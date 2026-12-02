@@ -96,6 +96,32 @@ async function screenshot(page, name, fullPage = false) {
   if (out) await page.screenshot({ path: path.join(out, name + '.png'), fullPage, animations: 'disabled' });
 }
 
+// 暗色主题走的是 CSS 变量色板，不是整页反相：html 上有 dark 类证明不了页面里没残留浅色画布。
+// 按实际绘制点取背景色，任何一块亮底都算缺陷（slate 色族曾整族不进变量，离线示例页与协议页
+// 在暗色下留了一整片 #f8fafc）。必须在被测页面上屏时调用，页面切走再测等于没测。
+async function assertDarkCanvas(page, label) {
+  const wasDark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  const canvas = await page.evaluate(() => {
+    const at = (x, y) => {
+      for (let node = document.elementFromPoint(x, y); node; node = node.parentElement) {
+        const bg = getComputedStyle(node).backgroundColor;
+        if (bg && bg !== 'rgba(0, 0, 0, 0)') {
+          const [r, g, b] = bg.match(/\d+/g).map(Number);
+          return { bg, lum: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, cls: String(node.className).slice(0, 70) };
+        }
+      }
+      return null;
+    };
+    return { topRight: at(innerWidth - 8, 8), midRight: at(innerWidth - 8, Math.floor(innerHeight * 0.5)),
+             bottom: at(Math.floor(innerWidth * 0.5), innerHeight - 8) };
+  });
+  const light = Object.entries(canvas).filter(([, v]) => !v || v.lum >= 0.2);
+  assert.deepEqual(light, [], `${label}: dark mode left a light canvas ${JSON.stringify(canvas)}`);
+  await page.emulateMedia({ colorScheme: wasDark ? 'dark' : 'light' });
+}
+
 async function downloadText(page, button, extension = '.md') {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: button, exact: true }).click();
@@ -562,6 +588,7 @@ async function run(browser, origin, mode) {
         for (const token of ['离线示例', 'AutoGen', 'CAMEL', '未知', 'https://arxiv.org/abs/2308.08155v2', 'CC BY 4.0']) assert.ok(md.includes(token), token);
         assert.equal(requests.length, startedWith);
         await screenshot(page, `candidate-sample-${width}`);
+        await assertDarkCanvas(page, `sample@${width}`);
         await page.reload();
         await page.getByRole('heading', { name: '多智能体怎样协作？', exact: true }).waitFor();
         assert.equal(requests.length, startedWith);
@@ -1129,6 +1156,7 @@ async function run(browser, origin, mode) {
         await page.getByText('NOT_CAPTURED · 未捕获', { exact: true }).waitFor();
         await page.getByText(/梧桐平台记录需另行核对/u).waitFor();
         await screenshot(page, `candidate-protocol-${width}`);
+        await assertDarkCanvas(page, `protocol@${width}`);
       }
       const size = await page.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
       assert.deepEqual(size, { viewport: width, content: width });
