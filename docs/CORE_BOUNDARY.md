@@ -28,6 +28,32 @@
 7. 生产 8041（全球校园展示版）与 Qoder 已发布站点在各自冻结期内不接受非修复性改动。
 8. 密钥只走环境变量/受保护机制；`agentarts/.env` 不入库（已有 `.gitignore`）。
 
+## 私有备份远端
+
+远端：`https://github.com/TianWenzzzh/yanban.git`（PRIVATE，已确认）
+
+| 本地来源 | 远端 ref | 冻结 SHA |
+|---|---|---|
+| `code/team-repo` main | `refs/heads/main` | `925a825` |
+| `code/yanban-aic-finals` | `refs/heads/feat/aic-finals-20261125` | `4379e86` |
+| `code/yanban-aic-baseline-r2` | `refs/heads/archive/baseline-r2-20261201` | `b6e8b10` |
+| `code/yanban` | `refs/heads/backup/core-feature-companion-2.0` | `3c56e3f` |
+| `code/yanban-studyhack` | `refs/heads/backup/studyhack-fix-progress-continuity` | `920aef7` |
+
+tag 映射：
+
+- `freeze-phase0-20261201-teamrepo` → `925a825`
+- `freeze-phase0-20261201-finals` → `4379e86`
+- `freeze-phase0-20261201-baseline-r2` → `b6e8b10`
+- `backup/core-freeze-phase0-20261201` → `80f3085`
+- `backup/studyhack-freeze-phase0-20261201` → `920aef7`
+
+规则：
+
+- 这是私有备份，不改变各壳/核心仓的本地历史。
+- `code/yanban` 与 `code/yanban-studyhack` 没有本地 remote；备份推送使用上面的 URL 显式推送，不自动合并进 `main`。
+- 后续每次冻结提交后，核心主对话框负责把对应分支/tag 推到私有远端，并在 `BACKLOG.md` 登记。
+
 ## 跨对话框协议
 
 - **核心主对话框**：拥有 BACKLOG 与 CORE_BOUNDARY 的解释权，做核心改动与同步决策。
