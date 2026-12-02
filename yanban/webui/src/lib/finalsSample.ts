@@ -2,6 +2,10 @@ export const sampleTitle = "多智能体怎样协作？";
 export const sampleQuestion = "比较多智能体框架如何组织协作，并判断摘要能否支持直接比较效果。";
 export const sampleLicense = "https://creativecommons.org/licenses/by/4.0/";
 
+// 「核对」是一个主张而不是装饰：只有逐条回到 arXiv 摘要页比过题名、引句原文、许可，才允许把这个日期往后推。
+// 2026-12-02 一次核对：两条 abs 页的 citation_title 与正文引句逐字命中，license 链接均为 licenses/by/4.0/。
+export const sampleCheckedOn = "2026-12-02";
+
 export const samplePapers = [
   {
     id: "2308.08155v2",
@@ -28,7 +32,7 @@ export const sampleLimit = "这两段摘要未提供同一测试条件下的可�
 export function sampleMarkdown(): string {
   return [
     `# ${sampleTitle}`,
-    "离线示例 · 2026-11-25 核对 · 公开论文摘要节选",
+    `离线示例 · ${sampleCheckedOn} 核对 · 公开论文摘要节选`,
     sampleQuestion,
     ...samplePapers.map(paper =>
       `## ${paper.title}\n\n${paper.authors}（2023）\n\n协作方式：${paper.finding}\n\n` +

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { downloadMarkdown } from "../lib/downloadMarkdown";
-import { sampleLicense, sampleLimit, sampleMarkdown, samplePapers, sampleQuestion, sampleTitle } from "../lib/finalsSample";
+import { sampleCheckedOn, sampleLicense, sampleLimit, sampleMarkdown, samplePapers, sampleQuestion, sampleTitle } from "../lib/finalsSample";
 
 export default function FinalsSample({ onBack }: { onBack: () => void }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -11,7 +11,7 @@ export default function FinalsSample({ onBack }: { onBack: () => void }) {
       <div className="mx-auto max-w-5xl">
         <button type="button" className="btn-secondary mb-5" onClick={onBack}>返回科研工作台</button>
         <header className="rounded-2xl border border-primary-100 bg-white p-5 sm:p-7">
-          <p className="text-xs font-semibold text-primary-700">离线示例 · 2026-11-25 核对</p>
+          <p className="text-xs font-semibold text-primary-700">离线示例 · {sampleCheckedOn} 核对</p>
           <h1 ref={headingRef} tabIndex={-1} className="mt-2 text-2xl font-bold leading-tight text-slate-900 sm:text-3xl">{sampleTitle}</h1>
           <p className="mt-3 max-w-prose text-sm leading-6 text-slate-700">{sampleQuestion}</p>
         </header>
