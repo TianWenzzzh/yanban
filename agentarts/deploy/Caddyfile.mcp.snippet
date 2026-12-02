@@ -1,0 +1,20 @@
+mcp.47.114.38.125.sslip.io {
+	# AgentArts MCP 工具服务入口（研伴·华为 ICT 赛题2 / BACKLOG B-003）
+	# 反代到宿主机 loopback:8043 的独立容器 yanban-agentarts-mcp。
+	# caddy-https 是 host 网络，故 127.0.0.1:8043 直达宿主 loopback。
+	# flush_interval -1 沿用本文件里 dashscope SSE 反代的既有写法（Caddy v2.11.4）。
+	reverse_proxy 127.0.0.1:8043 {
+		flush_interval -1
+	}
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=15552000"
+	}
+	log {
+		output file /config/mcp-access.log {
+			roll_size 10MiB
+			roll_keep 3
+		}
+	}
+}
