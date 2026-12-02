@@ -6,7 +6,7 @@ MCP 端点已上线并 8/8 门验证通过，见 [`RUNBOOK.md`](RUNBOOK.md)。�
 
 ## 0. 开工前
 
-- [ ] **确认 ECS 未到期**（2026-12-06 23:59 到期，续费是用户动作）。控制台操作前跑一次：
+- [ ] **确认 ECS 在线**（11-27 已续费至 2027-01-06 23:59，无需再付款；上场前再核一次到期即可）。控制台操作前跑一次：
       `curl -s https://mcp.47.114.38.125.sslip.io/health` → 必须是 `{"status":"ok",...}`
 - [ ] SSH 取 token：`ssh root@47.114.38.125 'cat /opt/yanban-agentarts/mcp.env'`
       🔴 **截图前遮住 token 与后续所有 API Key**（含浏览器地址栏、请求头面板、curl 命令回显）
