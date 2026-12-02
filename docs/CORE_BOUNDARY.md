@@ -48,6 +48,11 @@ tag 映射：
 - `backup/core-freeze-phase0-20261201` → `80f3085`
 - `backup/studyhack-freeze-phase0-20261201` → `920aef7`
 
+上表 SHA 是 **Phase 0 冻结时刻**的值，不是远端当前 tip。增量推送记录：
+
+- 2026-12-02：`backup/core-feature-companion-2.0` 快进 `3c56e3f → f254537 → 1d0e562`
+  （新增 ops 机制、B-003 竣工件、运行时 SQLite 移出跟踪）。`git ls-remote` 现读远端 tip = `1d0e562`，与本地 HEAD 一致。
+
 规则：
 
 - 这是私有备份，不改变各壳/核心仓的本地历史。
