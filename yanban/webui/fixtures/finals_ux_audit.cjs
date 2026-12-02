@@ -29,7 +29,7 @@ function assetsServer() {
   return new Promise(r => server.listen(0, "127.0.0.1", () => r({ server, origin: `http://127.0.0.1:${server.address().port}` })));
 }
 
-const inPage = () => {
+const inPage = async () => {
   const lum = c => {
     const [r, g, b] = c.map(v => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -72,8 +72,25 @@ const inPage = () => {
       label: (el.getAttribute("aria-label") || (label ? label.textContent : el.textContent) || el.type || "").trim().slice(0, 28) });
   }
   const paint = performance.getEntriesByType("paint").map(p => ({ name: p.name, at: +p.startTime.toFixed(1) }));
-  const lcp = performance.getEntriesByType("largest-contentful-paint").slice(-1)[0];
-  return { texts, taps, inlineExempt, paint, lcpAt: lcp ? +lcp.startTime.toFixed(1) : null,
+  // getEntriesByType("largest-contentful-paint") 在没有 buffered observer 时是空的，
+  // 于是 LCP 永远读成 null——那是仪器不会量，不是页面没有。
+  const lcp = await new Promise(res => {
+    let done = false;
+    let po = null;
+    try {
+      po = new PerformanceObserver(list => {
+        const e = list.getEntries().slice(-1)[0];
+        if (e && !done) {
+          done = true;
+          po.disconnect();
+          res({ at: +e.startTime.toFixed(1), size: e.size, tag: e.element ? e.element.tagName : null });
+        }
+      });
+      po.observe({ type: "largest-contentful-paint", buffered: true });
+    } catch { res(null); }
+    setTimeout(() => { if (!done) res(null); }, 2000);
+  });
+  return { texts, taps, inlineExempt, paint, lcp,
            docScrollWidth: document.documentElement.scrollWidth, viewport: innerWidth };
 };
 
@@ -106,11 +123,11 @@ const inPage = () => {
         const key = `${route}@${width}`;
         const aa = dom.taps.filter(t => t.aa).length;
         report.routes[key] = { bytes, fcp: dom.paint.find(p => p.name === "first-contentful-paint")?.at ?? null,
-          lcpAt: dom.lcpAt, overflow: dom.docScrollWidth > width, textNodes: dom.texts.length,
+          lcp: dom.lcp, overflow: dom.docScrollWidth > width, textNodes: dom.texts.length,
           inlineExempt: dom.inlineExempt, tapUnder24: aa,
           contrastFails: [...small, ...large].slice(0, 12), tapFails: dom.taps.slice(0, 12) };
         const r = report.routes[key];
-        console.log(`${key} bytes=${r.bytes.total} res=${r.bytes.count} fcp=${r.fcp} overflow=${r.overflow} `
+        console.log(`${key} bytes=${r.bytes.total} res=${r.bytes.count} fcp=${r.fcp} lcp=${r.lcp ? r.lcp.at + "ms/" + r.lcp.tag : "未量到"} overflow=${r.overflow} `
           + `contrast<AA=${r.contrastFails.length} tap<44=${r.tapFails.length} tap<24(WCAG2.5.8红)=${r.tapUnder24} 内联豁免=${r.inlineExempt}`);
         for (const t of r.contrastFails.slice(0, 4)) console.log(`   对比度 ${t.ratio} ${t.size}px ${t.tag} "${t.sample}" ${t.fg} on ${t.bg}`);
         for (const t of r.tapFails.slice(0, 4)) console.log(`   可点 ${t.w}x${t.h} ${t.tag} "${t.label}"`);
